@@ -1,4 +1,4 @@
-"""Tests for persisting the interruption of turns after a backend restart."""
+"""Tests for settling the turns that no run belongs to any more."""
 
 from __future__ import annotations
 
@@ -12,8 +12,12 @@ from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
+from apps.harness.repositories.commands import HarnessCommandRepository as Commands
+from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.run_recovery import RunRecoveryRepository as Repo
+from tests.apps.harness.execution.commands_fixtures import claim, present
+from tests.support.row_locks import race_behind_lock
 
 pytestmark = pytest.mark.django_db
 
@@ -46,7 +50,7 @@ def _owned(session, answer) -> HarnessRun:
     )
 
 
-def test_a_restart_settles_every_unowned_turn(harness_session) -> None:
+def test_every_turn_without_a_run_is_settled(harness_session) -> None:
     harness_session.status = "busy"
     harness_session.save()
     open_answer = _answer(harness_session)
@@ -72,7 +76,7 @@ def test_a_restart_settles_every_unowned_turn(harness_session) -> None:
         holder_tokens=["h"],
     )
     at = timezone.now()
-    assert Repo.recover_backend_restart(at=at, error=ERROR) == 1
+    assert Repo.settle_unowned(at=at, error=ERROR) == 1
     open_answer.refresh_from_db()
     assert (open_answer.finish, open_answer.error, open_answer.completed_at) == (
         "aborted",
@@ -105,12 +109,41 @@ def test_owned_runs_and_external_children_keep_their_turns(harness_session) -> N
     native_child = _session(harness_session, parent=root)
     external_answer = _answer(external_child)
     native_answer = _answer(native_child)
-    assert Repo.recover_backend_restart(at=timezone.now(), error=ERROR) == 1
+    assert Repo.settle_unowned(at=timezone.now(), error=ERROR) == 1
     for kept in (root_answer, external_answer):
         kept.refresh_from_db()
         assert kept.completed_at is None
     native_answer.refresh_from_db()
     assert native_answer.finish == "aborted"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_turn_that_ends_while_the_sweep_waits_keeps_its_followers(
+    harness_session,
+) -> None:
+    """The recap of an answer that just ended still needs its accounts."""
+    session = _session(harness_session, engine="codex")
+    answer = _answer(session)
+    run = _owned(session, answer)
+    turn = ProviderTurn.objects.create(
+        assistant_message=answer,
+        organization_id=session.organization_id,
+        holder_tokens=["summary"],
+    )
+
+    def end() -> None:
+        assert HarnessEngineRepository.finalize_owned_turn(
+            run.id, run.owner_token, status="completed", finish="stop"
+        )
+
+    def sweep() -> int:
+        return Repo.settle_unowned(at=timezone.now(), error=ERROR)
+
+    assert race_behind_lock(end, [sweep]) == [0]
+    turn.refresh_from_db()
+    assert (turn.active, turn.holder_tokens) == (True, ["summary"])
+    answer.refresh_from_db()
+    assert (answer.finish, answer.error) == ("stop", "")
 
 
 def test_old_child_projections_are_settled_after_the_ancestor(harness_session) -> None:
@@ -130,55 +163,48 @@ def test_old_child_projections_are_settled_after_the_ancestor(harness_session) -
     assert settled == {child.id, grandchild.id}
 
 
-def test_the_first_assistant_and_its_interruption(harness_session) -> None:
+def test_a_missing_answer_link_is_found_from_the_session(harness_session) -> None:
     assert Repo.first_assistant(harness_session.id) is None
     first = _answer(harness_session)
-    second = _answer(harness_session)
+    _answer(harness_session)
     assert Repo.first_assistant(harness_session.id) == first
-    at = timezone.now()
-    Repo.interrupt_message(second.id, at=at, error=ERROR)
-    second.refresh_from_db()
-    assert (second.finish, second.completed_at) == ("aborted", at)
-    assert Repo.has_other_incomplete_assistant(harness_session.id, first.id) is False
-    assert Repo.has_other_incomplete_assistant(harness_session.id, second.id) is True
-    assert Repo.has_other_incomplete_assistant(harness_session.id, None) is True
 
 
-def test_linked_descendants_follow_subtask_parts(harness_session) -> None:
-    answer = _answer(harness_session)
-    child = _session(harness_session, parent=harness_session)
-    grandchild = _session(harness_session, parent=child)
-    unlinked = _session(harness_session, parent=harness_session)
-    for position, meta in enumerate(
-        (
-            {"child_session_id": str(child.id)},
-            {"child_session_id": ""},
-            {"child_session_id": str(uuid.uuid4())},
-            {},
-        )
-    ):
-        HarnessPart.objects.create(
-            message=answer, type="subtask", meta=meta, position=position
-        )
-    linked = Repo.linked_descendant_ids(answer.id)
-    assert linked == {child.id, grandchild.id}
-    assert unlinked.id not in linked
-    child_answer = _answer(child)
-    Repo.interrupt_descendants(linked, at=timezone.now(), error=ERROR)
-    child_answer.refresh_from_db()
-    assert child_answer.finish == "aborted"
-    child.refresh_from_db()
-    assert child.status == "idle"
-
-
-def test_only_busy_roots_are_idled(harness_session) -> None:
+def test_a_busy_session_is_idled_only_without_a_run_in_its_tree(
+    harness_session,
+) -> None:
+    root = _session(harness_session)
+    external_child = _session(harness_session, parent=root, engine="claude")
+    native_child = _session(harness_session, parent=root)
+    run = _owned(root, _answer(root))
+    assert not Repo.release_stale_busy(root.id)
+    # The engine of the root drives it; a native subagent has a run of its own.
+    assert not Repo.release_stale_busy(external_child.id)
+    assert Repo.release_stale_busy(native_child.id)
+    HarnessRun.objects.filter(id=run.id).update(status="completed")
+    assert Repo.release_stale_busy(root.id)
+    assert Repo.release_stale_busy(external_child.id)
+    assert Repo.release_stale_busy(uuid.uuid4())
+    for row in (root, external_child, native_child):
+        row.refresh_from_db()
+        assert row.status == "idle"
     stopped = _session(harness_session, status="error")
-    busy = _session(harness_session)
-    Repo.idle_busy_session(stopped.id)
-    Repo.idle_busy_session(busy.id)
+    assert Repo.release_stale_busy(stopped.id)
     stopped.refresh_from_db()
-    busy.refresh_from_db()
-    assert (stopped.status, busy.status) == ("error", "idle")
+    assert stopped.status == "error"
+
+
+def test_a_start_is_awaited_until_it_was_answered(harness_session) -> None:
+    session_id = harness_session.id
+    assert not Repo.awaits_admission(session_id)
+    start = Commands.enqueue("start", {"session_id": str(session_id)})
+    assert Repo.awaits_admission(session_id)
+    Commands.enqueue("abort", {"session_id": str(session_id)})
+    owner = present()
+    assert claim(owner, allowed_kinds={"abort"})
+    # The stop ended it before anybody carried it out.
+    assert not Repo.awaits_admission(session_id)
+    assert Commands.get(start.id).state == "completed"
 
 
 def test_pending_gates_are_rejected_per_turn(harness_session) -> None:

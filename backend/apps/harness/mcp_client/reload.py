@@ -23,6 +23,7 @@ from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.skill import SkillCatalog
 from apps.plugins.services.runtime import PluginCredentialConfigError
 from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
+from common.database_outages import outlast_outage_sync
 
 from .runtime import McpRuntime, RuntimeChange
 
@@ -153,7 +154,7 @@ class PluginReloader:
 
     async def prime(self) -> None:
         """Record the current fingerprint as the run's starting point."""
-        self._seen = await sync_to_async(self._source.fingerprint)()
+        self._seen = await outlast_outage_sync(self._source.fingerprint)
 
     async def check(self) -> PluginChange | None:
         """Apply changes since the last check; ``None`` when nothing changed.

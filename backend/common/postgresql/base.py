@@ -6,11 +6,15 @@ authenticates a connection, which costs more than most of its queries. Healthy
 connections are parked here when a request ends and taken by the next one.
 A request that finds none opens its own, so nothing ever waits for a connection.
 
-Only the end of a request parks. ``close()`` closes as always, which the
-scheduler relies on: its advisory lock ends with its connection.
+Only the end of a request, or of a :func:`~common.postgresql.threads.database_thread`,
+parks. ``close()`` closes as always, which the scheduler relies on: its advisory lock
+ends with its connection.
 
-Threads that serve no requests, such as the execution worker's, have no such end.
-They replace a connection the server ended at their next query.
+Threads that serve no requests, such as those of the execution worker's jobs, have no
+such end. They replace a connection the server ended at their next query.
+
+A database that restarts is back within seconds. Connecting waits for it that long, so
+its restart delays the requests and runs that had no query under way, and ends none.
 """
 
 from __future__ import annotations
@@ -19,9 +23,11 @@ import select
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, TypeVar
 
+import psycopg2
 from django.db.backends.postgresql import base
 from typing_extensions import override
 
@@ -32,6 +38,11 @@ __all__ = ["DatabaseWrapper"]
 MAX_PARKED = 8
 #: Parked connections older than this are closed, not reused.
 MAX_PARKED_SECONDS = 60.0
+#: How long connecting waits for a server that answered this process before.
+OUTAGE_SECONDS = 10.0
+RETRY_SECONDS = 0.25
+
+_Opened = TypeVar("_Opened")
 
 
 class Connection(Protocol):
@@ -51,6 +62,16 @@ class Connection(Protocol):
         ...
 
 
+def _has_ended(connection: Connection) -> bool:
+    """Return whether an idle connection has ended."""
+    if connection.closed:
+        return True
+    # The server only sends something unasked when it ends a connection.
+    poller = select.poll()
+    poller.register(connection.fileno(), select.POLLIN)
+    return bool(poller.poll(0))
+
+
 @dataclass(frozen=True)
 class _Parked:
     database: str
@@ -59,15 +80,11 @@ class _Parked:
 
     def is_usable(self, database: str) -> bool:
         """Return whether *database* requests may use the connection."""
-        if (
-            self.database != database
-            or time.monotonic() - self.since > MAX_PARKED_SECONDS
-        ):
-            return False
-        # The server only sends something unasked when it ends a connection.
-        poller = select.poll()
-        poller.register(self.connection.fileno(), select.POLLIN)
-        return not poller.poll(0)
+        return (
+            self.database == database
+            and time.monotonic() - self.since <= MAX_PARKED_SECONDS
+            and not _has_ended(self.connection)
+        )
 
 
 class ParkedConnections:
@@ -104,7 +121,45 @@ class ParkedConnections:
             return self._parked.pop() if self._parked else None
 
 
+class Server:
+    """The database server as this process last met it.
+
+    All threads share the time it has been away: once that is over, nobody waits any
+    longer, and an outage that lasts fails every query at once.
+    """
+
+    def __init__(self) -> None:
+        self._answered = False
+        self._away_since: float | None = None
+        self._pause = threading.Event()  # Never set: only the calling thread waits.
+
+    def connect(self, open_connection: Callable[[], _Opened]) -> _Opened:
+        """Open a connection, waiting for a server that is away for a moment.
+
+        Raises:
+            psycopg2.OperationalError: When the server never answered, which waiting
+                does not change, or stayed away.
+        """
+        deadline = time.monotonic() + OUTAGE_SECONDS
+        while True:
+            try:
+                connection = open_connection()
+            except psycopg2.OperationalError:
+                now = time.monotonic()
+                if self._away_since is None:
+                    self._away_since = now
+                away_until = self._away_since + OUTAGE_SECONDS
+                if not self._answered or now >= min(deadline, away_until):
+                    raise
+                self._pause.wait(RETRY_SECONDS)
+            else:
+                self._answered = True
+                self._away_since = None
+                return connection
+
+
 _connections = ParkedConnections()
+_server = Server()
 
 
 class DatabaseWrapper(base.DatabaseWrapper):
@@ -121,19 +176,20 @@ class DatabaseWrapper(base.DatabaseWrapper):
     def get_new_connection(self, conn_params: dict[str, object]) -> Connection:
         """Return a parked connection, or open one."""
         parked = _connections.take(self._database)
-        return parked or super().get_new_connection(conn_params)
+        open_connection = super().get_new_connection
+        return parked or _server.connect(lambda: open_connection(conn_params))
 
     @override
     def ensure_connection(self) -> None:
-        """Reconnect if an earlier query found that the server ended the connection.
+        """Replace a connection the server ended.
 
         Django does so only between requests. A transaction is never continued on
         another connection.
         """
         if (
             self.connection is not None
-            and self.connection.closed
             and not self.in_atomic_block
+            and _has_ended(self.connection)
         ):
             self.close()
         super().ensure_connection()
@@ -146,7 +202,7 @@ class DatabaseWrapper(base.DatabaseWrapper):
         reached ``CONN_MAX_AGE``. A connection the server ended is closed first:
         Django's check would open another one only to look at it.
         """
-        if self.connection is not None and self.connection.closed:
+        if self.connection is not None and _has_ended(self.connection):
             self.close()
         super().close_if_unusable_or_obsolete()
         if self.connection is not None:

@@ -12,43 +12,17 @@ DesktopIncarnation: TypeAlias = tuple[str, str, int, bool]
 
 
 @dataclass
-class TerminalStart:
-    """Who requested a terminal whose runner confirmation is still pending."""
-
-    workspace_id: str
-    user_id: str | None
-    client_id: str | None
-    requested_at: float
-
-
-@dataclass
-class TerminalRoute:
-    """One runner PTY and the frontend connections that keep it attached.
-
-    A terminal lives while at least one owner stays connected and subscribed
-    to its workspace; the runner closes it once lease renewals stop.
-    """
-
-    workspace_id: str
-    runner_id: str | None
-    owners: set[str] = field(default_factory=set[str])
-    #: The member who started it; only their clients see and drive it.
-    user_id: str | None = None
-
-
-@dataclass
 class InteractiveSessionState:
-    """Per-RunnerService terminal routes and generation-fenced desktop state."""
+    """Per-RunnerService, generation-fenced desktop state."""
 
-    terminals: dict[str, TerminalRoute] = field(
-        default_factory=dict[str, TerminalRoute]
-    )
-    terminal_starts: dict[str, TerminalStart] = field(
-        default_factory=dict[str, TerminalStart]
-    )
     desktops: dict[str, DesktopInfo] = field(default_factory=dict[str, DesktopInfo])
     desktop_runners: dict[str, str] = field(default_factory=dict[str, str])
     desktop_versions: dict[str, DesktopIncarnation] = field(
         default_factory=dict[str, DesktopIncarnation]
     )
+    #: Desktop epoch of each runner: the identity of its leases, kept for good.
     runner_epochs: dict[str, str] = field(default_factory=dict[str, str])
+    #: Process each runner last registered with; every start is a new one.
+    runner_processes: dict[str, str] = field(default_factory=dict[str, str])
+    #: Session on which each runner last told this process all its desktops.
+    desktop_reports: dict[str, str] = field(default_factory=dict[str, str])

@@ -78,6 +78,13 @@ def _create_root_session(
     )
 
 
+def _reserve(session: HarnessSession, *, scheduled: bool) -> bool:
+    """Admit a run of *session* that stores nothing else."""
+    return bool(
+        HarnessService().reserve_run(session, lambda: True, scheduled=scheduled)
+    )
+
+
 def _postgres_call(
     barrier: threading.Barrier, callback: Callable[[], Any]
 ) -> tuple[int, Any]:
@@ -143,6 +150,30 @@ def test_concurrent_claims_claim_one_occurrence_and_advance_once(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_a_task_created_twice_at_once_is_saved_once(
+    schedule_graph: tuple[Organization, User, Workspace],
+) -> None:
+    organization, owner, workspace = schedule_graph
+    task_id = uuid.uuid4()
+
+    def create() -> ScheduledTask:
+        return ScheduledTaskRepository.create(
+            id=task_id,
+            organization_id=organization.id,
+            owner_id=owner.id,
+            workspace_id=workspace.id,
+            name="Later",
+            prompt="Inspect the repository",
+            local_time="09:00",
+            next_run_at=datetime.now(UTC) + timedelta(days=1),
+        )
+
+    (_, first), (_, second) = _run_concurrently((create, create))
+    assert first == second == ScheduledTask.objects.get()
+    assert first.id == task_id
+
+
+@pytest.mark.django_db(transaction=True)
 def test_concurrent_scheduled_roots_reserve_workspace_once(
     schedule_graph: tuple[Organization, User, Workspace],
 ) -> None:
@@ -152,8 +183,8 @@ def test_concurrent_scheduled_roots_reserve_workspace_once(
 
     (pid_a, reserved_a), (pid_b, reserved_b) = _run_concurrently(
         (
-            lambda: HarnessService().reserve_run(session_a, scheduled=True),
-            lambda: HarnessService().reserve_run(session_b, scheduled=True),
+            lambda: _reserve(session_a, scheduled=True),
+            lambda: _reserve(session_b, scheduled=True),
         )
     )
 
@@ -185,7 +216,7 @@ def test_auto_stop_and_scheduled_admission_serialize_on_workspace(
                 expected_timeout_minutes=timeout,
                 has_busy_agent=HarnessSessionRepository.has_busy_for_workspace,
             ),
-            lambda: HarnessService().reserve_run(session, scheduled=True),
+            lambda: _reserve(session, scheduled=True),
         )
     )
 
@@ -211,10 +242,10 @@ def test_manual_reservation_is_allowed_after_a_scheduled_one(
     manual_session = _create_root_session(workspace, organization)
 
     scheduled_pid, scheduled_reserved = _run_in_thread(
-        lambda: HarnessService().reserve_run(scheduled_session, scheduled=True)
+        lambda: _reserve(scheduled_session, scheduled=True)
     )
     manual_pid, manual_reserved = _run_in_thread(
-        lambda: HarnessService().reserve_run(manual_session, scheduled=False)
+        lambda: _reserve(manual_session, scheduled=False)
     )
 
     assert scheduled_pid != manual_pid
@@ -237,10 +268,10 @@ def test_a_manual_reservation_blocks_a_later_scheduled_one(
     manual_first = _create_root_session(manual_first_workspace, organization)
     scheduled_second = _create_root_session(manual_first_workspace, organization)
     manual_first_pid, manual_first_reserved = _run_in_thread(
-        lambda: HarnessService().reserve_run(manual_first, scheduled=False)
+        lambda: _reserve(manual_first, scheduled=False)
     )
     scheduled_second_pid, scheduled_second_reserved = _run_in_thread(
-        lambda: HarnessService().reserve_run(scheduled_second, scheduled=True)
+        lambda: _reserve(scheduled_second, scheduled=True)
     )
 
     assert manual_first_pid != scheduled_second_pid

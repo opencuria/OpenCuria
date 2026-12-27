@@ -17,6 +17,7 @@ from claude_agent_sdk import (
 )
 from claude_agent_sdk.types import ContentBlock
 
+from apps.harness.contracts.steering import SteerEntry
 from apps.harness.providers.base import Usage
 
 
@@ -89,6 +90,15 @@ class QueuedCall:
     step: int
     #: Parent Task/Agent call of a subagent's call ("" at the root).
     parent: str
+
+
+@dataclass(eq=False)
+class SentMessage:
+    """A message of the user that the model of a running turn may not have yet."""
+
+    entry: SteerEntry
+    #: What the CLI calls it; empty while it is not with the CLI.
+    uuid: str = ""
 
 
 #: Hook ``agent_type`` of the agents an ultracode Workflow run spawns.

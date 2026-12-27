@@ -11,6 +11,7 @@ from apps.harness.engines.claude.sdk_internals import (
     add_sdk_server,
     build_input_schema,
     build_tool_server,
+    cancel_queued_message,
     convert_tool_content,
     sanitize_project_path,
     set_mcp_servers,
@@ -66,10 +67,11 @@ class Query:
         self.sdk_mcp_servers: dict[str, Any] = {}
         self._sdk_mcp_bridges: dict[str, Any] = {}
         self.sent: list[dict[str, Any]] = []
+        self.response: dict[str, Any] = {}
 
     async def _send_control_request(self, request: dict[str, Any]) -> dict[str, Any]:
         self.sent.append(request)
-        return {}
+        return self.response
 
 
 def _connected() -> tuple[ClaudeSDKClient, Query]:
@@ -100,3 +102,16 @@ async def test_a_client_must_be_connected() -> None:
         add_sdk_server(client, "plugins", instance)
     with pytest.raises(RuntimeError, match="not connected"):
         await set_mcp_servers(client, {})
+
+
+@pytest.mark.parametrize(
+    ("response", "kept_back"),
+    [({"cancelled": True}, True), ({"cancelled": False}, False), ({}, False)],
+)
+async def test_a_message_is_only_taken_back_when_the_cli_says_so(
+    response, kept_back
+) -> None:
+    client, query = _connected()
+    query.response = response
+    assert await cancel_queued_message(client, "u-1") is kept_back
+    assert query.sent == [{"subtype": "cancel_async_message", "message_uuid": "u-1"}]

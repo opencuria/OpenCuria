@@ -69,15 +69,21 @@ def test_create_returns_the_token_once_and_stores_its_hash(admin, organization):
     assert runner.api_token_hash != data["api_token"]
 
 
-def test_create_names_the_control_plane_version(admin, organization, settings):
-    settings.OPENCURIA_VERSION = "v1.0.0"
+@pytest.mark.parametrize(
+    ("installed", "named"), [("1.0", "1.0"), ("1.1-dev.3", "1.1-dev.3"), ("main", "")]
+)
+def test_create_names_the_control_plane_version(
+    admin, organization, settings, installed, named
+):
+    """The command to copy installs it; a development version has no release."""
+    settings.OPENCURIA_VERSION = installed
 
     response = api_client(admin, organization, RUNNERS).post(
         "/api/v1/runners/", data={}, content_type="application/json"
     )
 
     assert response.status_code == 201
-    assert response.json()["control_plane_version"] == "v1.0.0"
+    assert response.json()["control_plane_version"] == named
 
 
 @pytest.mark.parametrize(
@@ -220,7 +226,7 @@ def test_rotating_the_token_revokes_the_old_one_and_its_session(
     runner, admin, organization, disconnect, settings
 ):
     """A leaked runner token stops working and its live session is closed."""
-    settings.OPENCURIA_VERSION = "v1.0.0"
+    settings.OPENCURIA_VERSION = "1.0"
     old_hash, old_sid = runner.api_token_hash, runner.sid
     lifecycle = get_runner_service().runner_lifecycle
 
@@ -231,7 +237,7 @@ def test_rotating_the_token_revokes_the_old_one_and_its_session(
     assert response.status_code == 200, response.content
     data = response.json()
     assert data["id"] == str(runner.id)
-    assert data["control_plane_version"] == "v1.0.0"
+    assert data["control_plane_version"] == "1.0"
     runner.refresh_from_db()
     assert runner.api_token_hash == hash_token(data["api_token"]) != old_hash
     assert (runner.status, runner.sid) == (RunnerStatus.OFFLINE, "")

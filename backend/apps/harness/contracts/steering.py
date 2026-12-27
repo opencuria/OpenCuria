@@ -22,6 +22,8 @@ from common.exceptions import ConflictError
 
 #: Machine-readable ``ConflictError.code`` when no run can take a steer.
 NO_ACTIVE_RUN_CODE = "no_active_run"
+#: ``ConflictError.code`` when the run already has as many steers as it takes.
+STEER_QUEUE_FULL_CODE = "steer_queue_full"
 
 #: Upper bound for one steered message (characters).
 MAX_STEER_CHARS = 100_000
@@ -42,6 +44,8 @@ class SteerEntry:
     user_id: int | None = None
     #: Skills the user selected for this message only.
     skills: MessageSkills = NO_MESSAGE_SKILLS
+    #: The sending clients' own ids of the messages this entry holds.
+    client_message_ids: tuple[str, ...] = ()
 
     def to_payload(self) -> dict[str, Any]:
         """Return the secret-free wire shape shared by REST and Socket.IO."""
@@ -50,6 +54,7 @@ class SteerEntry:
             "content": self.content,
             "created_at": self.created_at.isoformat(),
             "skill_ids": list(self.skills.ids),
+            "client_message_ids": list(self.client_message_ids),
         }
 
 
@@ -84,6 +89,7 @@ class SteeringChannel:
         *,
         user_id: int | None = None,
         skills: MessageSkills = NO_MESSAGE_SKILLS,
+        client_message_ids: tuple[str, ...] = (),
     ) -> SteerEntry:
         """Queue *content*; raises :class:`ConflictError` when the run is over."""
         text = (content or "").strip()
@@ -96,7 +102,7 @@ class SteeringChannel:
         if len(self._pending) >= MAX_PENDING_STEERS:
             raise ConflictError(
                 "Too many queued messages; wait for the agent to pick them up",
-                code="steer_queue_full",
+                code=STEER_QUEUE_FULL_CODE,
             )
         entry = SteerEntry(
             id=str(uuid.uuid4()),
@@ -104,10 +110,15 @@ class SteeringChannel:
             created_at=datetime.now(UTC),
             user_id=user_id,
             skills=skills,
+            client_message_ids=client_message_ids,
         )
         self._pending.append(entry)
         self._wakeup.set()
         return entry
+
+    def restore(self, entries: list[SteerEntry]) -> None:
+        """Queue messages again that another worker accepted for this run."""
+        self._pending.extend(entries)
 
     def withdraw(self, steer_id: str) -> SteerEntry | None:
         """Remove a still-pending entry; ``None`` when already taken."""

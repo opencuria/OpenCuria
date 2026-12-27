@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import uuid
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
-from django.db import connection
+from django.db import OperationalError, connection
 from django.test.utils import CaptureQueriesContext
 
 from apps.harness.models.interactions import QuestionRequest
@@ -76,6 +77,15 @@ def test_new_sessions_get_normalized_columns(tree) -> None:
     assert stored.engine_state == {"thread": "t-1"}
     assert (stored.mode, stored.agent_name, stored.title) == ("build", "build", "")
     assert _stored(tree.session()).harness_id == "native"
+
+
+def test_two_creations_with_one_id_end_in_the_first_session(tree) -> None:
+    chosen = uuid.uuid4()
+    first = tree.session(id=chosen, title="First")
+    assert first.id == chosen
+    second = tree.session(id=chosen, title="Second")
+    assert (second.id, second.title) == (chosen, "First")
+    assert tree.session(id=None).id != chosen
 
 
 def test_forks_are_fresh_roots(tree) -> None:
@@ -384,6 +394,20 @@ def test_session_usage_accumulates(tree) -> None:
     stored = _stored(session)
     assert stored.cost == 2.0
     assert stored.tokens == {"prompt": 2, "completion": 3, "total": 6}
+
+
+def test_usage_that_could_not_be_stored_counts_once(tree, monkeypatch) -> None:
+    session = tree.session()
+    save = Mock(side_effect=OperationalError("server closed the connection"))
+    with monkeypatch.context() as outage:
+        outage.setattr(HarnessSession, "save", save)
+        with pytest.raises(OperationalError):
+            Sessions.add_usage(session, cost=1.5, total_tokens=5)
+
+    Sessions.add_usage(session, cost=1.5, total_tokens=5)
+
+    assert _stored(session).cost == 1.5
+    assert _stored(session).tokens["total"] == 5
 
 
 def _gates(session: HarnessSession, message_id: uuid.UUID | None) -> tuple[Any, Any]:

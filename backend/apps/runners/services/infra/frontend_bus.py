@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import copy
 import uuid
-from collections.abc import Coroutine
+from collections.abc import Callable, Collection, Coroutine
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, TypeVar
 
 import structlog
@@ -88,44 +89,62 @@ class FrontendBusService:
         methods are called synchronously (via sync_to_async), this schedules
         the async emit on the running event loop.
         """
+        recipients = {"user_ids": user_ids} if user_ids else {}
+        self._deliver(
+            event,
+            partial(
+                realtime.emit_to_frontend,
+                event,
+                copy.copy(data),
+                workspace_id,
+                **recipients,
+            ),
+            workspace_id=workspace_id,
+        )
+
+    def forward_to_users(
+        self, event: events.ServerEvent[P], data: P, user_ids: Collection[str]
+    ) -> None:
+        """Schedule an emit to every client of these users, and nobody else."""
+        rooms = [realtime.user_room(user_id) for user_id in user_ids]
+        self._deliver(
+            event, partial(realtime.emit_to_rooms, event, copy.copy(data), rooms)
+        )
+
+    def _deliver(
+        self,
+        event: str,
+        emit: Callable[[], Coroutine[object, object, None]],
+        **context: str,
+    ) -> None:
+        """Emit an event, only after its originating transaction committed."""
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            transaction.on_commit(
-                lambda: self._emit_frontend_event(
-                    event, copy.copy(data), workspace_id, user_ids
-                )
-            )
+            transaction.on_commit(lambda: self._emit(event, emit, context))
         else:
-            self._emit_frontend_event(event, data, workspace_id, user_ids)
+            self._emit(event, emit, context)
 
-    def _emit_frontend_event(
+    def _emit(
         self,
-        event: events.ServerEvent[P],
-        data: P,
-        workspace_id: str,
-        user_ids: tuple[str, ...] = (),
+        event: str,
+        emit: Callable[[], Coroutine[object, object, None]],
+        context: dict[str, str],
     ) -> None:
-        """Deliver an event only after its originating transaction committed."""
-        recipients = {"user_ids": user_ids} if user_ids else {}
+        """Emit an event now, on the running event loop if there is one."""
         try:
             try:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
-                async_to_sync(realtime.emit_to_frontend)(
-                    event, data, workspace_id, **recipients
-                )
+                async_to_sync(emit)()
             else:
-                self._schedule(
-                    loop,
-                    realtime.emit_to_frontend(event, data, workspace_id, **recipients),
-                )
+                self._schedule(loop, emit())
         except Exception:
             logger.exception(
                 "frontend_forward_failed",
                 event_name=str(event),
-                workspace_id=workspace_id,
                 secret_safe=True,
+                **context,
             )
 
     def forward_runner_status_to_frontend(

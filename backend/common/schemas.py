@@ -36,3 +36,11 @@ class HealthOut(Schema):
     """Liveness answer of the unauthenticated health check."""
 
     status: Literal["ok"]
+
+
+class VersionOut(Schema):
+    """The version of the backend, for open tabs, apps and installers."""
+
+    version: str
+    #: Apps of another major version than this may not work.
+    major: int

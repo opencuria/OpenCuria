@@ -8,9 +8,11 @@ import pytest
 from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.repositories.deletion_progress import DeletionProgressRepository
 from apps.runners.repositories.inventory import InventoryRepository
-from apps.runners.repositories.lifecycle import OperationRepository
+from apps.runners.repositories.lifecycle import OperationRepository, TaskRepository
+from apps.runners.repositories.runners import RunnerRepository
 from apps.runners.services import recovery
 from apps.runners.services.capture import CaptureService
+from apps.runners.services.domains.runner_updates import RunnerUpdateService
 from apps.runners.services.image_retention import ImageRetentionService
 from apps.runners.services.infra.frontend_bus import FrontendBusService
 from apps.runners.services.recovery import RecoveryService
@@ -26,8 +28,11 @@ def stages(monkeypatch):
         "recreate": (RecreateService, "tick"),
         "retention": (ImageRetentionService, "tick"),
         "windows_licenses": (WindowsLicenseAdmission, "release_deleted"),
+        "runner_updates": (RunnerUpdateService, "fail_unreturned"),
+        "old_requests": (TaskRepository, "forget_requests"),
         "inventory": (InventoryRepository, "refresh_candidates"),
         "inspection": (OperationRepository, "list_for_inspection"),
+        "silent_runners": (RunnerRepository, "set_silent_offline"),
         "commands": (OperationRepository, "candidates"),
     }
     mocks = {}
@@ -58,8 +63,11 @@ def stages(monkeypatch):
         "recreate",
         "retention",
         "windows_licenses",
+        "runner_updates",
+        "old_requests",
         "inventory",
         "inspection",
+        "silent_runners",
         "commands",
     ],
 )
@@ -100,29 +108,6 @@ async def test_notification_failure_does_not_block_other_results_or_delivery(
     transport.emit.assert_awaited_once()
 
 
-async def test_an_unknown_stored_event_fails_its_task_at_once(stages, monkeypatch):
-    """A renamed event is never deliverable: no retries until intervention."""
-    stages["commands"].return_value = [
-        SimpleNamespace(
-            task_id="old",
-            event="task:renamed_operation",
-            task=SimpleNamespace(workspace_id=None, runner=SimpleNamespace(sid="r")),
-        ),
-        stages["commands"].return_value[0],
-    ]
-    failed = Mock()
-    monkeypatch.setattr(OperationRepository, "fail_unissued", failed)
-    transport = AsyncMock()
-
-    await RecoveryService().tick(transport)
-
-    ((task, reason), _) = failed.call_args
-    assert task is stages["commands"].return_value[0].task
-    assert "task:renamed_operation" in reason
-    transport.emit.assert_awaited_once()
-    assert transport.emit.await_args.args[0] == "task:stop_workspace"
-
-
 async def test_housekeeping_runs_on_the_first_tick_and_then_rarely(stages, monkeypatch):
     """Retention and licenses keep their own cadence; deliveries keep the tick's."""
     now = 1000.0
@@ -133,13 +118,13 @@ async def test_housekeeping_runs_on_the_first_tick_and_then_rarely(stages, monke
 
     for _ in range(3):
         await service.tick(transport)
-    for name in ("retention", "windows_licenses"):
+    for name in ("retention", "windows_licenses", "old_requests"):
         assert stages[name].call_count == 1
     assert stages["commands"].call_count == transport.emit.await_count == 3
 
     now += recovery.HOUSEKEEPING_SECONDS
     await service.tick(transport)
-    for name in ("retention", "windows_licenses"):
+    for name in ("retention", "windows_licenses", "old_requests"):
         assert stages[name].call_count == 2
 
 

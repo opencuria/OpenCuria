@@ -4,10 +4,12 @@ A host owns the chat's Computer Use MCP connection and its desktop lease in
 one actor task, which enters and exits the MCP SDK's anyio scopes. Runs attach
 one at a time. At run end the turn is stopped (the server keeps its JavaScript
 state) and the display claim is released exactly like a final release would,
-while the process and the lease reservation stay for the next run. The idle
-timeout, a lease or connection failure, a runner restart, a configuration
-change, chat deletion and shutdown close the host. The registry is
-process-local: agents run only in the execution process.
+while the process and the lease reservation stay for the next run; both outlive a
+restart of the runner. The idle timeout, a lost lease, a configuration change, a
+stopped workspace, chat deletion and shutdown close the host, and so does the next
+run when it finds the server gone. Of the idle hosts of a workspace only the newest
+are kept: each is a process in the guest. The registry is process-local: agents run only
+in the execution process.
 """
 
 from __future__ import annotations
@@ -24,17 +26,19 @@ from uuid import uuid4
 
 import anyio
 import structlog
-from asgiref.sync import ThreadSensitiveContext
 from django.conf import settings
 
 from apps.harness.access.base import ACCESSOR_FAILURES, WorkspaceAccessor
 from apps.harness.computer_use.desktop import AgentDesktop
 from apps.harness.mcp_client.connection import McpServerConnection
+from common.postgresql.threads import database_thread
 
 log = structlog.get_logger(__name__)
 
 #: Default for the ``COMPUTER_USE_SESSION_IDLE_SECONDS`` setting.
 DEFAULT_IDLE_SECONDS = 15 * 60
+#: Idle hosts kept in one workspace once another chat starts one.
+KEPT_IDLE_PER_WORKSPACE = 8
 #: Bound of each reuse probe (runner lease status, MCP ping).
 HEALTH_TIMEOUT_SECONDS = 5.0
 
@@ -147,6 +151,8 @@ class ComputerUseSessionHost:
         )
         self.connection.agent_desktop = self.desktop
         self.close_reason = ""
+        #: When the last run ended, on the clock of the loop.
+        self.idle_since = 0.0
         self._accessor = request.accessor
         self._open_connection = request.open_connection
         self._idle_seconds = idle_seconds
@@ -202,7 +208,7 @@ class ComputerUseSessionHost:
         )
 
     async def _own_in_context(self) -> None:
-        async with ThreadSensitiveContext():
+        async with database_thread():
             await self._own()
 
     async def _own(self) -> None:
@@ -394,6 +400,7 @@ class ComputerUseSessionHost:
 
     def _arm_idle_timer(self) -> None:
         self._cancel_idle_timer()
+        self.idle_since = self.loop.time()
         self._idle_timer = self.loop.call_later(self._idle_seconds, self._expire)
 
     def _cancel_idle_timer(self) -> None:
@@ -480,6 +487,7 @@ class ComputerUseSessionHosts:
 
     async def _start_host(self, request: HostRequest) -> HostAttachment:
         """Start a host for the run and wait until its server is open."""
+        self._thin_out(request.workspace_id)
         host = ComputerUseSessionHost(
             request, idle_timeout_seconds(), on_closed=self._forget
         )
@@ -494,6 +502,17 @@ class ComputerUseSessionHosts:
             raise
         host.bind(attachment, request)
         return attachment
+
+    def _thin_out(self, workspace_id: str) -> None:
+        """Close the hosts of a workspace that have waited longest for a next run."""
+        idle = [
+            host
+            for host in self._hosts.values()
+            if host.workspace_id == workspace_id and not (host.attached or host.closing)
+        ]
+        idle.sort(key=lambda host: host.idle_since, reverse=True)
+        for host in idle[KEPT_IDLE_PER_WORKSPACE:]:
+            host.request_close_threadsafe("too_many_idle")
 
     def _forget(self, host: ComputerUseSessionHost) -> None:
         if self._hosts.get(host.session_id) is host:

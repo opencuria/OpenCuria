@@ -11,17 +11,18 @@ from typing import TYPE_CHECKING, Literal, TypedDict
 
 import structlog
 from asgiref.sync import sync_to_async
+from django.utils import timezone
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import (
     HarnessActionError,
-    RunnerOfflineError,
     WorkspaceStateError,
 )
 from apps.runners.repositories.lifecycle import NewTask
+from apps.runners.services.runner_access import reachable
 from common import realtime
-from common.exceptions import ConflictError
+from common.exceptions import ConflictError, ServiceUnavailableError
 from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
 from common.generated.realtime_runner import JsonObject
@@ -153,8 +154,7 @@ class DesktopSessionsService:
             access=WorkspaceAccess.USE,
         )
         self.ownership.ensure_workspace_available(workspace)
-        if not workspace.runner.is_online:
-            raise RunnerOfflineError(str(workspace.runner.id))
+        reachable(workspace.runner)
         return workspace
 
     async def _viewer_rpc(
@@ -278,6 +278,23 @@ class DesktopSessionsService:
             and status.get("input_owner") == identity["lease_id"],
         }
 
+    def _live_desktop(self, workspace: Workspace) -> DesktopInfo | None:
+        """Return the workspace's desktop, None when none runs.
+
+        Raises:
+            ServiceUnavailableError: The runner has not told this process its
+                desktops yet, so a missing one may well run.
+        """
+        info = self.session_store.get_desktop_info(str(workspace.id))
+        runner = workspace.runner
+        if (
+            info is None
+            and workspace.status == WorkspaceStatus.RUNNING.value
+            and not self.session_store.knows_desktops(str(runner.id), runner.sid)
+        ):
+            raise _unreachable()
+        return info
+
     async def viewer_desktop_status(
         self,
         workspace_id: uuid.UUID,
@@ -287,10 +304,10 @@ class DesktopSessionsService:
         viewer_client_id: uuid.UUID | None = None,
     ) -> JsonObject:
         """Return global summaries and only the authenticated client's intent."""
-        await self._viewer_workspace(
+        workspace = await self._viewer_workspace(
             workspace_id, user=user, organization_id=organization_id
         )
-        info = self.session_store.get_desktop_info(str(workspace_id)) or {}
+        info = self._live_desktop(workspace) or {}
         result: JsonObject = {
             "active": bool(info),
             "proxy_url": f"/ws/desktop/{workspace_id}/" if info else None,
@@ -342,13 +359,20 @@ class DesktopSessionsService:
         )
 
     def get_desktop_proxy_target(self, workspace_id: str) -> DesktopProxyTarget | None:
-        """Return the connected runner serving the workspace's active desktop."""
-        desktop_info = self.session_store.get_desktop_info(workspace_id)
+        """Return the connected runner serving the workspace's active desktop.
+
+        Raises:
+            ServiceUnavailableError: The runner is away for a moment, or this
+                process cannot tell yet.
+        """
+        workspace = self.workspaces.get_by_id(uuid.UUID(workspace_id))
+        if workspace is None or not workspace.runner.takes_work(now=timezone.now()):
+            return None
+        desktop_info = self._live_desktop(workspace)
         if desktop_info is None:
             return None
-        workspace = self.workspaces.get_by_id(uuid.UUID(workspace_id))
-        if workspace is None or not workspace.runner.sid:
-            return None
+        if not workspace.runner.sid:
+            raise _unreachable()
         return DesktopProxyTarget(
             runner_id=str(workspace.runner_id),
             runner_sid=workspace.runner.sid,
@@ -549,7 +573,7 @@ class DesktopSessionsService:
         workspace = await self._viewer_workspace(
             workspace_id, user=user, organization_id=organization_id
         )
-        if not self.session_store.is_desktop_active(str(workspace_id)):
+        if self._live_desktop(workspace) is None:
             raise ConflictError(
                 "Desktop session is not active. Start the desktop first."
             )
@@ -592,6 +616,12 @@ class DesktopSessionsService:
 
 
 _SELECTION_UNAVAILABLE = "Unable to copy the desktop selection. Try again."
+
+
+def _unreachable() -> ServiceUnavailableError:
+    return ServiceUnavailableError(
+        "The desktop is not reachable for a moment. Try again."
+    )
 
 
 def _clipboard_text(response: Mapping[str, object], *, copy_selection: bool) -> str:

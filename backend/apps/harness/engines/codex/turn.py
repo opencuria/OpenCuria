@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
 
 from apps.harness.access.guest import GuestPlatform
 from apps.harness.computer_use.desktop_leases import DesktopLease
@@ -14,17 +13,11 @@ from apps.harness.contracts.engine import RunResult
 from .app_server import CodexAppServer
 from .auth import AuthRefresh, CodexAuthConfiguration
 from .configuration import CodexSettings
-from .protocol import CodexProtocol, Message
+from .departure import TurnDeparture
+from .protocol import CodexProtocol
 from .session_store import CheckpointStore
+from .steers import SteerFeed
 from .tools import CodexToolPlan
-
-
-class SteerRpc(Protocol):
-    """The protocol call that delivers a steering message."""
-
-    async def request(self, method: str, params: Message) -> Message:
-        """Await one correlated reply."""
-        ...
 
 
 @dataclass(frozen=True)
@@ -68,7 +61,8 @@ class TurnProcess:
     lease: DesktopLease
     server: CodexAppServer
     rpc: CodexProtocol | None = None
-    steer: asyncio.Task[None] | None = None
+    steers: SteerFeed | None = None
+    departure: TurnDeparture | None = None
     error: BaseException | None = None
     result: RunResult | None = None
     callback_error: Exception | None = None

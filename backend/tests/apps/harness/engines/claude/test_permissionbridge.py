@@ -87,7 +87,7 @@ async def test_native_and_mcp_hook_gates_fail_closed_and_keep_question_on_mcp(
 
     # A can_use_tool permission request without the matching hook state cannot
     # bypass the gate, even when the evaluator has a permissive catch-all.
-    unpaired = await bridge.can_use_tool(
+    unpaired = bridge.can_use_tool(
         engine,
         "mcp__opencuria__question",
         {"questions": [{"question": "No hook"}]},
@@ -142,7 +142,7 @@ class _PlanCase:
         self, tool: str, tool_input: dict[str, Any], call_id: str
     ) -> bool:
         """Return whether the host approval callback allows the asked call."""
-        result = await self.bridge.can_use_tool(
+        result = self.bridge.can_use_tool(
             self.engine, tool, tool_input, ToolPermissionContext(tool_use_id=call_id)
         )
         return isinstance(result, PermissionResultAllow)
@@ -180,6 +180,7 @@ async def test_plan_native_reads_and_writes_ask_the_host_once(fake_accessor) -> 
             "title": "Write /workspace/plan.txt",
             "call_id": "plan-write",
             "key": "permission",
+            "repeated": False,
         }
     ]
 
@@ -280,7 +281,7 @@ async def test_redacted_native_once_scope_separates_secret_actions(
             None,
         )
         assert permission_decision(hook_result) == "ask"
-        result = await bridge.can_use_tool(
+        result = bridge.can_use_tool(
             engine,
             "Bash",
             {"command": command},
@@ -331,26 +332,10 @@ async def test_permission_wait_cancellation_does_not_approve_or_dispatch(
         evaluator=PermissionEvaluator(global_rules={"edit": "ask"}),
         on_permission=wait_for_user,
     )
-    pre_tool = pre_hook(bridge, engine)
-    hook_result = await pre_tool(
-        {
-            "tool_name": "Write",
-            "tool_input": {
-                "file_path": "/workspace/a.txt",
-                "content": "updated",
-            },
-        },
-        "cancelled-write",
-        None,
-    )
-    assert permission_decision(hook_result) == "ask"
-
+    write = {"file_path": "/workspace/a.txt", "content": "updated"}
     pending = asyncio.create_task(
-        bridge.can_use_tool(
-            engine,
-            "Write",
-            {"file_path": "/workspace/a.txt", "content": "updated"},
-            ToolPermissionContext(tool_use_id="cancelled-write"),
+        pre_hook(bridge, engine)(
+            {"tool_name": "Write", "tool_input": write}, "cancelled-write", None
         )
     )
     await entered.wait()
@@ -359,6 +344,10 @@ async def test_permission_wait_cancellation_does_not_approve_or_dispatch(
         await pending
 
     assert callbacks == ["cancelled-write"]
+    refused = bridge.can_use_tool(
+        engine, "Write", write, ToolPermissionContext(tool_use_id="cancelled-write")
+    )
+    assert isinstance(refused, PermissionResultDeny)
     assert engine.tool_events["cancelled-write"]["started"] is False
     assert not any(event["type"] == "tool_started" for event in events)
     # The active run's abandonment cleanup owns final state disposal.
@@ -403,7 +392,7 @@ async def test_explicit_deny_survives_auto_approve(fake_accessor) -> None:
         for event in events
     )
     assert isinstance(
-        await bridge.can_use_tool(
+        bridge.can_use_tool(
             engine,
             "Write",
             {"file_path": "/workspace/denied.txt", "content": "x"},

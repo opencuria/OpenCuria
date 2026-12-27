@@ -9,6 +9,7 @@
     "apps/harness/mcp_client/public_http.py": 100,
     "apps/harness/permissions/evaluator.py": 100,
     "apps/harness/permissions/repositories.py": 100,
+    "apps/harness/permissions/requests.py": 100,
     "apps/harness/permissions/scopes.py": 100,
     "apps/harness/permissions/service.py": 100,
     "apps/harness/providers/egress.py": 100,

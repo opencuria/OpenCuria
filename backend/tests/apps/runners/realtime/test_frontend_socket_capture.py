@@ -13,18 +13,15 @@ import socketio
 from apps.runners.realtime import frontend_socket
 from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.composition import RunnerRepositories, RunnerService
-from apps.runners.services.session_state import TerminalRoute
 from common import realtime
 from common.generated import realtime_frontend as frontend_events
 from common.workspace_lifecycle import WorkspaceStatus
 from common.workspace_sharing import WorkspaceAccess
 from tests.apps.runners.support.workflows import mocked_repository
+from tests.support.runner_links import RunnerRow
 
 # The completion events the clients wait for when a relay is refused.
 RELAYS = [
-    ("terminal_input", "forward_terminal_input", "terminal:error"),
-    ("terminal_resize", "forward_terminal_resize", "terminal:error"),
-    ("terminal_close", "forward_terminal_close", "terminal:error"),
     ("files_list", "forward_files_list", "files:list_result"),
     ("files_find", "forward_files_find", "files:find_result"),
 ]
@@ -47,7 +44,7 @@ def capture_socket(monkeypatch):
         status=WorkspaceStatus.RUNNING,
         active_operation="capturing_image",
         current_task_id=uuid.uuid4(),
-        runner=SimpleNamespace(id=uuid.uuid4(), is_online=True),
+        runner=RunnerRow().read(),
     )
     workspaces = Mock()
     workspaces.get_by_id.return_value = workspace
@@ -58,13 +55,6 @@ def capture_socket(monkeypatch):
         ),
     )
     service.runner_transport.emit_to_runner = AsyncMock()
-    # The caller started the terminal its requests drive.
-    service.terminal_sessions.state.terminals["terminal-1"] = TerminalRoute(
-        workspace_id=str(workspace.id),
-        runner_id=str(workspace.runner.id),
-        owners={"caller"},
-        user_id="123",
-    )
     monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     monkeypatch.setattr(realtime, "get_sio_server", lambda: server)
     return server, service, workspace, access
@@ -72,7 +62,6 @@ def capture_socket(monkeypatch):
 
 #: Request keys each completion repeats, as its contract declares them.
 ECHOED = {
-    "terminal:error": ("workspace_id", "terminal_id"),
     "files:list_result": ("workspace_id", "request_id", "path"),
     "files:find_result": ("workspace_id", "request_id", "query"),
 }
@@ -169,8 +158,6 @@ async def test_normal_requests_dispatch_once(
 @pytest.mark.asyncio
 async def test_capture_allows_subscriptions_and_status_delivery(capture_socket):
     server, service, workspace, _access = capture_socket
-    # Without a terminal, leaving the workspace closes nothing on the runner.
-    service.terminal_sessions.state.terminals.clear()
     workspace_id = str(workspace.id)
     data = {"workspace_id": workspace_id}
     handlers = server.handlers["/frontend"]

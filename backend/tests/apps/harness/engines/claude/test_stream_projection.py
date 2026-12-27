@@ -7,6 +7,8 @@ from typing import Any
 import pytest
 from claude_agent_sdk._internal.message_parser import parse_message
 
+from apps.harness.contracts.handover import SKIPPED_CALL_OUTPUT
+from apps.harness.engines.claude.deferred_calls import DeferredCall, DeferredCalls
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.runtime_state import CLI_TOTAL_COST_KEY
 from apps.harness.providers.base import Usage
@@ -456,3 +458,31 @@ async def test_finished_blocks_flush_their_held_tail_in_order(engine_events) -> 
     assert fields == sorted(fields, key=lambda f: f == "text")
     assert "".join(d.get("reasoning", "") for d in parts) == "Thought."
     assert "".join(d.get("text", "") for d in parts) == "Done."
+
+
+async def test_a_message_of_the_model_closes_the_calls_it_passed_over(
+    engine_events,
+) -> None:
+    """The model asks again with its next message, if at all."""
+    engine, events = engine_events
+    engine._turns = 4
+    call = DeferredCall("b", "b", "Bash", "identity", "bash", 1, queued=True)
+    engine.deferred = DeferredCalls([call])
+    for number in (1, 2):
+        assert engine.deferred.expects("Bash")
+        await engine._emit_partial(
+            stream_event({"type": "message_start", "message": {"id": f"m-{number}"}})
+        )
+    assert engine._turns == 6
+    (closed,) = [event for event in events if event["type"] == "tool_completed"]
+    assert (closed["call_id"], closed["step"]) == ("b", 1)
+    assert closed["output"] == SKIPPED_CALL_OUTPUT
+
+
+async def test_a_moved_turn_counts_what_it_used_before(engine_events) -> None:
+    engine, _ = engine_events
+    engine._cost_baseline = 0.75
+    engine._usage_before = Usage(10, 20, 30, 0.5)
+    total = engine._per_run_usage(Usage(1, 2, 3, 0.85))
+    assert (total.prompt_tokens, total.completion_tokens) == (11, 22)
+    assert (total.total_tokens, total.cost) == (33, pytest.approx(0.6))

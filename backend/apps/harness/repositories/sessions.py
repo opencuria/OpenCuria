@@ -29,6 +29,7 @@ from apps.harness.permissions.models import PermissionRequest
 from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from common.workspace_sharing import chat_recipient
+from common.write_fence import fenced_write, hold_write_fence
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,8 @@ class SessionFields(ForkFields):
 
     #: Parent of a child session; absent: None (a root session).
     parent_id: NotRequired[uuid.UUID | None]
+    #: Id the caller chose; absent or None: a new one.
+    id: NotRequired[uuid.UUID | None]
 
 
 def _session_columns(fields: ForkFields) -> dict[str, object]:
@@ -99,11 +102,20 @@ class HarnessSessionRepository:
     model = HarnessSession
 
     @staticmethod
+    @fenced_write()
     def create(**fields: Unpack[SessionFields]) -> HarnessSession:
-        """Create a harness session bound to a workspace."""
-        return HarnessSession.objects.create(
-            **_session_columns(fields), parent_id=fields.get("parent_id")
+        """Create a harness session bound to a workspace.
+
+        Of two callers that chose the same id, the second gets the first's session.
+        """
+        session, _ = HarnessSession.objects.get_or_create(
+            id=fields.get("id") or uuid.uuid4(),
+            defaults={
+                **_session_columns(fields),
+                "parent_id": fields.get("parent_id"),
+            },
         )
+        return session
 
     @staticmethod
     def create_fork(**fields: Unpack[ForkFields]) -> HarnessSession:
@@ -412,6 +424,7 @@ class HarnessSessionRepository:
         )
 
     @staticmethod
+    @fenced_write()
     def clear_summary(session_id: uuid.UUID) -> None:
         """Drop the status sentence once a new run of the session starts."""
         HarnessSession.objects.filter(id=session_id).exclude(summary="").update(
@@ -455,6 +468,7 @@ class HarnessSessionRepository:
     ) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
         """Atomically replace an admitted edit's old timeline and run options."""
         with transaction.atomic():
+            hold_write_fence()
             scope = Q(message_id__in=suffix_ids) | Q(message_id__isnull=True)
             permissions = PermissionRequest.objects.filter(
                 scope, session_id=session.id, status="pending"
@@ -494,6 +508,7 @@ class HarnessSessionRepository:
         session.delete()
 
     @staticmethod
+    @fenced_write()
     def mark_status(session: HarnessSession, status: str) -> HarnessSession:
         """Persist a session status change (busy|idle)."""
         session.status = status
@@ -512,6 +527,7 @@ class HarnessSessionRepository:
         return session
 
     @staticmethod
+    @fenced_write()
     def set_model(session: HarnessSession, model: str) -> HarnessSession:
         """Persist the session model override for subsequent runs."""
         session.model = (model or "").strip()
@@ -528,6 +544,7 @@ class HarnessSessionRepository:
         return session
 
     @staticmethod
+    @fenced_write()
     def add_usage(
         session: HarnessSession,
         *,
@@ -536,12 +553,17 @@ class HarnessSessionRepository:
         completion_tokens: int = 0,
         total_tokens: int = 0,
     ) -> HarnessSession:
-        """Accumulate cost/tokens counters on a session."""
+        """Accumulate cost/tokens counters on a session, or change nothing."""
+        counted = (session.tokens, session.cost)
         tokens = dict(session.tokens or {})
         tokens["prompt"] = int(tokens.get("prompt", 0)) + prompt_tokens
         tokens["completion"] = int(tokens.get("completion", 0)) + (completion_tokens)
         tokens["total"] = int(tokens.get("total", 0)) + total_tokens
         session.tokens = tokens
         session.cost = float(session.cost or 0.0) + float(cost or 0.0)
-        session.save(update_fields=["tokens", "cost", "updated_at"])
+        try:
+            session.save(update_fields=["tokens", "cost", "updated_at"])
+        except BaseException:
+            session.tokens, session.cost = counted
+            raise
         return session

@@ -73,6 +73,21 @@ def test_instance_admins_manage_only_the_instance_runners(
     )
 
 
+def test_lists_name_whoever_manages_each_runner(
+    runner, admin, member, instance_admin, organization
+):
+    shared, foreign = create_runner(instance=True), create_runner(create_org())
+    runners = [runner, shared, foreign]
+    managed = {
+        user: RunnerAccess.managed_among(user, organization.id, runners)
+        for user in (admin, member, instance_admin)
+    }
+    assert managed == {admin: {runner.id}, member: set(), instance_admin: {shared.id}}
+    assert RunnerAccess.managers(runner) == [str(admin.pk)]
+    assert RunnerAccess.managers(shared) == [str(instance_admin.pk)]
+    assert RunnerAccess.managers(foreign) == []
+
+
 def test_deactivated_superusers_manage_nothing(organization):
     root = create_member(
         organization, create_user("root", is_superuser=True, is_active=False)

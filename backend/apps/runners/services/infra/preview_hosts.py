@@ -50,11 +50,11 @@ class PreviewHosts:
         self,
         *,
         configuration: Callable[[], PreviewSettings] = preview_settings,
-        transport: httpx.AsyncBaseTransport | None = None,
+        network: Callable[[], httpx.AsyncBaseTransport] = httpx.AsyncHTTPTransport,
     ) -> None:
-        """Visit hosts of *configuration*, over *transport* instead of the network."""
+        """Visit hosts of *configuration*, each over a transport of *network*."""
         self._configuration = configuration
-        self._transport = transport
+        self._network = network
         # The loop keeps only weak references to tasks.
         self._visits: set[asyncio.Task[None]] = set()
 
@@ -74,15 +74,11 @@ class PreviewHosts:
             if not await asyncio.to_thread(_claim_warm_up):
                 logger.info("preview_warm_up_skipped", limit=WARM_UPS)
                 return
-            async with (
-                asyncio.timeout(VISIT_SECONDS),
-                httpx.AsyncClient(
-                    transport=self._transport,
-                    timeout=VISIT_SECONDS,
-                    follow_redirects=False,
-                ) as client,
-            ):
-                answer = await client.head(origin + _PATH)
+            async with asyncio.timeout(VISIT_SECONDS), self._network() as transport:
+                answer = await transport.handle_async_request(
+                    httpx.Request("HEAD", origin + _PATH)
+                )
+                await answer.aclose()
         except (httpx.HTTPError, RedisError, OSError) as exc:
             logger.info("preview_warm_up_failed", error_type=type(exc).__name__)
             return

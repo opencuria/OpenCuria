@@ -8,9 +8,11 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import TypedDict
 
+from django.utils import timezone
+
 from apps.runners.domain.guest_os import distro_guest_os, image_minimums
-from apps.runners.enums import RunnerStatus
 from apps.runners.models.images import ImageBuildJob, ImageDefinition, ImageInstance
+from apps.runners.models.runners import Runner
 from apps.runners.schemas.images import (
     CapturedImageOut,
     ImageBuildJobListOut,
@@ -54,8 +56,8 @@ def _version_guest_facts(version: ImageInstance | None) -> GuestFacts:
     }
 
 
-def _is_online(status: str) -> bool:
-    return status == RunnerStatus.ONLINE.value
+def _is_online(runner: Runner) -> bool:
+    return runner.takes_work(now=timezone.now())
 
 
 def image_instance_to_out(
@@ -95,7 +97,7 @@ def image_instance_to_out(
         source_definition_name=source_definition_name,
         source_runner_id=source_runner.id,
         is_deactivated=is_deactivated,
-        source_runner_online=_is_online(source_runner.status),
+        source_runner_online=_is_online(source_runner),
         delete_requested_at=image.delete_requested_at,
         delete_confirmed_at=image.delete_confirmed_at,
         delete_last_error=image.delete_last_error,
@@ -127,7 +129,7 @@ def captured_image_to_out(view: CapturedImageView) -> CapturedImageOut:
         name=line.name,
         status=line.status,
         runner_id=line.runner_id,
-        runner_online=_is_online(line.runner.status),
+        runner_online=_is_online(line.runner),
         created_by_id=line.created_by_id,
         created_at=line.created_at,
         latest_id=latest.id if latest else None,

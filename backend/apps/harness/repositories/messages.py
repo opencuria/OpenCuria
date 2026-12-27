@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from contextlib import nullcontext
 from datetime import datetime
 from typing import NotRequired, TypedDict, Unpack
 
@@ -30,8 +29,10 @@ from apps.harness.models.sessions import (
     HarnessSession,
 )
 from apps.harness.part_display import TIMELINE_TEXT_PART_TYPES, TimelineMessageRow
+from apps.harness.providers.base import Usage
 from apps.harness.repositories.parts import FORK_COPY_BATCH_SIZE, HarnessPartRepository
 from apps.harness.repositories.positions import atomic_with_retries, next_position
+from common.write_fence import fenced_write, hold_write_fence
 
 
 class MessageFields(TypedDict):
@@ -47,6 +48,8 @@ class MessageFields(TypedDict):
     provider: NotRequired[str]
     #: Skills selected for the message; absent or None: [].
     skill_ids: NotRequired[list[str] | None]
+    #: Ids under which the messages this one stands for were sent; absent: [].
+    client_message_ids: NotRequired[list[str]]
     #: Instructions of those skills; absent: "".
     skill_context: NotRequired[str]
     #: Engine id; absent or "": "native".
@@ -121,6 +124,7 @@ class HarnessMessageRepository:
         return next_position(HarnessMessage.objects.filter(session_id=session_id))
 
     @staticmethod
+    @fenced_write()
     def create(
         *, session_id: uuid.UUID, role: str, **fields: Unpack[MessageFields]
     ) -> HarnessMessage:
@@ -141,6 +145,7 @@ class HarnessMessageRepository:
                 provider=fields.get("provider") or "",
                 skill_ids=list(fields.get("skill_ids") or []),
                 skill_context=fields.get("skill_context") or "",
+                client_message_ids=list(fields.get("client_message_ids") or []),
                 harness_id=(fields.get("harness_id") or "native").strip(),
                 engine_meta=dict(fields.get("engine_meta") or {}),
                 position=HarnessMessageRepository._next_message_position(session_id),
@@ -230,6 +235,7 @@ class HarnessMessageRepository:
             "finish",
             "error",
             "skill_ids",
+            "client_message_ids",
             "harness_id",
             "notice_dismissed_at",
             "position",
@@ -351,6 +357,7 @@ class HarnessMessageRepository:
     ) -> None:
         """Remove provisional edit shells when their run was not admitted."""
         with transaction.atomic():
+            hold_write_fence()
             HarnessMessage.objects.filter(
                 session_id=session_id, id__in=message_ids
             ).delete()
@@ -450,7 +457,8 @@ class HarnessMessageRepository:
         """
         previous_content = message.content
         try:
-            with transaction.atomic() if text_part_id is not None else nullcontext():
+            with transaction.atomic():
+                hold_write_fence()
                 # Match turn finalization's message -> part row-lock order.
                 message.content = f"{previous_content or ''}{delta or ''}"
                 message.save(update_fields=["content"])
@@ -470,6 +478,7 @@ class HarnessMessageRepository:
         return message
 
     @staticmethod
+    @fenced_write()
     def add_usage(
         message: HarnessMessage,
         *,
@@ -489,6 +498,47 @@ class HarnessMessageRepository:
         return message
 
     @staticmethod
+    def finish_step(
+        message: HarnessMessage,
+        *,
+        usage: Usage,
+        open_part_ids: list[str],
+        meta: JsonObject,
+        part_id: str | None = None,
+    ) -> HarnessPart:
+        """Count a step's usage, complete its parts and add its step-finish part.
+
+        All of it is stored or nothing, and only once for each *part_id*.
+        """
+        counted = (message.tokens, message.cost)
+        try:
+            with fenced_write(), transaction.atomic():
+                if part_id and (stored := HarnessPartRepository.get_by_id(part_id)):
+                    message.refresh_from_db(fields=["tokens", "cost"])
+                    return stored
+                HarnessMessageRepository.add_usage(
+                    message,
+                    cost=usage.cost,
+                    prompt_tokens=usage.prompt_tokens,
+                    completion_tokens=usage.completion_tokens,
+                    total_tokens=usage.total_tokens,
+                )
+                for open_id in open_part_ids:
+                    if (part := HarnessPartRepository.get_by_id(open_id)) is not None:
+                        HarnessPartRepository.mark_state(part, "completed")
+                return HarnessPartRepository.create(
+                    message_id=message.id,
+                    type="step-finish",
+                    id=part_id,
+                    state="completed",
+                    meta=meta,
+                )
+        except BaseException:
+            message.tokens, message.cost = counted
+            raise
+
+    @staticmethod
+    @fenced_write()
     def complete(
         message: HarnessMessage,
         *,
@@ -513,6 +563,7 @@ class HarnessMessageRepository:
         return message
 
     @staticmethod
+    @fenced_write()
     def dismiss_prior_notices(
         session_id: uuid.UUID,
         *,

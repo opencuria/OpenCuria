@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Generator
-from contextlib import contextmanager
 from datetime import datetime
 
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 
+from apps.harness.models.commands import HarnessExecutionHeartbeat
+from apps.harness.models.sessions import HarnessSession
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 
 
@@ -64,8 +64,18 @@ class ScheduledTaskRepository:
 
     @staticmethod
     def create(**fields: object) -> ScheduledTask:
-        """Save a new task with the given model fields."""
-        return ScheduledTask.objects.create(**fields)
+        """Save a new task with the given model fields.
+
+        Of two requests at once for the same ``id`` one is saved; both get it.
+        """
+        task_id = fields.pop("id", None) or uuid.uuid4()
+        task, _ = ScheduledTask.objects.get_or_create(id=task_id, defaults=fields)
+        return task
+
+    @staticmethod
+    def was_sent(task_id: uuid.UUID) -> bool:
+        """Whether the task's message started a chat, which has the same id then."""
+        return HarnessSession.objects.filter(pk=task_id).exists()
 
     @staticmethod
     def update(task: ScheduledTask, **fields: object) -> ScheduledTask:
@@ -74,6 +84,22 @@ class ScheduledTaskRepository:
             setattr(task, key, value)
         task.save(update_fields=[*fields, "updated_at"])
         return task
+
+    @staticmethod
+    def update_waiting(task: ScheduledTask, **fields: object) -> bool:
+        """Save *fields*, unless *task* ran or was deleted since it was read."""
+        fields["updated_at"] = timezone.now()
+        waiting = ScheduledTask.objects.filter(
+            id=task.id,
+            enabled=task.enabled,
+            is_deleted=False,
+            next_run_at=task.next_run_at,
+        )
+        if not waiting.update(**fields):
+            return False
+        for key, value in fields.items():
+            setattr(task, key, value)
+        return True
 
     @staticmethod
     def delete(task: ScheduledTask) -> None:
@@ -185,6 +211,7 @@ class ScheduledTaskRepository:
         *,
         scheduled_for: datetime,
         next_run_at: datetime | None,
+        worker_id: uuid.UUID | None = None,
     ) -> ScheduledTaskRun | None:
         """Claim one due occurrence and advance its task, or return None."""
         try:
@@ -212,6 +239,7 @@ class ScheduledTaskRepository:
                     scheduled_task=locked,
                     scheduled_for=scheduled_for,
                     trigger="scheduled",
+                    worker_id=worker_id,
                     configuration_snapshot=ScheduledTaskRepository._configuration_snapshot(
                         locked
                     ),
@@ -237,10 +265,15 @@ class ScheduledTaskRepository:
             return None
 
     @staticmethod
-    def create_run(task: ScheduledTask, scheduled_for: datetime) -> ScheduledTaskRun:
+    def create_run(
+        task: ScheduledTask,
+        scheduled_for: datetime,
+        *,
+        worker_id: uuid.UUID | None = None,
+    ) -> ScheduledTaskRun:
         """Return a claimed run of *task* for *scheduled_for*."""
         return ScheduledTaskRun.objects.create(
-            scheduled_task=task, scheduled_for=scheduled_for
+            scheduled_task=task, scheduled_for=scheduled_for, worker_id=worker_id
         )
 
     @staticmethod
@@ -317,13 +350,19 @@ class ScheduledTaskRepository:
 
     @staticmethod
     def finish_run(
-        run: ScheduledTaskRun, *, status: str, finished_at: datetime, error: str
+        run: ScheduledTaskRun,
+        *,
+        status: str,
+        finished_at: datetime,
+        error: str,
+        reason: str = "",
     ) -> bool:
         """Settle a linked running ledger once, without overwriting terminal states."""
         fields = {
             "status": status,
             "finished_at": finished_at,
             "error": error,
+            "reason": reason,
             "completion_check_pending": True,
         }
         updated = ScheduledTaskRun.objects.filter(
@@ -353,24 +392,44 @@ class ScheduledTaskRepository:
         )
 
     @staticmethod
-    @contextmanager
-    def restart_runs() -> Generator[list[ScheduledTaskRun]]:
-        """Hold active ledger locks and the transaction used by restart recovery.
+    def lost_launches(*, manual_before: datetime) -> list[ScheduledTaskRun]:
+        """Return the active runs whose launching process is gone.
 
-        The service settles the ledger and calls the harness recovery service
-        inside this scope, so both contexts roll back together on failure.
+        An execution worker launches occurrences and is gone once its row is;
+        an API process launches manual runs and has no row. A running run
+        without an assistant lost it to an edit or a deletion of its chat.
         """
-        with transaction.atomic():
-            yield list(
-                ScheduledTaskRun.objects.select_for_update(of=("self",))
-                .filter(
-                    status__in=[
-                        ScheduledTaskRun.Status.CLAIMED,
-                        ScheduledTaskRun.Status.RUNNING,
-                    ]
+        worker = HarnessExecutionHeartbeat.objects.filter(
+            owner_id=OuterRef("worker_id")
+        )
+        claimed = Q(status=ScheduledTaskRun.Status.CLAIMED)
+        unowned = claimed & Q(worker_id__isnull=True)
+        return list(
+            ScheduledTaskRun.objects.filter(
+                (claimed & Q(worker_id__isnull=False) & ~Exists(worker))
+                # LEGACY(worker-without-ownership): the previous release launched
+                # occurrences without naming its worker, which ended.
+                | (unowned & Q(trigger="scheduled"))
+                | (unowned & Q(created_at__lt=manual_before))
+                | Q(
+                    status=ScheduledTaskRun.Status.RUNNING,
+                    assistant_message__isnull=True,
                 )
-                .select_related("assistant_message")
             )
+            .select_related("assistant_message")
+            .defer("assistant_message__content")
+        )
+
+    @staticmethod
+    def settle_lost(run: ScheduledTaskRun, **fields: object) -> bool:
+        """Change a lost run, unless its launch went on meanwhile."""
+        return bool(
+            ScheduledTaskRun.objects.filter(
+                id=run.id,
+                status=run.status,
+                assistant_message_id=run.assistant_message_id,
+            ).update(**fields)
+        )
 
     @staticmethod
     def mark_missed(

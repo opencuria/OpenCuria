@@ -138,6 +138,7 @@ def test_cli_argv_is_explicit_bounded_and_resume_is_uuid() -> None:
             external_session_id=sid,
             fresh_session_id=str(uuid.uuid4()),
             has_session_store=True,
+            mcp_servers=("opencuria", "opencuria_plugins"),
         )
     )
     assert "--output-format" in argv
@@ -148,6 +149,10 @@ def test_cli_argv_is_explicit_bounded_and_resume_is_uuid() -> None:
     assert "--include-partial-messages" in argv
     assert "--include-hook-events" in argv
     assert f"--resume={sid}" in argv
+    # Its hooks have to be there before it goes on with a deferred call.
+    assert "--await-initialize" in argv
+    config = json.loads(argv[argv.index("--mcp-config") + 1])
+    assert set(config["mcpServers"]) == {"opencuria", "opencuria_plugins"}
     assert "--session-mirror" in argv
     assert "--append-system-prompt-file" in argv
     assert "--system-prompt-file" not in argv

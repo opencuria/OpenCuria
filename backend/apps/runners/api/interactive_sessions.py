@@ -92,7 +92,12 @@ async def start_terminal(
     workspace_id: uuid.UUID,
     payload: TerminalStartIn | None = None,
 ) -> Answer[TerminalStartOut]:
-    """Start an interactive PTY terminal in a workspace VM."""
+    """Start an interactive PTY terminal in a workspace VM.
+
+    It belongs to the user: ``terminal:started`` names it, and any connection of
+    the user goes on with it after ``frontend:terminal_attach``. Without a
+    connection it ends after 15 minutes.
+    """
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
     org_id = get_organization_id(request)
@@ -105,7 +110,7 @@ async def start_terminal(
             workspace_id,
             cols=size.cols,
             rows=size.rows,
-            user_id=str(authenticated_user(request).id),
+            user_id=authenticated_user(request).id,
             client_id=payload.client_id if payload else None,
         )
         return Status(202, TerminalStartOut(task_id=task.id))

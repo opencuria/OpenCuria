@@ -1,4 +1,4 @@
-"""Store generation-fenced terminal and desktop observations."""
+"""Store generation-fenced desktop observations."""
 
 from __future__ import annotations
 
@@ -54,16 +54,37 @@ class SessionStoreService:
         """Compose this service without inheriting sibling behavior or state."""
         self.state = state
 
-    def set_runner_desktop_epoch(self, runner_id: str, epoch: str | None) -> None:
-        """Set the active desktop epoch advertised by an authenticated runner."""
-        if not runner_id or not epoch:
-            return
-        epochs = self.state.runner_epochs
-        epochs[runner_id] = epoch
+    def set_runner_epochs(self, runner_id: str, *, desktop: str, process: str) -> None:
+        """Set the epochs an authenticated runner registered with.
 
-    def is_desktop_active(self, workspace_id: str) -> bool:
-        """Check if a desktop session is active for a workspace."""
-        return workspace_id in self.state.desktops
+        The desktop epoch outlives the runner process, and so do the counted
+        generations. Its first report is believed all the same: a runner whose
+        state was restored from an older copy counts from there on.
+        """
+        state = self.state
+        if state.runner_processes.get(runner_id) != process:
+            state.runner_processes[runner_id] = process
+            for workspace_id, version in list(state.desktop_versions.items()):
+                if version[0] == runner_id:
+                    del state.desktop_versions[workspace_id]
+        state.runner_epochs[runner_id] = desktop
+
+    def note_desktop_report(self, runner_id: str, sid: str) -> None:
+        """Remember that a runner told all its desktops on its session *sid*.
+
+        What it told before its registration was read is dropped as unknown and
+        counts for nothing.
+        """
+        if runner_id in self.state.runner_epochs:
+            self.state.desktop_reports[runner_id] = sid
+
+    def knows_desktops(self, runner_id: str, sid: str) -> bool:
+        """Whether no desktop here means that the runner on *sid* has none.
+
+        A process that just started, or one whose runner is still connected to
+        the process it replaces, has not been told yet.
+        """
+        return self.state.desktop_reports.get(runner_id) == sid
 
     def get_desktop_info(self, workspace_id: str) -> DesktopInfo | None:
         """Get cached desktop session info if the runner reported one active."""

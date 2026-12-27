@@ -26,9 +26,6 @@ class _FakeHarnessGateway:
         self.calls = []
         self.busy = busy
 
-    def fail_streams(self, matches_workspace, error):
-        self.calls.append(("fail_streams", matches_workspace, error))
-
     def has_busy_session(self, workspace_id):
         self.calls.append(("busy_session", workspace_id))
         return self.busy
@@ -54,24 +51,6 @@ def test_registered_harness_gateway_is_the_harness_adapter():
     from apps.harness.runner_gateway import RunnerHarnessGateway
 
     assert isinstance(get_harness_gateway(), RunnerHarnessGateway)
-
-
-def test_runner_disconnect_fails_only_streams_of_its_workspaces():
-    gateway = _FakeHarnessGateway()
-    service, workspaces = _service(gateway)
-    runner_id = uuid.uuid4()
-    owned, foreign = uuid.uuid4(), uuid.uuid4()
-    workspaces.get_runner_id.side_effect = lambda ws: (
-        runner_id if ws == owned else uuid.uuid4()
-    )
-
-    service.stream_transport.fail_streams_for_runner("bogus")
-    service.stream_transport.fail_streams_for_runner(str(runner_id))
-
-    [(kind, matches, error)] = gateway.calls
-    assert (kind, error) == ("fail_streams", f"runner {runner_id} disconnected")
-    assert matches(str(owned)) is True
-    assert matches(str(foreign)) is matches("not-a-uuid") is False
 
 
 @pytest.mark.django_db(transaction=True)

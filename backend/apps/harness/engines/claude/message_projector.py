@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import structlog
@@ -187,7 +188,10 @@ class ClaudeMessageProjection(ClaudeEngineBase):
         self.agent_parent_tool[task] = tool
         self._agent_kind[task] = canonical_type
         self.agent_type_raw[task] = canonical_type
-        if task not in self.started_subtasks:
+        if task in self.started_subtasks:
+            # A hook or the projector announces it at this moment.
+            await self.await_subagent(task)
+        else:
             await self._announce_subtask(task, tool, parent, description)
 
     def _delegating_call(self, task: str, tool: str, *, untyped: bool) -> str:
@@ -245,8 +249,8 @@ class ClaudeMessageProjection(ClaudeEngineBase):
             state.step = int(parent["step"])
             state.started = True
             state.active_calls.add(tool)
-        self.started_subtasks.add(task)
-        await self._send(
+        await self._admit_subagent(
+            task,
             {
                 "type": "subtask_started",
                 "subtask_id": task,
@@ -257,8 +261,15 @@ class ClaudeMessageProjection(ClaudeEngineBase):
                 )[:500],
                 "model": self._model,
                 "parent_tool_use_id": tool,
-            }
+            },
         )
+
+    async def _admit_subagent(self, agent_id: str, event: dict[str, Any]) -> None:
+        """Publish a subagent's start; what it does waits until that is done."""
+        self.started_subtasks.add(agent_id)
+        self._projected_tool_calls.setdefault(agent_id, asyncio.Event())
+        await self._send(event)
+        self._mark_tool_projected(agent_id)
 
     async def handle_user_tool_results(self, message: UserMessage) -> None:
         """Finalize tool calls from SDK tool-result messages if hooks lagged."""
@@ -454,8 +465,8 @@ class ClaudeMessageProjection(ClaudeEngineBase):
         self._agent_kind[agent_id] = "general"
         self.agent_type_raw[agent_id] = "general"
         self.agent_depth[agent_id] = options.depth + 1
-        self.started_subtasks.add(agent_id)
-        await self._send(
+        await self._admit_subagent(
+            agent_id,
             {
                 "type": "subtask_started",
                 "subtask_id": agent_id,
@@ -464,7 +475,7 @@ class ClaudeMessageProjection(ClaudeEngineBase):
                 "description": f"{run.label or 'Workflow'} · agent {len(run.agents)}",
                 "model": self._model,
                 "parent_tool_use_id": agent_id,
-            }
+            },
         )
 
     async def handle_workflow_progress(self, workflow: str, entries: object) -> None:
@@ -568,7 +579,9 @@ class ClaudeMessageProjection(ClaudeEngineBase):
             "model": self._model,
             "mode": self._mode,
         }
-        # Binding replaces the stored engine state; carry the cost baseline over.
-        if self._cost_baseline > 0:
-            state[CLI_TOTAL_COST_KEY] = self._cost_baseline
+        # Binding replaces the stored engine state; carry the cost baseline over:
+        # what the conversation had cost when the turn began, in any worker.
+        baseline = self._cost_baseline - self._usage_before.cost
+        if baseline > 0:
+            state[CLI_TOTAL_COST_KEY] = baseline
         await self.on_binding(external_id, state)

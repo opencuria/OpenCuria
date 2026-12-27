@@ -78,6 +78,25 @@ def test_named_users_clients_receive_the_event_too(
     assert _calls(frontend)[0][3] == {"user_ids": ("42", "43")}
 
 
+def test_events_for_users_reach_only_their_clients(
+    bus: FrontendBusService,
+    monkeypatch: pytest.MonkeyPatch,
+    django_capture_on_commit_callbacks: Any,
+) -> None:
+    emit = AsyncMock()
+    monkeypatch.setattr("common.realtime.emit_to_rooms", emit)
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        bus.forward_to_users(
+            events.RUNNER_UPDATE_CHANGED, {"runner_id": "r"}, ["42", "43"]
+        )
+    emit.assert_not_awaited()
+    for callback in callbacks:
+        callback()
+    emit.assert_awaited_once_with(
+        "runner:update_changed", {"runner_id": "r"}, ["user:42", "user:43"]
+    )
+
+
 def test_deliveries_on_a_loop_stay_referenced_until_they_finish(
     bus: FrontendBusService, monkeypatch: pytest.MonkeyPatch
 ) -> None:

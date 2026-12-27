@@ -9,6 +9,7 @@ from django.db import transaction
 from django.db.models import F, Q
 
 from apps.runners.models.images import ImageDeletionRequest
+from apps.runners.models.runners import RUNNER_PRESENCE_FIELDS
 from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
@@ -203,8 +204,7 @@ class WorkspaceAdmissionRepository:
                 "current_task",
                 "desktop_width",
                 "desktop_height",
-                "runner__sid",
-                "runner__status",
+                *RUNNER_PRESENCE_FIELDS,
                 "base_image_instance__guest_os",
             )
             .filter(id=workspace_id)

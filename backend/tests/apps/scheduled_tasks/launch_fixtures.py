@@ -8,10 +8,9 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, time
-from typing import Any
+from typing import Any, Self
 
 from typing_extensions import override
 
@@ -70,7 +69,7 @@ class Launch:
 
     status: str | None
     active_operation: str | None = None
-    runner_status: str | None = "online"
+    runner_available: bool = True
     owner_is_active: bool = True
     current_task_id: uuid.UUID | None = None
 
@@ -103,6 +102,9 @@ class StoreStub:
     def update(self, task: ScheduledTask, **fields: object) -> ScheduledTask:
         raise _unexpected("update")
 
+    def update_waiting(self, task: ScheduledTask, **fields: object) -> bool:
+        raise _unexpected("update_waiting")
+
     def delete(self, task: ScheduledTask) -> None:
         raise _unexpected("delete")
 
@@ -119,6 +121,9 @@ class StoreStub:
     def run_number(self, run: ScheduledTaskRun) -> int:
         raise _unexpected("run_number")
 
+    def was_sent(self, task_id: uuid.UUID) -> bool:
+        return False
+
     def due(self, now: datetime) -> list[ScheduledTask]:
         raise _unexpected("due")
 
@@ -128,11 +133,16 @@ class StoreStub:
         *,
         scheduled_for: datetime,
         next_run_at: datetime | None,
+        worker_id: uuid.UUID | None = None,
     ) -> ScheduledTaskRun | None:
         raise _unexpected("claim")
 
     def create_run(
-        self, task: ScheduledTask, scheduled_for: datetime
+        self,
+        task: ScheduledTask,
+        scheduled_for: datetime,
+        *,
+        worker_id: uuid.UUID | None = None,
     ) -> ScheduledTaskRun:
         raise _unexpected("create_run")
 
@@ -164,6 +174,7 @@ class StoreStub:
         status: str,
         finished_at: datetime,
         error: str,
+        reason: str = "",
     ) -> bool:
         raise _unexpected("finish_run")
 
@@ -173,8 +184,11 @@ class StoreStub:
     def clear_completion_check(self, run_id: uuid.UUID) -> None:
         raise _unexpected("clear_completion_check")
 
-    def restart_runs(self) -> AbstractContextManager[list[ScheduledTaskRun]]:
-        raise _unexpected("restart_runs")
+    def lost_launches(self, *, manual_before: datetime) -> list[ScheduledTaskRun]:
+        raise _unexpected("lost_launches")
+
+    def settle_lost(self, run: ScheduledTaskRun, **fields: object) -> bool:
+        raise _unexpected("settle_lost")
 
     def mark_missed(
         self,
@@ -255,6 +269,12 @@ class HarnessStub:
         options: StartRunOptions,
     ) -> HarnessMessage:
         raise _unexpected("start_run")
+
+    def for_message(self, client_message_id: uuid.UUID, /) -> Self:
+        return self
+
+    def is_message_taken(self, session_id: uuid.UUID, /) -> bool:
+        return False
 
     def is_running(self, session_id: uuid.UUID) -> bool:
         raise _unexpected("is_running")

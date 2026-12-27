@@ -35,7 +35,7 @@ containers = ["apps"]
 exhaustive = true
 layers = [
   "mcp_app",
-  "mobile_apps | notifications | previews | scheduled_tasks | workspace_files",
+  "instance | mobile_apps | notifications | previews | scheduled_tasks | workspace_files",
   "gateway",
   "harness",
   "runners",
@@ -167,6 +167,23 @@ layers = [
   "services",
   "schemas",
   "repositories",
+  "models",
+]
+
+[[tool.importlinter.contracts]]
+# releases is the only way out to the project's releases (outbound I/O, beside
+# the repositories).
+name = "instance layers"
+type = "layers"
+containers = ["apps.instance"]
+exhaustive = true
+exhaustive_ignores = ["migrations"]
+layers = [
+  "apps",
+  "api",
+  "services",
+  "schemas",
+  "releases | repositories",
   "models",
 ]
 
@@ -378,8 +395,9 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
-# The execution worker and recovery own the process-wide service; remote
-# commands are the API process's facade below them.
+# The execution worker and recovery own the process-wide service; a worker
+# claims commands and keeps its place among the others. Remote commands, the
+# API process's facade, and the installer's administration are below them.
 name = "harness execution layers"
 type = "layers"
 containers = ["apps.harness.execution"]
@@ -387,7 +405,8 @@ exhaustive = true
 layers = [
   "recovery_worker",
   "service | worker",
-  "commands",
+  "command_lane | membership",
+  "administration | commands | handover",
 ]
 
 [[tool.importlinter.contracts]]
@@ -399,10 +418,12 @@ containers = ["apps.harness.runs"]
 exhaustive = true
 layers = [
   "composition",
-  "admission | child_projection | execution | external_execution | finalization | steering",
-  "cancellation | preparation | provider_turns | subagent_coordinator | timeline",
-  "turn_setup",
-  "background_tasks | events | recovery | settings | settings_snapshot | skill_selection | state | stream_buffer | tool_call_parts",
+  "handover",
+  "admission | child_projection | execution | external_execution | finalization | resumption | steering",
+  "cancellation | departure | preparation | provider_turns | subagent_coordinator | timeline",
+  "carried_run | launch | local_runs | stored_events | turn_setup",
+  "background_tasks | events | final_writes | recovery | settings | settings_snapshot | skill_selection | state | stream_parts | tool_call_parts",
+  "run_tree | stream_buffer",
 ]
 
 [[tool.importlinter.contracts]]
@@ -440,11 +461,11 @@ layers = [
   "engine",
   "tool_surface",
   "hooks",
-  "message_projector | prompt_input | session_files | stream_projection | teardown | tool_projection",
+  "handover | message_projector | prompt_input | session_files | stream_projection | teardown | tool_projection",
   "engine_base",
   "mcp_bridge | permissionbridge | sdk_server | session_store",
-  "materializer | policy | ports | sdk_internals | transcript_media",
-  "background_tasks | errors | events | message_projection | runtime_state | servers | transport",
+  "carry | materializer | policy | ports | sdk_internals | transcript_media",
+  "background_tasks | deferred_calls | errors | events | message_projection | runtime_state | safe_point | servers | transcript | transport",
 ]
 
 [[tool.importlinter.contracts]]
@@ -454,9 +475,13 @@ containers = ["apps.harness.engines.codex"]
 exhaustive = true
 layers = [
   "engine",
+  "handover",
+  "engine_base",
   "turn",
-  "app_server | configuration",
-  "auth | session_store | tools | turn_stream",
+  "app_server | configuration | continuation | departure",
+  "safe_point",
+  "activity | auth | hold | steers | tools | turn_stream",
+  "carry | session_store",
   "catalog | errors | events | mcp_bridge | media | protocol | rollout_media | state_io",
 ]
 
@@ -486,7 +511,7 @@ name = "harness providers never reach Django or other apps"
 type = "forbidden"
 source_modules = ["apps.harness.providers"]
 forbidden_modules = [
-  "apps.accounts", "apps.credentials", "apps.licensing", "apps.mcp_app",
+  "apps.accounts", "apps.credentials", "apps.instance", "apps.licensing", "apps.mcp_app",
   "apps.mobile_apps", "apps.notifications", "apps.oauth_server",
   "apps.organizations", "apps.plugins", "apps.runners", "apps.scheduled_tasks",
   "apps.workspace_files", "config", "django",
@@ -535,7 +560,10 @@ exhaustive = true
 layers = [
   "runner_accessor",
   "runner_streams",
-  "environment | runner_files | runner_processes | stream_state",
+  "stream_guard",
+  "stream_state",
+  "stream_input",
+  "environment | runner_files | runner_processes | stream_calls",
   "base",
   "safe_files | skill_trees",
   "process_launch",
@@ -575,6 +603,7 @@ exhaustive = true
 layers = [
   "service",
   "repositories",
+  "requests",
   "evaluator | models | scopes | vocabulary",
 ]
 
@@ -628,7 +657,7 @@ layers = [
   "desktop_sessions | file_transfer | git_operations | heartbeat_reconciler | workspace_provisioning",
   "process_manager | workspace_access | workspace_lifecycle | workspace_results",
   "desktop_events | process_state | runner_lifecycle",
-  "credential_sync | image_lifecycle | process_rpc | stream_transport | terminal_sessions",
+  "credential_sync | image_lifecycle | process_rpc | runner_updates | stream_transport | terminal_sessions",
 ]
 
 [[tool.importlinter.contracts]]
@@ -640,8 +669,8 @@ containers = ["apps.runners.services.infra"]
 exhaustive = true
 layers = [
   "context",
-  "runner_transport | task_dispatch",
-  "desktop_tunnels | frontend_bus | harness_gateway | ownership | preview_hosts | rpc_registry | session_store",
+  "runner_requests | runner_transport | task_dispatch",
+  "desktop_tunnels | frontend_bus | harness_gateway | ownership | preview_hosts | rpc_registry | runner_links | session_store",
 ]
 
 [[tool.importlinter.contracts]]
@@ -656,7 +685,7 @@ layers = [
   "deletion | workspace_configuration",
   "capture | deletion_progress | image_generations | operation_results | recreate",
   "deletion_graph | lifecycle | workspaces",
-  "image_lines | images | processes | runners | workspace_operations",
+  "image_lines | images | processes | runner_updates | runners | workspace_operations",
   "capacity | disk_usage | inventory | locking | tenancy",
 ]
 
@@ -770,6 +799,14 @@ protected_modules = ["apps.licensing.repositories"]
 allowed_importers = [
   "apps.licensing.services",
   "apps.runners.repositories.workspaces",
+]
+
+[[tool.importlinter.contracts]]
+name = "instance repositories are private"
+type = "protected"
+protected_modules = ["apps.instance.repositories"]
+allowed_importers = [
+  "apps.instance.services",
 ]
 
 [[tool.importlinter.contracts]]
@@ -900,7 +937,7 @@ ignore_names = [
   "handle_image_instance_deleted", "handle_workspace_created",
   "handle_workspace_removed", "handle_workspace_resumed",
   "handle_workspace_stopped", "handle_workspace_updated",
-  "build_task", "connected_at", "disconnected_at", "is_deleted", "lifecycle_error",
+  "build_task", "lifecycle_error",
   "pending_generation", "resolved_at", "revoked_account_id",
   "dismissal_date", "download_url", "multiple", "product_keys",
 ]
@@ -998,6 +1035,7 @@ only_mutate = [
 pytest_add_cli_args = ["--nomigrations"]
 pytest_add_cli_args_test_selection = [
   "tests/apps/accounts/services/test_api_keys.py",
+  "tests/apps/accounts/services/test_sessions.py",
   "tests/apps/accounts/test_api_auth.py",
   "tests/apps/accounts/test_api_auth_api_keys.py",
   "tests/apps/accounts/test_api_key_management.py",
@@ -1083,25 +1121,38 @@ strict = [
   "apps/harness/constants.py",
   "apps/harness/contracts",
   "apps/harness/engines/catalog.py",
+  "apps/harness/engines/claude/carry.py",
+  "apps/harness/engines/claude/deferred_calls.py",
   "apps/harness/engines/claude/engine_base.py",
   "apps/harness/engines/claude/errors.py",
+  "apps/harness/engines/claude/handover.py",
   "apps/harness/engines/claude/materializer.py",
   "apps/harness/engines/claude/message_projection.py",
   "apps/harness/engines/claude/permissionbridge.py",
   "apps/harness/engines/claude/policy.py",
   "apps/harness/engines/claude/ports.py",
   "apps/harness/engines/claude/prompt_input.py",
+  "apps/harness/engines/claude/safe_point.py",
   "apps/harness/engines/claude/sdk_internals.py",
   "apps/harness/engines/claude/sdk_server.py",
   "apps/harness/engines/claude/teardown.py",
   "apps/harness/engines/claude/tool_surface.py",
+  "apps/harness/engines/claude/transcript.py",
+  "apps/harness/engines/codex/activity.py",
   "apps/harness/engines/codex/app_server.py",
   "apps/harness/engines/codex/auth.py",
+  "apps/harness/engines/codex/carry.py",
   "apps/harness/engines/codex/catalog.py",
   "apps/harness/engines/codex/configuration.py",
+  "apps/harness/engines/codex/continuation.py",
+  "apps/harness/engines/codex/departure.py",
   "apps/harness/engines/codex/errors.py",
+  "apps/harness/engines/codex/handover.py",
+  "apps/harness/engines/codex/hold.py",
   "apps/harness/engines/codex/media.py",
+  "apps/harness/engines/codex/safe_point.py",
   "apps/harness/engines/codex/state_io.py",
+  "apps/harness/engines/codex/steers.py",
   "apps/harness/engines/codex/turn.py",
   "apps/harness/engines/connections.py",
   "apps/harness/engines/runs.py",
@@ -1137,19 +1188,27 @@ strict = [
   "apps/harness/runs/admission.py",
   "apps/harness/runs/background_tasks.py",
   "apps/harness/runs/cancellation.py",
+  "apps/harness/runs/carried_run.py",
   "apps/harness/runs/child_projection.py",
   "apps/harness/runs/composition.py",
+  "apps/harness/runs/departure.py",
   "apps/harness/runs/execution.py",
   "apps/harness/runs/external_execution.py",
   "apps/harness/runs/finalization.py",
+  "apps/harness/runs/handover.py",
+  "apps/harness/runs/launch.py",
   "apps/harness/runs/preparation.py",
   "apps/harness/runs/provider_turns.py",
   "apps/harness/runs/recovery.py",
+  "apps/harness/runs/resumption.py",
+  "apps/harness/runs/run_tree.py",
   "apps/harness/runs/settings.py",
   "apps/harness/runs/settings_snapshot.py",
   "apps/harness/runs/state.py",
   "apps/harness/runs/steering.py",
+  "apps/harness/runs/stored_events.py",
   "apps/harness/runs/stream_buffer.py",
+  "apps/harness/runs/stream_parts.py",
   "apps/harness/runs/subagent_coordinator.py",
   "apps/harness/runs/timeline.py",
   "apps/harness/runs/tool_call_parts.py",
@@ -1168,6 +1227,8 @@ strict = [
   "apps/harness/tool_names.py",
   "apps/harness/tools",
   "apps/harness/voice",
+  "apps/instance/*.py",
+  "apps/instance/services",
   "apps/licensing/*.py",
   "apps/licensing/services",
   "apps/mcp_app/apps.py",
@@ -1265,6 +1326,7 @@ strict = [
   "apps/runners/repositories/operation_results.py",
   "apps/runners/repositories/processes.py",
   "apps/runners/repositories/recreate.py",
+  "apps/runners/repositories/runner_updates.py",
   "apps/runners/repositories/runners.py",
   "apps/runners/repositories/tenancy.py",
   "apps/runners/repositories/workspace_operations.py",

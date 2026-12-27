@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
+from typing import TypeVar
+
+import structlog
 from django.contrib import admin
+from django.db import InterfaceError, OperationalError
 from django.http import HttpRequest, HttpResponse
 from django.urls import path
 
@@ -26,6 +32,7 @@ from apps.harness.api.scheduled_messages import scheduled_message_router
 from apps.harness.api.sessions import session_router
 from apps.harness.api.settings import settings_router
 from apps.harness.api.voice import voice_router, voice_settings_router
+from apps.instance.api import instance_router
 from apps.licensing.api import licensing_router
 from apps.mobile_apps.api import app_router
 from apps.notifications.api import notification_router
@@ -53,8 +60,13 @@ from apps.runners.api.workspaces import workspace_router
 from apps.scheduled_tasks.api import scheduled_task_router
 from apps.workspace_files.api import workspace_file_router
 from common.exceptions import InvalidRequestError, ServiceUnavailableError
-from common.schemas import HealthOut
+from common.schemas import HealthOut, VersionOut
+from common.versions import installed_version
 from config.openapi import ContractNinjaAPI
+
+log = structlog.get_logger(__name__)
+
+_Answer = TypeVar("_Answer")
 
 api = ContractNinjaAPI(
     title="opencuria API",
@@ -74,6 +86,20 @@ def service_unavailable(
     )
 
 
+@api.exception_handler(OperationalError)
+@api.exception_handler(InterfaceError)
+def database_away(request: HttpRequest, exc: Exception) -> HttpResponse:
+    """Answer like a gateway whose server is away.
+
+    The connection broke or the database is down: what the request did is as
+    uncertain as without an answer. Clients repeat what may arrive twice.
+    """
+    log.error("api_database_away", exc_info=exc, secret_safe=True)
+    return api.create_response(
+        request, {"detail": "The database is not available. Try again."}, status=503
+    )
+
+
 @api.exception_handler(InvalidRequestError)
 def invalid_request(request: HttpRequest, exc: InvalidRequestError) -> HttpResponse:
     """Report missing or malformed request context as a client error."""
@@ -83,14 +109,33 @@ def invalid_request(request: HttpRequest, exc: InvalidRequestError) -> HttpRespo
 
 
 # ---------------------------------------------------------------------------
-# Health check (unauthenticated)
+# Health check and version (unauthenticated)
 # ---------------------------------------------------------------------------
 
 
+def _to_anyone(answer: Callable[[], _Answer]) -> Callable[[HttpRequest], _Answer]:
+    """Return the view of an endpoint that answers every request the same."""
+
+    @functools.wraps(answer)
+    def view(request: HttpRequest) -> _Answer:  # noqa: ARG001 -- Ninja view
+        return answer()
+
+    return view
+
+
 @api.get("/health/", auth=None, tags=["health"], response=HealthOut)
-def health_check(request: HttpRequest) -> HealthOut:  # noqa: ARG001 -- Ninja view
+@_to_anyone
+def health_check() -> HealthOut:
     """Answer load balancers and monitoring that the API is up."""
     return HealthOut(status="ok")
+
+
+@api.get("/version/", auth=None, tags=["health"], response=VersionOut)
+@_to_anyone
+def version() -> VersionOut:
+    """Tell clients and installers which version answers them."""
+    installed = installed_version()
+    return VersionOut(version=str(installed), major=installed.major)
 
 
 api.add_router("/auth/", auth_router)
@@ -102,6 +147,7 @@ api.add_router("/organizations/", org_router)
 api.add_router("/organizations/", member_router)
 api.add_router("/invitations/", invitation_router)
 api.add_router("/licensing/", licensing_router)
+api.add_router("/instance/", instance_router)
 api.add_router("/runners/", runner_router)
 api.add_router("/workspaces/", workspace_router)
 api.add_router("/workspaces/", workspace_plugin_router)

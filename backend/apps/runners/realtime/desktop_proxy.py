@@ -23,6 +23,7 @@ import base64
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import partial
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlencode
 
@@ -33,9 +34,10 @@ from django.db import DatabaseError
 from socketio.exceptions import SocketIOError
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
-from apps.accounts.services.sessions import LoginSessionService
+from apps.accounts.services.sessions import grant_lasts
 from apps.runners.domain.json_guards import is_object
 from apps.runners.realtime.desktop_stream import (
+    CLOSE_UNAVAILABLE,
     DesktopScope,
     DesktopTarget,
     Receive,
@@ -58,6 +60,7 @@ from apps.runners.realtime.voice_viewer_bridge import VOICE_VIEWER_BRIDGE
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.domains.desktop_sessions import DesktopProxyTarget
 from common import realtime
+from common.exceptions import ServiceUnavailableError
 from common.generated import realtime_runner as runner_events
 from common.origins import host_origin, origin_allowed, web_app_origins
 from common.session_watch import SESSION_ENDED_CLOSE_CODE, closed_when_ended
@@ -239,21 +242,15 @@ async def _authenticate(
     ticket = (parse_qs(query_string).get("ticket") or [None])[0]
     if ticket and scope["type"] == "http" and rest_path == "/":
         grant = await _redeem_ticket(ticket, workspace_id)
-        if grant is not None and await _grant_live(grant):
+        if grant is not None and await grant_lasts(grant.session, grant.user_id):
             return _Viewer(grant, fresh=True)
     # A reloaded entry page keeps working while its cookie is valid.
     cookie_value = _get_cookie_from_scope(scope, _COOKIE_NAME)
     if cookie_value:
         grant = DESKTOP_TICKETS.read_cookie(cookie_value, workspace_id)
-        if grant is not None and await _grant_live(grant):
+        if grant is not None and await grant_lasts(grant.session, grant.user_id):
             return _Viewer(grant, fresh=False)
     return None
-
-
-@sync_to_async
-def _grant_live(grant: EntryGrant) -> bool:
-    """Whether the login session of a ticket or cookie still lasts."""
-    return LoginSessionService.grant_live(grant.session, grant.user_id)
 
 
 def _auth_cookie(workspace_id: str, grant: EntryGrant) -> str:
@@ -292,7 +289,17 @@ async def _authorized_target(
     if not await desktop_workspace_available(workspace_id):
         await reject_unavailable_desktop(scope, send)
         return None
-    target = await _get_desktop_proxy_target(workspace_id)
+    try:
+        target = await _get_desktop_proxy_target(workspace_id)
+    except (ServiceUnavailableError, DatabaseError):
+        await reject(
+            scope,
+            send,
+            close_code=CLOSE_UNAVAILABLE,
+            status=503,
+            body=b"Desktop not reachable for a moment",
+        )
+        return None
     if target is None:
         logger.warning("desktop_proxy_no_session", workspace_id=workspace_id)
         await reject(
@@ -327,8 +334,9 @@ async def desktop_proxy_app(scope: DesktopScope, receive: Receive, send: Send) -
     if target is None:
         return
     if scope["type"] == "websocket":
-        close = _session_ended()
-        async with closed_when_ended(viewer.grant.session, send, close) as guarded:
+        grant, close = viewer.grant, _session_ended()
+        lasts = partial(grant_lasts, grant.session, grant.user_id)
+        async with closed_when_ended(grant.user_id, lasts, send, close) as guarded:
             await proxy_websocket(
                 scope,
                 receive,
@@ -498,11 +506,11 @@ def _redeem_ticket(ticket: str, workspace_id: str) -> EntryGrant | None:
 def _get_desktop_proxy_target(workspace_id: str) -> DesktopProxyTarget | None:
     """Resolve the active desktop state and online runner socket for a workspace.
 
-    An invalid workspace id or a failed database read means no session.
+    An invalid workspace id means no session.
     """
     try:
         return get_runner_service().desktop_sessions.get_desktop_proxy_target(
             workspace_id
         )
-    except (ValueError, DatabaseError):
+    except ValueError:
         return None

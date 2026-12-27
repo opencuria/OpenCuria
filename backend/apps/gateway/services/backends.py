@@ -458,7 +458,7 @@ class WorkspaceBackendService:
         resumed = waited = False
         while True:
             if state.status in (Status.RUNNING.value, Status.STOPPED.value) and (
-                state.runner_status != "online"
+                not state.runner_available
             ):
                 raise _unavailable("The workspace's runner is offline.", 30)
             if (

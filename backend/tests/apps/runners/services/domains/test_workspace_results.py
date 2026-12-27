@@ -156,20 +156,15 @@ def test_results_that_do_not_settle_the_current_open_task_are_ignored(
     bus.forward_workspace_operation.assert_not_called()
 
 
-def test_a_stop_ends_processes_desktop_and_pending_credential_sync(
-    service, workspace_results, workspace, bus
-):
+def test_a_stop_ends_processes_and_desktop(service, workspace_results, workspace, bus):
     task = _task(workspace, TaskType.STOP_WORKSPACE, WorkspaceStatus.RUNNING)
-    key = (str(workspace.runner_id), str(workspace.id))
-    service.credential_sync.pending_inject.add(key)
     service.session_store.state.desktops[str(workspace.id)] = {}
     killed = Mock()
     service.process_state.mark_processes_killed = killed
     workspace_results.handle_workspace_stopped(
         str(task.id), str(workspace.id), runner_id=str(workspace.runner_id)
     )
-    assert key not in service.credential_sync.pending_inject
-    assert not service.session_store.is_desktop_active(str(workspace.id))
+    assert service.session_store.get_desktop_info(str(workspace.id)) is None
     killed.assert_called_once_with(str(workspace.id), reason="workspace_stopped")
     bus.forward_workspace_status.assert_called_once()
     bus.forward_workspace_operation.assert_called_once_with(str(workspace.id), None)

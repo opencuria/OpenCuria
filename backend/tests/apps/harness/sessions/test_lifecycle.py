@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
@@ -173,3 +174,17 @@ def test_create_session_uses_agent_effort_unless_explicit(
         ),
     )
     assert session.reasoning_effort == expected_effort
+
+
+def test_a_repeated_creation_returns_the_session_as_it_is_now(
+    harness_workspace: Any,
+) -> None:
+    """Also when the request would be refused by now, here for its engine."""
+    chosen = uuid.uuid4()
+    created = _create(harness_workspace, id=chosen, reasoning_effort="low")
+    HarnessSession.objects.filter(id=chosen).update(title="Renamed")
+    repeated = _create(harness_workspace, id=chosen, harness_id="unknown-engine")
+    assert (created.id, repeated.id) == (chosen, chosen)
+    assert (repeated.title, repeated.reasoning_effort) == ("Renamed", "low")
+    with pytest.raises((ValueError, KeyError)):
+        _create(harness_workspace, id=uuid.uuid4(), harness_id="unknown-engine")

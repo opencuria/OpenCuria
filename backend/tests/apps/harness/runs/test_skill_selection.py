@@ -8,7 +8,10 @@ from typing import Any
 import pytest
 
 from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS
-from apps.harness.runs.skill_selection import resolve_message_skills
+from apps.harness.runs.skill_selection import (
+    resolve_message_skills,
+    usable_skill_ids,
+)
 from apps.plugins.services.skills import PluginSkillService
 from common.exceptions import AuthenticationError
 from tests.apps.accounts.factories import create_user
@@ -60,3 +63,25 @@ def test_only_skills_the_user_may_use_are_accepted(harness_workspace) -> None:
             _resolve(harness_workspace, [unusable], user_id=user_id)
     with pytest.raises(ValueError, match="Invalid skill_id"):
         _resolve(harness_workspace, ["nope"], user_id=harness_workspace.created_by_id)
+
+
+def test_a_message_that_waited_keeps_the_skills_that_still_exist(
+    harness_workspace,
+) -> None:
+    owner = harness_workspace.created_by_id
+    kept, deleted = (
+        personal_skill(harness_workspace, name, "Body.") for name in ("Kept", "Gone")
+    )
+    selected = [str(deleted.id), str(kept.id)]
+    deleted.delete()
+
+    def usable(user_id: int | None) -> list[str]:
+        return usable_skill_ids(
+            PluginSkillService(),
+            selected,
+            user_id=user_id,
+            organization_id=harness_workspace.organization_id,
+        )
+
+    assert usable(owner) == [str(kept.id)]
+    assert usable(None) == []

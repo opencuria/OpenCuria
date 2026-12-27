@@ -1,23 +1,34 @@
+"""Settlement of scheduled launches whose process is gone."""
+
+from __future__ import annotations
+
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from apps.harness.models.interactions import QuestionRequest
-from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
-from apps.harness.permissions.models import PermissionRequest
+from apps.harness.models.commands import HarnessCommand, HarnessExecutionHeartbeat
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.runs.recovery import RESTARTED_ERROR
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
-from apps.scheduled_tasks.services.recovery import ScheduledTaskRecoveryService
+from apps.scheduled_tasks.services.recovery import (
+    MANUAL_LAUNCH_SECONDS,
+    ScheduledTaskRecoveryService,
+)
+from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.accounts.factories import create_user
 from tests.apps.runners.factories import create_workspace
 
+pytestmark = pytest.mark.django_db
+
 
 @pytest.fixture
-def recovery_schedule(db):
+def schedule() -> ScheduledTask:
+    """Return a daily task of a running workspace."""
     org = Organization.objects.create(
         name="Recovery", slug=f"recovery-{uuid.uuid4().hex}"
     )
@@ -41,270 +52,172 @@ def recovery_schedule(db):
     )
 
 
-@pytest.mark.django_db
-def test_restart_marks_only_scheduled_run_interrupted_and_closes_its_chat(
-    recovery_schedule,
-):
-    schedule = recovery_schedule
-    workspace = schedule.workspace
-    org = schedule.organization
-    session = HarnessSession.objects.create(
-        workspace=workspace, organization_id=org.id, mode="build", agent_name="build"
-    )
-    assistant = HarnessMessage.objects.create(session=session, role="assistant")
-    run = ScheduledTaskRun.objects.create(
-        scheduled_task=schedule,
-        scheduled_for=datetime.now(UTC),
-        session=session,
-        assistant_message=assistant,
-        status=ScheduledTaskRun.Status.RUNNING,
-    )
-    unrelated = HarnessSession.objects.create(
-        workspace=workspace,
-        organization_id=org.id,
-        mode="build",
-        agent_name="build",
-        status="busy",
-    )
-
-    assert ScheduledTaskRecoveryService().recover_backend_restart() == 1
-    run.refresh_from_db()
-    session.refresh_from_db()
-    assistant.refresh_from_db()
-    unrelated.refresh_from_db()
-    assert run.status == ScheduledTaskRun.Status.INTERRUPTED
-    assert session.status == "idle"
-    assert assistant.finish == "aborted"
-    assert unrelated.status == "busy"
-
-
-def make_session(schedule, **fields):
+def make_session(schedule: ScheduledTask, **fields: object) -> HarnessSession:
     return HarnessSession.objects.create(
         workspace=schedule.workspace,
         organization_id=schedule.organization_id,
         mode="build",
         agent_name="build",
-        status="busy",
         **fields,
     )
 
 
-def make_run(schedule, **fields):
+def make_run(schedule: ScheduledTask, **fields: object) -> ScheduledTaskRun:
     return ScheduledTaskRun.objects.create(
-        scheduled_task=schedule,
-        scheduled_for=datetime.now(UTC),
-        **fields,
+        scheduled_task=schedule, scheduled_for=datetime.now(UTC), **fields
     )
+
+
+def live_worker() -> uuid.UUID:
+    """Return the id of an execution worker that has its row."""
+    owner_id = uuid.uuid4()
+    now = datetime.now(UTC)
+    HarnessExecutionHeartbeat.objects.create(
+        owner_id=owner_id, started_at=now, beat_at=now
+    )
+    return owner_id
+
+
+def recover() -> int:
+    return ScheduledTaskRecoveryService().recover_lost_launches()
 
 
 @pytest.mark.parametrize(
-    ("finish", "error", "expected"),
+    ("trigger", "age", "lost"),
     [
-        ("stop", "", "succeeded"),
-        ("error", "", "error"),
-        ("stop", "Provider failed", "error"),
-        ("aborted", "", "succeeded"),
+        # LEGACY(worker-without-ownership): launched by the previous release.
+        ("scheduled", 0, True),
+        ("manual", 0, False),
+        ("manual", MANUAL_LAUNCH_SECONDS - 60, False),
+        ("manual", MANUAL_LAUNCH_SECONDS + 60, True),
     ],
 )
-def test_restart_preserves_completed_assistant_outcome(
-    recovery_schedule,
-    finish,
-    error,
-    expected,
+def test_a_claim_without_a_worker_ends_unless_an_api_process_may_launch_it(
+    schedule, trigger, age, lost
 ):
-    session = make_session(recovery_schedule)
+    run = make_run(schedule, trigger=trigger)
+    ScheduledTaskRun.objects.filter(id=run.id).update(
+        created_at=datetime.now(UTC) - timedelta(seconds=age)
+    )
+
+    assert recover() == int(lost)
+
+    run.refresh_from_db()
+    if lost:
+        assert (run.status, run.reason) == ("interrupted", "backend_restart")
+        assert run.error == RESTARTED_ERROR
+        assert run.finished_at is not None
+    else:
+        assert run.status == "claimed"
+
+
+def test_only_launches_of_workers_that_are_gone_are_lost(schedule):
+    kept = make_run(schedule, trigger="scheduled", worker_id=live_worker())
+    lost = make_run(schedule, trigger="scheduled", worker_id=uuid.uuid4())
+
+    assert recover() == 1
+
+    kept.refresh_from_db()
+    lost.refresh_from_db()
+    assert (kept.status, lost.status) == ("claimed", "interrupted")
+    assert recover() == 0
+
+
+def test_a_launch_whose_turn_was_started_goes_on_with_it(schedule):
+    """Only the link to the turn was lost, not the turn."""
+    session = make_session(schedule, status="busy")
+    HarnessMessage.objects.create(session=session, role="assistant", position=2)
+    first = HarnessMessage.objects.create(session=session, role="assistant", position=1)
+    run = make_run(schedule, session=session, worker_id=uuid.uuid4())
+
+    assert recover() == 1
+
+    run.refresh_from_db()
+    assert (run.status, run.assistant_message_id) == ("running", first.id)
+    assert run.started_at == first.created_at
+    assert run.finished_at is None
+    session.refresh_from_db()
+    assert session.status == "busy"
+
+
+def test_a_requested_start_is_waited_for(schedule):
+    """The start is a durable command: another worker still carries it out."""
+    session = make_session(schedule)
+    run = make_run(schedule, session=session, worker_id=uuid.uuid4())
+    command = HarnessCommand.objects.create(kind="start", session_id=session.id)
+
+    assert recover() == 0
+    run.refresh_from_db()
+    assert run.status == "claimed"
+
+    now = datetime.now(UTC)
+    HarnessCommand.objects.filter(id=command.id).update(
+        state=HarnessCommand.State.COMPLETED,
+        owner_id=uuid.uuid4(),
+        claimed_at=now,
+        completed_at=now,
+    )
+    assert recover() == 1
+    run.refresh_from_db()
+    assert run.status == "interrupted"
+
+
+def test_a_running_run_whose_turn_was_deleted_ends(schedule):
+    run = make_run(schedule, status="running", worker_id=live_worker())
+    assert recover() == 1
+    run.refresh_from_db()
+    assert (run.status, run.reason) == ("interrupted", "backend_restart")
+
+
+def test_a_launch_that_went_on_meanwhile_is_left_alone(schedule, monkeypatch):
+    """The launcher linked its turn between the read and the write."""
+    run = make_run(schedule, trigger="scheduled", worker_id=uuid.uuid4())
+    assistant = HarnessMessage.objects.create(
+        session=make_session(schedule), role="assistant"
+    )
+    service = ScheduledTaskRecoveryService()
+
+    def link_first(session_id, linked):
+        ScheduledTaskRun.objects.filter(id=run.id).update(
+            assistant_message=assistant, status="running"
+        )
+        return linked
+
+    monkeypatch.setattr(service.harness, "find_assistant", link_first)
+    assert service.recover_lost_launches() == 0
+    run.refresh_from_db()
+    assert (run.status, run.assistant_message_id) == ("running", assistant.id)
+
+
+@pytest.mark.parametrize(
+    ("finish", "error", "expected", "reason"),
+    [
+        ("stop", "", "succeeded", ""),
+        ("error", "", "error", ""),
+        ("stop", "Provider failed", "error", ""),
+        ("aborted", "", "succeeded", ""),
+        ("aborted", RESTARTED_ERROR, "interrupted", "backend_restart"),
+    ],
+)
+def test_the_outcome_of_the_turn_reaches_the_ledger(
+    schedule, finish, error, expected, reason
+):
+    """Also for a relinked launch, and told apart from a lost turn."""
     completed_at = datetime.now(UTC)
     assistant = HarnessMessage.objects.create(
-        session=session,
+        session=make_session(schedule),
         role="assistant",
         finish=finish,
         error=error,
         completed_at=completed_at,
     )
-    run = make_run(
-        recovery_schedule,
-        session=session,
-        assistant_message=assistant,
-        status="running",
-        reason="original reason",
-    )
-
-    assert ScheduledTaskRecoveryService().recover_backend_restart() == 1
-
+    run = make_run(schedule, session=assistant.session, worker_id=uuid.uuid4())
+    assert recover() == 1
     run.refresh_from_db()
-    session.refresh_from_db()
-    assistant.refresh_from_db()
-    assert run.status == expected
-    assert run.finished_at == completed_at
-    assert run.error == error
-    assert run.reason == "original reason"
-    assert session.status == "busy"
-    assert assistant.finish == finish
-    assert ScheduledTaskRecoveryService().recover_backend_restart() == 0
-
-
-def test_restart_finds_first_assistant_and_preserves_followup_inputs(recovery_schedule):
-    session = make_session(recovery_schedule)
-    followup = HarnessMessage.objects.create(
-        session=session,
-        role="assistant",
-        position=2,
-    )
-    assistant = HarnessMessage.objects.create(
-        session=session,
-        role="assistant",
-        position=1,
-    )
-    run = make_run(recovery_schedule, session=session)
-    requests = []
-    for message in (assistant, followup):
-        fields = {
-            "organization_id": recovery_schedule.organization_id,
-            "workspace_id": recovery_schedule.workspace_id,
-            "session_id": session.id,
-            "message_id": message.id,
-        }
-        requests.append(
-            (
-                PermissionRequest.objects.create(
-                    **fields, tool="terminal", pattern="*"
-                ),
-                QuestionRequest.objects.create(**fields, questions=[]),
-            )
-        )
-
-    assert ScheduledTaskRecoveryService().recover_backend_restart() == 1
-
-    run.refresh_from_db()
-    session.refresh_from_db()
-    assistant.refresh_from_db()
-    followup.refresh_from_db()
-    assert run.assistant_message_id == assistant.id
-    assert run.status == "interrupted"
-    assert run.reason == "backend_restart"
-    assert run.finished_at == assistant.completed_at
-    assert (
-        run.error
-        == assistant.error
-        == "Execution worker restarted before the run completed"
-    )
-    assert session.status == "busy"
-    assert followup.completed_at is None
-    for pair, expected in zip(requests, ("rejected", "pending"), strict=True):
-        for request in pair:
-            request.refresh_from_db()
-            assert request.status == expected
-            assert (request.resolved_at is not None) == (expected == "rejected")
-
-
-@pytest.mark.parametrize("with_session", [True, False])
-def test_restart_recovers_claim_without_an_assistant(recovery_schedule, with_session):
-    session = make_session(recovery_schedule) if with_session else None
-    run = make_run(recovery_schedule, session=session)
-
-    assert ScheduledTaskRecoveryService().recover_backend_restart() == 1
-
-    run.refresh_from_db()
-    assert run.status == "interrupted"
-    assert run.assistant_message_id is None
-    assert run.finished_at is not None
-    if session is not None:
-        session.refresh_from_db()
-        assert session.status == "idle"
-
-
-def test_restart_rolls_back_ledger_and_harness_writes_on_failure(recovery_schedule):
-    session = make_session(recovery_schedule)
-    assistant = HarnessMessage.objects.create(session=session, role="assistant")
-    run = make_run(
-        recovery_schedule,
-        session=session,
-        assistant_message=assistant,
-        status="running",
-    )
-    HarnessPart.objects.create(
-        message=assistant,
-        type="subtask",
-        meta={"child_session_id": "invalid"},
-    )
-
-    with pytest.raises(ValueError, match="badly formed"):
-        ScheduledTaskRecoveryService().recover_backend_restart()
-
-    run.refresh_from_db()
-    assistant.refresh_from_db()
-    session.refresh_from_db()
     assert run.status == "running"
-    assert run.finished_at is None
-    assert assistant.completed_at is None
-    assert assistant.error == ""
-    assert session.status == "busy"
 
+    ScheduledTaskService().complete_assistant_run(assistant.id)
 
-def test_restart_cleans_nested_subtasks_only_from_the_lost_turn(recovery_schedule):
-    root = make_session(recovery_schedule)
-    assistant = HarnessMessage.objects.create(
-        session=root, role="assistant", position=0
-    )
-    followup = HarnessMessage.objects.create(session=root, role="assistant", position=1)
-    make_run(
-        recovery_schedule,
-        session=root,
-        assistant_message=assistant,
-        status="running",
-    )
-    child = make_session(recovery_schedule, parent=root)
-    grandchild = make_session(recovery_schedule, parent=child)
-    other_child = make_session(recovery_schedule, parent=root)
-    for position, (message, child_id) in enumerate(
-        (
-            (assistant, str(child.id)),
-            (assistant, None),
-            (assistant, ""),
-            (assistant, str(uuid.uuid4())),
-            (followup, str(other_child.id)),
-        )
-    ):
-        HarnessPart.objects.create(
-            message=message,
-            type="subtask",
-            meta={"child_session_id": child_id},
-            position=position,
-        )
-    messages = [
-        HarnessMessage.objects.create(session=session, role="assistant")
-        for session in (child, grandchild, other_child)
-    ]
-    completed = HarnessMessage.objects.create(
-        session=grandchild,
-        role="assistant",
-        position=1,
-        finish="stop",
-        completed_at=datetime.now(UTC),
-    )
-    request = QuestionRequest.objects.create(
-        organization_id=recovery_schedule.organization_id,
-        workspace_id=recovery_schedule.workspace_id,
-        session_id=grandchild.id,
-        message_id=messages[1].id,
-        questions=[],
-    )
-
-    assert ScheduledTaskRecoveryService().recover_backend_restart() == 1
-
-    for session, message, interrupted in zip(
-        (child, grandchild, other_child),
-        messages,
-        (True, True, False),
-        strict=True,
-    ):
-        session.refresh_from_db()
-        message.refresh_from_db()
-        assert session.status == ("idle" if interrupted else "busy")
-        assert (message.completed_at is not None) == interrupted
-        if interrupted:
-            assert message.finish == "aborted"
-    completed.refresh_from_db()
-    request.refresh_from_db()
-    assert completed.finish == "stop"
-    assert request.status == "rejected"
+    run.refresh_from_db()
+    assert (run.status, run.reason, run.error) == (expected, reason, error)
+    assert run.finished_at == completed_at

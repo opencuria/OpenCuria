@@ -17,7 +17,7 @@ from apps.runners.models.workspaces import WorkspaceProcess
 from apps.runners.services.domains.process_manager import ProcessLaunch
 from common.exceptions import ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
-from tests.apps.runners.factories import create_runner, create_workspace
+from tests.apps.runners.factories import create_runner, create_workspace, take_away
 from tests.apps.runners.services.domains.process_fixtures import (
     process_definition,
     runner_answers,
@@ -376,6 +376,26 @@ def _sent_payload(rpc: AsyncMock) -> dict[str, object]:
     """The payload of the last process RPC the service sent."""
     assert rpc.await_args is not None
     return rpc.await_args.kwargs["payload"]
+
+
+@pytest.mark.parametrize(("away", "stops"), [(1, 1), (301, 0)])
+async def test_a_chat_cleans_up_after_a_short_absence_of_the_runner(
+    service, workspace, settings, away, stops
+):
+    """What it started must not run on because the runner restarted just then."""
+    settings.RUNNER_RECONNECT_GRACE_SECONDS = 300
+    take_away(workspace.runner, seconds=away)
+    row = SimpleNamespace(id=uuid.uuid4())
+    service.process_manager.processes = Mock(
+        list_running_session_processes=Mock(return_value=[row])
+    )
+    service.process_state.stop_running = AsyncMock(return_value=row)
+
+    stopped = await service.process_manager.stop_session_processes(
+        workspace.id, uuid.uuid4()
+    )
+
+    assert len(stopped) == service.process_state.stop_running.await_count == stops
 
 
 async def test_a_failed_session_cleanup_stop_is_logged_by_error_type_only(

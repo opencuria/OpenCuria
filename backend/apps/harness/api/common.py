@@ -17,6 +17,7 @@ from ninja import Status
 
 from apps.accounts.api_auth import authenticated_user
 from apps.accounts.models import User
+from apps.harness.contracts.commands import MESSAGE_ALREADY_SENT_CODE
 from apps.harness.execution.service import HarnessFacade, get_harness_service
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.presenters import session_to_out_with_unread
@@ -74,6 +75,24 @@ def runner_service() -> RunnerService:
 def resolve_harness_service() -> HarnessFacade:
     """Resolve persisted command submission for the API process."""
     return get_harness_service()
+
+
+def service_for(service: HarnessFacade, client_id: uuid.UUID | None) -> HarnessFacade:
+    """Return the facade that does what a client asks under this id once.
+
+    However often the request arrives, it takes effect once, and each time it is
+    answered with what came of it.
+    """
+    return service if client_id is None else service.for_message(client_id)
+
+
+async def deliver(sending: Awaitable[object]) -> None:
+    """Send a message; one that reached the chat another way is delivered too."""
+    try:
+        await sending
+    except ConflictError as exc:
+        if exc.code != MESSAGE_ALREADY_SENT_CODE:
+            raise
 
 
 def scheduled_message_service() -> ScheduledMessageService:

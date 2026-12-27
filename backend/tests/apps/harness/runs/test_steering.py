@@ -8,6 +8,7 @@ import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from asgiref.sync import sync_to_async
@@ -325,7 +326,11 @@ async def test_skills_reach_the_model_only_with_their_own_message(
     service, session, provider = run.service, run.session, run.provider
 
     entry = await service.steer_run(
-        session, "summarize", user_id=owner, skill_ids=[str(brief.id)]
+        session,
+        "summarize",
+        user_id=owner,
+        skill_ids=[str(brief.id)],
+        client_message_ids=["m-1"],
     )
     assert entry.to_payload()["skill_ids"] == [str(brief.id)]
     await run.finish()
@@ -348,6 +353,7 @@ async def test_skills_reach_the_model_only_with_their_own_message(
     [steer] = [part for part in parts_for_session(session.id) if part.type == "steer"]
     assert steer.output == "summarize"
     assert steer.meta["skill_ids"] == [str(brief.id)]
+    assert steer.meta["client_message_ids"] == ["m-1"]
     [delivered] = [
         event["delta"]
         for event in run.events
@@ -357,6 +363,7 @@ async def test_skills_reach_the_model_only_with_their_own_message(
         "steer": "summarize",
         "steer_id": entry.id,
         "skill_ids": [str(brief.id)],
+        "client_message_ids": ["m-1"],
     }
 
 
@@ -481,6 +488,35 @@ async def test_steer_that_arrives_too_late_starts_a_follow_up_run(
     # The follow-up is a regular run: the model saw the message as a new prompt.
     kept_text = await _skill_text(harness_workspace, kept)
     assert provider.seen[1][-1].content == f"{kept_text}after the fact"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_stopping_worker_leaves_late_steers_to_the_next_one(
+    harness_workspace,
+) -> None:
+    """They were accepted: the stop of the process must not lose them."""
+    service, events = _service(ScriptedProvider([]))
+    session = _new_session(harness_workspace)
+    left = AsyncMock()
+    service.leave_message = left
+    channel, _ = recording_channel()
+    user_id = harness_workspace.created_by_id
+    channel.submit("first", user_id=user_id, client_message_ids=("m-1",))
+    unnamed = channel.submit("second", user_id=user_id)
+
+    async def settle_run() -> None:
+        service.collaborators.steering().schedule_followup(session, channel.close())
+
+    await service.background.shutdown(settle_run)
+
+    assert left.await_args is not None
+    chat, prompt, options = left.await_args.args
+    assert (chat.id, prompt) == (session.id, "first\n\nsecond")
+    assert options.user_id == user_id
+    assert options.organization_id == session.organization_id
+    # A client recognises both in the one message they become.
+    assert options.client_message_ids == ["m-1", unnamed.id]
+    assert _queue_snapshots(events) == [[]]
 
 
 @pytest.mark.django_db(transaction=True)

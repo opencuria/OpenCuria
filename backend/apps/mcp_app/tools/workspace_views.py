@@ -6,6 +6,8 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from django.utils import timezone
+
 from apps.credentials.services.credentials import CredentialSvc
 from apps.harness.sessions.conversations import ConversationService
 from apps.mcp_app import resolve
@@ -15,7 +17,6 @@ from apps.mcp_app.results import compact, timestamp
 from apps.plugins.services.plugins import PluginService
 from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.domain.guest_os import distro_guest_os, image_minimums
-from apps.runners.enums import RunnerStatus
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.image_definitions import ImageDefinitionService
 from apps.runners.services.image_versions import ImageVersionService
@@ -224,7 +225,7 @@ def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
             if (
                 build.status != "active"
                 or instance is None
-                or build.runner.status != RunnerStatus.ONLINE.value
+                or not build.runner.takes_work(now=timezone.now())
             ):
                 continue
             targets.append(
@@ -253,7 +254,7 @@ def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
             line.status != "active"
             or latest is None
             or latest.status != "ready"
-            or line.runner.status != RunnerStatus.ONLINE.value
+            or not line.runner.takes_work(now=timezone.now())
         ):
             continue
         images.append(
@@ -339,7 +340,7 @@ def workspace_options_view(ctx: ToolContext) -> dict[str, Any]:
         {
             "runner_id": runner.id,
             "name": runner.name or str(runner.id)[:8],
-            "online": runner.status == RunnerStatus.ONLINE.value,
+            "online": runner.takes_work(now=timezone.now()),
             "defaults": {
                 "vcpus": runner.qemu_default_vcpus,
                 "memory_mb": runner.qemu_default_memory_mb,

@@ -27,6 +27,10 @@ from common.public_egress import (
 )
 from tests.support.tls import self_signed_certificate
 
+#: Seconds for an answer: a busy machine may be late, and that is not what the
+#: tests of the transports check.
+_PATIENT = 60.0
+
 
 @pytest.mark.parametrize(
     "address",
@@ -165,7 +169,7 @@ async def test_async_transport_connects_to_the_checked_address_only(
     """The name is never resolved again; other hosts cannot use the pin."""
     port = host_echo_server
     transport = async_pinned_transport("pinned.test", ("127.0.0.1",))
-    async with httpx.AsyncClient(transport=transport) as client:
+    async with httpx.AsyncClient(transport=transport, timeout=_PATIENT) as client:
         response = await client.get(f"http://pinned.test:{port}/")
         assert response.text == f"pinned.test:{port}"
         with pytest.raises(httpx.ConnectError, match="pinned host"):
@@ -179,7 +183,7 @@ async def test_async_transport_serves_concurrent_requests_when_allowed(
     port = host_echo_server
     url = f"http://pinned.test:{port}/"
     transport = async_pinned_transport("pinned.test", ("127.0.0.1",), max_connections=2)
-    timeout = httpx.Timeout(5.0, pool=1.0)
+    timeout = httpx.Timeout(_PATIENT, pool=1.0)
     async with (
         httpx.AsyncClient(transport=transport, timeout=timeout) as client,
         client.stream("GET", url),
@@ -418,14 +422,15 @@ def test_sync_transport_verifies_tls_with_the_given_context_and_never_reuses(
     transport = pinned_transport(
         "pinned.test", ("127.0.0.1",), ssl_context=tls_server.client_context()
     )
-    with httpx.Client(transport=transport) as client:
+    with httpx.Client(transport=transport, timeout=_PATIENT) as client:
         assert client.get(tls_server.url).text.startswith("pinned.test:")
         assert client.get(tls_server.url).status_code == 200
 
     assert len(tls_server.connections) == 2
     with (
         httpx.Client(
-            transport=pinned_transport("pinned.test", ("127.0.0.1",))
+            transport=pinned_transport("pinned.test", ("127.0.0.1",)),
+            timeout=_PATIENT,
         ) as client,
         pytest.raises(httpx.ConnectError, match="CERTIFICATE_VERIFY_FAILED"),
     ):
@@ -438,13 +443,13 @@ async def test_async_transport_verifies_tls_with_the_given_context_and_never_reu
     transport = async_pinned_transport(
         "pinned.test", ("127.0.0.1",), ssl_context=tls_server.client_context()
     )
-    async with httpx.AsyncClient(transport=transport) as client:
+    async with httpx.AsyncClient(transport=transport, timeout=_PATIENT) as client:
         assert (await client.get(tls_server.url)).text.startswith("pinned.test:")
         assert (await client.get(tls_server.url)).status_code == 200
 
     assert len(tls_server.connections) == 2
     default = async_pinned_transport("pinned.test", ("127.0.0.1",))
-    async with httpx.AsyncClient(transport=default) as client:
+    async with httpx.AsyncClient(transport=default, timeout=_PATIENT) as client:
         with pytest.raises(httpx.ConnectError, match="CERTIFICATE_VERIFY_FAILED"):
             await client.get(tls_server.url)
 
@@ -458,7 +463,7 @@ def test_sync_transport_requests_end_at_its_deadline(host_echo_server: int) -> N
         "pinned.test", ("127.0.0.1",), deadline=time.monotonic() + 60
     )
 
-    with httpx.Client(transport=open_ended) as client:
+    with httpx.Client(transport=open_ended, timeout=_PATIENT) as client:
         assert client.get(url).text == f"pinned.test:{host_echo_server}"
     with (
         httpx.Client(transport=expired) as client,
@@ -470,7 +475,7 @@ def test_sync_transport_requests_end_at_its_deadline(host_echo_server: int) -> N
 def test_sync_transport_opens_one_connection_at_a_time(host_echo_server: int) -> None:
     url = f"http://pinned.test:{host_echo_server}/"
     transport = pinned_transport("pinned.test", ("127.0.0.1",))
-    timeout = httpx.Timeout(5.0, pool=0.2)
+    timeout = httpx.Timeout(_PATIENT, pool=0.2)
     with (
         httpx.Client(transport=transport, timeout=timeout) as client,
         client.stream("GET", url),
@@ -484,7 +489,7 @@ async def test_async_transport_opens_one_connection_at_a_time_by_default(
 ) -> None:
     url = f"http://pinned.test:{host_echo_server}/"
     transport = async_pinned_transport("pinned.test", ("127.0.0.1",))
-    timeout = httpx.Timeout(5.0, pool=0.2)
+    timeout = httpx.Timeout(_PATIENT, pool=0.2)
     async with (
         httpx.AsyncClient(transport=transport, timeout=timeout) as client,
         client.stream("GET", url),

@@ -1,0 +1,14 @@
+# Written by install-recovery-service.sh (backend/systemd). Holds the port of the API,
+# so requests wait while the API restarts instead of failing.
+[Unit]
+Description=OpenCuria API port
+
+[Socket]
+ListenStream=__API_ADDRESS__
+# Uvicorn does not set it on a port that it was given.
+NoDelay=yes
+# API_HOST may be an address that the network brings only later.
+FreeBind=yes
+
+[Install]
+WantedBy=sockets.target

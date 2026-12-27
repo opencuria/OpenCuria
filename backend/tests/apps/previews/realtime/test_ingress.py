@@ -24,7 +24,6 @@ from apps.harness.access.base import ExecResult, WorkspaceByteStream
 from apps.previews.policy import bridge_tag
 from apps.previews.realtime import ingress
 from apps.previews.services import PreviewService
-from common.session_watch import SESSION_WATCH
 from common.tickets import PREVIEW_TICKETS, EntryGrant
 from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 from config import routing
@@ -514,13 +513,11 @@ async def test_open_websockets_close_when_their_session_ends(world, core):
 
     proxy = asyncio.create_task(serve())
     await asyncio.wait_for(accepted.wait(), 5)
-    assert SESSION_WATCH.watched(world.grant().session) == 1
 
     await sync_to_async(LoginSessionService().end)(world.owner, _id(world.grant()))
 
     await asyncio.wait_for(proxy, 5)
     assert {"type": "websocket.close", "code": 4401} in sent
-    assert SESSION_WATCH.watched(world.grant().session) == 0
 
 
 def _id(grant: EntryGrant) -> uuid.UUID:

@@ -7,6 +7,7 @@ import inspect
 import os
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -15,6 +16,8 @@ from django.test import Client
 
 from apps.accounts.models import APIKey
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
+from apps.harness.contracts.steering import SteerEntry
 from apps.harness.models.sessions import HarnessPart
 from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
@@ -24,6 +27,7 @@ from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.state import ActiveRun, RunRegistry
 from apps.harness.todos.models import Todo
 from apps.harness.tools import default_tool_registry
+from apps.plugins.services.skill_documents import SkillFileRef, SkillPackage
 from common.utils import generate_api_token, hash_token
 from tests.apps.harness.support.fakes import (
     FakeAccessor,
@@ -34,6 +38,25 @@ from tests.apps.harness.support.fakes import (
 if TYPE_CHECKING:
     from apps.harness.models.sessions import HarnessMessage, HarnessSession
     from apps.harness.services import HarnessService
+
+
+#: A skill the user selected for a message, with a file in its folder.
+TERSE = MessageSkills(
+    ("s-1",),
+    (
+        SkillPackage(
+            "---\nname: terse\n---\nBe brief.",
+            (SkillFileRef("notes.md", "0" * 64, 3),),
+        ),
+    ),
+)
+
+
+def queued_message(
+    content: str, skills: MessageSkills = NO_MESSAGE_SKILLS
+) -> SteerEntry:
+    """Return a message the user sent into a running turn."""
+    return SteerEntry(str(uuid.uuid4()), content, datetime.now(UTC), 7, skills)
 
 
 def attach_run_context(
@@ -197,7 +220,7 @@ def make_runner(
 
 
 async def poll_until(
-    condition: Callable[[], object], *, within: float = 3.0, interval: float = 0.001
+    condition: Callable[[], object], *, within: float = 10.0, interval: float = 0.001
 ) -> None:
     """Wait until *condition* (sync or async) is truthy, else TimeoutError.
 

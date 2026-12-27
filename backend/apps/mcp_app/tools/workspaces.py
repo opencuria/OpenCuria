@@ -22,6 +22,7 @@ from apps.runners.services.domains.workspace_provisioning import (
     Attachments,
     WorkspaceRequest,
 )
+from common.server_end import server_end
 from common.workspace_lifecycle import WorkspaceStatus
 from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 
@@ -183,11 +184,16 @@ async def _status_result(
 ) -> dict[str, Any]:
     """Return the workspace summary after an optional wait, with a next step.
 
-    With *wait_seconds*, polls until the workspace runs or fails.
+    With *wait_seconds*, polls until the workspace runs or fails, or the server
+    ends.
     """
     deadline = time.monotonic() + wait_seconds
     workspace, data = await sync_to_async(_summary_of)(ctx, workspace_id)
-    while not _settled(workspace) and time.monotonic() < deadline:
+    while (
+        not _settled(workspace)
+        and time.monotonic() < deadline
+        and not server_end.has_begun
+    ):
         await asyncio.sleep(_WAIT_POLL_SECONDS)
         workspace, data = await sync_to_async(_summary_of)(ctx, workspace_id)
     if workspace.status == WorkspaceStatus.RUNNING.value and not (

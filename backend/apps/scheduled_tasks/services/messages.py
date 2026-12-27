@@ -21,16 +21,12 @@ from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.harness.scheduled_messages.service import (
     INTERRUPTED_ERROR,
     HarnessDelivery,
+    ScheduledMessageService,
 )
-from apps.harness.services import HarnessService
-from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
+from apps.scheduled_tasks.services.launcher import MISSED_AFTER, ScheduledRunLauncher
 from common.exceptions import ConflictError, ServiceError
 
 log = structlog.get_logger(__name__)
-
-#: A message found later than this after its time was missed (e.g. the
-#: execution worker was down); sending stale instructions could do harm.
-MISSED_AFTER = timedelta(minutes=15)
 
 MISSED_ERROR = "Not sent at the scheduled time because the server was unavailable."
 
@@ -38,7 +34,7 @@ ClaimFn = Callable[[HarnessScheduledMessage], None]
 
 
 class ScheduledMessages(Protocol):
-    """The harness's scheduled-message service, as reached via its facade."""
+    """The harness's scheduled-message service."""
 
     def claim_due(self, now: datetime | None = None) -> list[HarnessScheduledMessage]:
         """Fence the messages whose send time has come."""
@@ -83,18 +79,8 @@ class ScheduledMessageDispatcher:
         missed_after: timedelta = MISSED_AFTER,
     ) -> None:
         self.launcher = launcher
-        self._messages = messages
+        self.messages: ScheduledMessages = messages or ScheduledMessageService()
         self.missed_after = missed_after
-
-    @property
-    def messages(self) -> ScheduledMessages:
-        """Return the harness's message service, resolved lazily like the harness."""
-        if self._messages is not None:
-            return self._messages
-        harness = self.launcher.harness_service()
-        if not isinstance(harness, HarnessService):
-            raise TypeError("Scheduled messages are sent by the execution service")
-        return harness.scheduled_messages
 
     async def dispatch_due(
         self, *, now: datetime | None = None, on_claim: ClaimFn | None = None

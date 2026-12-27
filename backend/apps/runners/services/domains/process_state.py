@@ -15,6 +15,7 @@ from apps.runners.domain.json_guards import is_array, is_object
 from apps.runners.enums import ProcessStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from apps.runners.services.infra.frontend_bus import ProcessStatusUpdate
+from common.correlation_ids import new_correlation_id
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
 from common.generated.realtime_runner import JsonObject, JsonValue
@@ -66,7 +67,7 @@ class ProcessStateService:
         """
         workspace_id = workspace.id
         process_id = stored.id
-        request_id = uuid.uuid4().hex
+        request_id = new_correlation_id()
         result = await self.rpc.call(
             request_id=request_id,
             event=runner_events.HARNESS_PROCESS_STOP,
@@ -95,7 +96,7 @@ class ProcessStateService:
                         "Process %s reattached on runner during stop, retrying stop",
                         process_id,
                     )
-                    retry_request_id = uuid.uuid4().hex
+                    retry_request_id = new_correlation_id()
                     result = await self.rpc.call(
                         request_id=retry_request_id,
                         event=runner_events.HARNESS_PROCESS_STOP,
@@ -249,7 +250,7 @@ class ProcessStateService:
             self.ownership.ensure_workspace_available(workspace)
             for offset in range(0, len(candidates), self.VERIFY_BATCH_SIZE):
                 batch = candidates[offset : offset + self.VERIFY_BATCH_SIZE]
-                request_id = uuid.uuid4().hex
+                request_id = new_correlation_id()
                 result = await self.rpc.call(
                     request_id=request_id,
                     event=runner_events.HARNESS_PROCESS_VERIFY,
@@ -289,7 +290,7 @@ class ProcessStateService:
         Falls back to the stored rows when the runner cannot answer.
         """
         try:
-            request_id = uuid.uuid4().hex
+            request_id = new_correlation_id()
             result = await self.rpc.call(
                 request_id=request_id,
                 event=runner_events.HARNESS_PROCESS_LIST,
@@ -326,7 +327,7 @@ class ProcessStateService:
         workspace_id = process.workspace_id
         process_id = process.id
         try:
-            request_id = uuid.uuid4().hex
+            request_id = new_correlation_id()
             result = await self.rpc.call(
                 request_id=request_id,
                 event=runner_events.HARNESS_PROCESS_GET,

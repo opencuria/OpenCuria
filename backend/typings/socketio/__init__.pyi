@@ -1,6 +1,6 @@
 """Minimal stubs for python-socketio, covering what the backend uses."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any, TypeVar, overload
 
 from . import exceptions as exceptions
@@ -9,7 +9,15 @@ from . import packet as packet
 _H = TypeVar("_H", bound=Callable[..., Any])
 
 class AsyncManager:
+    # Of each namespace, the rooms (None: every client) and who of this process
+    # is in them, by Socket.IO session id.
+    rooms: Mapping[str, Mapping[str | None, Mapping[str, str]]]
     def initialize(self) -> None: ...
+    def is_connected(self, sid: str, namespace: str) -> bool: ...
+    # Pairs of Socket.IO and Engine.IO session ids; no room: every client.
+    def get_participants(
+        self, namespace: str, room: str | None
+    ) -> Iterable[tuple[str, str]]: ...
 
 class AsyncRedisManager(AsyncManager):
     def __init__(
@@ -36,6 +44,7 @@ class AsyncRedisManager(AsyncManager):
 class AsyncServer:
     handlers: dict[str, dict[str, Callable[..., Any]]]
     manager: AsyncManager
+    manager_initialized: bool
     packet_class: type[packet.Packet]
     eio: Any
     def __init__(

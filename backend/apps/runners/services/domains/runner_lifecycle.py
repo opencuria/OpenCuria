@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from apps.organizations.services.organizations import UNSET, OrganizationService, Unset
 from apps.runners.domain.json_guards import is_object
+from apps.runners.domain.runner_presence import RunnerRegistration
 from apps.runners.exceptions import RunnerNotFoundError, WorkspaceNotFoundError
 from apps.runners.repositories.disk_usage import parse_vm_disk_usage
 from apps.runners.repositories.runners import MetricsSample
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
     from apps.organizations.models import Organization
     from apps.runners.models.runners import Runner, RunnerSystemMetrics
     from apps.runners.models.workspaces import Workspace
-    from apps.runners.services.domains.stream_transport import StreamTransportService
+    from apps.runners.services.domains.runner_updates import RunnerUpdateService
     from apps.runners.services.infra.context import RunnerInfra
     from apps.runners.services.ports import RunnerRepositories
 
@@ -85,16 +86,16 @@ class RunnerLifecycleService:
         repositories: RunnerRepositories,
         infra: RunnerInfra,
         *,
-        stream_transport: StreamTransportService,
+        runner_updates: RunnerUpdateService,
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
+        self.runner_updates = runner_updates
         self.runner_metrics = repositories.runner_metrics
         self.runners = repositories.runners
         self.workspaces = repositories.workspaces
         self.frontend_bus = infra.frontend_bus
         self.harness = infra.harness
         self.session_store = infra.session_store
-        self.stream_transport = stream_transport
 
     def create_runner(
         self, *, name: str, organization: Organization | None
@@ -135,7 +136,7 @@ class RunnerLifecycleService:
         token = generate_api_token()
         runner, previous_sid = self.runners.replace_token(runner_id, hash_token(token))
         if previous_sid:
-            self._runner_went_offline(runner)
+            self._show_offline(runner)
         logger.info("runner_token_rotated", runner_id=str(runner.id))
         return runner, token, previous_sid
 
@@ -161,61 +162,75 @@ class RunnerLifecycleService:
             raise AuthenticationError("Invalid runner API token")
         return runner
 
-    def register_runner(
-        self,
-        runner: Runner,
-        *,
-        sid: str,
-        desktop_epoch: str | None = None,
-    ) -> Runner:
-        """
-        Mark a runner as online after it connects and sends runner:register.
+    def connect_runner(self, runner: Runner, *, sid: str) -> Runner:
+        """Mark a runner online on the session *sid* it just opened.
 
         Open clients see its workspaces online again: the offline event of
         the previous session would otherwise stay until a page reload.
-
-        Args:
-            runner: The authenticated Runner instance.
-            sid: Socket.IO session ID for targeted messaging.
         """
-        runner = self.runners.set_online(
-            runner,
-            sid=sid,
-        )
-        self.session_store.set_runner_desktop_epoch(str(runner.id), desktop_epoch)
-        logger.info("runner_registered", runner_id=str(runner.id))
+        runner = self.runners.set_online(runner, sid=sid)
+        logger.info("runner_online", runner_id=str(runner.id))
         self.frontend_bus.forward_runner_status_to_frontend(runner, "online")
         return runner
 
-    def unregister_runner(self, sid: str) -> str | None:
-        """
-        Mark a runner as offline when it disconnects.
+    def register_runner(
+        self,
+        runner_id: uuid.UUID,
+        sid: str,
+        registration: RunnerRegistration,
+        *,
+        desktop_epoch: str,
+    ) -> Runner | None:
+        """Store what the runner on session *sid* tells about itself.
 
-        Looks up the runner by its Socket.IO session ID.
+        Returns ``None`` when the runner opened another session meanwhile.
         """
-        runner = self.runners.get_online_by_sid(sid)
-        if runner is None:
-            logger.warning("runner_disconnect_unknown_sid", sid=sid)
+        previous = self.runners.get_by_id(runner_id)
+        runner = self.runners.set_registration(runner_id, sid, registration)
+        if runner is None or previous is None:
+            logger.info("runner_registration_superseded", runner_id=str(runner_id))
             return None
+        self.runner_updates.record(runner_id, registration.update)
+        if (previous.version, previous.capabilities) != (
+            runner.version,
+            runner.capabilities,
+        ):
+            self.runner_updates.announce(runner_id)
+        self.session_store.set_runner_epochs(
+            str(runner_id), desktop=desktop_epoch, process=registration.process_epoch
+        )
+        logger.info(
+            "runner_registered",
+            runner_id=str(runner_id),
+            version=registration.version,
+            capabilities=list(registration.capabilities),
+        )
+        return runner
 
-        self.runners.set_offline(runner)
-        logger.info("runner_unregistered", runner_id=str(runner.id))
-        self._runner_went_offline(runner)
+    def unregister_runner(self, sid: str) -> str | None:
+        """Mark the runner connected on *sid* offline; return its id.
+
+        Returns ``None`` when the runner is connected on another session by
+        now, possibly to another API process.
+        """
+        runner = self.runners.set_offline(sid)
+        if runner is None:
+            logger.info("runner_disconnect_superseded", sid=sid)
+            return None
+        logger.info("runner_offline", runner_id=str(runner.id))
+        self._show_offline(runner)
         return str(runner.id)
 
-    def _runner_went_offline(self, runner: Runner) -> None:
-        """Fail the runner's open streams and show it offline to frontends."""
-        # Fail any open byte streams so harness waiters surface offline
-        # instead of hanging until their timeout.
-        try:
-            self.stream_transport.fail_streams_for_runner(str(runner.id))
-        except Exception:
-            logger.exception(
-                "runner_stream_failure_failed",
-                runner_id=str(runner.id),
-                secret_safe=True,
-            )
+    def _show_offline(self, runner: Runner) -> None:
+        """Show the runner offline to frontends, unless it is already back.
+
+        Its next session may be of another API process, whose online event can
+        overtake this one: whoever comes last tells the current state.
+        """
         self.frontend_bus.forward_runner_status_to_frontend(runner, "offline")
+        current = self.runners.get_by_id(runner.id)
+        if current is not None and current.is_online:
+            self.frontend_bus.forward_runner_status_to_frontend(current, "online")
 
     def is_current_runner_session(
         self, runner_id: str, sid: str, *, require_online: bool = True
@@ -341,11 +356,13 @@ class RunnerLifecycleService:
         fields: Mapping[str, int | None],
         *,
         organization: Organization | Unset | None = UNSET,
+        auto_update: bool | None = None,
     ) -> Runner:
         """Update QEMU limits/defaults and, unless unset, hand over the runner.
 
         The limits are validated before anything is written; *organization*
         ``None`` makes the runner an instance runner (see ``set_runner_scope``).
+        *auto_update* ``None`` leaves that as it is.
         """
         runner = self.get_runner(runner_id)
         updated_fields = dict(fields)
@@ -357,6 +374,8 @@ class RunnerLifecycleService:
             self.set_runner_scope(runner_id, organization)
         if updated_fields:
             self.runners.update_qemu_settings(runner, **updated_fields)
+        if auto_update is not None:
+            self.runner_updates.set_automatic(runner_id, enabled=auto_update)
         return self.get_runner(runner_id)
 
     def list_runners(self, organization_id: uuid.UUID | None = None) -> list[Runner]:

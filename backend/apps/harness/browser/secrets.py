@@ -10,9 +10,8 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 
-from asgiref.sync import sync_to_async
-
 from apps.credentials.services.website_logins import WebsiteLoginSvc
+from common.database_outages import outlast_outage_sync
 
 
 class WorkspaceLoginSecrets:
@@ -30,9 +29,11 @@ class WorkspaceLoginSecrets:
     async def __call__(self) -> tuple[str, ...]:
         """Return the values to redact, reloading after new fills."""
         service = WebsiteLoginSvc()
-        marker = await sync_to_async(service.fill_marker)(self.workspace_id)
+        marker = await outlast_outage_sync(service.fill_marker, self.workspace_id)
         if marker != self._marker:
-            loaded = await sync_to_async(service.workspace_secrets)(self.workspace_id)
+            loaded = await outlast_outage_sync(
+                service.workspace_secrets, self.workspace_id
+            )
             self._values.update(loaded)
             self._marker = marker
         return tuple(self._values)

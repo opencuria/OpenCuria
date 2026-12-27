@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 
 import pytest
+from django.db import InterfaceError, OperationalError
 from django.test import Client, RequestFactory
 from django.urls import resolve
 
+from apps.accounts.api_auth import JWTAuth
 from apps.credentials.api.oauth import callback as mcp_oauth_callback
 from common.exceptions import InvalidRequestError, ServiceUnavailableError
 from config.urls import invalid_request, service_unavailable
@@ -22,12 +24,33 @@ def test_health_check_answers_without_authentication(client: Client) -> None:
 
 
 def test_health_check_does_not_disclose_the_version(client, settings):
-    settings.OPENCURIA_VERSION = "v1.0.0"
+    settings.OPENCURIA_VERSION = "1.0"
 
     response = client.get("/api/v1/health/")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize(
+    ("installed", "version", "major"),
+    [
+        ("1.43", "1.43", 1),
+        ("2.1-dev.7", "2.1-dev.7", 2),
+        ("0.0-local", "0.0-local", 0),
+        ("some-branch", "0.0-local", 0),
+    ],
+)
+def test_everybody_may_ask_for_the_version(client, settings, installed, version, major):
+    """Open tabs, apps and installers do, also while the database is away."""
+    settings.OPENCURIA_VERSION = installed
+
+    response = client.get(
+        "/api/v1/version/", headers={"Authorization": "Bearer expired"}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"version": version, "major": major}
 
 
 @pytest.mark.django_db
@@ -61,6 +84,31 @@ def test_service_unavailable_is_a_retryable_503() -> None:
         "detail": "Execution offline",
         "code": "execution_down",
     }
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        OperationalError("server closed the connection unexpectedly"),
+        InterfaceError("connection already closed"),
+    ],
+)
+def test_a_database_that_is_away_is_no_answer(
+    client: Client, monkeypatch: pytest.MonkeyPatch, problem: Exception
+) -> None:
+    """Clients repeat reads and messages after a 503 without a code."""
+
+    def lose_connection(_auth: JWTAuth, _request: object, _token: str) -> object:
+        raise problem
+
+    monkeypatch.setattr(JWTAuth, "authenticate", lose_connection)
+
+    response = client.get(
+        "/api/v1/plugins/", headers={"Authorization": "Bearer any-token"}
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "The database is not available. Try again."}
 
 
 def test_invalid_request_is_a_client_error() -> None:

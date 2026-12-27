@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Max, Q, QuerySet
 from django.db.models.functions import Length
 from django.utils import timezone
@@ -154,8 +154,33 @@ class ImageDefinitionRepository:
 
     @staticmethod
     def create(**fields: object) -> ImageDefinition:
-        """Create an image definition from model field values."""
-        return ImageDefinition.objects.create(**fields)
+        """Create an image definition from model field values.
+
+        Raises:
+            ConflictError: Another image of the organization has the name.
+        """
+        definition = ImageDefinition(**fields)
+        ImageDefinitionRepository._save(definition)
+        return definition
+
+    @staticmethod
+    def _save(definition: ImageDefinition) -> None:
+        """Save a definition; one that was deleted gives up its name for it."""
+        name = definition.name
+        try:
+            with transaction.atomic():
+                ImageDefinition.objects.filter(
+                    organization_id=definition.organization_id,
+                    name=name,
+                    status=ImageDefinition.Status.DELETED,
+                ).exclude(id=definition.id).update(
+                    name=f"{name[:200]} (deleted {uuid.uuid4()})"
+                )
+                definition.save()
+        except IntegrityError as exc:
+            raise ConflictError(
+                f"An image named '{name}' already exists", code="image_name_taken"
+            ) from exc
 
     @staticmethod
     def has_versions(definition_id: uuid.UUID) -> bool:
@@ -166,7 +191,11 @@ class ImageDefinitionRepository:
     def update_recipe(
         definition_id: uuid.UUID, values: Mapping[str, object]
     ) -> ImageDefinition:
-        """Serialize edits with generation rendering/allocation; never auto-build."""
+        """Serialize edits with generation rendering/allocation; never auto-build.
+
+        Raises:
+            ConflictError: The image is being removed or its new name is taken.
+        """
         with transaction.atomic():
             definition = ImageDefinition.objects.select_for_update().get(
                 id=definition_id
@@ -176,7 +205,7 @@ class ImageDefinitionRepository:
             for field, value in values.items():
                 if value is not None:
                     setattr(definition, field, value)
-            definition.save()
+            ImageDefinitionRepository._save(definition)
             return definition
 
     @staticmethod
@@ -185,9 +214,10 @@ class ImageDefinitionRepository:
         base = ((base_name or "").strip() or "image")[:255]
         candidate = base
         index = 1
-        while ImageDefinition.objects.filter(
-            organization_id=org_id, name=candidate
-        ).exists():
+        taken = ImageDefinition.objects.filter(organization_id=org_id).exclude(
+            status=ImageDefinition.Status.DELETED
+        )
+        while taken.filter(name=candidate).exists():
             suffix = " (Copy)" if index == 1 else f" (Copy {index})"
             candidate = base[: 255 - len(suffix)] + suffix
             index += 1

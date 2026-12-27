@@ -3,149 +3,106 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 import textwrap
-from pathlib import Path
 
 import pytest
-from asgiref.sync import sync_to_async
-from django.db import connection
 
-from apps.harness.execution.commands import RemoteHarnessService
-from apps.harness.models.sessions import HarnessMessage, HarnessSession
-from tests.apps.harness.support.helpers import create_session, poll_until
+from apps.harness.execution.commands import HarnessCommandClient
+from apps.harness.models.sessions import HarnessMessage
+from tests.apps.harness.execution.process_fixtures import (
+    BACKEND_ROOT,
+    Installation,
+    owner_of,
+    process_environment,
+)
+from tests.apps.harness.support.helpers import acreate_session, poll_until
 
-BACKEND_ROOT = Path(__file__).resolve().parents[4]
+pytestmark = pytest.mark.django_db(transaction=True)
+
+#: The request process submits through the durable command facade only.
+REQUEST = textwrap.dedent("""
+    import asyncio, os, sys, uuid
+    from pathlib import Path
+    import django
+    django.setup()
+    from apps.harness.contracts.runs import StartRunOptions
+    from apps.harness.execution.service import get_harness_service
+    from apps.harness.repositories.sessions import HarnessSessionRepository
+    session = HarnessSessionRepository.get_by_id(uuid.UUID(sys.argv[1]))
+    options = StartRunOptions(organization_id=session.organization_id)
+    message = asyncio.run(
+        get_harness_service().start_run(session, "request", options)
+    )
+    (Path(os.environ["TEST_STATE_DIR"]) / "assistant-id").write_text(str(message.id))
+""")
 
 
-@pytest.mark.django_db(transaction=True)
-async def test_native_execution_survives_request_process_exit(
-    harness_workspace, tmp_path
+@pytest.fixture
+async def installation(tmp_path):
+    installation = Installation(tmp_path, HarnessCommandClient(interval=0.02))
+    yield installation
+    await installation.close()
+
+
+async def test_a_run_survives_the_process_that_requested_it(
+    harness_workspace, installation, tmp_path
 ):
     """A request exits, the provider continues in another process, then settles."""
-    session = await sync_to_async(create_session)(harness_workspace)
-    env = {
-        **os.environ,
-        "DJANGO_SETTINGS_MODULE": "config.settings.development",
-        # The processes work on this test's database.
-        "DB_NAME": str(connection.settings_dict["NAME"]),
-        # Without Redis the processes find each other's rows by polling.
-        "REDIS_URL": "redis://127.0.0.1:1/0",
-        "TEST_SESSION_ID": str(session.id),
-        "TEST_STATE_DIR": str(tmp_path),
-    }
-    worker_code = textwrap.dedent("""
-        import asyncio, os, uuid
-        from pathlib import Path
-        from types import SimpleNamespace
-        from unittest.mock import AsyncMock
-        import django
-        django.setup()
-        from apps.harness.services import HarnessService
-        from apps.harness.execution.worker import ExecutionWorker, SupervisedJobs, WorkerSettings
-        from tests.apps.harness.support.fakes import FakeProvider
-        from common.process_ownership import ExecutionProcessGuard
-        state = Path(os.environ["TEST_STATE_DIR"])
-        class Provider(FakeProvider):
-            async def chat_stream(self, *args, **kwargs):
-                (state / "provider-entered").touch()
-                while not (state / "release").exists():
-                    await asyncio.sleep(0.01)
-                async for delta in super().chat_stream(*args, **kwargs):
-                    yield delta
-        async def main():
-            service = HarnessService(provider_factory=lambda _: Provider([]), emit=AsyncMock())
-            async def scheduler_start(*, before_dispatch):
-                await before_dispatch()
-            worker = ExecutionWorker(service,
-                SupervisedJobs(
-                    scheduler=SimpleNamespace(start=AsyncMock(side_effect=scheduler_start), stop=AsyncMock()),
-                    recovery=SimpleNamespace(start=AsyncMock(), stop=AsyncMock()),
-                    notifications=SimpleNamespace(start=AsyncMock(), stop=AsyncMock())),
-                guard=ExecutionProcessGuard(state / "worker.lock"),
-                settings=WorkerSettings(start_transport=AsyncMock(), stop_transport=AsyncMock(), interval=0.005))
-            await worker.start()
-            (state / "ready").touch()
-            try:
-                while not (state / "stop").exists():
-                    await asyncio.sleep(0.01)
-            finally:
-                await worker.stop()
-        asyncio.run(main())
-    """)
-    # The request process submits through the durable command facade only.
-    api_code = textwrap.dedent(f"""
-        import asyncio, os, uuid
-        from pathlib import Path
-        import django
-        django.setup()
-        from apps.harness.contracts.runs import StartRunOptions
-        from apps.harness.services import HarnessService
-        from {RemoteHarnessService.__module__} import RemoteHarnessService
-        from apps.harness.repositories.sessions import HarnessSessionRepository
-        session = HarnessSessionRepository.get_by_id(uuid.UUID(os.environ["TEST_SESSION_ID"]))
-        async def main():
-            service = RemoteHarnessService(HarnessService())
-            options = StartRunOptions(organization_id=session.organization_id)
-            message = await service.start_run(session, "continue after my API exits", options)
-            (Path(os.environ["TEST_STATE_DIR"]) / "assistant-id").write_text(str(message.id))
-        asyncio.run(main())
-    """)
-
-    async def wait_for(predicate):
-        await poll_until(lambda: asyncio.to_thread(predicate), within=10, interval=0.01)
-
-    @sync_to_async
-    def persisted() -> str:
-        return HarnessSession.objects.values_list("status", flat=True).get(
-            id=session.id
-        )
-
-    async def is_idle() -> bool:
-        return await persisted() == "idle"
-
-    log = (tmp_path / "worker.log").open("wb")
-    worker = await asyncio.create_subprocess_exec(
+    session = await acreate_session(harness_workspace)
+    worker = await installation.start("r1")
+    request = await asyncio.create_subprocess_exec(
         sys.executable,
         "-c",
-        worker_code,
-        env=env,
+        REQUEST,
+        str(session.id),
+        env=process_environment(tmp_path),
         cwd=BACKEND_ROOT,
-        stdout=log,
-        stderr=log,
+        stderr=asyncio.subprocess.PIPE,
     )
-    try:
-        await wait_for((tmp_path / "ready").exists)
-        request = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-c",
-            api_code,
-            env=env,
-            cwd=BACKEND_ROOT,
-            stdout=log,
-            stderr=log,
-        )
-        assert await asyncio.wait_for(request.wait(), 10) == 0, (
-            tmp_path / "worker.log"
-        ).read_text()
-        await wait_for((tmp_path / "provider-entered").exists)
-        assert worker.returncode is None
-        assert await persisted() == "busy"
-        # No request process remains. The independent owner completes the turn.
-        (tmp_path / "release").touch()
-        await poll_until(is_idle, within=10, interval=0.01)
-        assistant = await HarnessMessage.objects.aget(
-            id=(tmp_path / "assistant-id").read_text()
-        )
-        assert assistant.finish == "stop"
-        assert assistant.completed_at is not None
-    finally:
-        (tmp_path / "release").touch()
-        (tmp_path / "stop").touch()
-        try:
-            await asyncio.wait_for(worker.wait(), 10)
-        except TimeoutError:
-            worker.kill()
-            await worker.wait()
-        log.close()
+    _, errors = await asyncio.wait_for(request.communicate(), 30)
+    assert request.returncode == 0, errors.decode()
+    await poll_until((tmp_path / "entered-request").exists, within=10, interval=0.02)
+    await session.arefresh_from_db()
+    assert session.status == "busy"
+    # No request process remains. The independent owner completes the turn.
+    installation.finish("request")
+    message = await HarnessMessage.objects.aget(
+        id=(tmp_path / "assistant-id").read_text()
+    )
+    assert await installation.settled(message) == ("stop", "", "idle")
+    await message.arefresh_from_db()
+    assert message.content.endswith("done")
+    worker.process.terminate()
+    assert await worker.end() == 0
+
+
+async def test_a_new_release_takes_the_work_while_the_old_one_finishes_its_runs(
+    harness_workspace, installation
+):
+    """No run is interrupted, no request refused, and the old worker exits 0."""
+    first = await acreate_session(harness_workspace)
+    second = await acreate_session(harness_workspace)
+    old = await installation.start("r1")
+    running = await installation.begin(first, "one")
+    old_id = await owner_of(running)
+
+    new = await installation.start("r2")
+    await old.reach("draining")
+    started = await installation.begin(second, "two")
+    new_id = await new.reach("active")
+    assert await owner_of(started) == new_id
+    assert await owner_of(running) == old_id != new_id
+
+    # A request about the old run reaches its owner, not the active worker.
+    steer = await installation.api.steer_run(first, "also this")
+    assert steer.content == "also this"
+    withdrawn = await installation.api.withdraw_steer(first, steer.id)
+    assert withdrawn.id == steer.id
+    installation.finish("one")
+    assert await installation.settled(running) == ("stop", "", "idle")
+    assert await old.end() == 0
+    assert await old.row() is None
+
+    assert (await installation.api.abort_run(second.id)).id == second.id
+    assert await installation.settled(started) == ("aborted", "aborted by user", "idle")

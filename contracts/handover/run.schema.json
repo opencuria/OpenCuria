@@ -1,0 +1,720 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencuria.dev/contracts/handover/run.schema.json",
+  "title": "RunHandover",
+  "description": "State of a run that one worker hands to the next (HarnessRun.handover_state_encrypted, before encryption). During an update the worker of another release reads it, in both directions: a rollback hands runs back. It is therefore open and only grows by optional keys: readers ignore keys the contract does not declare, and a state they cannot read is an error the run reports, never a guess.",
+  "type": "object",
+  "properties": {
+    "worker_to_worker": {
+      "title": "WorkerToWorker",
+      "description": "What the worker that gives a run away writes for the one that continues it.",
+      "type": "object",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/HandedOverRun"
+        }
+      },
+      "required": ["run"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["worker_to_worker"],
+  "additionalProperties": false,
+  "x-constants": {
+    "VERSION": {
+      "value": 1,
+      "description": "Version of the state (v). A state no older worker can continue needs a new one, which only a new major version may bring."
+    }
+  },
+  "$defs": {
+    "HandedOverRun": {
+      "title": "HandedOverRun",
+      "description": "One run at its safe point. The runs of a tree (a root run and the subagents it waits for) are handed over together, each with a state of its own.",
+      "type": "object",
+      "properties": {
+        "v": {
+          "type": "integer",
+          "enum": [1],
+          "description": "Version of the state."
+        },
+        "engine": {
+          "type": "string",
+          "enum": ["native", "claude", "codex"],
+          "description": "The engine that wrote the state and continues it."
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NativeState"
+            },
+            {
+              "$ref": "#/$defs/ClaudeState"
+            },
+            {
+              "$ref": "#/$defs/CodexState"
+            }
+          ],
+          "description": "The state the engine describes for itself."
+        },
+        "run": {
+          "$ref": "#/$defs/CarriedRun"
+        }
+      },
+      "required": ["v", "engine", "state", "run"]
+    },
+    "CarriedRun": {
+      "title": "CarriedRun",
+      "description": "What is the same for every engine: the settings of the turn, fixed since its admission, and its open ends.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "agent_name": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "integer",
+          "description": "How many runs wait for this one."
+        },
+        "max_depth": {
+          "type": "integer"
+        },
+        "user_message_id": {
+          "type": "string",
+          "description": "The message the turn answers."
+        },
+        "initiated_by_id": {
+          "type": ["integer", "null"],
+          "description": "The user in whose name accounts are used."
+        },
+        "account_ids": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Provider account per provider, chosen when the turn began."
+        },
+        "provider_turn_id": {
+          "type": ["string", "null"],
+          "description": "The answer whose accounts may be revoked."
+        },
+        "provider_turn_holder": {
+          "type": ["string", "null"],
+          "description": "This run's hold on that answer."
+        },
+        "text_part_id": {
+          "type": ["string", "null"],
+          "description": "The part streamed text goes to."
+        },
+        "reasoning_part_id": {
+          "type": ["string", "null"],
+          "description": "The part streamed reasoning goes to."
+        },
+        "tool_parts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Part per tool call."
+        },
+        "step_parts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Part per provider step."
+        },
+        "subtask_parts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Part per subagent."
+        },
+        "steers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CarriedSteer"
+          },
+          "description": "Messages of the user the run has not taken yet."
+        },
+        "recordings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Finished screen recordings the answer shows at its end."
+        },
+        "title_holder": {
+          "type": "string",
+          "description": "The hold of the title the chat is still to get, empty without one."
+        }
+      },
+      "required": [
+        "mode",
+        "agent_name",
+        "model",
+        "reasoning_effort",
+        "depth",
+        "max_depth",
+        "user_message_id"
+      ]
+    },
+    "CarriedSteer": {
+      "title": "CarriedSteer",
+      "description": "A message the user sent while the run was working.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string",
+          "description": "ISO 8601 with its offset."
+        },
+        "user_id": {
+          "type": ["integer", "null"]
+        },
+        "skills": {
+          "$ref": "#/$defs/MessageSkills"
+        },
+        "client_message_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The clients' own ids of the messages this entry holds."
+        }
+      },
+      "required": ["id", "content", "created_at"]
+    },
+    "MessageSkills": {
+      "title": "MessageSkills",
+      "description": "The skills the user selected for a message, as they were when it was sent.",
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SkillPackage"
+          },
+          "description": "One per id, in the same order."
+        }
+      }
+    },
+    "SkillPackage": {
+      "title": "SkillPackage",
+      "description": "The folder of a skill.",
+      "type": "object",
+      "properties": {
+        "markdown": {
+          "type": "string",
+          "description": "Its SKILL.md."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SkillFile"
+          }
+        }
+      },
+      "required": ["markdown"]
+    },
+    "SkillFile": {
+      "title": "SkillFile",
+      "description": "Another file of the folder; its bytes are in the database.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        },
+        "executable": {
+          "type": "boolean"
+        }
+      },
+      "required": ["path", "sha256", "size"]
+    },
+    "NativeState": {
+      "title": "NativeState",
+      "description": "A turn of the native engine between two provider steps, or within a step whose tool calls all have a result, wait for the user, wait for a subagent or have not started.",
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "integer",
+          "description": "Provider steps begun; all of them are complete."
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "description": "The conversation as the model sees it."
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        },
+        "last_step": {
+          "$ref": "#/$defs/Usage"
+        },
+        "opening": {
+          "type": "boolean",
+          "description": "The images of the opening messages are not loaded yet."
+        },
+        "round": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RoundCall"
+          },
+          "description": "The tool calls of the last step until all of them have a result."
+        },
+        "recent_calls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The last calls, to notice one that repeats itself."
+        },
+        "once_approved": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "Pairs of permission and action the user allowed for this turn."
+        },
+        "arrived": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CarriedSteer"
+          },
+          "description": "Messages of the user that the transcript shows and the model has not seen."
+        },
+        "compaction_due": {
+          "type": "boolean"
+        },
+        "refused_reads": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Images the user refused while messages are prepared."
+        },
+        "notice": {
+          "type": "string",
+          "description": "What the model is to be told before its next step."
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Tools the model was offered, to tell it what changed."
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Skills the model could load, to tell it what changed."
+        }
+      },
+      "required": ["step", "messages", "usage", "last_step"]
+    },
+    "RoundCall": {
+      "title": "RoundCall",
+      "description": "A tool call of the open round and, once it is done, the message with its result.",
+      "type": "object",
+      "properties": {
+        "call": {
+          "$ref": "#/$defs/ToolCall"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Message"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["call"]
+    },
+    "ToolCall": {
+      "title": "ToolCall",
+      "description": "A tool call and how far it got: without a result it is carried out by the next worker, from there.",
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object"
+        },
+        "raw_arguments": {
+          "type": "string"
+        },
+        "queued_id": {
+          "type": "string",
+          "description": "The call as it was announced while the model still wrote it."
+        },
+        "doom_loop": {
+          "type": "boolean",
+          "description": "The call repeats itself; only the user can let it pass."
+        },
+        "title": {
+          "type": "string"
+        },
+        "asked": {
+          "type": "boolean",
+          "description": "The user was asked for this call."
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "started": {
+          "type": "boolean",
+          "description": "The call was announced as running; only a waiting one leaves like this."
+        },
+        "subtask": {
+          "$ref": "#/$defs/Subtask"
+        }
+      },
+      "required": ["call_id", "name", "arguments"]
+    },
+    "Subtask": {
+      "title": "Subtask",
+      "description": "The subagent a call waits for; all empty before it began.",
+      "type": "object",
+      "properties": {
+        "subtask_id": {
+          "type": "string"
+        },
+        "child_session_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "resumed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ClaudeState": {
+      "title": "ClaudeState",
+      "description": "A turn of Claude Code whose transcript, stored on its own, ends with a tool call that was put off. The CLI resumes it and carries that call out first.",
+      "type": "object",
+      "properties": {
+        "transcript": {
+          "type": "string",
+          "description": "The session of the CLI that is resumed."
+        },
+        "pending": {
+          "$ref": "#/$defs/DeferredCall"
+        },
+        "step": {
+          "type": "integer",
+          "description": "The open step of the main agent."
+        },
+        "message_id": {
+          "type": "string",
+          "description": "The answer of the model that step shows."
+        },
+        "message_usage": {
+          "$ref": "#/$defs/Usage"
+        },
+        "finished_usage": {
+          "$ref": "#/$defs/Usage"
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        },
+        "cli_cost": {
+          "type": "number",
+          "description": "What the CLI counts for the whole conversation, earlier turns included."
+        },
+        "turns": {
+          "type": "integer",
+          "description": "Answers of the model that count against the limit of the turn."
+        },
+        "refused": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeferredCall"
+          },
+          "description": "Calls put off beside the pending one, which the model has yet to ask for again."
+        },
+        "once_approved": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "Pairs of permission and action the user allowed for this turn."
+        },
+        "arrived": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CarriedSteer"
+          },
+          "description": "Messages of the user that the chat shows and the CLI has not taken."
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Skills written for the turn; their folders stay in the workspace."
+        }
+      },
+      "required": [
+        "transcript",
+        "pending",
+        "step",
+        "message_id",
+        "message_usage",
+        "finished_usage",
+        "usage",
+        "cli_cost"
+      ]
+    },
+    "DeferredCall": {
+      "title": "DeferredCall",
+      "description": "A tool call of Claude Code that was put off, and how far the chat had followed it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The id the CLI knows the call by."
+        },
+        "public_id": {
+          "type": "string",
+          "description": "The id of its first attempt, which the chat knows it by."
+        },
+        "wire": {
+          "type": "string",
+          "description": "The name of the tool as the CLI sends it."
+        },
+        "identity": {
+          "type": "string",
+          "description": "The same for the same tool with the same arguments only."
+        },
+        "tool": {
+          "type": "string",
+          "description": "The name of the tool in the chat."
+        },
+        "step": {
+          "type": "integer"
+        },
+        "queued": {
+          "type": "boolean",
+          "description": "The chat shows the call."
+        },
+        "asked": {
+          "type": "boolean",
+          "description": "The user was asked to allow the call."
+        },
+        "started": {
+          "type": "boolean",
+          "description": "The call was announced as running; only one that waits for the user's answers leaves like this."
+        },
+        "deferrals": {
+          "type": "integer",
+          "description": "How often the call was put off."
+        }
+      },
+      "required": ["id", "public_id", "wire", "identity", "tool", "step"]
+    },
+    "CodexState": {
+      "title": "CodexState",
+      "description": "A turn of Codex that was interrupted between two steps. Its thread, stored on its own, is resumed with a new turn, which begins with the note instead of a message of the user.",
+      "type": "object",
+      "properties": {
+        "thread": {
+          "type": "string",
+          "description": "The thread of Codex that is resumed."
+        },
+        "note": {
+          "type": "string",
+          "description": "What the model has to know to go on. The chat does not show it."
+        },
+        "usage": {
+          "$ref": "#/$defs/Usage"
+        },
+        "output": {
+          "type": "string",
+          "description": "The text of the answer so far."
+        },
+        "put_off": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PutOffCall"
+          },
+          "description": "Calls the chat shows and the model has yet to ask for again."
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CarriedSteer"
+          },
+          "description": "Messages of the user that the chat shows and the model has not read."
+        },
+        "once_approved": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "Pairs of permission and action the user allowed for this turn."
+        },
+        "subagents": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object"
+          },
+          "description": "The subagents that ended in this turn, by their thread."
+        }
+      },
+      "required": ["thread", "note", "usage"]
+    },
+    "PutOffCall": {
+      "title": "PutOffCall",
+      "description": "A call of an OpenCuria tool by Codex that was not carried out, and how far the chat had followed it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The id of its first attempt, which the chat knows it by."
+        },
+        "tool": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object",
+          "description": "The model has to repeat them exactly to be given the same call."
+        },
+        "title": {
+          "type": "string",
+          "description": "How the chat names the call."
+        },
+        "asked": {
+          "type": "boolean",
+          "description": "The user was asked to allow the call."
+        },
+        "approved": {
+          "type": "boolean"
+        },
+        "started": {
+          "type": "boolean",
+          "description": "The call was announced as running; only one that waits for the user's answers leaves like this."
+        }
+      },
+      "required": ["id", "tool", "arguments"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "A chat message of the conversation with the provider.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string"
+        },
+        "content": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Text, or content blocks of the provider format."
+        },
+        "tool_calls": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "tool_call_id": {
+          "type": ["string", "null"]
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "skill_context": {
+          "type": "string",
+          "description": "The instructions of the message's skills, until they become part of its content."
+        }
+      },
+      "required": ["role"]
+    },
+    "Usage": {
+      "title": "Usage",
+      "description": "Token usage and billed cost.",
+      "type": "object",
+      "properties": {
+        "prompt_tokens": {
+          "type": "integer"
+        },
+        "completion_tokens": {
+          "type": "integer"
+        },
+        "total_tokens": {
+          "type": "integer"
+        },
+        "cost": {
+          "type": "number"
+        }
+      }
+    }
+  }
+}

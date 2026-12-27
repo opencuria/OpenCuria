@@ -9,6 +9,8 @@ from typing import Any, cast
 import pytest
 
 from apps.harness.access.base import RunnerAccessorError, RuntimeArtifactDamagedError
+from apps.harness.contracts.engine import EventNotStoredError
+from apps.harness.contracts.handover import HandoverFailedError, HandoverStateError
 from apps.harness.engines import external_runtime
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
 from apps.harness.engines.claude.session_store import HarnessClaudeSessionStore
@@ -255,6 +257,12 @@ def test_diagnostics_are_bounded_and_recovery_errors_public_only() -> None:
     assert runtime.recovery_message(transcript) == str(transcript)
     damaged = RuntimeArtifactDamagedError("claude-agent")
     assert runtime.recovery_message(damaged) == str(damaged)
+    for failure in (
+        EventNotStoredError("tool_completed"),
+        HandoverFailedError("its state could not be stored"),
+        HandoverStateError(),
+    ):
+        assert runtime.recovery_message(failure) == str(failure) != ""
     assert runtime.recovery_message(RuntimeError("internal detail")) == ""
     assert runtime.recovery_message(RunnerAccessorError("runner detail")) == ""
 

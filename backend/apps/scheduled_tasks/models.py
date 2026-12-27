@@ -17,6 +17,9 @@ if TYPE_CHECKING:
 
     from apps.harness.models.sessions import HarnessMessage, HarnessSession
 
+#: The reason of runs that ended because their process was gone.
+RESTART_REASON = "backend_restart"
+
 
 class ScheduledWorkspace(Protocol):
     """The columns of the ``runners.Workspace`` a schedule runs in it reads.
@@ -193,6 +196,11 @@ class ScheduledTaskRun(models.Model):
     error: models.TextField[str, str] = models.TextField(blank=True, default="")
     reason: models.CharField[str, str] = models.CharField(
         max_length=64, blank=True, default=""
+    )
+    #: The execution worker launching a claimed occurrence; unset when an API
+    #: process launches it.
+    worker_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = models.UUIDField(
+        null=True, blank=True
     )
     created_at = creation_timestamp()
 

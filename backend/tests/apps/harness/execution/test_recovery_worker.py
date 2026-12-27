@@ -1,4 +1,4 @@
-"""Backend restart repair and autonomous external-run recovery."""
+"""Settling what execution workers left behind that are gone."""
 
 from __future__ import annotations
 
@@ -10,19 +10,35 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from asgiref.sync import async_to_sync
 from django.utils import timezone
 
 from apps.harness.engines.runs import HarnessRunService
+from apps.harness.execution import recovery_worker
+from apps.harness.execution.membership import StaleObserver
 from apps.harness.execution.recovery_worker import HarnessRecoveryWorker
+from apps.harness.models.commands import HarnessCommand, HarnessExecutionHeartbeat
+from apps.harness.models.engine_runs import HarnessRun
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessPart, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
+from apps.harness.repositories.commands import (
+    COMPLETED_KEPT_FOR,
+    SteeringSnapshotRepository,
+)
 from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.recovery import RunRecoveryService
 from apps.harness.runs.state import ActiveRun, RunRegistry
+from common.wake_signals import Wake
+from tests.apps.harness.execution.commands_fixtures import (
+    failure_code,
+    present,
+    running,
+)
+from tests.apps.harness.support.helpers import create_session
 
 
 def _record(registry: RunRegistry, key: str) -> ActiveRun:
@@ -38,7 +54,7 @@ def _current_task() -> asyncio.Task[Any]:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_restart_closes_unowned_work_and_preserves_external_attempts(
+def test_a_sweep_settles_work_without_a_run_and_keeps_owned_turns(
     harness_workspace,
 ):
     sessions = []
@@ -97,8 +113,8 @@ def test_restart_closes_unowned_work_and_preserves_external_attempts(
     completed.completed_at = timezone.now()
     completed.finish = "stop"
     completed.save(update_fields=["completed_at", "finish"])
-    assert RunRecoveryService().recover_backend_restart() == 2
-    assert RunRecoveryService().recover_backend_restart() == 0
+    assert RunRecoveryService().settle_unowned() == 2
+    assert RunRecoveryService().settle_unowned() == 0
     for row in [*sessions, *messages, *parts, *turns, completed]:
         row.refresh_from_db()
     for group in requests:
@@ -110,7 +126,6 @@ def test_restart_closes_unowned_work_and_preserves_external_attempts(
     assert parts[0].state == "error"
     assert all(row.status == "rejected" for row in requests[0])
     assert not turns[0].active
-    assert turns[0].holder_tokens == []
     assert turns[0].holder_tokens == []
     assert not turns[0].monitor_required
     assert sessions[1].status == "busy"
@@ -126,21 +141,31 @@ def test_restart_closes_unowned_work_and_preserves_external_attempts(
     assert completed.error == ""
 
 
-async def test_worker_is_singleton_and_survives_failed_sweeps(monkeypatch):
-    restart = Mock(return_value=0)
-    monkeypatch.setattr(RunRecoveryService, "recover_backend_restart", restart)
+class _Workers:
+    """What the membership knows about the other workers."""
+
+    def __init__(self, *dead: uuid.UUID) -> None:
+        self.dead = set(dead)
+        self.died = Wake()
+
+
+def _recovery(*dead: uuid.UUID, **timing: Any) -> HarnessRecoveryWorker:
+    return HarnessRecoveryWorker(AsyncMock(), _Workers(*dead), **timing)
+
+
+async def test_it_starts_once_and_survives_failed_passes(monkeypatch):
+    sweeps: list[bool] = []
     recovered = asyncio.Event()
 
-    sweep_stale = AsyncMock()
-
-    async def sweep(_accessor, **_kwargs):
-        if sweep_stale.await_count == 1:
+    async def repair(*, sweep):
+        sweeps.append(sweep)
+        if len(sweeps) == 1:
             raise RuntimeError("temporary database outage")
-        recovered.set()
+        if len(sweeps) == 3:
+            recovered.set()
 
-    sweep_stale.side_effect = sweep
-    worker = HarnessRecoveryWorker(AsyncMock(), interval=0.001)
-    worker.runs.sweep_stale = sweep_stale
+    worker = _recovery(interval=0.001)
+    monkeypatch.setattr(worker, "repair", repair)
     await worker.start()
     first = worker._task
     assert first is not None
@@ -148,11 +173,150 @@ async def test_worker_is_singleton_and_survives_failed_sweeps(monkeypatch):
     try:
         await asyncio.wait_for(recovered.wait(), timeout=2)
         assert worker._task is first
-        restart.assert_called_once()
+        # The full sweep is repeated until it succeeded once.
+        assert sweeps[:3] == [True, True, False]
     finally:
         await worker.stop()
     assert worker._task is None
     assert first.done()
+
+
+async def test_an_unreachable_runner_does_not_hold_up_the_start(monkeypatch):
+    monkeypatch.setattr(recovery_worker, "FIRST_PASS_SECONDS", 0.01)
+    worker = _recovery()
+    monkeypatch.setattr(worker, "repair", AsyncMock(side_effect=asyncio.Event().wait))
+    await asyncio.wait_for(worker.start(), 2)
+    await asyncio.wait_for(worker.stop(), 2)
+
+
+async def test_a_dead_worker_is_repaired_at_once_with_a_full_sweep(monkeypatch):
+    sweeps: asyncio.Queue[bool] = asyncio.Queue()
+
+    async def repair(*, sweep):
+        sweeps.put_nowait(sweep)
+
+    workers = _Workers()
+    worker = HarnessRecoveryWorker(AsyncMock(), workers, interval=3600)
+    monkeypatch.setattr(worker, "repair", repair)
+    await worker.start()
+    try:
+        assert await asyncio.wait_for(sweeps.get(), 2) is True
+        workers.dead.add(uuid.uuid4())
+        workers.died.set()
+        assert await asyncio.wait_for(sweeps.get(), 2) is True
+    finally:
+        await worker.stop()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_repair_ends_only_what_dead_workers_owned(harness_workspace):
+    """Commands, runs and busy sessions of living workers stay untouched."""
+    living, dead = present(state="draining"), present(state="draining", age=90)
+    sessions = [create_session(harness_workspace) for _ in range(3)]
+    kept, lost = running(sessions[0], living), running(sessions[1], dead)
+    HarnessSession.objects.filter(id=sessions[2].id).update(status="busy")
+    commands = [
+        HarnessCommand.objects.create(
+            kind="abort",
+            state="claimed",
+            owner_id=owner,
+            claimed_at=timezone.now(),
+            payload_encrypted="",
+        )
+        for owner in (living, dead)
+    ]
+    long_ago = timezone.now() - 2 * COMPLETED_KEPT_FOR
+    HarnessCommand.objects.create(
+        kind="abort",
+        state="completed",
+        owner_id=dead,
+        claimed_at=long_ago,
+        completed_at=long_ago,
+    )
+    HarnessCommand.objects.filter(state="completed").update(created_at=long_ago)
+    for session in sessions:
+        SteeringSnapshotRepository.set(session.id, [{"id": "1", "text": "next"}])
+
+    worker = _recovery(dead)
+    async_to_sync(worker.repair)(sweep=True)
+
+    assert set(HarnessCommand.objects.values_list("pk", flat=True)) == {
+        command.pk for command in commands
+    }
+
+    assert not HarnessExecutionHeartbeat.objects.filter(owner_id=dead).exists()
+    for row in (kept, lost, *sessions, *commands):
+        row.refresh_from_db()
+    assert [kept.status, lost.status] == ["running", "interrupted"]
+    assert [session.status for session in sessions] == ["busy", "idle", "idle"]
+    assert commands[0].state == "claimed"
+    assert failure_code(commands[1]) == "execution_interrupted"
+    assert [bool(SteeringSnapshotRepository.get(row.id)) for row in sessions] == [
+        True,
+        False,
+        False,
+    ]
+    assert lost.assistant_message.finish == "aborted"
+    publish = worker.publisher.publish_recovered_run
+    assert isinstance(publish, AsyncMock)
+    publish.assert_awaited_once()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_worker_that_came_back_keeps_its_runs(harness_workspace):
+    """The last beat decides: it returned between the look and the repair."""
+    owner = present(state="draining")
+    run = running(create_session(harness_workspace), owner)
+    async_to_sync(_recovery(owner).repair)(sweep=True)
+    run.refresh_from_db()
+    assert run.status == "running"
+    assert HarnessExecutionHeartbeat.objects.filter(owner_id=owner).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_run_its_living_worker_forgot_is_recovered_after_two_looks(
+    harness_workspace,
+):
+    owner = present()
+    now = 0.0
+    observer = StaleObserver(seconds=60, max_gap=90, clock=lambda: now)
+    worker = _recovery(overdue=observer)
+    run = running(create_session(harness_workspace), owner)
+    HarnessRun.objects.filter(id=run.id).update(
+        heartbeat_at=timezone.now() - timedelta(minutes=10)
+    )
+    async_to_sync(worker.repair)(sweep=False)
+    run.refresh_from_db()
+    assert run.status == "running"
+    now = 61.0
+    async_to_sync(worker.repair)(sweep=False)
+    run.refresh_from_db()
+    assert run.status == "interrupted"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_run_with_an_unreachable_runner_waits_and_the_others_do_not(
+    harness_workspace, monkeypatch
+):
+    monkeypatch.setattr(
+        recovery_worker,
+        "create_harness_accessor",
+        AsyncMock(side_effect=ConnectionError("runner offline")),
+    )
+    gone = uuid.uuid4()
+    leased = running(
+        create_session(harness_workspace, harness_id="codex"),
+        gone,
+        lease_id=uuid.uuid4(),
+        lease_epoch="1",
+    )
+    plain = running(create_session(harness_workspace), gone)
+    async_to_sync(_recovery().repair)(sweep=True)
+    for row in (leased, plain):
+        row.refresh_from_db()
+    assert [leased.status, plain.status] == ["running", "interrupted"]
+    leased.session.refresh_from_db()
+    assert leased.session.status == "busy"
 
 
 @pytest.mark.django_db(transaction=True)
@@ -185,7 +349,7 @@ async def test_external_projections_wait_for_ancestor_lease_but_keep_independent
     independent, independent_message, _ = child("codex", parent=root, owned=True)
     _nested, nested_message, _ = child("codex", parent=independent)
     _native, native_message, _ = child("native", parent=root)
-    assert RunRecoveryService().recover_backend_restart() == 1
+    assert RunRecoveryService().settle_unowned() == 1
     native_message.refresh_from_db()
     projection_message.refresh_from_db()
     assert native_message.finish == "aborted"
@@ -231,7 +395,7 @@ async def test_recovery_publication_preserves_a_newly_admitted_turn(
         ),
         assistant_message=SimpleNamespace(id=uuid.uuid4()),
     )
-    worker = HarnessRecoveryWorker(service)
+    worker = HarnessRecoveryWorker(service, _Workers())
     monkeypatch.setattr(worker.runs.repository, "get_by_id", lambda _identity: row)
     await worker._publish_recovered(uuid.uuid4())
     reconcile.assert_called_once_with(row.session.id, row.assistant_message.id)
@@ -366,7 +530,7 @@ async def test_recovery_does_not_publish_stale_idle_over_local_fresh_admission(
         ),
         assistant_message=SimpleNamespace(id=recovered_message_id),
     )
-    worker = HarnessRecoveryWorker(service)
+    worker = HarnessRecoveryWorker(service, _Workers())
     monkeypatch.setattr(worker.runs.repository, "get_by_id", lambda _identity: row)
     await worker._publish_recovered(uuid.uuid4())
     service.emit_frontend.assert_not_awaited()
@@ -397,9 +561,9 @@ async def test_explicit_attempt_cleanup_reconciles_only_after_confirmation(recov
     service.reconcile_recovered_run = reconcile
     session = HarnessSession(id=uuid.uuid4(), harness_id="codex")
     if recovered:
-        assert await service.ensure_external_attempt_reconciled(session, force=True)
+        assert await service.ensure_run_reconciled(session, force=True)
         reconcile.assert_called_once_with(session.id, attempt.assistant_message_id)
     else:
         with pytest.raises(ConflictError, match="cleanup pending"):
-            await service.ensure_external_attempt_reconciled(session, force=True)
+            await service.ensure_run_reconciled(session, force=True)
         reconcile.assert_not_called()

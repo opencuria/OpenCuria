@@ -2,16 +2,18 @@
 
 ``RunTimeline`` turns runner stream events into ``HarnessPart`` rows and the
 matching bounded live deltas (``harness.part_updated``, subtask and todo
-events), and settles parts a run left open. It owns the per-run stream cursors
-kept in the run context (``text_part_id``, ``reasoning_part_id``,
-``step_parts`` and ``subtask_parts``) and its :class:`StreamBuffer`; tool calls
-are matched to their part by :class:`ToolCallParts`. Run admission, abort, user
-gates and finalization stay with ``HarnessService``.
+events), and settles parts a run left open. It owns the cursors ``step_parts``
+and ``subtask_parts`` of the run context and the run's :class:`StreamBuffer`,
+whose text :class:`StreamParts` stores; tool calls are matched to their part by
+:class:`ToolCallParts`. Run admission, abort, user gates and finalization stay
+with ``HarnessService``.
 """
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 import anyio
@@ -26,9 +28,11 @@ from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
 from apps.harness.todos.domain import TodoItem, TodoList
 from apps.harness.todos.service import TodoService
+from common.database_outages import outlast_outage_sync
 from common.generated import realtime_frontend as frontend_events
 
 from .stream_buffer import StreamBuffer, StreamChunk, StreamKind
+from .stream_parts import StreamParts
 from .tool_call_parts import ToolCallParts
 
 log = structlog.get_logger(__name__)
@@ -132,6 +136,9 @@ class RunTimeline:
         self.parts = parts
         self._run_context = run_context
         self._emit = emit
+        self.stream_parts = StreamParts(
+            messages=messages, parts=parts, run_context=run_context
+        )
         self.tool_calls = ToolCallParts(
             parts=parts, run_context=run_context, media=media
         )
@@ -202,7 +209,7 @@ class RunTimeline:
         stream = run_ctx.get("stream")
         if stream is None:
             stream = run_ctx["stream"] = StreamBuffer(
-                self._store_text, self._publish_text
+                self.stream_parts.store, self._publish_text
             )
         return stream
 
@@ -227,45 +234,16 @@ class RunTimeline:
             finally:
                 stream.discard()
 
-    async def _store_text(self, chunk: StreamChunk) -> str:
-        """Append a chunk to its running part and return the part's id.
-
-        A change between text and reasoning first completes the other running
-        part, so the two never merge; ``step_finish`` and every new tool,
-        subtask, patch, agent or compaction part complete both. The run's
-        ``write_guard``, if any, raises once this worker may no longer write.
-        """
-        run_ctx = self._run_context(str(chunk.session.id))
-        if (guard := run_ctx.get("write_guard")) is not None:
-            await guard()
-        slot, other = (
-            ("text_part_id", "reasoning_part_id")
-            if chunk.kind == "text"
-            else ("reasoning_part_id", "text_part_id")
-        )
-        await self._complete_stream_part(run_ctx, other)
-        part_id: str | None = run_ctx.get(slot)
-        if part_id is None:
-            part = await sync_to_async(self.parts.create)(
-                message_id=chunk.assistant.id,
-                type=chunk.kind,
-                state="running",
-                meta={"step": chunk.step},
-            )
-            part_id = run_ctx[slot] = str(part.id)
-        if chunk.kind == "text":
-            await sync_to_async(self.messages.append_content)(
-                chunk.assistant, chunk.text, text_part_id=part_id
-            )
-        else:
-            await sync_to_async(self.parts.append_output_by_id)(part_id, chunk.text)
-        return part_id
-
     async def _publish_text(self, chunk: StreamChunk, part_id: str) -> None:
         await self._publish(
             chunk.session,
             chunk.assistant,
-            {"delta": {chunk.kind: chunk.text}, "step": chunk.step, "part_id": part_id},
+            {
+                "delta": {chunk.kind: chunk.text},
+                "step": chunk.step,
+                "part_id": part_id,
+                "text_offset": chunk.offset,
+            },
         )
 
     async def _on_part_updated(
@@ -331,6 +309,7 @@ class RunTimeline:
         part = await sync_to_async(self.parts.create)(
             message_id=assistant.id,
             type="step-start",
+            id=event.get("record_id"),
             state="running",
             meta={"step": step},
         )
@@ -487,6 +466,7 @@ class RunTimeline:
         part = await sync_to_async(self.parts.create)(
             message_id=assistant.id,
             type="patch",
+            id=event.get("record_id"),
             state="completed",
             call_id=str(event.get("call_id", "")),
             title=str(event.get("title", "")),
@@ -519,6 +499,7 @@ class RunTimeline:
         part = await sync_to_async(self.parts.create)(
             message_id=assistant.id,
             type="compaction",
+            id=event.get("record_id"),
             state="completed",
             title="Session compacted",
             output=str(event.get("summary", "") or ""),
@@ -555,14 +536,6 @@ class RunTimeline:
             workspace_id,
         )
 
-    async def _complete_part(self, part_id: str | None) -> None:
-        """Mark a persisted part completed if it still exists."""
-        if part_id is None:
-            return
-        part = await sync_to_async(self.parts.get_by_id)(part_id)
-        if part is not None:
-            await sync_to_async(self.parts.mark_state)(part, "completed")
-
     async def _record_step_finish(
         self, session: HarnessSession, assistant: HarnessMessage, event: dict[str, Any]
     ) -> None:
@@ -580,32 +553,30 @@ class RunTimeline:
             total_tokens=int(tokens.get("total_tokens", 0)),
             cost=float(event.get("cost", 0.0) or 0.0),
         )
-        await sync_to_async(self.messages.add_usage)(
-            assistant,
-            prompt_tokens=usage.prompt_tokens,
-            completion_tokens=usage.completion_tokens,
-            total_tokens=usage.total_tokens,
-            cost=usage.cost,
-        )
         run_ctx = self._run_context(str(session.id))
         # Close the matching step-start part; a step without one is not an
         # error. Closing the step's reasoning and text parts (the frontend
         # closes them live) makes the next step start fresh parts, so the
         # final answer stays after tools in created_at order.
-        await self._complete_part(run_ctx.get("step_parts", {}).pop(str(step), None))
-        await self._complete_part(run_ctx.pop("reasoning_part_id", None))
-        await self._complete_part(run_ctx.pop("text_part_id", None))
-        part = await sync_to_async(self.parts.create)(
-            message_id=assistant.id,
-            type="step-finish",
-            state="completed",
+        open_parts: list[tuple[dict[str, Any], str]] = [
+            (run_ctx.get("step_parts", {}), str(step)),
+            (run_ctx, "reasoning_part_id"),
+            (run_ctx, "text_part_id"),
+        ]
+        part = await sync_to_async(self.messages.finish_step)(
+            assistant,
+            usage=usage,
+            open_part_ids=[slots[key] for slots, key in open_parts if slots.get(key)],
             meta={
                 "step": step,
                 "tokens": tokens,
                 "cost": event.get("cost", 0.0),
                 **context,
             },
+            part_id=event.get("record_id"),
         )
+        for slots, key in open_parts:
+            slots.pop(key, None)
         await self._publish(
             session,
             assistant,
@@ -632,6 +603,7 @@ class RunTimeline:
         part = await sync_to_async(self.parts.create)(
             message_id=assistant.id,
             type="subtask",
+            id=event.get("record_id"),
             state="running",
             title=str(event.get("description", "")),
             meta={
@@ -660,16 +632,10 @@ class RunTimeline:
             event_name=FRONTEND_EVENT_SUBTASK_STARTED,
         )
 
-    async def _complete_stream_part(self, run_ctx: dict[str, Any], slot: str) -> None:
-        """Complete+clear one running text/reasoning stream slot (best-effort)."""
-        await self._complete_part(run_ctx.pop(slot, None))
-
     async def close_stream_parts(self, session: HarnessSession) -> None:
         """Close open text/reasoning streams before a non-text part boundary."""
         await self._stream(session).flush()
-        run_ctx = self._run_context(str(session.id))
-        await self._complete_stream_part(run_ctx, "text_part_id")
-        await self._complete_stream_part(run_ctx, "reasoning_part_id")
+        await self.stream_parts.close(str(session.id))
 
     async def _finish_subtask_part(
         self, session: HarnessSession, event: dict[str, Any]
@@ -680,9 +646,9 @@ class RunTimeline:
         part_id = (
             self._run_context(str(session.id)).get("subtask_parts", {}).get(subtask_id)
         )
-        part = None
-        if part_id is not None:
-            part = await sync_to_async(self.parts.get_by_id)(part_id)
+        if part_id is None:
+            return
+        part = await sync_to_async(self.parts.get_by_id)(part_id)
         if part is None:
             return
         state = "completed" if status == "completed" else "error"
@@ -783,16 +749,17 @@ class RunTimeline:
     ) -> None:
         """Persist the non-streamed tail remainder as its own text part."""
         run_ctx = self._run_context(str(session.id))
-        part_id = run_ctx.get("text_part_id")
-        part = None
-        if part_id is not None:
-            part = await sync_to_async(self.parts.get_by_id)(part_id)
-        if part is None:
-            part = await sync_to_async(self.parts.create)(
+        part_id = run_ctx["text_part_id"] = run_ctx.get("text_part_id") or str(
+            uuid.uuid4()
+        )
+        part = await outlast_outage_sync(
+            partial(
+                self.parts.create,
                 message_id=assistant.id,
+                id=part_id,
                 type="text",
                 state="running",
                 meta={"step": None, "tail": True},
             )
-            run_ctx["text_part_id"] = str(part.id)
-        await sync_to_async(self.parts.append_output)(part, remainder)
+        )
+        await outlast_outage_sync(self.parts.append_output, part, remainder)

@@ -140,15 +140,14 @@ async def test_general_child_can_write_in_plan_mode_without_approval(
     )
     assert permission_decision(result) == "ask"
     assert engine.tool_events["general-child-write"]["permission_decision"] == "allow"
-    assert "general-child-write" not in engine._native_file_snapshots
-    permission = await bridge.can_use_tool(
+    assert "general-child-write" in engine._native_file_snapshots
+    permission = bridge.can_use_tool(
         engine,
         "Write",
         args,
         ToolPermissionContext(tool_use_id="general-child-write"),
     )
     assert isinstance(permission, PermissionResultAllow)
-    assert "general-child-write" in engine._native_file_snapshots
     assert callbacks == []
 
 
@@ -202,7 +201,7 @@ async def test_new_unscoped_features_never_start_or_reach_approval(
     assert permission_decision(result) == "deny"
     assert "unscoped" not in engine.pending_task_tool_ids
     assert not any(event["type"] == "tool_started" for event in events)
-    response = await bridge.can_use_tool(
+    response = bridge.can_use_tool(
         engine,
         source_name,
         arguments,

@@ -5,10 +5,11 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
-from django.test import Client
+from django.test import Client, RequestFactory
 from ninja.conf import settings as ninja_settings
 
 from apps.accounts import auth_backends
+from apps.accounts.api_auth import CredentialRateThrottle
 from apps.accounts.auth_backends import FailedLogins
 from apps.accounts.models import User
 from common.exceptions import TooManyAttemptsError
@@ -81,6 +82,17 @@ def test_token_endpoints_are_throttled(
 
     assert 429 not in statuses[:10]
     assert statuses[10] == 429
+
+
+def test_guessed_passwords_leave_the_budget_of_other_endpoints_alone(
+    rf: RequestFactory,
+) -> None:
+    """Devices behind the same address must still renew their tokens."""
+    login, refresh = CredentialRateThrottle("login"), CredentialRateThrottle("refresh")
+    request = rf.get("/")
+
+    assert [login.allow_request(request) for _ in range(11)] == [True] * 10 + [False]
+    assert refresh.allow_request(request)
 
 
 def test_failed_logins_lock_the_email_across_addresses(

@@ -305,6 +305,21 @@ def test_resolve_permission(
     assert PermissionAllowlist.objects.count() == int(response == "always")
 
 
+def test_an_answer_that_comes_second_changes_nothing(
+    pending_request: PermissionRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two clients saw the request open; the first answer counts."""
+    service = _service()
+    seen = service.requests.get_pending(pending_request.id)
+    service.resolve(pending_request.id, "reject")
+    monkeypatch.setattr(service.requests, "get_pending", lambda _id: seen)
+    with pytest.raises(LookupError, match=f"'{pending_request.id}' not found"):
+        service.resolve(pending_request.id, "always")
+    pending_request.refresh_from_db()
+    assert pending_request.status == "rejected"
+    assert not PermissionAllowlist.objects.exists()
+
+
 def test_allowlist_scope_and_action_matching(
     pending_request: PermissionRequest,
 ) -> None:

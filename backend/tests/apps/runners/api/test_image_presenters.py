@@ -18,7 +18,12 @@ from apps.runners.enums import RunnerStatus
 from apps.runners.models.images import ImageBuildJob, ImageDefinition
 from apps.runners.services.image_versions import ImageVersionService
 from common.guest_os import WINDOWS
-from tests.apps.runners.factories import create_built_image, create_image, make_line
+from tests.apps.runners.factories import (
+    create_built_image,
+    create_image,
+    make_line,
+    take_away,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -67,6 +72,12 @@ def test_a_built_version_names_its_recipe_and_build_runner(runner, user):
     assert out.source_definition_name == job.image_definition.name
     assert out.source_runner_online is False
     assert out.guest_os == "linux"
+
+
+def test_images_of_a_runner_that_is_away_for_a_moment_stay_usable(runner, user):
+    image = create_image(runner, user)
+    take_away(runner)
+    assert image_instance_to_out(image).source_runner_online is True
 
 
 def test_retired_versions_and_deactivated_builds_are_deactivated(runner, user):

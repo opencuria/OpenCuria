@@ -26,6 +26,8 @@ from apps.runners.realtime.sio_server import create_sio_app
 from apps.runners.services import reply_routing
 from apps.workspace_files.realtime.file_links import PREFIX as FILES_PREFIX
 from apps.workspace_files.realtime.file_links import workspace_files_app
+from common import realtime
+from common.server_end import EndingEventStreams, announce_end
 from common.wake_signals import wake_signals
 
 log = structlog.get_logger(__name__)
@@ -35,14 +37,14 @@ log = structlog.get_logger(__name__)
 ASGIApp = Callable[..., Awaitable[None]]
 
 django_asgi: ASGIApp = get_asgi_application()
-preview_asgi: ASGIApp = preview_ingress
+preview_asgi: ASGIApp = EndingEventStreams(preview_ingress)
 sio_asgi = create_sio_app(register_frontend_handlers)
 public_mcp = PublicMcpEndpoint()
 
 #: Path prefixes of the apps besides Django, which serves everything else.
 ROUTES: tuple[tuple[tuple[str, ...], ASGIApp], ...] = (
     (("/ws/desktop/",), desktop_proxy_app),
-    ((f"{GATEWAY_PREFIX}/",), app_backend_gateway),
+    ((f"{GATEWAY_PREFIX}/",), EndingEventStreams(app_backend_gateway)),
     ((FILES_PREFIX,), workspace_files_app),
     (("/ws/runner", "/ws/frontend", "/socket.io"), sio_asgi),
 )
@@ -63,6 +65,7 @@ async def _lifespan(receive: ASGIReceiveCallable, send: ASGISendCallable) -> Non
                     await send({"type": "lifespan.startup.failed", "message": str(exc)})
                     return
                 await serving.enter_async_context(public_mcp.running())
+                serving.callback(announce_end(realtime.tell_frontends_of_end))
                 await send({"type": "lifespan.startup.complete"})
             elif message["type"] == "lifespan.shutdown":
                 await serving.aclose()

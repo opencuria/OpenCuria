@@ -1,4 +1,4 @@
-"""External engine run attempts and encrypted transcripts."""
+"""Durable runs of all engines and encrypted transcripts."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class HarnessRunStatus(models.TextChoices):
-    """Durable lifecycle states of one external-engine attempt."""
+    """Durable lifecycle states of one run."""
 
     STARTING = "starting", "Starting"
     RUNNING = "running", "Running"
@@ -28,12 +28,31 @@ class HarnessRunStatus(models.TextChoices):
     ERROR = "error", "Error"
 
 
-class HarnessRun(models.Model):
-    """Durable attempt ownership for an engine-backed assistant turn.
+#: A run in one of these states still occupies its session.
+LIVE_RUN_STATUSES = (
+    HarnessRunStatus.STARTING,
+    HarnessRunStatus.RUNNING,
+    HarnessRunStatus.CLOSING,
+)
 
-    The owner token fences writes from a worker after its lease has been
-    superseded. Lease identity is metadata only; credentials and prompt data
-    must never be stored here.
+
+class HarnessHandoverStatus(models.TextChoices):
+    """Where a run is on its way from a draining worker to the active one."""
+
+    NONE = "", "None"
+    #: Its worker asked it to pause at its next safe point.
+    REQUESTED = "requested", "Requested"
+    #: Paused without a worker; the active worker adopts it.
+    READY = "ready", "Ready"
+
+
+class HarnessRun(models.Model):
+    """Durable ownership of one assistant turn, for every engine.
+
+    The execution worker in ``worker_id`` drives the run. The owner token fences
+    its writes: whoever takes the run over rotates the token, and every write of
+    the former owner fails from then on. Lease identity is metadata only;
+    credentials and prompt data must never be stored here in plain text.
     """
 
     session_id: uuid.UUID
@@ -89,6 +108,27 @@ class HarnessRun(models.Model):
     completed_at: models.DateTimeField[datetime | None, datetime | None] = (
         models.DateTimeField(null=True, blank=True)
     )
+    #: Unset without an owner and on runs of the previous release.
+    worker_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = models.UUIDField(
+        null=True, blank=True
+    )
+    handover_status: models.CharField[str, str] = models.CharField(
+        max_length=16,
+        choices=HarnessHandoverStatus.choices,
+        blank=True,
+        default=HarnessHandoverStatus.NONE,
+        db_default=HarnessHandoverStatus.NONE,
+    )
+    handover_requested_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
+    #: What the next worker needs to continue the run (encrypted JSON).
+    handover_state_encrypted: models.TextField[str, str] = models.TextField(
+        blank=True, default="", db_default=""
+    )
+    handover_count: models.PositiveIntegerField[int, int] = models.PositiveIntegerField(
+        default=0, db_default=0
+    )
 
     class Meta:
         db_table = "harness_run"
@@ -101,13 +141,7 @@ class HarnessRun(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["session"],
-                condition=models.Q(
-                    status__in=[
-                        HarnessRunStatus.STARTING,
-                        HarnessRunStatus.RUNNING,
-                        HarnessRunStatus.CLOSING,
-                    ]
-                ),
+                condition=models.Q(status__in=list(LIVE_RUN_STATUSES)),
                 name="harness_run_one_live_per_session",
             ),
         ]

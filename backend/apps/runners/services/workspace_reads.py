@@ -15,7 +15,6 @@ from typing import Any
 from apps.credentials.services.credentials import CredentialSvc
 from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.plugins.services.workspace_selection import WorkspacePluginService
-from apps.runners.enums import RunnerStatus
 from apps.runners.exceptions import WorkspaceNotFoundError
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.disk_usage import WorkspaceDiskUsage
@@ -67,7 +66,7 @@ class WorkspaceReadService:
             related.base_image.name if related.base_image is not None else None
         )
         return {
-            "runner_online": related.runner_status == RunnerStatus.ONLINE.value,
+            "runner_online": related.runner_online,
             "base_image_name": base_image_name or None,
         }
 

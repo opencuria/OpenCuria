@@ -123,9 +123,11 @@ async def test_rpc_server_request_does_not_block_response_pump():
         ).encode()
     )
     assert await asyncio.wait_for(request, 1) == {"ok": True}
+    following = asyncio.create_task(rpc.event())
     gate.set()
     assert (await stream.output.get())["id"] == 0
     await rpc.close()
+    await asyncio.gather(following, return_exceptions=True)
 
 
 @pytest.mark.parametrize(

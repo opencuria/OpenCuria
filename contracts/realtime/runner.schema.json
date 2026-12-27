@@ -108,6 +108,9 @@
         },
         "harness:process_verify_result": {
           "$ref": "#/$defs/ProcessListResult"
+        },
+        "runner:update_status": {
+          "$ref": "#/$defs/RunnerUpdateState"
         }
       },
       "required": [
@@ -139,6 +142,7 @@
         "runner:inventory",
         "runner:register",
         "runner:system_metrics",
+        "runner:update_status",
         "terminal:closed",
         "terminal:output",
         "terminal:started",
@@ -284,6 +288,9 @@
         },
         "git:operation": {
           "$ref": "#/$defs/GitOperation"
+        },
+        "request:ack": {
+          "$ref": "#/$defs/RequestAck"
         }
       },
       "required": [
@@ -308,6 +315,7 @@
         "inventory:refresh",
         "operation:ack",
         "operation:inspect_request",
+        "request:ack",
         "task:start_desktop",
         "task:start_terminal",
         "task:stop_desktop",
@@ -680,6 +688,40 @@
           ],
           "additionalProperties": false,
           "title": "WorkspaceStreamCloseCall"
+        },
+        "runner:update": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/RunnerUpdate"
+            },
+            "ack": {
+              "$ref": "#/$defs/RunnerUpdateAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "RunnerUpdateCall"
+        },
+        "terminal:attach": {
+          "type": "object",
+          "properties": {
+            "payload": {
+              "$ref": "#/$defs/TerminalAttach"
+            },
+            "ack": {
+              "$ref": "#/$defs/TerminalAttachAck"
+            }
+          },
+          "required": [
+            "payload",
+            "ack"
+          ],
+          "additionalProperties": false,
+          "title": "TerminalAttachCall"
         }
       },
       "required": [
@@ -691,6 +733,7 @@
         "files:editor_write",
         "operation:inspect",
         "operation:seal",
+        "runner:update",
         "task:build_image",
         "task:create_image_instance",
         "task:create_workspace",
@@ -701,6 +744,7 @@
         "task:resume_workspace",
         "task:stop_workspace",
         "task:update_workspace",
+        "terminal:attach",
         "workspace:stream_close",
         "workspace:stream_input",
         "workspace:stream_start"
@@ -1897,6 +1941,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "description": "Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect."
         }
       },
       "required": [
@@ -1978,6 +2026,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "description": "Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect."
         }
       },
       "required": [
@@ -2050,6 +2102,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "description": "Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect."
         }
       },
       "required": [
@@ -2165,6 +2221,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "description": "Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect."
         }
       },
       "required": [
@@ -2250,6 +2310,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "description": "Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect."
         }
       },
       "required": [
@@ -2501,6 +2565,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "description": "Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect."
         }
       },
       "required": [
@@ -2526,6 +2594,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "description": "Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect."
         }
       },
       "required": [
@@ -2637,6 +2709,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "description": "Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect."
         }
       },
       "required": [
@@ -2663,6 +2739,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "description": "Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect."
         }
       },
       "required": [
@@ -2694,6 +2774,21 @@
         "workspace_id",
         "request_id",
         "expected"
+      ]
+    },
+    "RequestAck": {
+      "type": "object",
+      "description": "The replies of these requests arrived; the runner may drop them.",
+      "properties": {
+        "request_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "request_ids"
       ]
     },
     "RunnerHeartbeat": {
@@ -2794,6 +2889,28 @@
           "required": [
             "epoch"
           ]
+        },
+        "version": {
+          "type": "string",
+          "description": "Version of the runner; absent before 1.0."
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional behaviour this runner supports. The backend branches on these, never on the version: streams.resume, requests.replay, terminals.attach, runner.update."
+        },
+        "update": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RunnerUpdateState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last self-update of this host, if any."
         }
       },
       "required": [
@@ -2841,6 +2958,65 @@
         "disk_used_bytes",
         "disk_total_bytes",
         "vm_metrics"
+      ]
+    },
+    "RunnerUpdate": {
+      "type": "object",
+      "description": "Update the runner to a version. The runner fetches and verifies the release itself. This call never changes: every older runner must understand it.",
+      "properties": {
+        "request_id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "version"
+      ]
+    },
+    "RunnerUpdateAck": {
+      "type": "object",
+      "description": "Whether the runner accepted the update.",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok"
+      ]
+    },
+    "RunnerUpdateState": {
+      "type": "object",
+      "description": "Progress or outcome of a runner self-update.",
+      "properties": {
+        "state": {
+          "enum": [
+            "waiting",
+            "preparing",
+            "switching",
+            "done",
+            "failed"
+          ],
+          "description": "waiting: for running image builds and captures."
+        },
+        "target": {
+          "type": "string",
+          "description": "Version the update installs."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the update failed, without secrets or paths."
+        }
+      },
+      "required": [
+        "state",
+        "target"
       ]
     },
     "RuntimeInventory": {
@@ -3103,6 +3279,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "resumed": {
+          "type": "boolean",
+          "description": "The stream was already running under this connection id."
         }
       },
       "required": [
@@ -3124,6 +3304,10 @@
         "data": {
           "type": "string",
           "description": "Base64 encoded bytes."
+        },
+        "sequence": {
+          "type": "integer",
+          "description": "Number of this write, from 1; a repeated number is applied once (streams.resume)."
         }
       },
       "required": [
@@ -3151,6 +3335,10 @@
         "data": {
           "type": "string",
           "description": "Base64 encoded bytes."
+        },
+        "position": {
+          "type": "integer",
+          "description": "Offset of the first byte of data in this stream (streams.resume)."
         }
       },
       "required": [
@@ -3169,6 +3357,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "closed": {
+          "type": "boolean",
+          "description": "The owner closed the stream: the runner ends it. Any other refusal is retried."
         }
       },
       "required": [
@@ -3184,6 +3376,10 @@
         },
         "error": {
           "type": "string"
+        },
+        "closed": {
+          "type": "boolean",
+          "description": "The owner closed the stream: the runner ends it. Any other refusal is retried."
         }
       },
       "required": [
@@ -3251,6 +3447,61 @@
         "workspace_id",
         "connection_id",
         "kind"
+      ]
+    },
+    "TerminalAttach": {
+      "type": "object",
+      "description": "Attach a client of the owner to a running PTY; output follows from the position.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Next output byte the client needs; null: everything still kept."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id",
+        "owner"
+      ]
+    },
+    "TerminalAttachAck": {
+      "type": "object",
+      "description": "Whether the PTY still runs and where its output continues.",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "position": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "enum": [
+            "unknown"
+          ],
+          "description": "unknown: the terminal is gone."
+        }
+      },
+      "required": [
+        "ok"
       ]
     },
     "TerminalClose": {
@@ -3339,6 +3590,10 @@
         "data": {
           "type": "string",
           "description": "Base64 encoded bytes."
+        },
+        "position": {
+          "type": "integer",
+          "description": "Offset of the first byte of data in the terminal's output."
         }
       },
       "required": [
@@ -3401,6 +3656,10 @@
         },
         "rows": {
           "type": "integer"
+        },
+        "owner": {
+          "type": "string",
+          "description": "Opaque id of the user the terminal belongs to."
         }
       },
       "required": [
@@ -3420,6 +3679,10 @@
         },
         "terminal_id": {
           "type": "string"
+        },
+        "position": {
+          "type": "integer",
+          "description": "Offset of the next output byte."
         }
       },
       "required": [

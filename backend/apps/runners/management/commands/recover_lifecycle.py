@@ -1,6 +1,8 @@
 """Independent durable delivery worker; Redis is transport only."""
 
 import asyncio
+import contextlib
+import signal
 
 import socketio
 import structlog
@@ -18,6 +20,13 @@ from common.systemd import notify_systemd
 logger = structlog.get_logger(__name__)
 
 
+async def _pause(stopped: asyncio.Event, seconds: float) -> None:
+    """Wait until the next tick is due or the worker is told to stop."""
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(seconds):
+            await stopped.wait()
+
+
 class Command(BaseCommand):
     """Deliver and reconcile durable lifecycle commands next to the ASGI app."""
 
@@ -32,7 +41,8 @@ class Command(BaseCommand):
         """Isolate whole-tick failures and back off without abandoning intents.
 
         Commands reach the runners through the Socket.IO server of the API
-        process, so the worker publishes on the same Redis channel.
+        process, so the worker publishes on the same Redis channel. A signal ends
+        the loop after the current tick.
         """
         redis_url: str | None = settings.SOCKETIO_REDIS_URL
         if redis_url is None:
@@ -46,13 +56,18 @@ class Command(BaseCommand):
             write_only=True,
         )
         service = RecoveryService()
+        stopped = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            # As PID 1 of its container Python would ignore SIGTERM otherwise.
+            loop.add_signal_handler(signum, stopped.set)
         failures = 0
         ready = False
         logger.info("lifecycle_worker_started")
         async with Redis.from_url(
             redis_url, socket_connect_timeout=5, socket_timeout=5
         ) as broker:
-            while True:
+            while not stopped.is_set():
                 try:
                     # Redis delivery must work even when there are no due rows.
                     await broker.ping()
@@ -79,4 +94,5 @@ class Command(BaseCommand):
                     notify_systemd(
                         f"STATUS=Lifecycle recovery tick failed ({failures})"
                     )
-                await asyncio.sleep(min(60, 2 ** min(failures + 1, 6)))
+                await _pause(stopped, min(60, 2 ** min(failures + 1, 6)))
+        logger.info("lifecycle_worker_stopped")

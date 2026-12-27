@@ -25,7 +25,9 @@ from apps.harness.redaction import StreamingRedactor
 from apps.harness.tools.base import ToolRegistry
 
 from .background_tasks import BackgroundTaskGate
-from .events import WorkflowRun
+from .carry import ClaudeState
+from .deferred_calls import DeferredCall, DeferredCalls
+from .events import SentMessage, WorkflowRun
 from .message_projection import FileSnapshot, NativeFileChangeTracker
 from .permissionbridge import PermissionBridge
 from .ports import ClaudeEnginePort
@@ -88,9 +90,41 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
     _root_reasoning: list[str]
     _stream_redactors: dict[StreamKey, StreamingRedactor]
     _pending_stream_text: dict[StreamKey, str]
+    #: Calls and subagents that the projector has reached, or a hook waits for.
     _projected_tool_calls: dict[str, asyncio.Event]
     _child_text: dict[str, str]
     _bound_session_ids: set[str]
+
+    # Pausing the turn and going on with it in another worker.
+    deferred: DeferredCalls
+    #: Ids the chat knows calls by that came back under a new one.
+    _public_ids: dict[str, str]
+    #: Messages of the user that the model may not have yet.
+    _sent_messages: list[SentMessage]
+    #: One hook at a time takes messages back from the CLI.
+    _withdrawing: asyncio.Lock
+    #: The state the turn goes on from (None when it began here).
+    _resumed: ClaudeState | None
+    #: What the turn used in the workers before this one.
+    _usage_before: Usage
+    #: Messages of the model that count against its limit.
+    _turns: int
+    #: Transcript entries the CLI process started from.
+    _begun_entries: int
+    #: MCP results of calls that ran while their hook was open.
+    _hook_answers: dict[str, dict[str, Any]]
+    #: Ends the turn at the CLI's next message.
+    _failure: Exception | None
+    #: The turn settles; what cannot be delivered now is only logged.
+    _ending: bool
+
+    @abc.abstractmethod
+    async def _settle_passed_calls(self, calls: list[DeferredCall]) -> None:
+        """Close the deferred calls the model did not ask for again."""
+
+    @abc.abstractmethod
+    async def _fail_open_calls(self, reason: str) -> None:
+        """Close the calls the chat shows and no hook has taken up."""
 
     @abc.abstractmethod
     async def _send(self, event: dict[str, Any]) -> None:
@@ -127,6 +161,12 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
         self, *, parent: str, call_id: str, source_name: str
     ) -> None:
         """Queue a native tool call at its stream position."""
+
+    @abc.abstractmethod
+    async def _queue_early(
+        self, call_id: str, source_name: str, *, parent: str
+    ) -> None:
+        """Show a call whose arguments are not known or do not count yet."""
 
     @abc.abstractmethod
     async def _finalize_abandoned_tools(self, reason: str) -> None:

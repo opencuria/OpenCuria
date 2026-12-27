@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -87,6 +89,21 @@ async def test_power_tools_are_idempotent_and_delete_dispatches(world, monkeypat
     deleted = await ok(ctx, "workspace_delete", workspace="billing-api")
     assert deleted["deleted"] is True
     assert calls == [("stop", world.workspace.id), ("remove", world.workspace.id)]
+
+
+async def test_a_wait_for_a_workspace_ends_with_the_server(world, monkeypatch):
+    await sync_to_async(Workspace.objects.filter(id=world.workspace.id).update)(
+        status=WorkspaceStatus.CREATING
+    )
+    monkeypatch.setattr(workspaces_tools, "server_end", SimpleNamespace(has_begun=True))
+
+    async with asyncio.timeout(10):
+        waited = await ok(
+            world.ctx(), "workspace_start", workspace="billing-api", wait_seconds=60
+        )
+
+    assert waited["status"] == "creating"
+    assert "workspace_get" in waited["next_step"]
 
 
 async def test_workspace_create_without_ready_image_explains_next_step(world):

@@ -6,6 +6,8 @@ import uuid
 
 from django.db import transaction
 
+from common.write_fence import hold_write_fence
+
 from .domain import TodoItem, TodoList
 from .models import Todo
 
@@ -44,6 +46,7 @@ class TodoRepository:
         session_uuid = uuid.UUID(str(session_id))
         # A failed write keeps the previous list.
         with transaction.atomic():
+            hold_write_fence()
             Todo.objects.filter(session_id=session_uuid).delete()
             for order, item in enumerate(items):
                 Todo.objects.create(

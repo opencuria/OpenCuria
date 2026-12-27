@@ -5,11 +5,13 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Mapping
+from functools import partial
 from typing import Any
 
 from asgiref.sync import sync_to_async
 
 from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+from common.database_outages import outlast_outage
 
 from .transcript_media import strip_transcript_media
 
@@ -115,24 +117,32 @@ class HarnessClaudeSessionStore:
         _, external_id, subpath = self._validate_key(key)
         rows = _entry_rows(entries)
         self.external_session_id = external_id
-        await sync_to_async(
+        append = sync_to_async(
             self.repository.append_transcript_entries, thread_sensitive=True
-        )(
-            self.session_id,
-            external_session_id=external_id,
-            subpath=subpath,
-            entries=[strip_transcript_media(row) for row in rows],
+        )
+        await outlast_outage(
+            partial(
+                append,
+                self.session_id,
+                external_session_id=external_id,
+                subpath=subpath,
+                entries=[strip_transcript_media(row) for row in rows],
+            )
         )
 
     async def load(self, key: Mapping[str, Any]) -> list[dict[str, Any]] | None:
         """Load ordered, decrypted entries or None for a never-written key."""
         _, external_id, subpath = self._validate_key(key)
-        entries = await sync_to_async(
+        read = sync_to_async(
             self.repository.list_transcript_entries, thread_sensitive=True
-        )(
-            self.session_id,
-            external_session_id=external_id,
-            subpath=subpath,
+        )
+        entries = await outlast_outage(
+            partial(
+                read,
+                self.session_id,
+                external_session_id=external_id,
+                subpath=subpath,
+            )
         )
         return entries or None
 

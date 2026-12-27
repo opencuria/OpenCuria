@@ -25,7 +25,7 @@ from apps.runners.schemas.workspaces import DesktopViewerIntentIn
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.domains.desktop_sessions import DesktopSessionsService
 from apps.runners.services.ports import RunnerRepositories
-from common.exceptions import ConflictError
+from common.exceptions import ConflictError, ServiceUnavailableError
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.runners.factories import create_member
 from tests.apps.runners.services.domains.desktop_fixtures import (
@@ -82,7 +82,7 @@ def test_heartbeat_recovery_and_liveness_fencing(
             }
         ],
     )
-    assert service.session_store.is_desktop_active(ws_id) is active
+    assert (service.session_store.get_desktop_info(ws_id) is not None) is active
     if active:
         assert service.session_store.get_desktop_info(ws_id) == (
             {**state, "guest_ip": "changed-ip"}
@@ -195,6 +195,44 @@ async def test_renew_extends_a_matching_lease_and_status_stays_private():
     assert status["viewer_lease_state"] == "held"
     assert "owner_id" not in status
     assert "lease_id" not in status
+
+
+async def test_a_desktop_nobody_told_about_yet_is_not_called_stopped(
+    service, runner, workspace, user, state
+):
+    """An API process that just started must not end the viewers of live desktops."""
+    create_member(workspace.organization, user)
+    sessions = service.desktop_sessions
+    ids = (workspace.id, user, workspace.organization_id)
+
+    async def active() -> object:
+        status = await sessions.viewer_desktop_status(
+            ids[0], user=ids[1], organization_id=ids[2]
+        )
+        return status["active"]
+
+    with pytest.raises(ServiceUnavailableError):
+        await active()
+    with pytest.raises(ServiceUnavailableError):
+        await sessions._active_desktop_workspace(
+            ids[0], user=ids[1], organization_id=ids[2]
+        )
+    service.session_store.note_desktop_report(str(runner.id), runner.sid)
+    assert await active() is False
+    with pytest.raises(ConflictError):
+        await sessions._active_desktop_workspace(
+            ids[0], user=ids[1], organization_id=ids[2]
+        )
+
+    # Connected to another API process: what this one was told is out of date.
+    await Runner.objects.filter(pk=runner.pk).aupdate(sid="at-the-new-process")
+    with pytest.raises(ServiceUnavailableError):
+        await active()
+    # A stopped workspace has no desktop, whoever is asked.
+    await Workspace.objects.filter(pk=workspace.pk).aupdate(
+        status=WorkspaceStatus.STOPPED.value
+    )
+    assert await active() is False
 
 
 async def test_start_sends_the_workspace_framebuffer_size(service, workspace, user):

@@ -35,6 +35,7 @@ def scheduled_run_setup(db):
         organization=org,
         api_token_hash=uuid.uuid4().hex,
         status=RunnerStatus.ONLINE,
+        sid="scheduled-runner",
     )
     workspace = create_workspace(
         runner=runner,

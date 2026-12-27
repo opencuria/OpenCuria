@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable
+from datetime import timedelta
 from typing import Any
 
 from django.db.models import Max
 from django.test import Client
+from django.utils import timezone
 
 from apps.accounts.models import APIKey, APIKeyPermission, User
 from apps.credentials.models import (
@@ -17,6 +19,7 @@ from apps.credentials.models import (
 )
 from apps.credentials.services.credentials import CredentialSvc
 from apps.organizations.models import Membership, MembershipRole, Organization
+from apps.runners.domain.runner_presence import RESUMING_CAPABILITIES
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.images import (
     CapturedImage,
@@ -84,6 +87,17 @@ def create_runner(
         organization=None if instance else organization or create_org(),
         **fields,
     )
+
+
+def take_away(runner: Runner, *, seconds: float = 1) -> None:
+    """Lose the connection of a runner, *seconds* ago, as its restart does.
+
+    Its work outlives that for ``RUNNER_RECONNECT_GRACE_SECONDS``.
+    """
+    runner.capabilities = sorted(RESUMING_CAPABILITIES)
+    runner.status, runner.sid = RunnerStatus.OFFLINE, ""
+    runner.disconnected_at = timezone.now() - timedelta(seconds=seconds)
+    runner.save()
 
 
 def api_headers(

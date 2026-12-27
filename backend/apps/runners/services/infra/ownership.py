@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING
 import structlog
 from asgiref.sync import sync_to_async
 
-from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
+from apps.runners.exceptions import WorkspaceStateError
+from apps.runners.services.runner_access import reachable
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceStatus
 
@@ -139,20 +140,21 @@ class OwnershipService:
         return True
 
     @staticmethod
-    def running_runner(workspace: Workspace, purpose: str) -> Runner:
-        """Return the online runner of a running workspace, or raise.
+    def ensure_running(workspace: Workspace, purpose: str) -> None:
+        """Raise unless the workspace runs.
 
-        *purpose* completes the state error, e.g. ``"to start a terminal"``.
+        *purpose* completes the error, e.g. ``"to start a terminal"``.
         """
         if workspace.status != WorkspaceStatus.RUNNING.value:
             raise WorkspaceStateError(
                 f"Workspace '{workspace.id}' is '{workspace.status}', "
                 f"must be '{WorkspaceStatus.RUNNING}' {purpose}"
             )
-        runner = workspace.runner
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
-        return runner
+
+    def running_runner(self, workspace: Workspace, purpose: str) -> Runner:
+        """Return the runner of a running workspace unless it is gone."""
+        self.ensure_running(workspace, purpose)
+        return reachable(workspace.runner)
 
     def ensure_process_dispatchable(self, workspace: Workspace) -> Runner:
         """Validate that a process RPC may be dispatched (sync).
@@ -175,10 +177,7 @@ class OwnershipService:
                 f"must be '{WorkspaceStatus.RUNNING}' for background processes"
             )
         self.ensure_workspace_available(workspace)
-        runner = workspace.runner
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
-        return runner
+        return reachable(workspace.runner)
 
     def ensure_git_dispatchable(self, workspace: Workspace) -> Runner:
         """Validate that a git RPC may be dispatched (sync).
@@ -209,10 +208,7 @@ class OwnershipService:
                 f"Workspace '{workspace.id}' is '{workspace.status}', "
                 f"must be '{WorkspaceStatus.RUNNING}' for git operations"
             )
-        runner = workspace.runner
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
-        return runner
+        return reachable(workspace.runner)
 
     def validate_harness_workspace_runner(
         self,

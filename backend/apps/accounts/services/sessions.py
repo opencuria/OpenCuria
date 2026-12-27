@@ -13,7 +13,9 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 
+from asgiref.sync import sync_to_async
 from django.db import transaction
 from django.utils import timezone
 
@@ -22,7 +24,7 @@ from apps.accounts.models import User
 from apps.accounts.repositories import APIKeyRepository, LoginSessionRepository
 from apps.accounts.services.devices import describe_device
 from common.exceptions import NotFoundError
-from common.session_watch import SESSION_WATCH
+from common.session_watch import announce_ended_session
 
 _SESSION_PREFIX = "s:"
 _API_KEY_PREFIX = "k:"
@@ -89,13 +91,13 @@ class LoginSessionService:
             ended = self.sessions.revoke(user, timezone.now(), session_id)
         if not ended:
             raise NotFoundError("Session")
-        _close(ended)
+        _close(user, ended)
 
     def end_all(self, user: User) -> None:
         """End every session of *user*, on every device."""
         with transaction.atomic():
             ended = self.sessions.revoke(user, timezone.now())
-        _close(ended)
+        _close(user, ended)
 
     @staticmethod
     def grant_live(ref: str, user_id: int) -> bool:
@@ -114,15 +116,18 @@ class LoginSessionService:
         )
 
 
-def close_api_key_connections(key_id: uuid.UUID) -> None:
-    """Close the desktop viewers and previews a revoked API key opened."""
-    SESSION_WATCH.end([api_key_ref(key_id)])
+async def grant_lasts(ref: str, user_id: int) -> bool:
+    """Whether a grant still admits *user_id*; for connections that stay open."""
+    return await sync_to_async(LoginSessionService.grant_live)(ref, user_id)
 
 
-def _close(ended: list[uuid.UUID]) -> None:
-    """Close what ended sessions still have open once the end is committed."""
+def close_connections(user_id: int) -> None:
+    """Close what ended sessions and keys of a user still have open, once committed."""
+    transaction.on_commit(partial(announce_ended_session, user_id))
+
+
+def _close(user: User, ended: list[uuid.UUID]) -> None:
     if not ended:
         return
-    refs = [session_ref(session_id) for session_id in ended]
-    transaction.on_commit(lambda: SESSION_WATCH.end(refs))
-    transaction.on_commit(lambda: publish_login_sessions_ended(ended))
+    close_connections(user.id)
+    transaction.on_commit(partial(publish_login_sessions_ended, ended))

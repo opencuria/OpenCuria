@@ -21,6 +21,7 @@ from apps.harness.plugin_setup import (
 from apps.plugins.services.setups import PluginSetupService, SetupJob
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.apps.harness.support.helpers import poll_until
 
 WORKSPACE = uuid.UUID("11111111-1111-4111-8111-111111111111")
 PLUGIN = uuid.UUID("22222222-2222-4222-8222-222222222222")
@@ -289,6 +290,54 @@ async def test_the_worker_starts_once_and_stops_its_loop():
     await worker.stop()
     assert worker._task is None
     assert not plugin_setup._state.worker_alive
+
+
+@pytest.mark.parametrize("stopping", [False, True])
+async def test_a_drained_worker_finishes_its_setups_and_a_stopped_one_does_not(
+    stopping,
+):
+    """A replaced execution worker begins no setup, but leaves none half done."""
+    runtime = FakeRuntime(jobs={PLUGIN: (_job(), True)})
+    entered, finish = asyncio.Event(), asyncio.Event()
+    ends: list[str] = []
+
+    class Executor:
+        async def run(self, job: SetupJob, accessor: object) -> bool:
+            del job, accessor
+            entered.set()
+            try:
+                await finish.wait()
+            except asyncio.CancelledError:
+                ends.append("interrupted")
+                raise
+            ends.append("finished")
+            return True
+
+    async def opener(workspace_id: str) -> WorkspaceAccessor:
+        del workspace_id
+        return RecordingAccessor(ExecResult(0))
+
+    worker = PluginSetupWorker(
+        runtime=_rt(runtime),
+        executor=cast(PluginSetupExecutor, Executor()),
+        open_accessor=opener,
+        service=_svc(FakeService(rows=[Row(WORKSPACE, PLUGIN)])),
+    )
+    await worker.start()
+    await asyncio.wait_for(entered.wait(), 3)
+    await worker.drain()
+    assert worker.busy
+    assert not plugin_setup._state.worker_alive
+    if stopping:
+        await worker.stop()
+    else:
+        finish.set()
+        await poll_until(lambda: not worker.busy)
+        await worker.start()
+        assert plugin_setup._state.worker_alive
+        await worker.stop()
+    assert ends == ["interrupted" if stopping else "finished"]
+    assert not worker.busy
 
 
 async def test_chat_start_without_a_worker_queues_and_does_not_wait():

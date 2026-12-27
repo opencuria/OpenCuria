@@ -4,7 +4,6 @@ import os
 import socket
 import sys
 from collections.abc import Iterator, Sequence
-from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -16,7 +15,6 @@ from django.test import TransactionTestCase
 from django.test.utils import override_settings
 from pytest_django import DjangoDbBlocker
 
-from common.process_ownership import ExecutionProcessGuard
 from tests.support.abandoned_connections import ABANDONED_CONNECTIONS
 from tests.support.redis_guard import GUARD as REAL_REDIS_GUARD
 from tests.support.seeded_rows import keep_seeded_rows
@@ -159,44 +157,3 @@ def fake_dns(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[str]]:
 
     monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
     return table
-
-
-class ProcessScopedGuard(ExecutionProcessGuard):
-    """An execution guard whose process end a test can simulate.
-
-    A started guard keeps its lock until process exit; tests share one process,
-    so :meth:`end_process` closes the descriptor in its place.
-    """
-
-    def end_process(self) -> None:
-        """Release the lock as the end of the owning process would."""
-        if self._fd is not None:
-            os.close(self._fd)
-            self._fd = None
-
-
-class ExecutionGuards:
-    """Execution process guards of one test, released when the test ends."""
-
-    def __init__(self, directory: Path) -> None:
-        self.directory = directory
-        self.guards: list[ProcessScopedGuard] = []
-
-    def __call__(self, name: str = "execution.lock") -> ProcessScopedGuard:
-        """Return a new guard on the lock file *name* of this test."""
-        self.guards.append(ProcessScopedGuard(self.directory / name))
-        return self.guards[-1]
-
-    @staticmethod
-    def exit(guard: ProcessScopedGuard) -> None:
-        """Release *guard*'s lock as the end of its process would."""
-        guard.end_process()
-
-
-@pytest.fixture
-def execution_guards(tmp_path: Path) -> Iterator[ExecutionGuards]:
-    """Make execution process guards whose locks die with the test."""
-    guards = ExecutionGuards(tmp_path)
-    yield guards
-    for guard in guards.guards:
-        guards.exit(guard)

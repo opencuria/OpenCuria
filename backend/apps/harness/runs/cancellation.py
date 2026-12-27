@@ -13,11 +13,11 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.interactions.service import InteractionService
-from apps.harness.models.engine_runs import HarnessRun
 from apps.harness.models.sessions import HarnessSession, HarnessSessionStatus
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.conversations import ConversationService
 from common.exceptions import ConflictError
+from common.task_stops import cancel_once
 
 from .state import RunRegistry
 
@@ -30,7 +30,8 @@ class RunCancellationPorts:
 
     close_steering: Callable[..., Any]
     emit_empty_steer_queue: Callable[..., Any]
-    ensure_external_attempt_reconciled: Callable[..., Any]
+    ensure_run_reconciled: Callable[..., Any]
+    release_stale_busy: Callable[[uuid.UUID], bool]
     run_service_for_engine: Callable[..., Any]
     spawn_background: Callable[..., Any]
     conversations: ConversationService
@@ -122,11 +123,12 @@ class RunCancellation:
 
     def drop_run_tracking(self, key: str) -> None:
         """Release local task bookkeeping without publishing a terminal status."""
-        workspace_id = str(
-            self.ports.run_registry.get_context(key).get("workspace_id") or ""
-        )
+        context = self.ports.run_registry.get_context(key)
+        workspace_id = str(context.get("workspace_id") or "")
+        ownership = context.get("ownership")
+        lost = ownership is not None and ownership.lost
         dropped = self.ports.close_steering(key)
-        if dropped and workspace_id:
+        if dropped and workspace_id and not lost:
             # No follow-up here (the run's cleanup is unconfirmed), but clients
             # must not keep showing messages that will never be delivered.
             log.warning("harness_steers_discarded", session_id=key, count=len(dropped))
@@ -189,8 +191,8 @@ class RunCancellation:
         task = self.owned_run_task(key)
         if task is None or task.done():
             task = None
-        elif not task.cancelling() and not self.ports.run_registry.finalizing(key):
-            task.cancel()
+        elif not self.ports.run_registry.finalizing(key):
+            cancel_once(task)
         # A start_run blocked before its background task exists is the
         # admission (often the parent tool task). Cancel that waiter too
         # when this session has no live owner yet.
@@ -198,11 +200,10 @@ class RunCancellation:
         if (
             admission is None
             or admission is task
-            or admission.cancelling()
             or self.ports.run_registry.finalizing(key)
         ):
             return
-        admission.cancel()
+        cancel_once(admission)
 
     def _arm_abort_keys(self, keys: set[str]) -> None:
         """Mark user-stop intent and cancel every owned run in *keys*."""
@@ -263,24 +264,14 @@ class RunCancellation:
                 continue
         rows = await sync_to_async(self.ports.sessions.list_by_ids)(ids)
         fresh = session
-        unresolved: list[HarnessRun] = (
-            await sync_to_async(
-                self.ports.run_service_for_engine().repository.list_open_for_sessions,
-                thread_sensitive=True,
-            )(ids)
-            if ids
-            else []
-        )
-        unresolved_ids = {str(item.session_id) for item in unresolved}
         for row in rows:
             key = str(row.id)
             task = self.owned_run_task(key)
-            if key in unresolved_ids or (task is not None and not task.done()):
+            if task is not None and not task.done():
                 continue
             if row.status != HarnessSessionStatus.IDLE.value:
-                await sync_to_async(self.ports.sessions.mark_status)(
-                    row, HarnessSessionStatus.IDLE
-                )
+                if not await sync_to_async(self.ports.release_stale_busy)(row.id):
+                    continue  # Its run could not be settled.
                 row.status = HarnessSessionStatus.IDLE
             self.ports.run_registry.clear_abort(key)
             if row.id == session.id:
@@ -318,9 +309,7 @@ class RunCancellation:
                 detached_session = await sync_to_async(
                     self.ports.conversations.get_session
                 )(attempt.session_id)
-                await self.ports.ensure_external_attempt_reconciled(
-                    detached_session, force=True
-                )
+                await self.ports.ensure_run_reconciled(detached_session, force=True)
         # Cancel and join before any further database work: cleanup writes
         # the terminal message.
         self._arm_abort_keys(closure)
@@ -339,8 +328,12 @@ class RunCancellation:
             thread_sensitive=True,
         )([uuid.UUID(key) for key in closure])
         if remaining:
+            # A run that went to another worker is stopped there.
+            for key in closure:
+                if not self.ports.run_registry.ensure(key).is_running:
+                    self.ports.run_registry.clear_abort(key)
             raise ConflictError(
-                "External engine cleanup is pending; the session remains busy"
+                "The run's cleanup is pending; the session remains busy"
             )
         return settled
 

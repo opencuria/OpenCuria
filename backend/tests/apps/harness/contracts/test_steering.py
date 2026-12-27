@@ -73,6 +73,7 @@ def test_entry_payload_is_secret_free_and_iso_dated() -> None:
         "content": "hi",
         "created_at": "2026-01-02T03:04:05+00:00",
         "skill_ids": [],
+        "client_message_ids": [],
     }
 
 
@@ -217,3 +218,16 @@ def test_close_ends_the_feed_and_returns_unconsumed_entries() -> None:
     assert channel.close() == [entry]
     assert channel.closed
     assert channel.pending() == []
+
+
+async def test_messages_another_worker_accepted_wait_here_as_they_were() -> None:
+    old, _ = recording_channel()
+    first, second = old.submit("first", user_id=7), old.submit("second")
+    channel, delivered = recording_channel()
+    channel.restore([first, second])
+    channel.submit("third")
+    assert channel.pending()[:2] == [first, second]
+    assert channel.withdraw(second.id) == second
+    taken = await channel.take()
+    assert [entry.content for entry in taken] == ["first", "third"]
+    assert delivered == [["first", "third"]]

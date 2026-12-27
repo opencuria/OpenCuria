@@ -35,3 +35,21 @@ def resolve_message_skills(
         selected, user_id=user_id, organization_id=organization_id
     )
     return MessageSkills(tuple(selected), tuple(packages))
+
+
+def usable_skill_ids(
+    skills: PluginSkillService,
+    skill_ids: list[str],
+    *,
+    user_id: int | None,
+    organization_id: uuid.UUID,
+) -> list[str]:
+    """Return those of *skill_ids* that still exist for *user_id*.
+
+    For a message nobody could send again: a skill deleted since must not lose it.
+    """
+    if not skill_ids or user_id is None:
+        return []
+    return skills.filter_available_ids(
+        skill_ids, user_id=user_id, organization_id=organization_id
+    )

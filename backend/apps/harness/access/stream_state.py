@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Literal, Protocol, TypedDict
+import enum
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict
 
 from typing_extensions import override
 
 from common import stream_diagnostics
 
-from .base import (
-    WorkspaceByteStream,
-)
+from .base import WorkspaceByteStream
 
-#: Bounded per-stream queue depth (chunks of at most
-#: ``WorkspaceByteStream.MAX_CHUNK_SIZE`` each).
+if TYPE_CHECKING:
+    from apps.runners.services.infra.runner_links import RunnerConnection
+
+    from .stream_input import StreamWriter
+
+#: Most queued chunks of a stream (at most ``WorkspaceByteStream.MAX_CHUNK_SIZE``
+#: each).
 STREAM_QUEUE_DEPTH = 64
 
 
@@ -26,8 +30,8 @@ STREAM_PAUSE_DEPTH = STREAM_QUEUE_DEPTH // 2
 
 
 #: Queued bytes from which output ACKs wait for the consumer, and the most a
-#: stream may queue before it fails: large chunks must not let one slow
-#: consumer hold the depth limit times the chunk size in memory.
+#: stream may queue: large chunks must not let one slow consumer hold the depth
+#: limit times the chunk size in memory.
 STREAM_PAUSE_BYTES = 4 * 1024 * 1024
 
 
@@ -35,7 +39,7 @@ STREAM_QUEUE_BYTES = 16 * 1024 * 1024
 
 
 #: Longest an output ACK waits for the consumer; below the runner's ACK
-#: timeout so a stalled consumer still ends in the queue-overflow path.
+#: timeout so a stalled consumer still ends in a full queue.
 STREAM_PACE_TIMEOUT = 10.0
 
 
@@ -45,11 +49,21 @@ class StreamItem(TypedDict, total=False):
     type: Literal["chunk", "closed"]
     stream: str
     data: bytes
-    size: int
+
+
+class Intake(enum.Enum):
+    """What became of an output chunk."""
+
+    #: It is queued, or its bytes were known already.
+    TAKEN = enum.auto()
+    #: The consumer has to catch up first.
+    FULL = enum.auto()
+    #: Bytes before it are missing.
+    GAP = enum.auto()
 
 
 class StreamState:
-    """Bookkeeping for one open :class:`RunnerByteStream`."""
+    """Bookkeeping for one open :class:`RunnerByteStream` (used on its loop)."""
 
     __slots__ = (
         "close_error",
@@ -58,18 +72,29 @@ class StreamState:
         "connection_id",
         "drained",
         "exit_code",
+        "kind",
         "managed",
         "opened_at",
         "queue",
         "queued_bytes",
+        "received",
+        "runner",
         "stderr_buf",
-        "stderr_total",
-        "stdout_bytes",
+        "writer",
     )
 
-    def __init__(self, connection_id: str, queue: asyncio.Queue[StreamItem]) -> None:
+    def __init__(
+        self,
+        connection_id: str,
+        *,
+        kind: Literal["process", "tcp"] = "process",
+        managed: bool = False,
+    ) -> None:
         self.connection_id = connection_id
-        self.queue = queue
+        self.kind = kind
+        self.managed = managed
+        # The limits apply in accept(): the close marker always fits.
+        self.queue: asyncio.Queue[StreamItem] = asyncio.Queue()
         self.closed = False
         self.close_error: str | None = None
         self.close_event = asyncio.Event()
@@ -82,19 +107,65 @@ class StreamState:
         # diagnosis. Only the sanitized excerpt ever reaches logs —
         # see ``get_stream_stderr_excerpt``.
         self.stderr_buf = bytearray()
-        self.stderr_total = 0
         self.opened_at = 0.0
-        self.stdout_bytes = 0
-        self.managed = False
+        #: Bytes taken so far: the position of the next one.
+        self.received = {"stdout": 0, "stderr": 0}
         self.queued_bytes = 0
+        #: The runner connection that has the stream; None: it is not open.
+        self.runner: RunnerConnection | None = None
+        #: Numbers the input for a runner that resumes its streams.
+        self.writer: StreamWriter | None = None
+
+    def accept(self, stream: str, data: bytes, position: int | None) -> Intake:
+        """Queue the bytes of a chunk that are not known yet.
+
+        Without a *position* (runners before 1.0) all of them are new.
+        """
+        expected = self.received[stream]
+        if position is not None:
+            if position > expected:
+                return Intake.GAP
+            data = data[expected - position :]
+        if not data:
+            return Intake.TAKEN
+        if (
+            self.queue.qsize() >= STREAM_QUEUE_DEPTH
+            or self.queued_bytes + len(data) > STREAM_QUEUE_BYTES
+        ):
+            return Intake.FULL
+        self.received[stream] = expected + len(data)
+        if stream == "stderr":
+            # Stderr stays out of the MCP stdout framing and is only ever
+            # surfaced as a sanitized excerpt.
+            self.append_stderr(data)
+        self.queue.put_nowait({"type": "chunk", "stream": stream, "data": data})
+        self.queued_bytes += len(data)
+        self.update_drained()
+        return Intake.TAKEN
+
+    async def take(self) -> StreamItem:
+        """Return the next queued event."""
+        item = await self.queue.get()
+        self.queued_bytes -= len(item.get("data", b""))
+        self.update_drained()
+        return item
+
+    def finish(self, *, error: str | None = None, exit_code: int | None = None) -> None:
+        """End the stream: its consumer gets what is queued, then the outcome."""
+        if self.closed:
+            return
+        self.closed = True
+        self.close_error = error
+        self.exit_code = exit_code
+        self.close_event.set()
+        self.drained.set()
+        self.queue.put_nowait({"type": "closed"})
+        if self.writer is not None:
+            self.writer.stop()
 
     def append_stderr(self, data: bytes) -> None:
-        """Buffer bounded stderr bytes (newest win; unbounded total kept)."""
-        raw = bytes(data or b"")
-        if not raw:
-            return
-        self.stderr_total += len(raw)
-        self.stderr_buf.extend(raw)
+        """Buffer bounded stderr bytes (newest win)."""
+        self.stderr_buf.extend(data)
         overflow = len(self.stderr_buf) - stream_diagnostics.MAX_STDERR_BUFFER_BYTES
         if overflow > 0:
             del self.stderr_buf[:overflow]
@@ -103,8 +174,26 @@ class StreamState:
         """Return the sanitized stderr excerpt (secret-free, bounded)."""
         return stream_diagnostics.sanitize_stderr_excerpt(bytes(self.stderr_buf))
 
+    def diagnostics(self) -> dict[str, Any]:
+        """Return secret-free lifecycle counters (never payload content)."""
+        try:
+            now = asyncio.get_running_loop().time()
+        except RuntimeError:  # pragma: no cover -- no running loop
+            now = self.opened_at
+        return {
+            "connection_id": self.connection_id,
+            "closed": self.closed,
+            "close_error": self.close_error,
+            "exit_code": self.exit_code,
+            "stdout_bytes": self.received["stdout"],
+            "stderr_bytes": self.received["stderr"],
+            "stderr_buffered": len(self.stderr_buf),
+            "age_s": round(max(0.0, now - (self.opened_at or now)), 2),
+            "stderr_excerpt": self.stderr_excerpt(),
+        }
+
     def update_drained(self) -> None:
-        """Track whether the consumer keeps up (call on the owning loop)."""
+        """Track whether the consumer keeps up."""
         if self.closed or (
             self.queue.qsize() < STREAM_PAUSE_DEPTH
             and self.queued_bytes < STREAM_PAUSE_BYTES

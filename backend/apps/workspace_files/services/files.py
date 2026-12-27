@@ -345,13 +345,14 @@ class WorkspaceFileService:
         *,
         byte_range: tuple[int | None, int | None, int | None] | None,
         if_none_match: str = "",
+        if_range: str = "",
         head: bool = False,
     ) -> FileTransfer:
         """Open the linked file (or one range of it) as a streaming response.
 
-        Directories stream as a ``.tar.gz`` archive, blob links the Git object
-        they name. The caller must call :attr:`FileTransfer.close` after the
-        body, also on errors.
+        Directories stream as a ``.tar.gz`` archive, always the whole one; blob
+        links the Git object they name. The caller must call
+        :attr:`FileTransfer.close` after the body, also on errors.
         """
         await self.authorize(claims)
         name = posixpath.basename(claims.path) or "workspace"
@@ -359,6 +360,7 @@ class WorkspaceFileService:
             *(byte_range or (None, None, None)),
             maximum=transfers.FILE_TRANSFER_MAX_BYTES,
             etag=if_none_match,
+            if_range=if_range,
         )
         if claims.operation == "blob":
             command = guest_scripts.git_read_command(
@@ -370,11 +372,7 @@ class WorkspaceFileService:
         await slot.__aenter__()
         try:
             answer = await self.streams.open_with_header(claims.workspace_id, command)
-            if (
-                answer.words[:2] == ["ERR", "directory"]
-                and byte_range is None
-                and claims.operation == "read"
-            ):
+            if answer.words[:2] == ["ERR", "directory"] and claims.operation == "read":
                 await answer.stream.aclose()
                 answer = await self.streams.open_with_header(
                     claims.workspace_id,

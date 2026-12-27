@@ -7,8 +7,8 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import structlog
@@ -30,7 +30,13 @@ from apps.harness.access.guest import guest_of
 from apps.harness.agents.definitions import AgentDefinition, get_agent
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.constants import DEFAULT_MAX_DEPTH
-from apps.harness.contracts.engine import RunOptions, RunResult
+from apps.harness.contracts.engine import (
+    DURABLE_EVENTS,
+    EventNotStoredError,
+    RunOptions,
+    RunResult,
+)
+from apps.harness.contracts.handover import HANDOVER_FINISH, PauseGate
 from apps.harness.engines.catalog import (
     CLAUDE_AGENT_SDK_VERSION,
     CLAUDE_CODE_CLI_VERSION,
@@ -51,8 +57,10 @@ from apps.harness.tools.base import ToolRegistry
 from apps.plugins.services.skill_documents import SkillPackage
 
 from .background_tasks import BackgroundTaskGate, background_task_wait_seconds
+from .deferred_calls import DeferredCalls
 from .engine_base import ArtifactEnsurer
 from .events import StepState
+from .handover import ClaudeHandover
 from .message_projection import NativeFileChangeTracker
 from .message_projector import ClaudeMessageProjection
 from .permissionbridge import PermissionBridge, ToolPolicy
@@ -66,6 +74,7 @@ from .runtime_state import (
     CliLaunch,
     validate_claude_skills,
 )
+from .safe_point import SafePoint
 from .sdk_server import DynamicSdkServer
 from .servers import SERVER_NAME
 from .session_files import ClaudeSessionFiles, claude_project_key
@@ -141,6 +150,18 @@ class _RunProcess:
     client: ClaudeSDKClient | None = None
 
 
+def _finish_reason(terminal: ResultMessage) -> str:
+    """Return why the turn ended by the CLI's last result."""
+    if terminal.deferred_tool_use is not None:
+        return HANDOVER_FINISH
+    if getattr(terminal, "terminal_reason", "") in {
+        "aborted_streaming",
+        "aborted_tools",
+    }:
+        return "aborted"
+    return "max_steps" if terminal.subtype == "error_max_turns" else "stop"
+
+
 def _expected_max_turns_error(terminal: ResultMessage | None, exc: ResultError) -> bool:
     """Return whether the SDK re-raises the CLI's deliberate max-turns exit."""
     return (
@@ -157,6 +178,7 @@ class ClaudeEngine(
     ClaudeToolSurface,
     ClaudeStreamProjection,
     ClaudeToolProjection,
+    ClaudeHandover,
     ClaudeRunTeardown,
 ):
     """Run one Claude Code session in the selected workspace."""
@@ -219,36 +241,11 @@ class ClaudeEngine(
         self._sdk_server_tools = {}
         self._model = ""
         self.cwd = HARNESS_WORKSPACE_ROOT
-        self._steps = 0
-        self.step_states = {"": StepState()}
-        self.tool_events = {}
-        self.wire_to_registry = {}
-        self.tool_results = {}
-        self.tool_arguments = {}
         self._native_file_snapshots = {}
         self._managed_root = ""
-        self._subtask_by_tool = {}
-        self.agent_parent_tool = {}
-        self.agent_depth = {}
-        self._agent_kind = {}
-        self.agent_type_raw = {}
-        self.started_subtasks = set()
-        self.finished_subtasks = set()
-        self._subtask_terminal_status = {}
-        self._subtask_terminal_summary = {}
-        self.stopped_subagents = set()
-        self.pending_task_tool_ids = set()
-        self._workflow_runs = {}
-        self._root_text = []
-        self._root_reasoning = []
-        self._stream_redactors = {}
-        self._pending_stream_text = {}
-        self.early_queued_calls = {}
-        self._projected_tool_calls = {}
-        self._child_text = {}
-        self._bound_session_ids = set()
         self.managed_skill_names = set()
         self._task_gate = self._new_task_gate()
+        self._reset_run_state()
 
     def _new_task_gate(self) -> BackgroundTaskGate:
         """Return the background-task gate of a run."""
@@ -280,29 +277,48 @@ class ClaudeEngine(
         """Return run-local credential values without exposing them to events."""
         return tuple(self.auth_env.values())
 
-    def _sanitize_event(self, event: dict[str, Any]) -> dict[str, Any]:
-        """Sanitize the complete event again at each root/child sink boundary."""
+    def _outward(self, event: dict[str, Any]) -> dict[str, Any]:
+        """Return *event* as others may see it: redacted, under the chat's ids."""
         result = redact_value(event, self.event_secrets())
-        return result if isinstance(result, dict) else {}
+        if not isinstance(result, dict):
+            return {}
+        for key in ("call_id", "parent_tool_use_id"):
+            if isinstance(result.get(key), str):
+                result[key] = self.public_id(result[key])
+        return result
 
     @override
     async def _send(self, event: dict[str, Any]) -> None:
-        """Forward a root event without letting observer failures abort a run."""
+        """Forward a root event; the turn ends if it recorded what happened.
+
+        Raises:
+            EventNotStoredError: The first time such an event was lost.
+        """
         if event.get("type") == "subtask_finished" and event.get("parent_tool_use_id"):
             await close_desktop_agent_scope(
                 self.tools, f"claude:{event['parent_tool_use_id']}"
             )
+        await self._deliver(event, self._emit(self._outward(event)))
+
+    async def _deliver(self, event: dict[str, Any], sending: Awaitable[None]) -> None:
+        """Wait until *event* was taken; go on without one the turn can spare.
+
+        Raises:
+            EventNotStoredError: The first time, when it records what the turn did.
+        """
+        kind = str(event.get("type"))
         try:
-            await self._emit(self._sanitize_event(event))
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # observer isolation
+            await sending
+        except Exception as exc:
             log.warning(
                 "claude_engine_emit_failed",
-                event_type=event.get("type"),
+                event_type=kind,
                 exc_info=True,
                 secret_safe=True,
             )
+            if kind in DURABLE_EVENTS and self._failure is None and not self._ending:
+                self._failure = EventNotStoredError(kind)
+                raise self._failure from exc
 
     @override
     async def publish(
@@ -314,12 +330,8 @@ class ClaudeEngine(
             return
         if self.on_child_event is None:
             return
-        try:
-            await self.on_child_event(parent_tool_use_id, self._sanitize_event(event))
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # observer isolation
-            log.warning("claude_child_event_failed", exc_info=True, secret_safe=True)
+        parent = self.public_id(parent_tool_use_id)
+        await self._deliver(event, self.on_child_event(parent, self._outward(event)))
 
     @override
     async def _notify_owner(self, lease: DesktopLease, phase: str) -> None:
@@ -352,9 +364,9 @@ class ClaudeEngine(
         """Validate the run's inputs."""
         if mode not in {"plan", "build"}:
             raise ValueError(f"Invalid mode '{mode}'; expected plan|build")
-        if not prompt or not prompt.strip():
-            raise ValueError("prompt must not be empty")
         options = opts or RunOptions()
+        if options.resume is None and not (prompt or "").strip():
+            raise ValueError("prompt must not be empty")
         skills = validate_claude_skills(options.skills)
         options.once_approved = set()
         agent = get_agent(agent_name)
@@ -381,6 +393,7 @@ class ClaudeEngine(
         if callable(bind_project_key):
             bind_project_key(self._project_key)
         self._reset_run_state()
+        self._continue_turn()
         self._bridge = PermissionBridge(
             ToolPolicy(
                 tools=self.tools,
@@ -427,6 +440,7 @@ class ClaudeEngine(
         # transports. Set the mirrored CLI config root explicitly there.
         transcript = resumed or str(uuid.uuid4())
         native_tools = self._native_tools(scope)
+        self._serve_tools(sdk_schemas)
         argv = self._runtime_state.build_command(
             CliLaunch(
                 binary=binary,
@@ -444,9 +458,9 @@ class ClaudeEngine(
                     else None
                 ),
                 settings_path=files.settings_path,
+                mcp_servers=tuple(self._sdk_server_tools),
             )
         )
-        self._serve_tools(sdk_schemas)
         sdk_options = await self._sdk_options(
             scope, files, transcript, effort, native_tools
         )
@@ -469,11 +483,15 @@ class ClaudeEngine(
         return _RunFiles(directory, root, config, f"{root}/settings.json")
 
     async def _write_prompt_files(self, scope: _RunScope, root: str) -> ComposedPrompt:
-        """Write the plugin skills and the composed system prompt."""
-        skill_names = await self._runtime_state.write_skills_plugin(root, scope.skills)
-        self.managed_skill_names = set(skill_names)
-        if scope.agent.name == "explore":
-            self.managed_skill_names.clear()
+        """Write the plugin skills and the composed system prompt.
+
+        A turn that goes on keeps the skill folders it began with.
+        """
+        if self._resumed is None:
+            names = await self._runtime_state.write_skills_plugin(root, scope.skills)
+            self.managed_skill_names = (
+                set() if scope.agent.name == "explore" else set(names)
+            )
         composed = ComposedPrompt(
             system=opencuria_context(scope.agent, guest_of(self.accessor))
         )
@@ -487,7 +505,7 @@ class ClaudeEngine(
 
     def _native_tools(self, scope: _RunScope) -> list[str]:
         """Return the native CLI tools the run's agent may use."""
-        return native_tools_for_claude(
+        names = native_tools_for_claude(
             ToolScope(
                 tools=self.tools,
                 agent=scope.agent,
@@ -499,6 +517,7 @@ class ClaudeEngine(
                 ultracode=self.ultracode,
             )
         )
+        return self._with_pending_tool(names)
 
     def _serve_tools(self, sdk_schemas: list[dict[str, Any]]) -> None:
         """Start the run's in-process MCP server with the registry tools."""
@@ -513,6 +532,7 @@ class ClaudeEngine(
                 registry: wire for wire, registry in self.wire_to_registry.items()
             }
         }
+        self._serve_pending_tool(sdk_schemas)
 
     async def _sdk_options(
         self,
@@ -525,12 +545,17 @@ class ClaudeEngine(
         """Return the SDK options of the run's client."""
         self._runtime_state.auth_env = self.auth_env
         permission_mode = "plan" if scope.mode == "plan" else "default"
+        limit = scope.options.max_steps or scope.agent.steps
         return ClaudeAgentOptions(
             cwd=self.cwd,
             env=self._runtime_state.cli_environment(files.config),
             can_use_tool=self._can_use_tool,
             hooks=self._permission_hooks(),
-            mcp_servers={SERVER_NAME: self._sdk_server.config},
+            mcp_servers={
+                server.name: server.config
+                for server in (self._sdk_server, self._plugin_server)
+                if server is not None
+            },
             session_store=self.session_store,
             session_store_flush="eager",
             resume=self.external_session_id or None,
@@ -546,7 +571,7 @@ class ClaudeEngine(
             # The CLI argv carries ``--effort ultracode``; the SDK option is
             # typed to model efforts, so give it the level the CLI runs at.
             effort=claude_model_effort(effort),
-            max_turns=scope.options.max_steps or scope.agent.steps,
+            max_turns=max(1, limit - self._turns) if limit else None,
             permission_mode=permission_mode,
             system_prompt=self._runtime_state.sdk_system_prompt(),
             tools=native_tools,
@@ -563,14 +588,15 @@ class ClaudeEngine(
         try:
             client = await self._start_process(process, scope, launch)
             terminal, output, usage = await self._converse(client)
+            self.safe_point.close()
             return await self._finish_run(terminal, output, usage, launch)
         except asyncio.CancelledError as exc:
-            self._clear_native_snapshots()
+            self._begin_ending()
             run_error = exc
             await self._shield_cancelled_cleanup(process.client)
             raise
         except Exception as exc:
-            self._clear_native_snapshots()
+            self._begin_ending()
             run_error = exc
             await self._finalize_abandoned_tools(
                 "Claude run ended before the tool completed"
@@ -601,6 +627,7 @@ class ClaudeEngine(
             env=self._runtime_state.cli_environment(launch.files.config),
             owner=lease.owner,
         )
+        transport.on_message = self._observe_frame
         client = process.client = ClaudeSDKClient(
             options=launch.sdk_options, transport=transport
         )
@@ -608,20 +635,30 @@ class ClaudeEngine(
         # closes stdin when the CLI reports idle (see BackgroundTaskGate).
         self._client = client
         await client.connect(self._input_stream(scope.prompt, scope.options.steering))
+        await self._expect_deferred_call(client)
         return client
 
     async def _converse(
         self, client: ClaudeSDKClient
     ) -> tuple[ResultMessage, str, Usage]:
-        """Project SDK messages until the CLI exits; return the last result."""
+        """Project SDK messages until the CLI exits; return the last result.
+
+        Its usage covers all results: the CLI counts the tokens of each anew,
+        its cost never.
+        """
         terminal: ResultMessage | None = None
         output = ""
         usage = Usage()
         try:
             async for message in client.receive_messages():
                 outcome = await self.handle_message(message)
+                if self._failure is not None:
+                    raise self._failure
                 if outcome is not None:
-                    terminal, output, usage = outcome
+                    terminal, output, counted = outcome
+                    usage = replace(usage.merge(counted), cost=counted.cost)
+                    if terminal.deferred_tool_use is None:
+                        self._turns = 0
                     # The turn is over. With no background task left to wake
                     # the agent, later steers become a follow-up run and the
                     # SDK may close the CLI's stdin.
@@ -632,6 +669,8 @@ class ClaudeEngine(
             # the SDK raises again after delivering its result message.
             if not _expected_max_turns_error(terminal, exc):
                 raise
+        if self._failure is not None:
+            raise self._failure
         if terminal is None:
             raise RuntimeError("Claude Code stream ended without a result message")
         return terminal, output, usage
@@ -639,27 +678,24 @@ class ClaudeEngine(
     async def _finish_run(
         self, terminal: ResultMessage, output: str, usage: Usage, launch: _Launch
     ) -> RunResult:
-        """Close open steps and build the run result."""
+        """Close open steps, unless the turn goes on elsewhere; build the result."""
         await self.flush_stream_redactors()
         output = redact_text(output or "".join(self._root_text), self.event_secrets())
         cli_total_cost = usage.cost
         usage = self._per_run_usage(usage)
-        await self._flush_open_steps(usage)
-        if getattr(terminal, "terminal_reason", "") in {
-            "aborted_streaming",
-            "aborted_tools",
-        }:
-            finish = "aborted"
-        elif terminal.subtype == "error_max_turns":
-            finish = "max_steps"
+        handover = None
+        if terminal.deferred_tool_use is not None:
+            handover = await self._pause(terminal, usage, cli_total_cost)
         else:
-            finish = "stop"
+            await self._settle_passed_calls(self.deferred.drain())
+            await self._flush_open_steps(usage)
         return RunResult(
             output=output,
             steps=max(self._steps, int(terminal.num_turns or 0), 1),
             usage=usage,
             cost=usage.cost,
-            finish_reason=finish,
+            finish_reason=_finish_reason(terminal),
+            handover=handover,
             metadata={
                 "harness_id": "claude",
                 "external_session_id": str(terminal.session_id or launch.transcript),
@@ -673,10 +709,11 @@ class ClaudeEngine(
             },
         )
 
-    def _clear_native_snapshots(self) -> None:
-        """Drop the pre-edit snapshots of every pending native edit."""
-        for pending_call_id in list(self._native_file_snapshots):
-            self.clear_native_snapshot(pending_call_id)
+    def _begin_ending(self) -> None:
+        """Settle a turn that was cut off: it neither leaves nor fails again."""
+        self._ending = True
+        self.safe_point.close()
+        self._native_file_snapshots.clear()
 
     async def _release_process(
         self, process: _RunProcess, run_error: BaseException | None
@@ -699,35 +736,48 @@ class ClaudeEngine(
 
     def _reset_run_state(self) -> None:
         """Start a run with empty projection, tool and subtask state."""
+        options = self._options
         self._steps = 0
         # Root partial messages are enabled for every run (see SDK options).
-        self.step_states = {"": StepState(streams_partials=True)}
-        self.tool_events.clear()
-        self._stream_redactors.clear()
-        self._pending_stream_text.clear()
-        self.early_queued_calls.clear()
-        self._projected_tool_calls.clear()
-        self.wire_to_registry.clear()
-        self.tool_results.clear()
-        self.tool_arguments.clear()
-        self._subtask_by_tool.clear()
-        self.agent_parent_tool.clear()
-        self.agent_depth.clear()
-        self._agent_kind.clear()
-        self.agent_type_raw.clear()
-        self.started_subtasks.clear()
-        self.finished_subtasks.clear()
-        self._subtask_terminal_status.clear()
-        self._subtask_terminal_summary.clear()
-        self.stopped_subagents.clear()
-        self.pending_task_tool_ids.clear()
-        self._workflow_runs.clear()
-        self._root_text.clear()
-        self._root_reasoning.clear()
-        self._child_text.clear()
-        self._bound_session_ids.clear()
+        self.step_states = {"": StepState(streams_partials=options is not None)}
+        self.tool_events = {}
+        self._stream_redactors = {}
+        self._pending_stream_text = {}
+        self.early_queued_calls = {}
+        self._projected_tool_calls = {}
+        self.wire_to_registry = {}
+        self.tool_results = {}
+        self.tool_arguments = {}
+        self._subtask_by_tool = {}
+        self.agent_parent_tool = {}
+        self.agent_depth = {}
+        self._agent_kind = {}
+        self.agent_type_raw = {}
+        self.started_subtasks = set()
+        self.finished_subtasks = set()
+        self._subtask_terminal_status = {}
+        self._subtask_terminal_summary = {}
+        self.stopped_subagents = set()
+        self.pending_task_tool_ids = set()
+        self._workflow_runs = {}
+        self._root_text = []
+        self._root_reasoning = []
+        self._child_text = {}
+        self._bound_session_ids = set()
         self._task_gate.close()
         self._task_gate = self._new_task_gate()
+        self.safe_point = SafePoint(options.pause if options else PauseGate())
+        self.deferred = DeferredCalls()
+        self._public_ids = {}
+        self._sent_messages = []
+        self._withdrawing = asyncio.Lock()
+        self._resumed = None
+        self._usage_before = Usage()
+        self._turns = 0
+        self._begun_entries = 0
+        self._hook_answers = {}
+        self._failure = None
+        self._ending = False
 
     def _clear_run_state(self) -> None:
         """Drop run-scoped references once the CLI process has been released."""

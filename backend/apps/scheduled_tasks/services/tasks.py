@@ -12,11 +12,17 @@ import structlog
 from django.utils import timezone
 from typing_extensions import TypeIs
 
+from apps.harness.contracts.commands import MESSAGE_ALREADY_SENT_CODE
 from apps.harness.execution.service import get_harness_service
+from apps.harness.runs.recovery import is_lost_turn
 from apps.harness.runs.settings import NativeRunReadiness, RunSettingsService
 from apps.harness.sessions.conversations import ConversationService
 from apps.plugins.services.skills import PluginSkillService
-from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
+from apps.scheduled_tasks.models import (
+    RESTART_REASON,
+    ScheduledTask,
+    ScheduledTaskRun,
+)
 from apps.scheduled_tasks.recurrence import (
     Schedule,
     next_occurrence,
@@ -25,7 +31,7 @@ from apps.scheduled_tasks.recurrence import (
 )
 from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
 from apps.scheduled_tasks.services.ports import TaskStore
-from common.exceptions import NotFoundError
+from common.exceptions import ConflictError, NotFoundError
 
 log = structlog.get_logger(__name__)
 
@@ -57,6 +63,13 @@ _LOCAL_TIME = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 
 class InvalidTaskError(ValueError):
     """A task field the caller gave is invalid (answered as a validation error)."""
+
+
+def _already_sent() -> ConflictError:
+    """Refuse a repeated creation whose message is not waiting any more."""
+    return ConflictError(
+        "This message was already sent", code=MESSAGE_ALREADY_SENT_CODE
+    )
 
 
 @dataclass(frozen=True)
@@ -302,8 +315,30 @@ class ScheduledTaskService:
         owner_id: int,
         workspace_id: uuid.UUID,
         values: TaskValues,
+        client_message_id: uuid.UUID | None = None,
     ) -> ScheduledTask:
-        """Validate and save a new task for the owner's (authorized) workspace."""
+        """Validate and save a new task for the owner's (authorized) workspace.
+
+        A client that repeats its request gets the task it created before, with
+        what it asks for now; ``message_already_sent`` when that one ran or was
+        deleted since, or when the message started a chat right away.
+        """
+        task_id = (
+            uuid.uuid5(workspace_id, f"{owner_id}:{client_message_id}")
+            if client_message_id
+            else None
+        )
+        if task_id is not None:
+            earlier = self.repository.get_for_owner(
+                task_id,
+                organization_id=organization_id,
+                owner_id=owner_id,
+                include_deleted=True,
+            )
+            if earlier is not None:
+                return self._repeated(earlier, values)
+            if self.repository.was_sent(task_id):
+                raise _already_sent()
         raw_prompt = values.get("prompt", "")
         raw_name = values.get("name", "")
         if not isinstance(raw_prompt, str) or not isinstance(raw_name, str):
@@ -331,6 +366,7 @@ class ScheduledTaskService:
             )
         )
         return self.repository.create(
+            id=task_id,
             organization_id=organization_id,
             owner_id=owner_id,
             workspace_id=workspace_id,
@@ -346,6 +382,15 @@ class ScheduledTaskService:
             next_run_at=next_at,
         )
 
+    def _repeated(self, task: ScheduledTask, values: TaskValues) -> ScheduledTask:
+        """Answer a repeated creation with its task, as it is asked for now."""
+        if task.is_deleted or task.enabled != values.get("enabled", True):
+            raise _already_sent()
+        # Its time may come right now: then it is sent as it was.
+        if not self.repository.update_waiting(task, **self._changes(task, values)):
+            raise _already_sent()
+        return task
+
     def update(
         self,
         task: ScheduledTask,
@@ -354,6 +399,15 @@ class ScheduledTaskService:
         workspace_id: uuid.UUID | None = None,
     ) -> ScheduledTask:
         """Update a task; ``workspace_id`` is an already-authorized new target."""
+        return self.repository.update(task, **self._changes(task, values, workspace_id))
+
+    def _changes(
+        self,
+        task: ScheduledTask,
+        values: TaskValues,
+        workspace_id: uuid.UUID | None = None,
+    ) -> dict[str, object]:
+        """Return the validated model fields an update of *task* saves."""
         changes: dict[str, object] = {
             key: value for key, value in values.items() if key in _EDITABLE
         }
@@ -384,7 +438,7 @@ class ScheduledTaskService:
             if enabled and (cadence_changed or resumed)
             else task.next_run_at
         )
-        return self.repository.update(task, **changes)
+        return changes
 
     def _normalize_engine_changes(
         self,
@@ -446,11 +500,13 @@ class ScheduledTaskService:
             if message.error or message.finish == "error"
             else ScheduledTaskRun.Status.SUCCEEDED
         )
+        lost = is_lost_turn(message)
         return self.repository.finish_run(
             run,
-            status=status,
+            status=ScheduledTaskRun.Status.INTERRUPTED if lost else status,
             finished_at=message.completed_at,
             error=message.error or "",
+            reason=RESTART_REASON if lost else "",
         )
 
     def complete_assistant_run(self, message_id: uuid.UUID) -> None:

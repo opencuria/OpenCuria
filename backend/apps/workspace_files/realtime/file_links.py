@@ -232,15 +232,20 @@ async def _content(
     download = query.get("download", [""])[0] in ("1", "true")
     version = query.get("v", [""])[0]
     head = scope["method"] == "HEAD"
-    byte_range = None
-    if not head and not _header(scope, b"if-range"):
-        byte_range = parse_range(_header(scope, b"range"))
     etag = _ETAG.search(_header(scope, b"if-none-match"))
+    # A download goes on with the version it has a part of, or starts again.
+    if_range = _header(scope, b"if-range")
+    part_of = _ETAG.fullmatch(if_range)
+    begun = part_of.group(1) if part_of else ""
+    byte_range = None
+    if not head and (begun or not if_range):
+        byte_range = parse_range(_header(scope, b"range"))
     service = get_workspace_file_service()
     transfer = await service.open_content(
         claims,
         byte_range=byte_range,
         if_none_match=etag.group(1) if etag else "",
+        if_range=begun,
         head=head,
     )
     try:
@@ -249,7 +254,9 @@ async def _content(
             await send(_start(304, headers))
             await _send_body(send, b"")
             return
-        partial = byte_range is not None
+        partial = (
+            byte_range is not None and transfer.ranged and begun in ("", transfer.etag)
+        )
         length = transfer.size if head else transfer.length
         headers.append((b"content-length", str(length).encode()))
         if partial:

@@ -54,6 +54,8 @@ class QuestionRequest(models.Model):
     )
     created_at = creation_timestamp()
     resolved_at = optional_timestamp()
+    #: When the run that asked used the answer; an unused one survives a handover.
+    consumed_at = optional_timestamp()
 
     class Meta:
         db_table = "harness_question_request"

@@ -56,6 +56,23 @@ class ToolError(Exception):
 
 
 @dataclass
+class SubtaskLink:
+    """The child run a ``task`` call waits for; empty until it started.
+
+    It belongs to the call: another worker that continues the call waits for
+    the same child instead of starting a second one.
+    """
+
+    subtask_id: str = ""
+    child_session_id: str = ""
+    #: The child's answer.
+    message_id: str = ""
+    agent: str = ""
+    #: The call continued an earlier child.
+    resumed: bool = False
+
+
+@dataclass
 class ToolContext:
     """Runtime context handed to every tool execution.
 
@@ -69,6 +86,10 @@ class ToolContext:
     ``model`` carries the parent's effective model for inheritance.
     ``run_subagent`` delegates child execution to the persistent harness
     service; ``registry`` supplies the active todo service for events.
+
+    ``repeated`` marks a call that already began in the worker its run came
+    from; ``subtask`` keeps the child it started there (None: the call never
+    leaves its worker).
     """
 
     session_id: str
@@ -85,6 +106,8 @@ class ToolContext:
     on_question: Callable[..., Awaitable[list[Any]]] | None = None
     question_timeout: float | None = None
     agent_scope: str = ""
+    repeated: bool = False
+    subtask: SubtaskLink | None = None
 
 
 @dataclass

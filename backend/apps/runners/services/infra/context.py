@@ -11,6 +11,8 @@ from apps.runners.services.session_state import InteractiveSessionState
 from .frontend_bus import FrontendBusService
 from .ownership import OwnershipService
 from .preview_hosts import PreviewHosts
+from .rpc_registry import RpcRegistryService
+from .runner_links import RunnerLinks
 from .session_store import SessionStoreService
 
 if TYPE_CHECKING:
@@ -25,6 +27,8 @@ class RunnerInfra:
     ownership: OwnershipService
     #: Domain services reach runners through the transport port.
     runner_transport: RunnerTransport
+    runner_links: RunnerLinks
+    rpc_registry: RpcRegistryService
     session_store: SessionStoreService
     preview_hosts: PreviewHosts
     state: InteractiveSessionState

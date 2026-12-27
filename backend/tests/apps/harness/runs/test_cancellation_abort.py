@@ -305,7 +305,8 @@ def _cancellation(registry: RunRegistry) -> RunCancellation:
         RunCancellationPorts(
             close_steering=Mock(),
             emit_empty_steer_queue=Mock(),
-            ensure_external_attempt_reconciled=Mock(),
+            ensure_run_reconciled=Mock(),
+            release_stale_busy=Mock(),
             run_service_for_engine=Mock(),
             spawn_background=Mock(),
             conversations=Mock(),

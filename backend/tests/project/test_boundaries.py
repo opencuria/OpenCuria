@@ -27,6 +27,7 @@ REPOSITORY_ONLY_APPS = {
     "apps.accounts",
     "apps.credentials",
     "apps.harness",
+    "apps.instance",
     "apps.licensing",
     "apps.mcp_app",
     "apps.mobile_apps",

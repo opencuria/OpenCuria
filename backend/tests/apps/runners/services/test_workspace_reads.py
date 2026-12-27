@@ -6,9 +6,11 @@ import uuid
 from datetime import timedelta
 
 import pytest
+from django.utils import timezone
 from typing_extensions import override
 
 from apps.licensing.services.admission import WindowsLicenseAdmission
+from apps.runners.domain.runner_presence import RESUMING_CAPABILITIES
 from apps.runners.enums import RunnerStatus
 from apps.runners.exceptions import WorkspaceNotFoundError
 from apps.runners.models.workspaces import Workspace
@@ -63,6 +65,28 @@ def test_presence_follows_the_runner_and_names_the_recipe(runner, user, workspac
         "runner_online": False,
         "base_image_name": built.origin_definition.name,
     }
+
+
+def test_a_runner_that_is_away_for_a_moment_still_counts_as_online(
+    runner, workspace, settings
+):
+    """Clients offer the chat meanwhile: the server keeps messages for it."""
+    settings.RUNNER_RECONNECT_GRACE_SECONDS = 300
+    reads = WorkspaceReadService()
+
+    def shown_after(seconds: int, capabilities: list[str]) -> bool:
+        runner.status = RunnerStatus.OFFLINE
+        runner.capabilities = capabilities
+        runner.disconnected_at = timezone.now() - timedelta(seconds=seconds)
+        runner.save()
+        current = Workspace.objects.get(id=workspace.id)
+        return reads.summary(current)["runner_online"]
+
+    resuming = sorted(RESUMING_CAPABILITIES)
+    assert shown_after(30, resuming) is True
+    assert shown_after(301, resuming) is False
+    # Before 1.0 a runner's work ends with its connection.
+    assert shown_after(30, []) is False
 
 
 def test_running_workspaces_stop_after_the_organization_timeout(

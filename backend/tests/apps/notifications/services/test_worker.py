@@ -188,3 +188,26 @@ def test_worker_repairs_missed_harness_events_through_activity_service(setup, de
     assert set(
         PushDelivery.objects.filter(device=device).values_list("event_key", flat=True)
     ) == {f"finished:{message.id}", f"gate:{question.id}:waiting_for_input"}
+
+
+async def test_a_worker_that_starts_again_opens_a_new_connection(
+    fast_sleep: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An execution worker that gets its work back delivers again."""
+    proxies: list[Mock] = []
+
+    def connect() -> Mock:
+        proxies.append(_proxy())
+        return proxies[-1]
+
+    monkeypatch.setattr(worker_module, "PushProxyClient", connect)
+    monkeypatch.setattr(
+        worker_module, "NotificationOutbox", lambda: Mock(repair=Mock())
+    )
+    worker = NotificationWorker(deliveries=(_Delivery([]),))
+    for _ in range(2):
+        await worker.start()
+        await worker.stop()
+    assert len(proxies) == 2
+    for proxy in proxies:
+        proxy.close.assert_awaited_once()

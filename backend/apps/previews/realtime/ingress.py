@@ -38,6 +38,7 @@ import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
 
+from apps.accounts.services.sessions import grant_lasts
 from apps.gateway.addresses import ProcessAddress
 from apps.gateway.proxy import (
     ASGIMessage,
@@ -315,7 +316,8 @@ async def _forward(
         await _Exchange(request, receive, send, service, core, grant, entry).run()
         return
     close: ASGIMessage = {"type": "websocket.close", "code": SESSION_ENDED_CLOSE_CODE}
-    async with closed_when_ended(entry.session, send, close) as guarded:
+    lasts = functools.partial(grant_lasts, entry.session, entry.user_id)
+    async with closed_when_ended(entry.user_id, lasts, send, close) as guarded:
         await _Exchange(request, receive, guarded, service, core, grant, entry).run()
 
 

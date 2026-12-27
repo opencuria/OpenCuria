@@ -16,6 +16,7 @@ from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.mcp_client.runtime import McpRuntime, RunScope
 from apps.harness.mcp_client.session_host import (
     DEFAULT_IDLE_SECONDS,
+    KEPT_IDLE_PER_WORKSPACE,
     ComputerUseSessionHost,
     HostAttachment,
     HostRequest,
@@ -374,6 +375,23 @@ async def test_startup_failure_is_skipped_and_leaves_no_host_or_lease(world):
         await runtime.aclose()
     assert session_hosts.get("chat") is None
     assert not rows(world)
+
+
+async def test_only_the_newest_idle_hosts_of_a_workspace_are_kept(world):
+    chats = [f"chat-{number}" for number in range(KEPT_IDLE_PER_WORKSPACE + 1)]
+    for chat in chats:
+        await run(world, chat=chat, plan=lambda r: r.js("x = 1"))
+    # The first chat goes on: now the second one has waited longest.
+    await run(world, chat=chats[0], turn="turn-2", plan=lambda r: r.js("x"))
+    oldest = host_of(chats[1])
+
+    await run(world, chat="another", plan=lambda r: r.js("x = 1"))
+
+    assert oldest._task is not None
+    await asyncio.wait_for(asyncio.shield(oldest._task), 5)
+    assert oldest.close_reason == "too_many_idle"
+    kept = [chat for chat in chats if session_hosts.get(chat) is not None]
+    assert kept == [chats[0], *chats[2:]]
 
 
 async def test_idle_timeout_closes_connection_and_releases_lease(world, settings):

@@ -18,7 +18,7 @@ from apps.runners.services.composition import get_runner_service
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.api_errors import api_key_permission_denied
-from common.exceptions import AuthenticationError, NotFoundError
+from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.workspace_sharing import WorkspaceAccess
 
@@ -201,12 +201,16 @@ def list_scheduled_tasks(request: HttpRequest) -> Answer[list[ScheduledTaskOut]]
 
 
 @scheduled_task_router.post(
-    "/scheduled-tasks/", response={201: ScheduledTaskOut, **_ERRORS}
+    "/scheduled-tasks/", response={201: ScheduledTaskOut, 409: dict, **_ERRORS}
 )
 async def create_scheduled_task(
     request: HttpRequest, payload: ScheduledTaskIn
 ) -> Answer[ScheduledTaskOut]:
-    """Schedule a prompt in one of the caller's workspaces."""
+    """Schedule a prompt in one of the caller's workspaces.
+
+    A repeat with the same ``client_message_id`` creates nothing twice; 409
+    ``message_already_sent`` when the task ran or was deleted since.
+    """
     scope = _scope(request, APIKeyPermission.HARNESS_RUN, member=False)
     if isinstance(scope, Status):
         return scope
@@ -217,7 +221,8 @@ async def create_scheduled_task(
             organization_id=scope,
             owner_id=authenticated_user(request).id,
             workspace_id=workspace_id,
-            values=payload.model_dump(exclude={"workspace_id"}),
+            values=payload.model_dump(exclude={"workspace_id", "client_message_id"}),
+            client_message_id=payload.client_message_id,
         )
         return Status(201, _task_out(task))
 
@@ -225,6 +230,8 @@ async def create_scheduled_task(
         return await _guarded_async(create)
     except AuthenticationError as exc:
         return _invalid(exc)
+    except ConflictError as exc:
+        return Status(409, {"detail": exc.message, "code": exc.code})
 
 
 @scheduled_task_router.get(

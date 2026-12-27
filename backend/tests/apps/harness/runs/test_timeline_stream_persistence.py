@@ -187,6 +187,37 @@ async def test_concurrent_text_events_remain_ordered(harness_workspace: Any) -> 
     assert "".join(emitted) == "".join(deltas)
 
 
+async def test_each_piece_says_where_it_belongs_in_its_part(
+    harness_workspace: Any,
+) -> None:
+    """Also after another worker began the part, and counted like the clients do."""
+    session, message, _part, service = await sync_to_async(_stream)(harness_workspace)
+    pieces = []
+
+    async def emit(event: str, data: dict[str, Any]) -> None:
+        pieces.append((*data["delta"].items(), data["text_offset"]))
+
+    service._emit = emit
+    for delta in (
+        {"text": "done \U0001f389"},
+        {"text": " and"},
+        {"reasoning": "hm"},
+        {"reasoning": "."},
+        {"text": "next"},
+    ):
+        await service.on_runner_event(
+            session, message, {"type": "part_updated", "delta": delta, "step": 3}
+        )
+        await service.timeline.settle_stream(session)
+    assert pieces == [
+        (("text", "done \U0001f389"), len("existing ")),
+        (("text", " and"), len("existing done ") + 2),
+        (("reasoning", "hm"), 0),
+        (("reasoning", "."), 2),
+        (("text", "next"), 0),
+    ]
+
+
 async def test_a_burst_of_deltas_costs_two_writes(
     harness_workspace: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

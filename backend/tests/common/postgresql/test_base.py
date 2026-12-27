@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+import threading
 import time
 from collections.abc import Iterator
 
@@ -132,6 +133,18 @@ def test_a_connection_the_server_ended_is_closed_and_the_next_one_used(
     healthy.close()
 
 
+def test_a_parked_connection_someone_closed_is_never_handed_out(
+    parked: base.ParkedConnections,
+) -> None:
+    healthy, closed = _Connection(), _Connection()
+    parked.park("db", healthy)
+    parked.park("db", closed)
+    closed.close()
+
+    assert parked.take("db") is healthy
+    healthy.close()
+
+
 def test_parked_connections_expire(
     parked: base.ParkedConnections, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -248,7 +261,91 @@ def test_a_thread_survives_a_restart_of_the_server() -> None:
     with admin.cursor() as cursor:
         cursor.execute("SELECT pg_terminate_backend(%s, 5000)", [ended])
 
-    with pytest.raises(OperationalError):
-        session(worker)
     assert session(worker) not in {ended, session(admin)}
     worker.close()
+
+
+class _RestartingServer:
+    """Refuses connections for some seconds of a clock that only waiting moves."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = 1000.0
+        self.back_at = 0.0
+        self.attempts = 0
+        self.connection = object()
+        monkeypatch.setattr(base.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(threading.Event, "wait", self._wait)
+
+    def _wait(self, seconds: float) -> None:
+        self.now += seconds
+
+    def stop_for(self, seconds: float) -> None:
+        self.back_at = self.now + seconds
+
+    def open_connection(self) -> object:
+        self.attempts += 1
+        if self.now < self.back_at:
+            raise psycopg2.OperationalError("the database system is starting up")
+        return self.connection
+
+
+def test_a_query_waits_for_a_server_that_restarts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    postgres, server = _RestartingServer(monkeypatch), base.Server()
+    server.connect(postgres.open_connection)
+
+    postgres.stop_for(4)
+    started = postgres.now
+
+    assert server.connect(postgres.open_connection) is postgres.connection
+    assert postgres.now - started == pytest.approx(4)
+
+
+def test_a_lasting_outage_is_waited_out_once_for_all_queries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    postgres, server = _RestartingServer(monkeypatch), base.Server()
+    server.connect(postgres.open_connection)
+    postgres.stop_for(60)
+
+    with pytest.raises(psycopg2.OperationalError):
+        server.connect(postgres.open_connection)
+    assert postgres.now == pytest.approx(1000 + base.OUTAGE_SECONDS)
+    attempts = postgres.attempts
+    with pytest.raises(psycopg2.OperationalError):
+        server.connect(postgres.open_connection)
+    assert postgres.attempts == attempts + 1, "the next one fails at once"
+
+    postgres.back_at = postgres.now
+    server.connect(postgres.open_connection)
+    postgres.stop_for(4)
+    assert server.connect(postgres.open_connection), "the next outage is a new one"
+
+
+def test_a_query_stops_waiting_although_others_connect_now_and_then(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    postgres, server = _RestartingServer(monkeypatch), base.Server()
+    server.connect(postgres.open_connection)
+
+    def refused_to_this_one_only() -> object:
+        server.connect(object)
+        raise psycopg2.OperationalError("sorry, too many clients already")
+
+    with pytest.raises(psycopg2.OperationalError):
+        server.connect(refused_to_this_one_only)
+    assert postgres.now == pytest.approx(1000 + base.OUTAGE_SECONDS)
+
+
+def test_a_server_that_never_answered_fails_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wrong password does not become right by waiting."""
+    postgres = _RestartingServer(monkeypatch)
+    postgres.stop_for(4)
+
+    with pytest.raises(psycopg2.OperationalError):
+        base.Server().connect(postgres.open_connection)
+
+    assert postgres.attempts == 1

@@ -28,7 +28,8 @@ from .process_launch import ProcessStreamLaunch
 SKILL_TREE_ROOT = "/workspace/.opencuria/"
 #: Where the native engine's skill tool writes the folders it loads.
 NATIVE_SKILLS_ROOT = "/workspace/.opencuria/skills"
-#: Unmarked folders earlier releases wrote for Codex, pruned like marked ones.
+#: LEGACY(unmarked-skill-folders): folders earlier releases wrote for Codex, pruned
+#: like marked ones.
 _UNMARKED = re.compile(r"^opencuria-skill-\d{3}$")
 MAX_TREE_PAYLOAD = 96 * 1024 * 1024
 TREE_TIMEOUT = 120.0
@@ -178,6 +179,7 @@ try:
         request = json.loads(sys.stdin.buffer.read())
         keep = set(request['keep'])
         prune = request['prune']
+        # LEGACY(unmarked-skill-folders)
         unmarked = re.compile(r'^opencuria-skill-\d{3}$')
         for entry in os.listdir(fd) if prune else []:
             if entry in keep:

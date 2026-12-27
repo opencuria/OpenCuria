@@ -68,6 +68,7 @@ class NotificationWorker:
             self._task = None
         if self.proxy:
             await self.proxy.close()
+            self.proxy = None  # A closed client does not reopen.
 
     @classmethod
     async def _run(

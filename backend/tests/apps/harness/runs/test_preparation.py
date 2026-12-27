@@ -16,6 +16,7 @@ from apps.harness.constants import DEFAULT_MAX_DEPTH
 from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
 from apps.harness.contracts.runs import ProviderCheck, StartRunOptions
 from apps.harness.models.sessions import HarnessSession
+from apps.harness.repositories.run_recovery import RunRecoveryRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.preparation import (
     PreparedRun,
@@ -190,7 +191,9 @@ async def test_a_stale_busy_session_is_reset_to_idle(harness_workspace) -> None:
     await session.arefresh_from_db()
 
     with capture_logs() as logs:
-        prepared = await Ports().prepare(session, "hi", user_id=OWNER)
+        prepared = await Ports(
+            release_stale_busy=RunRecoveryRepository.release_stale_busy
+        ).prepare(session, "hi", user_id=OWNER)
 
     assert prepared.session.status == "idle"
     assert (await HarnessSession.objects.aget(id=session.id)).status == "idle"

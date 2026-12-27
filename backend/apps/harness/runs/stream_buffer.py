@@ -46,15 +46,24 @@ def storable_text(text: str) -> str:
     return text.replace("\x00", "\ufffd")
 
 
+def utf16_length(text: str) -> int:
+    """Return the length of *text* as the clients count it."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 @dataclass
 class StreamChunk:
-    """Text of one kind and step that is stored and published together."""
+    """Text of one kind and step that is stored and published together.
+
+    ``offset`` is where the stored text starts in its part, as clients count.
+    """
 
     session: HarnessSession
     assistant: HarnessMessage
     kind: StreamKind
     step: Any
     text: str
+    offset: int = 0
 
     def join(self, later: StreamChunk) -> bool:
         """Append *later* when it continues this chunk; else return ``False``."""

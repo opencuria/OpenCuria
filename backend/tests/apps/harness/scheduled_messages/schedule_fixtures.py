@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
+from typing import Self
 
 from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.sessions import HarnessSession
@@ -49,13 +50,29 @@ def scheduling_setup() -> SimpleNamespace:
 class FakeDelivery:
     """Harness facade double: records steers and starts."""
 
-    def __init__(self, *, running: bool = False, steer_error=None, start_error=None):
+    def __init__(
+        self,
+        *,
+        running: bool = False,
+        steer_error=None,
+        start_error=None,
+        taken: bool = False,
+    ):
         self.running = running
         self.steer_error = steer_error
         self.start_error = start_error
+        self.taken = taken
+        self.message_ids: list[uuid.UUID] = []
         self.steers: list[tuple[str, int | None]] = []
         self.steered_skills: list[list[str] | None] = []
         self.starts: list[tuple[HarnessSession, str, StartRunOptions]] = []
+
+    def for_message(self, client_message_id: uuid.UUID, /) -> Self:
+        self.message_ids.append(client_message_id)
+        return self
+
+    def is_message_taken(self, session_id: uuid.UUID, /) -> bool:
+        return self.taken
 
     def is_running(self, session_id: uuid.UUID) -> bool:
         return self.running

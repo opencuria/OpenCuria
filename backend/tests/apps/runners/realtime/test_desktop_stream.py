@@ -135,7 +135,9 @@ async def test_upstream_close_closes_runner_tunnel_and_sanitizes_code(
     assert sent == [{"type": "websocket.close", "code": expected_code}]
 
 
-@pytest.mark.parametrize("failure_side", ["send", "receive", "client_disconnect"])
+@pytest.mark.parametrize(
+    "failure_side", ["send", "receive", "client_disconnect", "client_gone"]
+)
 async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code(
     monkeypatch,
     failure_side,
@@ -144,7 +146,7 @@ async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
     tunnel_id = uuid.uuid4().hex
     queue = asyncio.Queue()
-    if failure_side == "send":
+    if failure_side in {"send", "client_gone"}:
         await queue.put({"type": "binary", "data": b"desktop-frame"})
 
     async def receive() -> ClientMessage:
@@ -161,6 +163,8 @@ async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code
         sent.append(message)
         if failure_side == "send":
             raise RuntimeError(LEAKED_URL)
+        if failure_side == "client_gone":
+            raise OSError("the browser left")
 
     with rendered_logs() as logs:
         await ws_proxy_loop(
@@ -175,8 +179,10 @@ async def test_proxy_loop_endings_close_runner_tunnel_once_without_reserved_code
         to="runner-sid",
     )
     assert not any(event.get("code") in {1005, 1006, 1015} for event in sent)
-    if failure_side != "client_disconnect":
+    if failure_side in {"send", "receive"}:
         logs.assert_secret_safe("desktop_websocket_proxy_task_failed")
+    else:
+        assert "desktop_websocket_proxy_task_failed" not in logs.text
     assert "desktop.example" not in logs.text
 
 
@@ -235,8 +241,40 @@ async def test_oversized_browser_frames_close_the_tunnel_unrelayed(monkeypatch, 
     )
 
 
-async def test_proxy_websocket_unregisters_tunnel_after_loop(monkeypatch):
+def _runner_server(*, holds_runner: bool = True) -> AsyncMock:
+    """The process's Socket.IO server; it may hold the runner's connection."""
     sio = AsyncMock()
+    sio.manager = Mock(is_connected=Mock(return_value=holds_runner))
+    return sio
+
+
+async def test_a_runner_of_another_api_process_gets_no_tunnel(monkeypatch):
+    """Its frames would arrive there, and the browser would wait for good."""
+    sio = _runner_server(holds_runner=False)
+    monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
+    registered_before = set(_WS_TUNNELS)
+    send = AsyncMock()
+
+    await proxy_websocket(
+        WEBSOCKET_SCOPE,
+        AsyncMock(),
+        send,
+        DesktopTarget(
+            workspace_id=str(uuid.uuid4()),
+            runner_sid="runner-sid",
+            runner_id="runner-id",
+            query_string="",
+        ),
+    )
+
+    sio.manager.is_connected.assert_called_once_with("runner-sid", "/")
+    send.assert_awaited_once_with({"type": "websocket.close", "code": 1011})
+    sio.call.assert_not_awaited()
+    assert set(_WS_TUNNELS) == registered_before
+
+
+async def test_proxy_websocket_unregisters_tunnel_after_loop(monkeypatch):
+    sio = _runner_server()
     sio.call = AsyncMock(return_value={"ok": True})
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
     monkeypatch.setattr(
@@ -268,7 +306,7 @@ async def test_proxy_websocket_unregisters_tunnel_after_loop(monkeypatch):
 @pytest.mark.parametrize("response", [{"ok": False}, {"ok": "true"}])
 async def test_runner_rejected_handshake_never_accepts_browser(monkeypatch, response):
     """An upstream failure ACK must be handled immediately, without a fake accept."""
-    sio = AsyncMock()
+    sio = _runner_server()
     sio.call.return_value = response
     monkeypatch.setattr("common.realtime.get_sio_server", lambda: sio)
     send = AsyncMock()
@@ -300,7 +338,7 @@ async def test_incomplete_websocket_handshake_closes_runner_tunnel(
         "error": RuntimeError(LEAKED_URL),
         "cancel": asyncio.CancelledError(),
     }
-    sio = AsyncMock()
+    sio = _runner_server()
     if failure in exceptions:
         sio.call.side_effect = exceptions[failure]
     else:

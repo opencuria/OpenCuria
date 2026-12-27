@@ -262,8 +262,10 @@ def test_capture_allocation_vs_harness_admission(runner, workspace, launch):
 
     def admit():
         try:
-            return HarnessService().reserve_run(
-                session, scheduled=launch == "scheduled"
+            return bool(
+                HarnessService().reserve_run(
+                    session, lambda: True, scheduled=launch == "scheduled"
+                )
             )
         except ConflictError:
             return False

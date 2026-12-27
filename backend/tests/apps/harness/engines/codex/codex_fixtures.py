@@ -140,9 +140,13 @@ class ByteStream(WorkspaceByteStream):
 
     @override
     async def send(self, data: bytes) -> None:
-        data = data.replace(
-            b'"cwd":"/workspace"', b'"cwd":' + json.dumps(str(self.root)).encode()
-        )
+        root = str(self.root).encode()
+        for guest, local in (
+            (b'"cwd":"/workspace"', b'"cwd":"%b"' % root),
+            (b'"cwds":["/workspace"]', b'"cwds":["%b"]' % root),
+            (b"[ -e /workspace/", b"[ -e %b/" % root),
+        ):
+            data = data.replace(guest, local)
         self._stdin.write(data)
         await self._stdin.drain()
 
@@ -245,9 +249,10 @@ class LocalAccessor(FakeAccessor):
         # Local fixture emulates guest absolute path, preserving it in snapshots.
         argv = [x.replace("/workspace", str(self.root)) for x in command]
         if command[0] == "python3" and "restore" in command:
-            target = self.path(command[-1]).parent / "restore.json"
+            home = self.path(command[5])
+            target = home.parent / "restore.json"
             data = json.loads(target.read_bytes())
-            data["home"] = str(self.path(command[-1]))
+            data["home"] = str(home)
             target.write_text(json.dumps(data))
         process = await asyncio.create_subprocess_exec(
             *argv,
@@ -400,7 +405,7 @@ FixtureResult = tuple[
     dict[str, Any],
 ]
 
-_CODE_MODE_MODEL = {
+CODE_MODE_MODEL = {
     "slug": "~test/model",
     "display_name": "Local code-mode-only model",
     "description": "Local test only",
@@ -480,7 +485,7 @@ class _FakeModel:
         if "code" in self.options or self.options.get("code_mode_only"):
             # Match models such as GPT-6.1-Sol that require code mode even when
             # the optional feature is disabled in the managed configuration.
-            return web.json_response({"models": [_CODE_MODE_MODEL]})
+            return web.json_response({"models": [CODE_MODE_MODEL]})
         return web.json_response({"data": []})
 
     async def serve(self) -> tuple[web.AppRunner, int]:

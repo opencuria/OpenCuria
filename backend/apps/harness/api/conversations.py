@@ -243,13 +243,18 @@ async def resolve_harness_permission(
     session_id: uuid.UUID,
     request_id: uuid.UUID,
     payload: HarnessPermissionResolveIn,
+    client_request_id: uuid.UUID | None = None,
 ) -> Answer[HarnessPermissionOut]:
-    """Resolve a pending permission request (once|always|reject)."""
+    """Resolve a pending permission request (once|always|reject).
+
+    A repeat with the same ``client_request_id`` is answered like the first one.
+    """
     if not check_api_key_permission(request, _GATES):
         return api_key_permission_denied(_GATES.value)
 
     async def resolve(call: common.SessionRequest) -> Status[HarnessPermissionOut]:
-        outcome = await call.service.interactions.resolve_permission(
+        service = common.service_for(call.service, client_request_id)
+        outcome = await service.interactions.resolve_permission(
             session=call.session, request_id=request_id, response=payload.response
         )
         return Status(
@@ -286,13 +291,18 @@ async def resolve_harness_question(
     session_id: uuid.UUID,
     question_id: uuid.UUID,
     payload: HarnessQuestionResolveIn,
+    client_request_id: uuid.UUID | None = None,
 ) -> Answer[HarnessQuestionOut]:
-    """Submit answers for a pending question request (resumes the tool)."""
+    """Submit answers for a pending question request (resumes the tool).
+
+    A repeat with the same ``client_request_id`` is answered like the first one.
+    """
     if not check_api_key_permission(request, _GATES):
         return api_key_permission_denied(_GATES.value)
 
     async def answer(call: common.SessionRequest) -> Status[HarnessQuestionOut]:
-        outcome = await call.service.interactions.resolve_question(
+        service = common.service_for(call.service, client_request_id)
+        outcome = await service.interactions.resolve_question(
             session=call.session,
             question_id=question_id,
             answers=_json_answers(payload.answers),

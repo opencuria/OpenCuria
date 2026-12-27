@@ -224,6 +224,12 @@ class HarnessMessage(models.Model):
         default="",
         help_text="Instructions of those skills as sent ahead of the message.",
     )
+    #: Ids under which the messages this one stands for were sent: each the client's
+    #: own, or for one without that of its queue entry. A client that got no answer
+    #: sees by them that its message arrived; a copied chat has none.
+    client_message_ids: models.JSONField[list[str], list[str]] = models.JSONField(
+        default=list, db_default=[], blank=True
+    )
     harness_id: models.CharField[str, str] = models.CharField(
         max_length=16,
         default="native",

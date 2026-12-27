@@ -31,6 +31,10 @@ RUN python -m compileall -q common config apps \
         MCP_OAUTH_FRONTEND_RETURN_URL=http://localhost \
         python manage.py collectstatic --noinput
 
+# The release CI builds the image for; last, so that no other layer depends on it.
+ARG OPENCURIA_VERSION=0.0-local
+ENV OPENCURIA_VERSION=$OPENCURIA_VERSION
+
 EXPOSE 8000
 
 ENTRYPOINT ["/bin/bash", "/app/entrypoint.sh"]

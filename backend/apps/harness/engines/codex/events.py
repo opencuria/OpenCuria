@@ -258,7 +258,7 @@ class _NativeCall:
         }
 
 
-def _failed(item: dict[str, Any]) -> bool:
+def has_failed(item: dict[str, Any]) -> bool:
     """Return whether a completed native item reports a failure."""
     return (
         item.get("status") in {"failed", "declined", "interrupted"}
@@ -304,7 +304,7 @@ class CodexEventProjector:
         if kind == "subAgentActivity":
             await self._sub_agent_activity(item, key)
             return
-        if not key or kind in NON_TOOL_ITEMS or self._managed(item):
+        if not key or kind in NON_TOOL_ITEMS or self.is_managed(item):
             return
         if len(self.calls) >= 4096:
             raise ValueError("Codex native tool count limit reached")
@@ -338,7 +338,7 @@ class CodexEventProjector:
             }
         )
 
-    def _managed(self, item: dict[str, Any]) -> bool:
+    def is_managed(self, item: dict[str, Any]) -> bool:
         """Return whether the managed dispatcher already owns this call's lifecycle."""
         kind = item.get("type")
         if kind == "dynamicToolCall":
@@ -356,7 +356,7 @@ class CodexEventProjector:
         # Native image prompts/paths often arrive only on completion. Enrich
         # the existing call's input before its terminal result is persisted.
         await self._emit({"type": "tool_queued", **call.started()}, parent)
-        failed = _failed(item)
+        failed = has_failed(item)
         attachments = [] if failed else await self._image_attachments(item)
         await self._emit(
             {

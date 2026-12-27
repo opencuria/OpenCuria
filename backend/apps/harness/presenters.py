@@ -148,6 +148,7 @@ def _message_out(message: TimelineMessageRow) -> dict[str, Any]:
         finish=message.finish or "",
         error=message.error or "",
         skill_ids=[str(skill_id) for skill_id in (message.skill_ids or [])],
+        client_message_ids=list(message.client_message_ids),
         notice_dismissed_at=message.notice_dismissed_at,
         position=int(message.position or 0),
         message_position=int(message.position or 0),

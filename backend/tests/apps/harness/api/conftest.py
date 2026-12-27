@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
 import pytest
+from asgiref.sync import sync_to_async
 from typing_extensions import override
 
+from apps.accounts.models import APIKeyPermission
 from apps.harness.api import common as harness_api
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.service import PermissionService
@@ -20,6 +22,13 @@ from apps.runners.models.runners import Runner
 from common.utils import hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.accounts.factories import create_user
+from tests.apps.harness.api.phone_fixtures import (
+    Phone,
+    key_headers,
+    live_worker,
+    remote_service,
+)
+from tests.apps.harness.execution.commands_fixtures import HeldProvider
 from tests.apps.harness.support.fakes import FakeProvider, drop_emit, text_step
 from tests.apps.runners.factories import create_workspace
 
@@ -138,3 +147,24 @@ def busy_run() -> Iterator[Callable[[HarnessService, uuid.UUID], None]]:
         task.cancel()
     loop.run_until_complete(_settle(tasks))
     loop.close()
+
+
+@pytest.fixture
+async def phone(
+    api_setup: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[Phone]:
+    """The owner's client, the API and a live worker whose provider waits."""
+    provider = HeldProvider()
+    remote = remote_service(provider)
+    monkeypatch.setattr(harness_api, "resolve_harness_service", lambda: remote)
+    headers = await sync_to_async(key_headers)(
+        api_setup,
+        APIKeyPermission.HARNESS_READ,
+        APIKeyPermission.HARNESS_RUN,
+        APIKeyPermission.HARNESS_PERMISSIONS,
+    )
+    phone = Phone(headers, api_setup["owned"].id, provider, live_worker(provider))
+    await phone.worker.start()
+    yield phone
+    provider.release.set()
+    await phone.worker.stop()

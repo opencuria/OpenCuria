@@ -161,7 +161,6 @@ async def test_queued_reconciliation_rechecks_fresh_state(credential_service, ho
     await service.credential_sync.dispatch_credential_reconcile([workspace.id])
     service.tasks.create.assert_not_called()
     service.runner_transport.emit_to_runner.assert_not_awaited()
-    assert service.credential_sync.pending_inject == set()
 
 
 @pytest.mark.asyncio

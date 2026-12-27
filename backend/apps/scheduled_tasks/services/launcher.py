@@ -34,6 +34,11 @@ from common.exceptions import ConflictError
 
 log = structlog.get_logger(__name__)
 
+#: What is found later than this after its time was missed: a stale instruction could
+#: do harm. An update that pauses the work must not reach it; its pause ends by itself
+#: after 20 minutes (``installer/worker.sh``).
+MISSED_AFTER = timedelta(minutes=30)
+
 #: Called with each claimed occurrence instead of dispatching it at once.
 ClaimHandler = Callable[[ScheduledTask, datetime, ScheduledTaskRun], None]
 
@@ -89,10 +94,14 @@ class ScheduledRunLauncher:
         harness: LaunchHarness | None = None,
         runner: LaunchRunners | None = None,
         conversations: UnstartedChats | None = None,
+        *,
+        worker_id: uuid.UUID | None = None,
     ) -> None:
         self.repository: TaskStore = repository or ScheduledTaskRepository
         self.harness = harness
         self.runner = runner
+        #: The execution worker that launches; None in an API process.
+        self.worker_id = worker_id
         self.conversations: UnstartedChats = conversations or ConversationService()
         self.tasks = ScheduledTaskService(repository=self.repository)
         self.admission = WorkspaceAdmission(runner=runner)
@@ -143,23 +152,27 @@ class ScheduledRunLauncher:
         self,
         *,
         now: datetime | None = None,
-        grace_seconds: int = 60,
         on_claim: ClaimHandler | None = None,
     ) -> None:
-        """Dispatch occurrences, skipping stale due occurrences without replay."""
+        """Dispatch due occurrences and skip those that were missed.
+
+        One late run stands for all occurrences it came too late for.
+        """
         current = now or timezone.now()
         due = await sync_to_async(self.repository.due)(current)
         for task in due:
             scheduled_for = task.next_run_at
-            following = self._next_for(task, after=scheduled_for)
-            if current - scheduled_for > timedelta(seconds=grace_seconds):
-                following = self._next_for(task, after=current)
+            following = self._next_for(task, after=current)
+            if current - scheduled_for > MISSED_AFTER:
                 await sync_to_async(self.repository.mark_missed)(
                     task, scheduled_for=scheduled_for, next_run_at=following
                 )
                 continue
             claim = await sync_to_async(self.repository.claim)(
-                task, scheduled_for=scheduled_for, next_run_at=following
+                task,
+                scheduled_for=scheduled_for,
+                next_run_at=following,
+                worker_id=self.worker_id,
             )
             if claim is None:
                 continue
@@ -182,7 +195,9 @@ class ScheduledRunLauncher:
             task.id, scheduled_for
         )
         if claim is None:
-            claim = await sync_to_async(self.repository.create_run)(task, scheduled_for)
+            claim = await sync_to_async(self.repository.create_run)(
+                task, scheduled_for, worker_id=self.worker_id
+            )
         try:
             await self._launch(task, scheduled_for=scheduled_for, ledger=claim)
         except asyncio.CancelledError:
@@ -243,16 +258,6 @@ class ScheduledRunLauncher:
             )
         )
 
-    async def skip_due_on_startup(self, *, now: datetime | None = None) -> None:
-        """Advance overdue schedules at boot without replaying downtime work."""
-        current = now or timezone.now()
-        due = await sync_to_async(self.repository.due)(current)
-        for task in due:
-            next_at = self._next_for(task, after=current)
-            await sync_to_async(self.repository.mark_missed)(
-                task, scheduled_for=task.next_run_at, next_run_at=next_at
-            )
-
     async def reconcile_runs(self) -> None:
         """Project assistant completion onto history and apply idle auto-stop."""
         rows = await sync_to_async(self.repository.active_runs)()
@@ -279,8 +284,10 @@ class ScheduledRunLauncher:
         ledger: ScheduledTaskRun | None = None,
     ) -> ScheduledTaskRun:
         run = ledger or await sync_to_async(self.repository.create_run)(
-            task, scheduled_for
+            task, scheduled_for, worker_id=self.worker_id
         )
+        if await sync_to_async(self.repository.was_sent)(task.id):
+            return await self._skip(run, "already_sent", "This message was sent before")
         config = RunConfiguration.of(task, run.configuration_snapshot)
         try:
             skip = await self.admission.prepare_workspace(

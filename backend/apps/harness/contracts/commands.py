@@ -3,6 +3,9 @@
 The API process enqueues a JSON payload; the execution owner claims it, runs the
 operation once and publishes a :data:`CommandResult`. Both sides only ever see
 these shapes, encrypted at rest by the command repository.
+
+During an update the two are of different releases. The shapes only grow by optional
+keys, and a reader ignores the ones its release does not know.
 """
 
 from __future__ import annotations
@@ -10,32 +13,38 @@ from __future__ import annotations
 import uuid
 from typing import Literal, NotRequired, TypeAlias, TypedDict
 
-from pydantic import ConfigDict, JsonValue, TypeAdapter, with_config
+from pydantic import JsonValue, TypeAdapter
 
 from apps.harness.contracts.runs import EditOptions, StartRunOptions
 from apps.harness.json_types import JsonObject, parse_object
 
-_PAYLOAD_CONFIG = ConfigDict(extra="forbid")
+#: The worker died or stopped while it carried the request out.
+INTERRUPTED_CODE = "execution_interrupted"
+#: The operation failed unexpectedly; the log says why.
+FAILED_CODE = "execution_failed"
+#: The message reached the chat another way than this request asks for.
+MESSAGE_ALREADY_SENT_CODE = "message_already_sent"
 
 
-@with_config(_PAYLOAD_CONFIG)
 class SessionCommand(TypedDict):
     """Payload of ``abort`` and ``delete``: the session they act on."""
 
     session_id: uuid.UUID
 
 
-@with_config(_PAYLOAD_CONFIG)
 class StartCommand(TypedDict):
-    """Payload of ``start``; ``expected_settings`` fences a queued prompt."""
+    """Payload of ``start``; ``expected_settings`` fences a queued prompt.
+
+    ``left`` marks a message nobody waits for (``left_messages``).
+    """
 
     session_id: uuid.UUID
     prompt: str
     expected_settings: NotRequired[JsonObject | None]
     options: NotRequired[StartRunOptions]
+    left: NotRequired[bool]
 
 
-@with_config(_PAYLOAD_CONFIG)
 class EditCommand(TypedDict):
     """Payload of ``edit``: the replaced user message and its new prompt."""
 
@@ -46,17 +55,17 @@ class EditCommand(TypedDict):
     options: NotRequired[EditOptions]
 
 
-@with_config(_PAYLOAD_CONFIG)
 class SteerCommand(TypedDict):
-    """Payload of ``steer``: a message for the running turn."""
+    """Payload of ``steer``: a message for the running turn; ``left`` as in ``start``."""
 
     session_id: uuid.UUID
     prompt: str
     user_id: NotRequired[int | None]
+    left: NotRequired[bool]
     skill_ids: NotRequired[list[str]]
+    client_message_ids: NotRequired[list[str]]
 
 
-@with_config(_PAYLOAD_CONFIG)
 class WithdrawCommand(TypedDict):
     """Payload of ``withdraw``: the queued steer to take back."""
 
@@ -64,7 +73,6 @@ class WithdrawCommand(TypedDict):
     steer_id: str
 
 
-@with_config(_PAYLOAD_CONFIG)
 class PermissionCommand(TypedDict):
     """Payload of ``permission``: the user's answer to a permission gate."""
 
@@ -73,7 +81,6 @@ class PermissionCommand(TypedDict):
     response: str
 
 
-@with_config(_PAYLOAD_CONFIG)
 class QuestionCommand(TypedDict):
     """Payload of ``question``: the user's answers to a question gate."""
 

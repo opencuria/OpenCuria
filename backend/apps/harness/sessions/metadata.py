@@ -26,6 +26,7 @@ from apps.harness.provider_turns.service import ProviderTurnService
 from apps.harness.providers.base import ProviderAdapter
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from common.database_outages import outlast_outage_sync
 from common.exceptions import NotFoundError
 from common.generated import realtime_frontend as frontend_events
 
@@ -116,7 +117,7 @@ class SessionMetadataService:
         turn_id = authority.get("provider_turn_id")
         if not turn_id:
             return False
-        return bool(await sync_to_async(self.turns.cancellation_reason)(turn_id))
+        return bool(await outlast_outage_sync(self.turns.cancellation_reason, turn_id))
 
     async def _small_runner(
         self, organization_id: uuid.UUID, authority: TurnAuthority
@@ -153,8 +154,8 @@ class SessionMetadataService:
             )
             if not summary:
                 return
-            stored = await sync_to_async(self.sessions.set_summary_for_turn)(
-                session_id, assistant_id, summary
+            stored = await outlast_outage_sync(
+                self.sessions.set_summary_for_turn, session_id, assistant_id, summary
             )
             if stored:
                 await self._emit(
@@ -189,7 +190,9 @@ class SessionMetadataService:
         if small is None:
             return ""
         runner, small_model = small
-        material = await sync_to_async(self.summary_material)(session_id, assistant_id)
+        material = await outlast_outage_sync(
+            self.summary_material, session_id, assistant_id
+        )
         if not material:
             return ""
         result = await runner.run(
@@ -209,15 +212,15 @@ class SessionMetadataService:
     ) -> None:
         """Title any engine using the org's small model and frozen authority."""
         try:
-            session = await sync_to_async(self.sessions.get_by_id)(session_id)
+            session = await outlast_outage_sync(self.sessions.get_by_id, session_id)
             auto_title = title_from_prompt(prompt)
             if session is None or session.title != auto_title:
                 return
             title = await self._title(prompt, organization_id, authority)
             if not title:
                 return
-            stored = await sync_to_async(self.sessions.set_generated_title)(
-                session_id, auto_title, title
+            stored = await outlast_outage_sync(
+                self.sessions.set_generated_title, session_id, auto_title, title
             )
             if stored and session.parent_id is None:
                 await self._conversations_changed(session.workspace_id)

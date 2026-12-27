@@ -11,15 +11,18 @@ import structlog
 
 from apps.runners.domain.json_guards import is_object
 from apps.runners.services.infra.rpc_registry import PendingProcessRequest
+from apps.runners.services.infra.runner_requests import (
+    RunnerRequest,
+    exchange,
+    explain_interruption,
+)
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
 from common.generated.realtime_runner import JsonObject
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner
-    from apps.runners.services.infra.ownership import OwnershipService
-    from apps.runners.services.infra.rpc_registry import RpcRegistryService
-    from apps.runners.services.ports import RunnerTransport
+    from apps.runners.services.infra.context import RunnerInfra
 
 logger = structlog.get_logger(__name__)
 
@@ -66,16 +69,12 @@ class ProcessRpc:
         }
     )
 
-    def __init__(
-        self,
-        *,
-        ownership: OwnershipService,
-        rpc_registry: RpcRegistryService,
-        runner_transport: RunnerTransport,
-    ) -> None:
-        self.ownership = ownership
-        self.rpc_registry = rpc_registry
-        self.runner_transport = runner_transport
+    def __init__(self, infra: RunnerInfra) -> None:
+        """Reach runners through *infra*."""
+        self.ownership = infra.ownership
+        self.rpc_registry = infra.rpc_registry
+        self.runner_links = infra.runner_links
+        self.runner_transport = infra.runner_transport
 
     def handle_reply(
         self,
@@ -142,7 +141,10 @@ class ProcessRpc:
         runner: Runner,
         budget_seconds: float,
     ) -> JsonObject:
-        """Emit a process RPC and wait up to *budget_seconds* for its result."""
+        """Emit a process RPC and wait up to *budget_seconds* for its result.
+
+        The budget includes waiting for a runner that is away for a moment.
+        """
         loop = asyncio.get_running_loop()
         future: asyncio.Future[JsonObject] = loop.create_future()
         self.rpc_registry.process_pending[request_id] = PendingProcessRequest(
@@ -151,9 +153,15 @@ class ProcessRpc:
             result_event=f"{event}_result",
             runner_id=str(runner.id),
         )
+        link = self.runner_links.link(runner)
+
+        async def send() -> None:
+            await self.runner_transport.emit_to_runner(link.runner, event, payload)
+
         try:
-            await self.runner_transport.emit_to_runner(runner, event, payload)
-            return await asyncio.wait_for(future, budget_seconds)
+            async with asyncio.timeout(budget_seconds):
+                result = await exchange(link, RunnerRequest(request_id, send, future))
+            return explain_interruption(result, "error")
         except TimeoutError as exc:
             raise ConflictError(
                 f"Runner did not respond to '{event}' within {budget_seconds:.0f}s"

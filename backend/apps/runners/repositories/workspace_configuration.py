@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from django.db import transaction
 from django.db.models import prefetch_related_objects
+from django.utils import timezone
 
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import Workspace
@@ -81,7 +82,8 @@ class WorkspaceConfigurationRepository:
 class WorkspaceReadRelations:
     """Runner facts and image records needed by the workspace read service."""
 
-    runner_status: str | None
+    #: Also while the runner is only away for a moment, as between two versions.
+    runner_online: bool
     auto_stop_timeout_minutes: int | None
     base_image: ImageInstance | None
     pending_base_image: ImageInstance | None
@@ -121,7 +123,7 @@ class WorkspaceReadRepository:
         base_image = getattr(workspace, "base_image_instance", None)
         definition = getattr(base_image, "origin_definition", None)
         return WorkspaceReadRelations(
-            runner_status=runner.status if runner is not None else None,
+            runner_online=runner is not None and runner.takes_work(now=timezone.now()),
             auto_stop_timeout_minutes=(
                 organization.workspace_auto_stop_timeout_minutes
                 if organization is not None

@@ -13,10 +13,12 @@ from typing import Any, NamedTuple, TypedDict, Unpack
 from aiohttp import web
 
 from apps.harness.contracts.engine import RunOptions, RunResult
+from apps.harness.contracts.handover import PauseGate
 from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.claude.engine import ClaudeEngine, ClaudeSession
 from apps.harness.engines.shared.observers import EngineObservers
+from apps.harness.json_types import JsonObject
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
 from apps.harness.tools.base import ToolRegistry
@@ -51,34 +53,29 @@ def api_message_start(message_id: str) -> bytes:
 
 
 def api_tool_message(name: str, tool_id: str, arguments: dict[str, Any]) -> bytes:
+    return api_calls_message(f"msg-{tool_id}", [(tool_id, name, arguments)])
+
+
+def api_calls_message(
+    message_id: str, calls: list[tuple[str, str, dict[str, Any]]]
+) -> bytes:
+    """Encode an answer that makes *calls*: (id, tool, arguments) each."""
+    blocks: list[bytes] = []
+    for index, (tool_id, name, arguments) in enumerate(calls):
+        use = {"type": "tool_use", "id": tool_id, "name": name, "input": {}}
+        delta = {"type": "input_json_delta", "partial_json": json.dumps(arguments)}
+        blocks += [
+            sse(kind, {"type": kind, "index": index, **fields})
+            for kind, fields in (
+                ("content_block_start", {"content_block": use}),
+                ("content_block_delta", {"delta": delta}),
+                ("content_block_stop", {}),
+            )
+        ]
     return b"".join(
         [
-            api_message_start(f"msg-{tool_id}"),
-            sse(
-                "content_block_start",
-                {
-                    "type": "content_block_start",
-                    "index": 0,
-                    "content_block": {
-                        "type": "tool_use",
-                        "id": tool_id,
-                        "name": name,
-                        "input": {},
-                    },
-                },
-            ),
-            sse(
-                "content_block_delta",
-                {
-                    "type": "content_block_delta",
-                    "index": 0,
-                    "delta": {
-                        "type": "input_json_delta",
-                        "partial_json": json.dumps(arguments),
-                    },
-                },
-            ),
-            sse("content_block_stop", {"type": "content_block_stop", "index": 0}),
+            api_message_start(message_id),
+            *blocks,
             sse(
                 "message_delta",
                 {
@@ -135,11 +132,19 @@ class CliFixtureOptions(TypedDict, total=False):
     store: FixtureSessionStore
     session_id: str
     external_session_id: str
+    #: What earlier turns stored about the conversation.
+    engine_state: dict[str, Any]
     cwd: str
     fixture_files: dict[str, bytes]
     permission_response: str
+    #: Awaited before a permission request is answered.
+    permission_hook: Callable[[], Awaitable[None]]
     steering: SteeringChannel
     question_hook: Callable[[], Awaitable[None]]
+    #: Tells the run when to leave this worker.
+    pause: PauseGate
+    #: State of the run this one goes on with; it has no prompt.
+    resume: JsonObject | None
     effort: str
     #: Builds the model's answer to request number n (1-based).
     responder: Callable[[dict[str, Any], int], bytes]
@@ -165,7 +170,7 @@ class CliRun(NamedTuple):
     accessor: LocalSseWorkspaceAccessor
 
 
-class _FakeAnthropic:
+class FakeAnthropic:
     """A loopback Messages API: one tool call (if offered), then an answer."""
 
     def __init__(
@@ -239,6 +244,8 @@ class _CliObservers:
 
     async def on_permission(self, **kwargs: object) -> str:
         self.permissions.append(dict(kwargs))
+        if (hook := self.options.get("permission_hook")) is not None:
+            await hook()
         return self.options.get("permission_response", "once")
 
     async def on_child_event(
@@ -284,7 +291,7 @@ async def run_local_cli_fixture(
     **options: Unpack[CliFixtureOptions],
 ) -> CliRun:
     """Run the actual pinned SDK CLI against an in-process local SSE endpoint."""
-    model = _FakeAnthropic(tool_name, tool_arguments, options)
+    model = FakeAnthropic(tool_name, tool_arguments, options)
     server, port = await model.serve()
     accessor = _cli_workspace(tmp_path, port, options.get("fixture_files", {}))
     observers = _CliObservers(options)
@@ -299,6 +306,7 @@ async def run_local_cli_fixture(
         session=ClaudeSession(
             auth_env={"ANTHROPIC_API_KEY": "sk-ant-test-fixture-only"},
             external_session_id=options.get("external_session_id", ""),
+            engine_state=options.get("engine_state"),
             session_store=store,
             effort=options.get("effort", "high"),
             artifact_ensurer=_pinned_cli_artifact,
@@ -314,6 +322,8 @@ async def run_local_cli_fixture(
         on_permission=observers.on_permission,
         steering=options.get("steering"),
         refresh_plugins=options.get("refresh_plugins"),
+        pause=options.get("pause") or PauseGate(),
+        resume=options.get("resume"),
     )
     mode = options.get("mode", "build")
     try:

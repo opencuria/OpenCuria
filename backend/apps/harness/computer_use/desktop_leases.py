@@ -10,9 +10,16 @@ from uuid import uuid4
 
 import structlog
 
+from apps.harness.access.base import ACCESSOR_FAILURES
 from apps.harness.access.shielding import cleanup_rpc
 
 log = structlog.get_logger(__name__)
+
+#: Seconds between the renewals of a lease, and before one is repeated.
+RENEW_SECONDS = 45.0
+RETRY_SECONDS = 5.0
+#: How long a runner keeps a lease without a renewal if it does not say so.
+LEASE_TTL = 180.0
 
 
 class DesktopRpc(Protocol):
@@ -160,26 +167,67 @@ class DesktopLease:
         if self.closed or not self.healthy or not self.attempted:
             raise RuntimeError("Desktop lease is not healthy")
 
+    def _ttl(self) -> float:
+        """Return how long the runner keeps the lease without a renewal."""
+        ttl = self.binding.get("lease_ttl_seconds")
+        return float(ttl) if isinstance(ttl, int | float) and ttl > 0 else LEASE_TTL
+
     async def _renew(self) -> None:
+        """Renew until the lease ended at the runner or cannot be live any more.
+
+        A renewal that fails for another reason (the runner, the API server or
+        the database is away for a moment) is repeated and ends nothing.
+        """
+        clock = asyncio.get_running_loop().time
+        expires_at = clock() + self._ttl()
+        pause = RENEW_SECONDS
+        reason = ""
+        while not reason:
+            await asyncio.sleep(pause)
+            asked_at = clock()
+            try:
+                async with asyncio.timeout_at(expires_at):
+                    renewed = await self._extend()
+            except Exception:
+                log.info(
+                    "desktop_lease_renewal_repeated",
+                    lease_id=self.lease_id,
+                    exc_info=True,
+                    secret_safe=True,
+                )
+                pause = RETRY_SECONDS
+                if clock() >= expires_at:
+                    reason = "expired"
+                continue
+            if renewed:
+                expires_at = asked_at + self._ttl()
+                pause = RENEW_SECONDS
+            else:
+                reason = "ended"
+        self.healthy = False
+        log.warning("desktop_lease_lost", lease_id=self.lease_id, reason=reason)
+        if self._on_failure is not None:
+            self._on_failure()
+
+    async def _extend(self) -> bool:
+        """Renew once; return False when the runner says that the lease ended.
+
+        Raises:
+            Exception: It was not renewed, but may still be live.
+        """
         try:
-            while True:
-                await asyncio.sleep(45)
-                result = await self._rpc("renew", {**self.owner, "revision": 1})
-                if result.get("epoch") != self.epoch or result.get(
-                    "lease_state"
-                ) not in ("reserved", "held"):
-                    raise RuntimeError("Desktop lease renewal rejected")
-        except Exception:
-            # Task boundary: any renewal failure ends the lease's health.
-            self.healthy = False
-            log.warning(
-                "desktop_lease_renew_failed",
-                lease_id=self.lease_id,
-                exc_info=True,
-                secret_safe=True,
-            )
-            if self._on_failure is not None:
-                self._on_failure()
+            state = await self._rpc("renew", {**self.owner, "revision": 1})
+        except TimeoutError:
+            raise
+        except ACCESSOR_FAILURES:
+            # A refusal does not say why: ask about the lease itself.
+            state = await self._rpc("lease_status", self.owner)
+            if state.get("epoch") == self.epoch and state.get("lease_live") is True:
+                raise
+            return False
+        return state.get("epoch") == self.epoch and (
+            state.get("lease_state") in ("reserved", "held")
+        )
 
     async def aclose(self) -> None:
         """Join serialized RPC-only closure; retry an unconfirmed close later.

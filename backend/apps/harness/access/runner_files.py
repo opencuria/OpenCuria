@@ -6,14 +6,18 @@ import abc
 import asyncio
 import base64
 import binascii
-import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar, TypeVarTuple
 
 import structlog
 from typing_extensions import override
 
+from apps.runners.services.infra.runner_requests import (
+    RunnerRequest,
+    explain_interruption,
+)
+from common.correlation_ids import new_correlation_id
 from common.generated import realtime_runner as runner_events
 from common.generated.realtime_runner import (
     FILE_CHUNK_B64_SIZE,
@@ -63,6 +67,12 @@ HARNESS_READ_MAX_BYTES = FILE_READ_MAX_BYTES
 HARNESS_READ_DEFAULT_BYTES = FILE_READ_DEFAULT_BYTES
 
 
+#: Seconds without a reply after which a file is sent once more: a base, and
+#: more for every chunk of it.
+_WRITE_PATIENCE = 10.0
+_CHUNK_PATIENCE = 1.0
+
+
 def resolve_future(future: asyncio.Future[RunnerReply], data: RunnerReply) -> None:
     """Set *future* result if it is still waiting."""
     if not future.done():
@@ -79,7 +89,7 @@ def resolve_future_exception(
 
 def raise_for_error(result: RunnerReply, operation: str) -> None:
     """Raise RunnerAccessorError when the runner reported an error."""
-    error = result.get("error")
+    error = explain_interruption(result, "error").get("error")
     if error:
         raise RunnerAccessorError(f"{operation} failed: {error}")
 
@@ -102,6 +112,7 @@ class ReadTransfer:
     The first chunk (or an overtaking final) pins a strictly validated
     ``total_chunks`` (1..``FILE_READ_MAX_CHUNKS``); every later message
     must repeat the same total, workspace and path. Size caps fail closed.
+    A repeated request answers once more: equal messages count once.
     """
 
     workspace_id: str
@@ -112,6 +123,21 @@ class ReadTransfer:
     buffered: int = 0
     #: Validated chunked final result; set by :meth:`accept_final`.
     final: RunnerReply | None = None
+    #: The runner process that reads the file.
+    source: str = ""
+
+    def read_by(self, source: str) -> None:
+        """Start over when another runner process reads the file from now on."""
+        if source == self.source:
+            return
+        self.source = source
+        self.total_chunks = self.buffered = 0
+        self.chunks = {}
+        self.final = None
+
+    def progress(self) -> int:
+        """Return how much has arrived."""
+        return self.buffered
 
     @property
     def missing(self) -> int:
@@ -150,7 +176,9 @@ class ReadTransfer:
     def accept_final(self, data: RunnerReply) -> None:
         """Pin the final result's metadata; it may overtake every chunk."""
         if self.final is not None:
-            raise _read_failure("duplicate final result")
+            if data != self.final:
+                raise _read_failure("the file changed while it was read")
+            return
         try:
             total = int(data.get("total_chunks", 0))
         except (TypeError, ValueError) as exc:
@@ -173,9 +201,11 @@ class ReadTransfer:
         self._check_identity(data)
         if index < 0 or index >= total:
             raise _read_failure("chunk index out of range")
-        if index in self.chunks:
-            raise _read_failure("duplicate chunk")
         clean = "".join(str(data.get("content", "")).split())
+        if index in self.chunks:
+            if self.chunks[index] != clean:
+                raise _read_failure("the file changed while it was read")
+            return
         if not clean:
             raise _read_failure("empty chunk")
         if len(clean) > FILE_CHUNK_B64_SIZE:
@@ -262,22 +292,18 @@ class RunnerFileTransfer(WorkspaceAccessor):
         """Run *callback* on the accessor's loop (thread-safe)."""
 
     @abc.abstractmethod
-    def _register(
-        self, request_id: str, *, future: asyncio.Future[RunnerReply]
-    ) -> None:
-        """Track an in-flight request for reply routing."""
-
-    @abc.abstractmethod
-    def _unregister(self, request_id: str) -> None:
-        """Drop all routing state for *request_id*."""
-
-    @abc.abstractmethod
     def _resolve_timeout(self, timeout: float | None) -> float:
         """Return the effective timeout for a call."""
 
     @abc.abstractmethod
-    async def _emit_cancel(self, request_id: str) -> None:
-        """Best-effort cancel notification for an abandoned request."""
+    def _answer(
+        self, event: str, request: RunnerRequest[RunnerReply], deadline: float
+    ) -> Awaitable[RunnerReply]:
+        """Return the reply of *request*, cancelled at the runner without one."""
+
+    @abc.abstractmethod
+    def _runner_process(self) -> str:
+        """Return the runner process that gets requests now (empty: unknown)."""
 
     async def _send(
         self,
@@ -377,7 +403,7 @@ class RunnerFileTransfer(WorkspaceAccessor):
         or invalid chunk streams fail closed and clean up routing state.
         """
         safe_path = sanitize_harness_path(path, self.guest)
-        request_id = uuid.uuid4().hex
+        request_id = new_correlation_id()
         result = await self._await_chunked_read_result(
             request_id,
             {
@@ -403,8 +429,6 @@ class RunnerFileTransfer(WorkspaceAccessor):
         final fail as an incomplete transfer.
         """
         timeout_s = self._resolve_timeout(None)
-        future: asyncio.Future[RunnerReply] = asyncio.get_running_loop().create_future()
-        self._register(request_id, future=future)
         # Pin transfer identity up front; the first chunk pins the announced
         # total. max_chars follows the negotiated read cap: the runner default
         # of 5 MiB applies when max_size is omitted; an explicit max_size may
@@ -418,11 +442,21 @@ class RunnerFileTransfer(WorkspaceAccessor):
             ),
         )
         self._file_chunks[request_id] = transfer
-        completed = False
-        try:
+
+        async def send() -> None:
+            transfer.read_by(self._runner_process())
             await self._send(runner_events.HARNESS_READ_FILE, payload)
-            result = await asyncio.wait_for(future, timeout_s)
-            completed = True
+
+        request = RunnerRequest[RunnerReply](
+            request_id,
+            send,
+            asyncio.get_running_loop().create_future(),
+            progress=transfer.progress,
+        )
+        try:
+            result = await self._answer(
+                runner_events.HARNESS_READ_FILE, request, timeout_s
+            )
         except TimeoutError as exc:
             if transfer.final is not None:
                 # The runner finished, but chunks never reached us.
@@ -430,11 +464,6 @@ class RunnerFileTransfer(WorkspaceAccessor):
             raise TimeoutError(
                 f"Harness request 'harness:read_file' timed out after {timeout_s:.1f}s"
             ) from exc
-        finally:
-            self._unregister(request_id)
-            if not completed:
-                future.cancel()
-                await self._emit_cancel(request_id)
         if result.get("error") or not result.get("chunked"):
             # Runner failure, or a small payload sent inline.
             return result
@@ -455,6 +484,7 @@ class RunnerFileTransfer(WorkspaceAccessor):
 
         All writes use start/chunk/finish with bounded base64 slices.
         Empty files announce zero chunks and finish without a chunk event.
+        A write that may be lost is sent again completely.
         """
         safe_path = sanitize_harness_path(path, self.guest)
         # Exact raw cap: len(content) decides, no base64 slack involved.
@@ -464,25 +494,25 @@ class RunnerFileTransfer(WorkspaceAccessor):
                 f"content exceeds maximum size of {HARNESS_WRITE_MAX_BYTES} bytes"
             )
         slices = chunk_b64_slices(base64.b64encode(content).decode("ascii"))
-        request_id = uuid.uuid4().hex
-        completion: asyncio.Future[RunnerReply] = (
-            asyncio.get_running_loop().create_future()
-        )
-        self._register(request_id, future=completion)
-        completed = False
-        try:
+        timeout_s = self._resolve_timeout(None)
+        request_id = new_correlation_id()
+
+        async def send() -> None:
             await self._send_write(request_id, safe_path, mode, slices)
-            result = await asyncio.wait_for(completion, self._resolve_timeout(None))
-            completed = True
+
+        # A runner that misses a part of it does not answer.
+        request = RunnerRequest[RunnerReply](
+            request_id,
+            send,
+            asyncio.get_running_loop().create_future(),
+            patience=_WRITE_PATIENCE + _CHUNK_PATIENCE * len(slices),
+        )
+        try:
+            result = await self._answer("harness file write", request, timeout_s)
         except TimeoutError as exc:
             raise TimeoutError(
-                f"Harness file write timed out after {self._resolve_timeout(None):.1f}s"
+                f"Harness file write timed out after {timeout_s:.1f}s"
             ) from exc
-        finally:
-            self._unregister(request_id)
-            if not completed:
-                completion.cancel()
-                await self._emit_cancel(request_id)
         raise_for_error(result, "harness file write")
 
     async def _send_write(

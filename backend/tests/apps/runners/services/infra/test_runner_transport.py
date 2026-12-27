@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import types
 import uuid
 from unittest.mock import AsyncMock
 
 import pytest
+import socketio
 
 from apps.harness.access.runner_accessor import (
     _ACCESSORS_BY_REQUEST,
     RunnerWorkspaceAccessor,
     create_harness_accessor,
 )
+from apps.runners.exceptions import RunnerCallTimeoutError
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.infra.runner_transport import RunnerTransportService
 from common.generated import realtime_runner
+from tests.support.socketio_clients import SocketIoClient
 
 pytestmark = pytest.mark.django_db
 ARTIFACT_PATH = "/opt/opencuria/runtimes/claude-agent/2.1.354/claude"
@@ -174,3 +178,38 @@ async def test_artifact_replies_of_a_foreign_runner_never_settle_the_waiter(
 
     assert (await task)["ok"] is True
     frontend.assert_not_called()
+
+
+@pytest.mark.parametrize("confirms", [True, False])
+async def test_a_delivered_event_has_been_handled(runner, confirms):
+    """Every runner release confirms events: its Socket.IO client does."""
+    server = socketio.AsyncServer(async_mode="asgi")
+    client = SocketIoClient(server)
+    await client.start()
+    runner.sid = client.sid
+    transport = RunnerService(sio_server=server).runner_transport
+    typed: realtime_runner.TerminalInput = {
+        "workspace_id": "w",
+        "terminal_id": "t",
+        "data": "bHM=",
+    }
+
+    delivery = asyncio.create_task(
+        transport.deliver(
+            runner,
+            realtime_runner.TERMINAL_INPUT,
+            typed,
+            ack_timeout=5 if confirms else 0.2,
+        )
+    )
+    packet = await client.packet()
+    number, _, event = packet.removeprefix("42").partition("[")
+    assert json.loads(f"[{event}") == ["terminal:input", typed]
+    assert not delivery.done()
+    if confirms:
+        await client.say(f"43{number}[]")
+        await delivery
+    else:
+        with pytest.raises(RunnerCallTimeoutError):
+            await delivery
+    await client.stop()

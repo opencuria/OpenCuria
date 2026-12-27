@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.db import DataError, OperationalError, connection
+from django.db import DataError, connection
 
 from apps.scheduled_tasks.repositories.lease import ScheduledTaskLease
 
@@ -53,8 +53,6 @@ async def test_a_lease_whose_connection_ended_is_lost() -> None:
         await sync_to_async(_end_session)(await _backend_pid(lost))
 
         assert await successor.acquire()
-        with pytest.raises(OperationalError):
-            await lost.renew()
         assert not await lost.renew()
         assert await successor.renew()
     finally:

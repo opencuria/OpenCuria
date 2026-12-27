@@ -15,17 +15,17 @@ from pydantic import JsonValue
 from typing_extensions import override
 
 from apps.harness.contracts.runs import EditOptions, StartRunOptions
-from apps.harness.execution import service as application
 from apps.harness.execution.commands import (
     HarnessCommandClient,
     HarnessCommandDispatcher,
     RemoteHarnessService,
+    error_kind,
 )
 from apps.harness.json_types import JsonObject, parse_object
 from apps.harness.models.commands import HarnessCommand
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.services import HarnessService
-from common.exceptions import NotFoundError
+from common.exceptions import ConflictError, NotFoundError
 from tests.apps.harness.execution.commands_fixtures import (
     HeldProvider,
     service_double,
@@ -36,11 +36,11 @@ from tests.apps.harness.support.helpers import create_session, poll_until
 
 @pytest.mark.django_db(transaction=True)
 async def test_api_waiter_can_disappear_without_cancelling_native_run(
-    harness_workspace, execution_guards
+    harness_workspace,
 ):
     provider = HeldProvider()
     service = HarnessService(provider_factory=lambda _org: provider, emit=AsyncMock())
-    worker = worker_for(service, execution_guards)
+    worker = worker_for(service)
     session = await sync_to_async(create_session)(harness_workspace)
     api = RemoteHarnessService(
         HarnessService(), client=HarnessCommandClient(interval=0.001)
@@ -98,33 +98,6 @@ async def test_dispatcher_allowlist_and_session_gate_identity():
         )
     assert resolve_permission.await_args is not None
     assert resolve_permission.await_args.kwargs["request_id"] == foreign
-
-
-@pytest.fixture
-def isolated_application(monkeypatch):
-    monkeypatch.setattr(application._process, "service", None)
-
-
-def test_api_default_is_command_submission_without_live_task_ownership(
-    isolated_application,
-) -> None:
-    service = application.get_harness_service()
-    assert isinstance(service, RemoteHarnessService)
-    assert service is application.get_harness_service()
-    assert not service._reads.run_registry.records
-    with pytest.raises(RuntimeError, match="already configured"):
-        application.configure_execution_service(HarnessService())
-
-
-def test_execution_owner_must_be_installed_before_any_api_facade(
-    isolated_application,
-) -> None:
-    service = HarnessService()
-    application.configure_execution_service(service)
-    assert application.get_harness_service() is service
-    application.configure_execution_service(service)
-    with pytest.raises(RuntimeError, match="already configured"):
-        application.configure_execution_service(HarnessService())
 
 
 class _SubmittedError(Exception):
@@ -192,7 +165,7 @@ async def test_run_options_cross_the_durable_command_unchanged() -> None:
     assert isinstance(options_payload, dict)
     with pytest.raises(ValueError, match="Invalid harness command payload: start"):
         await HarnessCommandDispatcher(service).execute(
-            kind, {**payload, "options": {**options_payload, "unknown": 1}}
+            kind, {**payload, "options": {**options_payload, "user_id": "nobody"}}
         )
 
 
@@ -235,3 +208,12 @@ async def test_edit_options_keep_the_submission_time_choices(
             user_id=7,
         ),
     )
+
+
+def test_a_failure_crosses_the_command_as_the_closest_type_callers_know() -> None:
+    class RunMovedError(ConflictError):
+        """A conflict only the worker knows more precisely."""
+
+    assert error_kind(RunMovedError("moved")) == "ConflictError"
+    assert error_kind(NotFoundError("Run", "1")) == "NotFoundError"
+    assert error_kind(ZeroDivisionError()) == "ZeroDivisionError"

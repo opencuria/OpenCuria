@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection
+from datetime import datetime
 from typing import NotRequired, TypedDict, Unpack
 
+from django.db import transaction
 from django.db.models import Q
-from django.utils import timezone
+
+from common.write_fence import fenced_write
 
 from . import models as perm_models
+from .requests import consume_request, settle_request
 
 
 class NewPermissionRequest(TypedDict):
@@ -43,16 +47,17 @@ class PermissionRequestRepository:
         **request: Unpack[NewPermissionRequest],
     ) -> perm_models.PermissionRequest:
         """Create a pending permission request."""
-        return perm_models.PermissionRequest.objects.create(
-            organization_id=request["organization_id"],
-            workspace_id=request.get("workspace_id"),
-            session_id=request["session_id"],
-            message_id=request.get("message_id"),
-            call_id=request.get("call_id", ""),
-            tool=request["tool"],
-            pattern=request["pattern"],
-            title=request.get("title", ""),
-        )
+        with fenced_write():
+            return perm_models.PermissionRequest.objects.create(
+                organization_id=request["organization_id"],
+                workspace_id=request.get("workspace_id"),
+                session_id=request["session_id"],
+                message_id=request.get("message_id"),
+                call_id=request.get("call_id", ""),
+                tool=request["tool"],
+                pattern=request["pattern"],
+                title=request.get("title", ""),
+            )
 
     @staticmethod
     def get_pending(
@@ -115,22 +120,63 @@ class PermissionRequestRepository:
         )
 
     @staticmethod
+    def find_asked(
+        *,
+        session_id: uuid.UUID,
+        message_id: uuid.UUID,
+        call_id: str,
+        tool: str,
+        pattern: str,
+    ) -> perm_models.PermissionRequest | None:
+        """Return the request a repeated call asked before, if its answer is unused.
+
+        A call keeps its ID; engines that repeat it under a new one are matched
+        by what they want to do.
+        """
+        unused = perm_models.PermissionRequest.objects.filter(
+            session_id=session_id, message_id=message_id, consumed_at__isnull=True
+        ).order_by("created_at")
+        by_call = unused.filter(call_id=call_id).first() if call_id else None
+        return by_call or unused.filter(tool=tool, pattern=pattern).first()
+
+    @staticmethod
     def mark_resolved(
         request: perm_models.PermissionRequest,
         *,
         approved: bool,
         remember: str,
-    ) -> perm_models.PermissionRequest:
-        """Mark *request* approved/rejected with a remember choice."""
-        request.status = (
-            perm_models.PermissionRequestStatus.APPROVED
-            if approved
-            else perm_models.PermissionRequestStatus.REJECTED
+        grant: bool = False,
+    ) -> bool:
+        """Answer a pending *request*; *grant* also allows its pattern for good.
+
+        Returns False, and stores nothing, when it was answered before.
+        """
+        with transaction.atomic():
+            settled = settle_request(
+                perm_models.PermissionRequest.objects.all(),
+                request.id,
+                status=(
+                    perm_models.PermissionRequestStatus.APPROVED
+                    if approved
+                    else perm_models.PermissionRequestStatus.REJECTED
+                ),
+                remember=remember,
+            )
+            if settled and grant:
+                AllowlistRepository.add(
+                    organization_id=request.organization_id,
+                    workspace_id=request.workspace_id,
+                    tool=request.tool,
+                    pattern=request.pattern,
+                )
+        return settled
+
+    @staticmethod
+    def consume(request_id: uuid.UUID, at: datetime) -> bool:
+        """Use the answer; False when there is none or it was used before."""
+        return consume_request(
+            perm_models.PermissionRequest.objects.all(), request_id, at
         )
-        request.remember = remember
-        request.resolved_at = timezone.now()
-        request.save(update_fields=["status", "remember", "resolved_at"])
-        return request
 
 
 class AllowlistRepository:

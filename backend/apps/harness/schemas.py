@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from ninja import Schema
 from pydantic import ConfigDict, Field
@@ -28,6 +28,31 @@ if TYPE_CHECKING:
 TIMELINE_MAX_LIMIT = 500
 
 
+#: The client's own id of a message. It sends the message again with the same id when
+#: no answer came (network errors, 502, 503, 504); the message still counts once.
+ClientMessageId = Annotated[
+    uuid.UUID | None,
+    Field(
+        description=(
+            "The client's own id of the message, unique in the chat. A repeat with "
+            "the same id gets the answer of the first request and sends nothing twice."
+        )
+    ),
+]
+
+#: Which messages of a client the server's copy stands for: usually one, several when
+#: messages that came too late for a turn went on together.
+ClientMessageIds = Annotated[
+    list[str],
+    Field(
+        description=(
+            "Ids under which the messages this one stands for were sent: each the "
+            "client's own, or for one without that of its queue entry."
+        )
+    ),
+]
+
+
 class HarnessSessionCreateIn(Schema):
     """Request schema for starting a harness session."""
 
@@ -39,6 +64,7 @@ class HarnessSessionCreateIn(Schema):
     model: str = ""
     reasoning_effort: str = ""
     skill_ids: list[str] = []
+    client_message_id: ClientMessageId = None
 
 
 class HarnessSessionPatchIn(Schema):
@@ -76,6 +102,7 @@ class HarnessMessageIn(Schema):
     model: str = ""
     reasoning_effort: str = ""
     skill_ids: list[str] = []
+    client_message_id: ClientMessageId = None
 
 
 class HarnessSteerIn(Schema):
@@ -83,6 +110,7 @@ class HarnessSteerIn(Schema):
 
     prompt: str
     skill_ids: list[str] = []
+    client_message_id: ClientMessageId = None
 
 
 class HarnessSteerOut(Schema):
@@ -91,6 +119,7 @@ class HarnessSteerOut(Schema):
     id: uuid.UUID
     content: str
     skill_ids: list[str] = []
+    client_message_ids: ClientMessageIds = []
     created_at: datetime
 
 
@@ -107,6 +136,7 @@ class HarnessScheduledMessageIn(Schema):
     model: str = ""
     reasoning_effort: str = ""
     skill_ids: list[str] = []
+    client_message_id: ClientMessageId = None
 
 
 class HarnessScheduledMessagePatchIn(Schema):
@@ -125,6 +155,7 @@ class HarnessScheduledMessageOut(Schema):
     status: Literal["pending", "sending", "failed"]
     error: str = ""
     skill_ids: list[str] = []
+    client_message_ids: ClientMessageIds = []
     created_at: datetime
 
 
@@ -145,6 +176,7 @@ class HarnessMessageEditIn(Schema):
     model: str = ""
     reasoning_effort: str = ""
     skill_ids: list[str] = []
+    client_message_id: ClientMessageId = None
 
 
 class HarnessModeIn(Schema):
@@ -215,6 +247,7 @@ class HarnessMessageOut(Schema):
     finish: str
     error: str
     skill_ids: list[str] = []
+    client_message_ids: ClientMessageIds = []
     notice_dismissed_at: datetime | None = None
     position: int = 0
     message_position: int = 0

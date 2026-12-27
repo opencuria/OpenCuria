@@ -6,7 +6,7 @@ import contextlib
 import json
 import os
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -256,6 +256,8 @@ class CliLaunch:
     external_session_id: str
     fresh_session_id: str
     has_session_store: bool
+    #: In-process MCP servers, by name.
+    mcp_servers: tuple[str, ...]
     plugin_dir: str | None = None
     settings_path: str | None = None
 
@@ -452,9 +454,9 @@ class ClaudeRuntimeState:
         }
 
     @staticmethod
-    def mcp_cli_config() -> dict[str, Any]:
-        """Return the sole SDK server descriptor permitted by this engine."""
-        return {"mcpServers": {"opencuria": {"type": "sdk", "name": "opencuria"}}}
+    def mcp_cli_config(servers: Iterable[str]) -> dict[str, Any]:
+        """Describe the in-process servers, the only ones of this engine."""
+        return {"mcpServers": {name: {"type": "sdk", "name": name} for name in servers}}
 
     @staticmethod
     def valid_external_session_id(value: str) -> str:
@@ -497,7 +499,7 @@ class ClaudeRuntimeState:
             "--setting-sources=",
             "--strict-mcp-config",
             "--mcp-config",
-            json.dumps(self.mcp_cli_config(), separators=(",", ":")),
+            json.dumps(self.mcp_cli_config(launch.mcp_servers), separators=(",", ":")),
             "--include-partial-messages",
             "--include-hook-events",
             "--permission-prompts",
@@ -516,7 +518,8 @@ class ClaudeRuntimeState:
         if launch.effort:
             argv.extend(["--effort", launch.effort])
         if external_session_id:
-            argv.append(f"--resume={session_id}")
+            # A call to continue with needs the hooks of the initialize request.
+            argv.extend([f"--resume={session_id}", "--await-initialize"])
         else:
             fresh_id = self.valid_external_session_id(launch.fresh_session_id)
             argv.append(f"--session-id={fresh_id}")

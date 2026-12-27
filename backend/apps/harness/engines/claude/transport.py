@@ -11,7 +11,7 @@ import asyncio
 import codecs
 import json
 import posixpath
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import structlog
@@ -59,6 +59,8 @@ class ClaudeWorkspaceTransport(Transport):
         self._cwd = cwd
         self._env = dict(env)
         self._owner = dict(owner) if owner else None
+        #: Sees each message of the CLI before the SDK acts on it.
+        self.on_message: Callable[[dict[str, Any]], None] | None = None
         self._stream: WorkspaceByteStream | None = None
         self._ready = False
         self._closed = False
@@ -111,8 +113,11 @@ class ClaudeWorkspaceTransport(Transport):
         try:
             async for line in self._lines(stream):
                 value = self._parse_line(line)
-                if value is not None:
-                    yield self._workspace_paths(value)
+                if value is None:
+                    continue
+                if self.on_message is not None:
+                    self.on_message(value)
+                yield self._workspace_paths(value)
             exit_code = await asyncio.wait_for(
                 stream.wait_closed(), timeout=self.CLOSE_TIMEOUT_S
             )

@@ -1,0 +1,466 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencuria.dev/contracts/broker/broker.schema.json",
+  "title": "BrokerProtocol",
+  "description": "Headers of the frames between the runner and the guest broker of a managed process, by operation (op). runner/src/runtime/broker_client.py describes the frames and the order of the operations. Brokers outlive the runner that started them, so a runner drives the brokers of every older version of its major. Headers are open: receivers ignore keys the contract does not declare, and a broker answers an unknown operation with error.",
+  "type": "object",
+  "properties": {
+    "runner_to_broker": {
+      "title": "RunnerToBroker",
+      "description": "Operations the runner sends.",
+      "type": "object",
+      "properties": {
+        "hello": {
+          "$ref": "#/$defs/RunnerHello"
+        },
+        "attach": {
+          "$ref": "#/$defs/Attach"
+        },
+        "ack": {
+          "$ref": "#/$defs/Acknowledge"
+        },
+        "write": {
+          "$ref": "#/$defs/Write"
+        },
+        "eof": {
+          "$ref": "#/$defs/EndOfInput"
+        },
+        "resize": {
+          "$ref": "#/$defs/Resize"
+        },
+        "status": {
+          "$ref": "#/$defs/StatusRequest"
+        },
+        "terminate": {
+          "$ref": "#/$defs/Terminate"
+        }
+      },
+      "required": [
+        "ack",
+        "attach",
+        "eof",
+        "hello",
+        "resize",
+        "status",
+        "terminate",
+        "write"
+      ],
+      "additionalProperties": false
+    },
+    "broker_to_runner": {
+      "title": "BrokerToRunner",
+      "description": "Operations the broker sends.",
+      "type": "object",
+      "properties": {
+        "hello": {
+          "$ref": "#/$defs/BrokerHello"
+        },
+        "attached": {
+          "$ref": "#/$defs/Attached"
+        },
+        "output": {
+          "$ref": "#/$defs/Output"
+        },
+        "written": {
+          "$ref": "#/$defs/Written"
+        },
+        "exit": {
+          "$ref": "#/$defs/Exit"
+        },
+        "status": {
+          "$ref": "#/$defs/Status"
+        },
+        "terminated": {
+          "$ref": "#/$defs/Terminated"
+        },
+        "error": {
+          "$ref": "#/$defs/Error"
+        }
+      },
+      "required": [
+        "attached",
+        "error",
+        "exit",
+        "hello",
+        "output",
+        "status",
+        "terminated",
+        "written"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "runner_to_broker",
+    "broker_to_runner"
+  ],
+  "additionalProperties": false,
+  "x-constants": {
+    "VERSION": {
+      "value": 1,
+      "description": "Major version of the protocol (v of hello)."
+    }
+  },
+  "$defs": {
+    "RunnerHello": {
+      "title": "RunnerHello",
+      "description": "Asks for the broker's version; answered with hello.",
+      "type": "object",
+      "properties": {
+        "v": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Major version of the protocol the runner speaks."
+        }
+      },
+      "required": [
+        "v"
+      ]
+    },
+    "Attach": {
+      "title": "Attach",
+      "description": "Become the only client that receives output and sends input; answered with attached.",
+      "type": "object",
+      "properties": {
+        "stdout": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Position the output continues at; null or absent: the oldest there is."
+        },
+        "stderr": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Position the error output continues at; null or absent: the oldest there is."
+        }
+      }
+    },
+    "Acknowledge": {
+      "title": "Acknowledge",
+      "description": "Forget output, and confirm the end of the process.",
+      "type": "object",
+      "properties": {
+        "stdout": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Everything before this position was received."
+        },
+        "stderr": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Everything before this position was received."
+        },
+        "exit": {
+          "type": "boolean",
+          "description": "The exit code was received: the broker ends."
+        },
+        "forget": {
+          "type": "boolean",
+          "description": "Remove every record of the process as well."
+        }
+      }
+    },
+    "Write": {
+      "title": "Write",
+      "description": "Input of the process, the bytes are the payload; answered with written.",
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of this input, counted from 1 without gaps together with eof."
+        }
+      },
+      "required": [
+        "seq"
+      ]
+    },
+    "EndOfInput": {
+      "title": "EndOfInput",
+      "description": "The input ends; answered with written.",
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of this input, counted from 1 without gaps together with write."
+        }
+      },
+      "required": [
+        "seq"
+      ]
+    },
+    "Resize": {
+      "title": "Resize",
+      "description": "New size of the terminal.",
+      "type": "object",
+      "properties": {
+        "cols": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Columns."
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Rows."
+        }
+      },
+      "required": [
+        "cols",
+        "rows"
+      ]
+    },
+    "StatusRequest": {
+      "title": "StatusRequest",
+      "description": "Asks for the state; answered with status.",
+      "type": "object"
+    },
+    "Terminate": {
+      "title": "Terminate",
+      "description": "End the process and its group; answered with terminated once nothing of them is left.",
+      "type": "object",
+      "properties": {
+        "forget": {
+          "type": "boolean",
+          "description": "Remove every record of the process as well."
+        }
+      }
+    },
+    "BrokerHello": {
+      "title": "BrokerHello",
+      "description": "Answers hello.",
+      "type": "object",
+      "properties": {
+        "v": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Major version of the protocol the broker speaks."
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Process id of the broker."
+        }
+      },
+      "required": [
+        "v",
+        "pid"
+      ]
+    },
+    "Attached": {
+      "title": "Attached",
+      "description": "The client is attached.",
+      "type": "object",
+      "properties": {
+        "stdout": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Position the output continues at."
+        },
+        "stderr": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Position the error output continues at."
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of the last accepted input."
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Exit code of the ended process, else null."
+        }
+      },
+      "required": [
+        "stdout",
+        "stderr",
+        "seq",
+        "exit"
+      ]
+    },
+    "Output": {
+      "title": "Output",
+      "description": "Output of the process, the bytes are the payload.",
+      "type": "object",
+      "properties": {
+        "stream": {
+          "type": "string",
+          "enum": [
+            "stdout",
+            "stderr"
+          ],
+          "description": "Where the process wrote it."
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Position of the first byte."
+        }
+      },
+      "required": [
+        "stream",
+        "position"
+      ]
+    },
+    "Written": {
+      "title": "Written",
+      "description": "Input was accepted; sent again once the process has read all of it.",
+      "type": "object",
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Everything up to this number is accepted."
+        },
+        "queued": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Accepted bytes the process has not read."
+        },
+        "closed": {
+          "type": "boolean",
+          "description": "The process takes no more input."
+        }
+      },
+      "required": [
+        "seq",
+        "queued",
+        "closed"
+      ]
+    },
+    "Exit": {
+      "title": "Exit",
+      "description": "The process ended; comes after all of its output.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Exit code; 128 + n: ended by signal n."
+        }
+      },
+      "required": [
+        "code"
+      ]
+    },
+    "Status": {
+      "title": "Status",
+      "description": "Answers status.",
+      "type": "object",
+      "properties": {
+        "stdout": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "End of the output."
+        },
+        "stdout_start": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Oldest output that is still kept."
+        },
+        "stderr": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "End of the error output."
+        },
+        "stderr_start": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Oldest error output that is still kept."
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of the last accepted input."
+        },
+        "queued": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Accepted bytes the process has not read."
+        },
+        "attached": {
+          "type": "boolean",
+          "description": "A client is attached."
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Exit code of the ended process, else null."
+        }
+      },
+      "required": [
+        "stdout",
+        "stdout_start",
+        "stderr",
+        "stderr_start",
+        "seq",
+        "queued",
+        "attached",
+        "exit"
+      ]
+    },
+    "Terminated": {
+      "title": "Terminated",
+      "description": "Answers terminate: nothing of the process is left.",
+      "type": "object"
+    },
+    "Error": {
+      "title": "Error",
+      "description": "A frame was refused.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "frame",
+            "operation",
+            "detached",
+            "replaced",
+            "gap",
+            "full",
+            "resize"
+          ],
+          "description": "Why; frame and replaced end the connection."
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of the refused input."
+        }
+      },
+      "required": [
+        "code"
+      ]
+    }
+  }
+}

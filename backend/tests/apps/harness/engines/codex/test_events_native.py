@@ -340,7 +340,6 @@ async def test_native_child_dynamic_tools_use_child_policy_and_timeline():
     engine.agent, engine.model, engine.mode = get_agent("build"), "model", "build"
     engine.opts = RunOptions()
     engine.thread_id, engine.turn_id = "root", "turn"
-    engine.turn_ready.set()
     engine.allowed = {"question"}
     projector(engine).children["child"] = {
         "parent_tool_use_id": "spawn",

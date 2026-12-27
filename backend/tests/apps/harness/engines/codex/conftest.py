@@ -9,18 +9,15 @@ from types import SimpleNamespace
 import pytest
 from aiohttp import web
 
-from apps.harness import tools as harness_tools
 from apps.harness.provider_accounts.catalog import clear_models_cache
 from apps.harness.provider_accounts.service import ProviderAccountService
-from apps.harness.providers.models_catalog import (
-    normalize_openrouter_catalog,
-)
 from apps.harness.services import HarnessService
-from tests.apps.harness.engines.codex.codex_fixtures import PINNED, McpWriteTool
+from tests.apps.harness.engines.codex.codex_fixtures import PINNED
 from tests.apps.harness.engines.codex.service_fixtures import (
     NoPluginRuntime,
     Responses,
     ServiceAccessor,
+    connect_provider,
 )
 
 
@@ -94,50 +91,7 @@ async def runtime(harness_workspace, tmp_path, monkeypatch):
         if (ctx := run.context) is not None
     }
     monkeypatch.setattr(service.conversation_events, "emit_sync", lambda *_: None)
-    original_tools = harness_tools.default_tool_registry
-
-    def registered_mcp_tools(*args, **kwargs):
-        registry = original_tools(*args, **kwargs)
-        registry.register(McpWriteTool())
-        return registry
-
-    monkeypatch.setattr(harness_tools, "default_tool_registry", registered_mcp_tools)
-    catalog = normalize_openrouter_catalog(
-        {
-            "data": [
-                {
-                    "id": "acme/local",
-                    "name": "Local",
-                    "context_length": 32000,
-                    "supported_parameters": ["tools", "reasoning"],
-                    "reasoning": {
-                        "supported_efforts": ["low", "high"],
-                        "default_effort": "low",
-                    },
-                }
-            ]
-        }
-    )
-    monkeypatch.setattr(
-        "apps.harness.providers.models_catalog.fetch_openrouter_models",
-        lambda **_: catalog,
-    )
-    clear_models_cache()
-    # The loopback provider stands in for an operator-allowed private host.
-    monkeypatch.setattr(
-        "django.conf.settings.PROVIDER_PRIVATE_HOSTS", ["127.0.0.1"], raising=False
-    )
-    accounts = ProviderAccountService()
-    account = accounts.save_account(
-        organization_id=harness_workspace.organization_id,
-        user=harness_workspace.created_by,
-        provider="openrouter",
-        payload={
-            "label": "Loopback",
-            "api_key": "local-secret-key",
-            "base_url": f"http://127.0.0.1:{port}/v1",
-        },
-    )
+    accounts, account = connect_provider(harness_workspace, monkeypatch, port)
     data = SimpleNamespace(
         service=service,
         accessor=accessor,

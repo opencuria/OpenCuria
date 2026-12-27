@@ -1,108 +1,88 @@
 """Close live connections when the login session they belong to ends.
 
-Requests check their session each time, but a WebSocket (Socket.IO, the
-desktop viewer, a web preview) is authenticated once, when it opens. Such a
-connection watches its session here; ending the session closes it at once.
-Sessions are opaque strings to this module (``apps.accounts`` names them).
-
-Watchers are process-local. Browsers connect to the API process, which also
-ends sessions (logout, password change, revocation), so it reaches every
-connection; elsewhere a session still ends for every later request.
+Requests check their session each time, but a WebSocket (Socket.IO, the desktop
+viewer, a web preview) is authenticated once, when it opens. Such a connection reads
+its session again when one of its user's sessions ends, in whichever API process that
+happens (``common.wake_signals``), and every few minutes: a session also expires, and
+nobody announces what an administrator changes in the database.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import itertools
-import threading
-from collections.abc import (
-    AsyncGenerator,
-    Awaitable,
-    Callable,
-    Iterable,
-    Mapping,
-)
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from typing import Generic, TypeVar
 
 import structlog
+
+from common.wake_signals import Wake, wake_signals
 
 logger = structlog.get_logger(__name__)
 
 #: The ASGI messages a connection sends.
 M = TypeVar("M", bound=Mapping[str, object])
-#: What a watcher does when its session ends.
-OnEnd = Callable[[], Awaitable[None]]
+#: Reads whether the session of a connection still lasts.
+Lasts = Callable[[], Awaitable[bool]]
 
 #: WebSocket close code of a connection whose session ended (application range).
 SESSION_ENDED_CLOSE_CODE = 4401
+#: How often a connection reads its session without a signal.
+READ_SECONDS = 300.0
+#: The same after a read that failed: the database is away.
+RETRY_SECONDS = 5.0
 
 
-@dataclass(frozen=True)
-class _Watcher:
-    loop: asyncio.AbstractEventLoop
-    on_end: OnEnd
+def announce_ended_session(user_id: int) -> None:
+    """Let the connections of a user read their sessions; call it after the commit."""
+    wake_signals().notify(_signal(user_id))
+
+
+def _signal(user_id: int) -> str:
+    return f"sessions:{user_id}"
 
 
 class SessionWatch:
-    """Process-local watchers of sessions, keyed by session."""
+    """Watches the session of one open connection of a user."""
 
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._ids = itertools.count()
-        self._watchers: dict[str, dict[int, _Watcher]] = {}
+    def __init__(
+        self, user_id: int, lasts: Lasts, on_end: Callable[[], Awaitable[None]]
+    ) -> None:
+        """Run *on_end* on the current event loop once the session does not last."""
+        self._ended = False
+        self._task = asyncio.create_task(
+            self._run(user_id, lasts, on_end), name="session-watch"
+        )
 
-    def watch(self, session: str, on_end: OnEnd) -> Callable[[], None]:
-        """Run *on_end* on the current event loop once *session* ends.
+    def stop(self) -> None:
+        """Stop watching: the connection closed, possibly because of the watch."""
+        if not self._ended:
+            self._task.cancel()
 
-        Returns the callable that stops watching; call it when the connection
-        closes.
-        """
-        watcher = _Watcher(asyncio.get_running_loop(), on_end)
-        key = next(self._ids)
-        with self._lock:
-            self._watchers.setdefault(session, {})[key] = watcher
-
-        def unwatch() -> None:
-            with self._lock:
-                watchers = self._watchers.get(session)
-                if watchers is None:
-                    return
-                watchers.pop(key, None)
-                if not watchers:
-                    del self._watchers[session]
-
-        return unwatch
-
-    def end(self, sessions: Iterable[str]) -> None:
-        """Close every connection that watches one of *sessions*.
-
-        Safe from any thread: each watcher runs on the loop it watched from.
-        """
-        with self._lock:
-            ended = [
-                watcher
-                for session in sessions
-                for watcher in self._watchers.pop(session, {}).values()
-            ]
-        for watcher in ended:
-            if watcher.loop.is_closed():
-                continue
-            asyncio.run_coroutine_threadsafe(_run(watcher.on_end), watcher.loop)
-
-    def watched(self, session: str) -> int:
-        """How many connections watch *session*."""
-        with self._lock:
-            return len(self._watchers.get(session, {}))
+    async def _run(
+        self, user_id: int, lasts: Lasts, on_end: Callable[[], Awaitable[None]]
+    ) -> None:
+        wake = Wake()
+        with wake_signals().listen(_signal(user_id), wake):
+            # The first read finds a session that ended while the connection opened.
+            while (pause := await _pause(lasts)) is not None:
+                await wake.wait(pause)
+        self._ended = True
+        try:
+            await on_end()
+        except Exception:
+            logger.warning(
+                "session_watch_close_failed", exc_info=True, secret_safe=True
+            )
 
 
-async def _run(on_end: OnEnd) -> None:
-    """Run a watcher; a connection that cannot close is logged, never raised."""
+async def _pause(lasts: Lasts) -> float | None:
+    """Return how long a session needs no read; None once it ended."""
     try:
-        await on_end()
+        return READ_SECONDS if await lasts() else None
     except Exception:
-        logger.warning("session_watch_close_failed", exc_info=True, secret_safe=True)
+        logger.warning("session_watch_read_failed", exc_info=True, secret_safe=True)
+        return RETRY_SECONDS
 
 
 class ClosingSend(Generic[M]):
@@ -137,20 +117,16 @@ class ClosingSend(Generic[M]):
 
 @contextlib.asynccontextmanager
 async def closed_when_ended(
-    session: str, send: Callable[[M], Awaitable[None]], close: M
+    user_id: int, lasts: Lasts, send: Callable[[M], Awaitable[None]], close: M
 ) -> AsyncGenerator[Callable[[M], Awaitable[None]]]:
-    """Yield a send for a WebSocket that sends *close* once *session* ends.
+    """Yield a send for a WebSocket that sends *close* once its session ends.
 
     *close* is the connection's ``websocket.close`` message, with
     ``SESSION_ENDED_CLOSE_CODE``.
     """
     closing = ClosingSend(send, close)
-    unwatch = SESSION_WATCH.watch(session, closing.close)
+    watch = SessionWatch(user_id, lasts, closing.close)
     try:
         yield closing
     finally:
-        unwatch()
-
-
-#: The watchers of this process.
-SESSION_WATCH = SessionWatch()
+        watch.stop()

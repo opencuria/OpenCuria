@@ -116,10 +116,10 @@ def test_production_reuses_postgresql_connections() -> None:
 
 
 def _compose_allowed_hosts(env_value: str | None) -> str:
-    """Return DJANGO_ALLOWED_HOSTS as compose.yml hands it to the backend."""
-    compose = (REPOSITORY / "compose.yml").read_text(encoding="utf-8")
+    """Return DJANGO_ALLOWED_HOSTS as compose.release.yml hands it over."""
+    compose = (REPOSITORY / "compose.release.yml").read_text(encoding="utf-8")
     line = re.search(r"^\s+DJANGO_ALLOWED_HOSTS: (.+)$", compose, re.MULTILINE)
-    assert line is not None, "compose.yml passes no DJANGO_ALLOWED_HOSTS"
+    assert line is not None, "compose.release.yml passes no DJANGO_ALLOWED_HOSTS"
     # Compose interpolation of ${NAME:-default} from the installation's .env.
     return re.sub(
         r"\$\{DJANGO_ALLOWED_HOSTS:-([^}]*)\}",
@@ -132,7 +132,7 @@ def _compose_allowed_hosts(env_value: str | None) -> str:
 def test_the_bundled_proxy_may_ask_whether_a_preview_gets_a_certificate(
     env_value: str | None,
 ) -> None:
-    """Caddy asks over the compose network, under the backend's service name.
+    """Caddy asks through its own port for the backend, under the name of that.
 
     A host Django refuses answers 400, and Caddy then gets no certificate.
     """

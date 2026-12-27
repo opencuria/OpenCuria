@@ -239,6 +239,10 @@ class HarnessScheduledMessage(TypedDict):
     status: Literal['pending', 'sending', 'failed']
     error: str
     skill_ids: list[str]
+    client_message_ids: list[str]
+    """
+    The clients' own ids of the messages this one stands for.
+    """
     created_at: str
 
 
@@ -284,6 +288,10 @@ class HarnessSteer(TypedDict):
     id: str
     content: str
     skill_ids: list[str]
+    client_message_ids: list[str]
+    """
+    The clients' own ids of the messages this one stands for.
+    """
     created_at: str
 
 
@@ -378,9 +386,49 @@ class RunnerConnectivity(TypedDict):
     runner_id: str
 
 
+class RunnerUpdateChanged(TypedDict):
+    """
+    The version, update or setting of a runner the user manages changed; read the runner again.
+    """
+
+    runner_id: str
+
+
+class ServerRestarting(TypedDict):
+    """
+    The API server is about to end this connection. Connect again at once; another one answers.
+    """
+
+
+class TerminalAttach(TypedDict):
+    """
+    Go on with a terminal of the user, on a new connection or after a gap in its output. Answered by terminal:attached, terminal:closed (reason unknown: it is gone or not the user's) or terminal:error (not possible at the moment: try again).
+    """
+
+    workspace_id: str
+    terminal_id: str
+    position: NotRequired[int | None]
+    """
+    Next output byte the client needs; null: everything still kept.
+    """
+
+
+class TerminalAttached(TypedDict):
+    """
+    The connection receives the terminal's output from now on.
+    """
+
+    workspace_id: str
+    terminal_id: str
+    position: int
+    """
+    Offset of the next output byte. Higher than the requested one when the output in between is lost.
+    """
+
+
 class TerminalClose(TypedDict):
     """
-    Close a terminal.
+    Close a terminal of the user.
     """
 
     workspace_id: str
@@ -389,7 +437,7 @@ class TerminalClose(TypedDict):
 
 class TerminalClosed(TypedDict):
     """
-    A terminal ended: idle, evicted, detached, closed or exited.
+    A terminal ended: idle, evicted, detached, closed or exited; unknown: it is gone or not the user's.
     """
 
     workspace_id: str
@@ -399,7 +447,7 @@ class TerminalClosed(TypedDict):
 
 class TerminalError(TypedDict):
     """
-    A terminal command was refused (for example while the workspace is busy).
+    A terminal command was refused for now (the workspace is busy or its runner away).
     """
 
     workspace_id: NotRequired[str]
@@ -432,6 +480,10 @@ class TerminalOutput(TypedDict):
     """
     Base64 encoded bytes.
     """
+    position: NotRequired[int]
+    """
+    Offset of the first byte of data in the terminal's output; missing for runners before 1.0. Output may arrive again: skip what is known already, and attach again when bytes before it are missing.
+    """
 
 
 class TerminalResize(TypedDict):
@@ -447,12 +499,16 @@ class TerminalResize(TypedDict):
 
 class TerminalStarted(TypedDict):
     """
-    A terminal started.
+    A terminal of the user started. The connection that asked for it receives its output; any other one attaches first.
     """
 
     workspace_id: str
     terminal_id: str
     task_id: str
+    position: NotRequired[int]
+    """
+    Offset of the next output byte; missing for runners before 1.0.
+    """
 
 
 class WorkspaceDiskUsage(TypedDict):
@@ -567,6 +623,10 @@ class HarnessPartDisplay(TypedDict, extra_items=JsonValue):
     auto: NotRequired[bool]
     overflow: NotRequired[bool]
     skill_ids: NotRequired[list[str]]
+    client_message_ids: NotRequired[list[str]]
+    """
+    The clients' own ids of the messages this one stands for.
+    """
 
 
 class HarnessQuestionItem(TypedDict):
@@ -647,6 +707,10 @@ class HarnessPartDelta(TypedDict):
     steer: NotRequired[str]
     steer_id: NotRequired[str]
     skill_ids: NotRequired[list[str]]
+    client_message_ids: NotRequired[list[str]]
+    """
+    The clients' own ids of the messages this one stands for.
+    """
     state: NotRequired[HarnessPartState]
     display: NotRequired[HarnessPartDisplay]
     retry_scheduled: NotRequired[int | None]
@@ -668,6 +732,10 @@ class HarnessPartUpdated(TypedDict):
     step: NotRequired[int]
     part_id: NotRequired[str | None]
     part_position: NotRequired[int]
+    text_offset: NotRequired[int]
+    """
+    Where the delta's text or reasoning starts in the part's output, in UTF-16 code units.
+    """
 
 
 class HarnessQuestionAsked(TypedDict):
@@ -722,6 +790,7 @@ class ServerEventEmitter(Protocol):
         ...
 
 
+SERVER_RESTARTING: Final = ServerEvent[ServerRestarting]("server:restarting", ServerRestarting)
 WORKSPACE_STATUS_CHANGED: Final = ServerEvent[WorkspaceStatusChanged]("workspace:status_changed", WorkspaceStatusChanged)
 WORKSPACE_SHARING_CHANGED: Final = ServerEvent[WorkspaceSharingChanged]("workspace:sharing_changed", WorkspaceSharingChanged)
 WORKSPACE_OPERATION_CHANGED: Final = ServerEvent[WorkspaceOperationChanged]("workspace:operation_changed", WorkspaceOperationChanged)
@@ -729,9 +798,11 @@ WORKSPACE_DISK_USAGE_CHANGED: Final = ServerEvent[WorkspaceDiskUsageChanged]("wo
 WORKSPACE_ERROR: Final = ServerEvent[WorkspaceError]("workspace:error", WorkspaceError)
 RUNNER_ONLINE: Final = ServerEvent[RunnerConnectivity]("runner:online", RunnerConnectivity)
 RUNNER_OFFLINE: Final = ServerEvent[RunnerConnectivity]("runner:offline", RunnerConnectivity)
+RUNNER_UPDATE_CHANGED: Final = ServerEvent[RunnerUpdateChanged]("runner:update_changed", RunnerUpdateChanged)
 PROCESS_STATUS_CHANGED: Final = ServerEvent[ProcessStatusChanged]("process:status_changed", ProcessStatusChanged)
 PROCESS_REMOVED: Final = ServerEvent[ProcessRemoved]("process:removed", ProcessRemoved)
 TERMINAL_STARTED: Final = ServerEvent[TerminalStarted]("terminal:started", TerminalStarted)
+TERMINAL_ATTACHED: Final = ServerEvent[TerminalAttached]("terminal:attached", TerminalAttached)
 TERMINAL_OUTPUT: Final = ServerEvent[TerminalOutput]("terminal:output", TerminalOutput)
 TERMINAL_CLOSED: Final = ServerEvent[TerminalClosed]("terminal:closed", TerminalClosed)
 TERMINAL_ERROR: Final = ServerEvent[TerminalError]("terminal:error", TerminalError)
@@ -755,6 +826,7 @@ HARNESS_SUBTASK_FINISHED: Final = ServerEvent[HarnessSubtaskFinished]("harness.s
 
 #: Events the backend emits to clients of the /frontend namespace.
 SERVER_EVENTS: Final = (
+    SERVER_RESTARTING,
     WORKSPACE_STATUS_CHANGED,
     WORKSPACE_SHARING_CHANGED,
     WORKSPACE_OPERATION_CHANGED,
@@ -762,9 +834,11 @@ SERVER_EVENTS: Final = (
     WORKSPACE_ERROR,
     RUNNER_ONLINE,
     RUNNER_OFFLINE,
+    RUNNER_UPDATE_CHANGED,
     PROCESS_STATUS_CHANGED,
     PROCESS_REMOVED,
     TERMINAL_STARTED,
+    TERMINAL_ATTACHED,
     TERMINAL_OUTPUT,
     TERMINAL_CLOSED,
     TERMINAL_ERROR,
@@ -813,6 +887,7 @@ class ClientEventEmitter(Protocol):
 
 FRONTEND_SUBSCRIBE_WORKSPACE: Final = ClientEvent[WorkspaceSubscription]("frontend:subscribe_workspace", WorkspaceSubscription)
 FRONTEND_UNSUBSCRIBE_WORKSPACE: Final = ClientEvent[WorkspaceSubscription]("frontend:unsubscribe_workspace", WorkspaceSubscription)
+FRONTEND_TERMINAL_ATTACH: Final = ClientEvent[TerminalAttach]("frontend:terminal_attach", TerminalAttach)
 FRONTEND_TERMINAL_INPUT: Final = ClientEvent[TerminalInput]("frontend:terminal_input", TerminalInput)
 FRONTEND_TERMINAL_RESIZE: Final = ClientEvent[TerminalResize]("frontend:terminal_resize", TerminalResize)
 FRONTEND_TERMINAL_CLOSE: Final = ClientEvent[TerminalClose]("frontend:terminal_close", TerminalClose)
@@ -823,6 +898,7 @@ FRONTEND_FILES_FIND: Final = ClientEvent[FilesFind]("frontend:files_find", Files
 CLIENT_EVENTS: Final = (
     FRONTEND_SUBSCRIBE_WORKSPACE,
     FRONTEND_UNSUBSCRIBE_WORKSPACE,
+    FRONTEND_TERMINAL_ATTACH,
     FRONTEND_TERMINAL_INPUT,
     FRONTEND_TERMINAL_RESIZE,
     FRONTEND_TERMINAL_CLOSE,

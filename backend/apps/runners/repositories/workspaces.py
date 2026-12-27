@@ -17,7 +17,7 @@ from apps.licensing.repositories import WindowsWorkspaceLicenseRepository
 from apps.runners.domain.desktop import DEFAULT_DESKTOP_HEIGHT, DEFAULT_DESKTOP_WIDTH
 from apps.runners.enums import RunnerStatus, TaskStatus, TaskType
 from apps.runners.models.images import ImageInstance
-from apps.runners.models.runners import Runner
+from apps.runners.models.runners import RUNNER_PRESENCE_FIELDS, Runner
 from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.repositories.disk_usage import WorkspaceDiskUsage
 from apps.runners.repositories.locking import lock_runner
@@ -61,7 +61,7 @@ class WorkspaceLaunchState(NamedTuple):
 
     status: str | None = None
     active_operation: str | None = None
-    runner_status: str | None = None
+    runner_available: bool = False
     owner_is_active: bool = False
     current_task_id: uuid.UUID | None = None
 
@@ -105,18 +105,27 @@ class WorkspaceRepository:
     @staticmethod
     def get_launch_state(workspace_id: uuid.UUID) -> WorkspaceLaunchState:
         """Return the committed lifecycle facts in one lightweight read."""
-        row = (
-            Workspace.objects.filter(id=workspace_id)
-            .values_list(
+        workspace = (
+            Workspace.objects.select_related("runner", "created_by")
+            .only(
                 "status",
                 "active_operation",
-                "runner__status",
+                "current_task",
                 "created_by__is_active",
-                "current_task_id",
+                *RUNNER_PRESENCE_FIELDS,
             )
+            .filter(id=workspace_id)
             .first()
         )
-        return WorkspaceLaunchState(*row) if row else WorkspaceLaunchState()
+        if workspace is None:
+            return WorkspaceLaunchState()
+        return WorkspaceLaunchState(
+            status=workspace.status,
+            active_operation=workspace.active_operation,
+            runner_available=workspace.runner.takes_work(now=timezone.now()),
+            owner_is_active=workspace.created_by.is_active,
+            current_task_id=workspace.current_task_id,
+        )
 
     @staticmethod
     def sharing_facts(

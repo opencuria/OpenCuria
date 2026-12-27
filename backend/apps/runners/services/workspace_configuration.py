@@ -17,7 +17,11 @@ from apps.plugins.services.workspace_selection import (
 from apps.runners.domain.provisioning import disk_size_for
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import WorkspaceOwnerRequiredError
-from apps.runners.repositories.lifecycle import NewTask, TaskRepository
+from apps.runners.repositories.lifecycle import (
+    UNREPRODUCIBLE_CREDENTIALS,
+    NewTask,
+    TaskRepository,
+)
 from apps.runners.repositories.workspace_configuration import (
     WorkspaceConfigurationRepository,
 )
@@ -130,7 +134,7 @@ class WorkspaceConfigurationService:
             ):
                 operation_payload = {
                     **operation_payload,
-                    "_unreproducible_credentials": True,
+                    UNREPRODUCIBLE_CREDENTIALS: True,
                 }
             workspace = self.repository.initialize(
                 new,

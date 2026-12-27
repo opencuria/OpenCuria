@@ -34,6 +34,7 @@ from apps.harness.access.runner_accessor import create_harness_accessor
 from apps.plugins.services.setups import PluginSetupService, SetupJob
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
+from common.database_outages import outlast_outage_sync
 from common.exceptions import ServiceError
 from common.guest_os import WINDOWS
 
@@ -174,16 +175,29 @@ class PluginSetupWorker:
         _state.worker_alive = True
         self._task = asyncio.create_task(self._loop(), name="plugin-setups")
 
+    @property
+    def busy(self) -> bool:
+        """Whether a setup is still running."""
+        return bool(self._running)
+
+    async def drain(self) -> None:
+        """Stop polling; runs in flight go on. ``start`` polls again."""
+        _state.worker_alive = False
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._task
+            self._task = None
+
     async def stop(self) -> None:
         """Stop polling; runs in flight are interrupted (their claim expires)."""
-        _state.worker_alive = False
-        tasks = [task for task in (self._task, *self._running) if task is not None]
-        for task in tasks:
+        await self.drain()
+        running = tuple(self._running)
+        for task in running:
             task.cancel()
-        for task in tasks:
+        for task in running:
             with contextlib.suppress(asyncio.CancelledError):
                 await task
-        self._task = None
         self._running.clear()
 
     async def _loop(self) -> None:
@@ -249,14 +263,16 @@ async def settle_setups(
     Without a setup worker in this process nothing waits: the plugins join
     once a worker set them up.
     """
-    due = await sync_to_async(runtime.request_setups)(workspace_id, organization_id)
+    due = await outlast_outage_sync(
+        runtime.request_setups, workspace_id, organization_id
+    )
     if not due or not _state.worker_alive:
         return
     _state.wake.set()
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
         await asyncio.sleep(0.5)
-        if await sync_to_async(runtime.setups_settled)(workspace_id, due):
+        if await outlast_outage_sync(runtime.setups_settled, workspace_id, due):
             return
     log.info(
         "plugin_setups_continue_in_background",

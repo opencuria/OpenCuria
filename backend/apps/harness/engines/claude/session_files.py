@@ -8,6 +8,7 @@ import re
 import unicodedata
 import uuid
 from collections.abc import Sequence
+from typing import Any
 
 from claude_agent_sdk import __version__ as sdk_version
 from claude_agent_sdk import project_key_for_directory
@@ -26,6 +27,7 @@ from .runtime_state import (
 )
 from .sdk_internals import sanitize_project_path
 from .session_store import is_safe_subpath
+from .transcript import Entry, without_deferral
 
 # A bounded total keeps every restored transcript file within the managed bound.
 MAX_RESTORED_TRANSCRIPT_BYTES = MAX_MANAGED_FILE_BYTES
@@ -126,7 +128,11 @@ class ClaudeSessionFiles(ClaudeEngineBase):
         entries = await store.load(key)
         if entries is None or entries == []:
             raise ClaudeTranscriptError("is missing")
-        transcript = self._jsonl_bytes(_store_list(entries, "transcript entries"))
+        rows: Sequence[Entry] = _store_entries(entries, "transcript entries")
+        self._begun_entries = len(rows)
+        if self._resumed is None:
+            rows = without_deferral(rows)
+        transcript = self._jsonl_bytes(rows)
         project_dir = f"{config_dir}/projects/{project_key}"
         await self._runtime_state.ensure_managed_dir(project_dir)
         await self._runtime_state.write_managed_file(
@@ -154,7 +160,7 @@ class ClaudeSessionFiles(ClaudeEngineBase):
         entries: object = await store.load(key)
         if not isinstance(entries, list):
             return total
-        rows: list[object] = list(entries)
+        rows = _store_entries(entries, "subagent entries")
         metadata = [item for item in rows if _is_agent_metadata(item)]
         transcript_entries = [item for item in rows if not _is_agent_metadata(item)]
         sub_transcript = self._jsonl_bytes(transcript_entries)
@@ -169,7 +175,7 @@ class ClaudeSessionFiles(ClaudeEngineBase):
                 f"{remote_dir}/{basename}.jsonl", sub_transcript
             )
         last = metadata[-1] if metadata else None
-        if not isinstance(last, dict):
+        if last is None:
             return total
         clean = {name: value for name, value in last.items() if name != "type"}
         raw = json.dumps(clean, ensure_ascii=False).encode()
@@ -182,13 +188,11 @@ class ClaudeSessionFiles(ClaudeEngineBase):
         return total
 
     @staticmethod
-    def _jsonl_bytes(entries: Sequence[object]) -> bytes:
+    def _jsonl_bytes(entries: Sequence[Entry]) -> bytes:
         """Serialize transcript entries as bounded JSON lines."""
         rows: list[bytes] = []
         total = 0
         for entry in entries:
-            if not isinstance(entry, dict):
-                raise TypeError("Claude session store entry must be an object")
             row = (
                 json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode()
                 + b"\n"
@@ -210,6 +214,16 @@ def _store_list(value: object, what: str) -> list[object]:
     return list(value)
 
 
-def _is_agent_metadata(item: object) -> bool:
+def _store_entries(value: object, what: str) -> list[dict[str, Any]]:
+    """Return a session store result checked to be a list of JSON objects."""
+    entries: list[dict[str, Any]] = []
+    for entry in _store_list(value, what):
+        if not isinstance(entry, dict):
+            raise TypeError("Claude session store entry must be an object")
+        entries.append(entry)
+    return entries
+
+
+def _is_agent_metadata(item: Entry) -> bool:
     """Return whether a stored subagent entry is its metadata record."""
-    return isinstance(item, dict) and item.get("type") == "agent_metadata"
+    return item.get("type") == "agent_metadata"

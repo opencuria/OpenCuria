@@ -19,6 +19,8 @@ from apps.harness.agent_settings.service import (
 )
 from apps.harness.computer_use.recordings import append_video_to_output
 from apps.harness.contracts.engine import RunOptions, RunResult
+from apps.harness.contracts.handover import HANDOVER_FINISH
+from apps.harness.engines.runs import RunOwnership
 from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client import runtime as mcp_runtime_module
 from apps.harness.mcp_client.reload import PluginChange, PluginReloader
@@ -32,6 +34,7 @@ from apps.harness.provider_turns.service import ProviderTurnService
 from apps.harness.providers.base import ChatOptions, ProviderError
 from apps.harness.providers.models_catalog import normalize_reasoning_effort
 from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.run_fence import RunOwnershipLostError
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.turn_setup import (
     TurnSetup,
@@ -47,9 +50,11 @@ from apps.harness.tools.skill import SkillCatalog, SkillTool
 from apps.harness.tools.subagents import TaskArgs
 from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
+from common.database_outages import outlast_outage, outlast_outage_sync
 from common.exceptions import AuthenticationError, NotFoundError
 from common.generated import realtime_frontend as frontend_events
 
+from .departure import RunDeparture, RunRecordings
 from .state import AdmittedTurn, RunRegistry
 from .timeline import (
     RunTimeline,
@@ -80,6 +85,7 @@ class RunExecutionPorts:
     run_registry: RunRegistry
     accessor_factory: Callable[..., Any] | None
     cleanup_session_processes: Callable[..., Any]
+    departure: RunDeparture
     engine_registry_for_run: Callable[..., Any]
     execute_external_run: Callable[..., Any]
     finalize_run: Callable[..., Any]
@@ -170,12 +176,25 @@ class _NativeRun:
         self.key = str(self.session.id)
         self.agent_key = (self.session.agent_name or "").strip().lower()
         self.run_context = ports.run_registry.get_context(self.key)
+        self.ownership: RunOwnership = self.run_context["ownership"]
         self.phase = "startup"
+        self.pause = ports.run_registry.pause_gate(self.key)
+        self.recordings = RunRecordings(self.run_context.get("recordings", []))
         self.mcp_runtime: McpRuntime | None = None
         self.plugin_reloader: PluginReloader | None = None
+        #: The next worker continues the run.
+        self.departed = False
 
     async def run(self) -> None:
-        """Prepare models, tools and plugins, run the loop and store the answer."""
+        """Prepare models, tools and plugins, run the loop and store the answer.
+
+        A run that paused is given to the next worker instead.
+        """
+        adopted = "resume" in self.turn
+        if not await (
+            self.ownership.still_owned() if adopted else self.ownership.start()
+        ):
+            raise RunOwnershipLostError
         if self.agent_key not in _HIDDEN_AGENTS:
             # Plugins whose setup is not ready join once it is.
             await settle_setups(
@@ -186,8 +205,10 @@ class _NativeRun:
         # Fail closed on missing plugin credentials before constructing provider
         # configuration or registering/calling any harness tools.
         mcp_snapshot = (
-            await sync_to_async(self.ports.plugin_runtime.prepare)(
-                self.session.workspace_id, self.organization_id
+            await outlast_outage_sync(
+                self.ports.plugin_runtime.prepare,
+                self.session.workspace_id,
+                self.organization_id,
             )
             if self.agent_key not in _HIDDEN_AGENTS
             else None
@@ -209,12 +230,24 @@ class _NativeRun:
             )
         finally:
             await self.ports.timeline.settle_stream(self.session)
-        if self.mcp_runtime is not None:
-            for path in await self.mcp_runtime.finish():
-                result.output = append_video_to_output(result.output or "", path)
+        if result.finish_reason == HANDOVER_FINISH:
+            await self._leave(result)
+            return
+        for path in await self.recordings.finish():
+            result.output = append_video_to_output(result.output or "", path)
         if self.ports.user_abort_requested(self.session):
             raise asyncio.CancelledError()
         await self._store(result)
+
+    async def _leave(self, result: RunResult) -> None:
+        """Give the paused run away; its servers close in the task that opened them."""
+        if result.handover is None:
+            raise RuntimeError("A paused engine returned no state")
+        await self._close_mcp(self.recordings.finish)
+        await self.ports.departure.leave(
+            self.turn, "native", result.handover, self.recordings.paths
+        )
+        self.departed = True
 
     async def _models(self) -> _Models:
         """Resolve models with the injected provider or the frozen accounts."""
@@ -226,8 +259,8 @@ class _NativeRun:
             )
         config_service = ProviderConfigService()
         try:
-            config = await sync_to_async(config_service.get_config)(
-                self.organization_id
+            config = await outlast_outage_sync(
+                config_service.get_config, self.organization_id
             )
         except NotFoundError:
             config = None
@@ -243,17 +276,21 @@ class _NativeRun:
         if user_id is None:
             # Provider accounts are personal: a run always has its initiator.
             raise AuthenticationError("Active organization membership required")
-        resolver = await sync_to_async(config_service.build_resolver)(
-            self.organization_id,
-            user_id=user_id,
-            account_ids=dict(self.run_context.get("account_ids") or {}),
-            on_account_used=register_used if turn_id else None,
+        resolver = await outlast_outage_sync(
+            partial(
+                config_service.build_resolver,
+                self.organization_id,
+                user_id=user_id,
+                account_ids=dict(self.run_context.get("account_ids") or {}),
+                on_account_used=register_used if turn_id else None,
+            )
         )
-        await sync_to_async(resolver.prepare_adapters)()
-        agent_configs = await sync_to_async(self.ports.agent_configs)(
-            self.organization_id
+        await outlast_outage_sync(resolver.prepare_adapters)
+        agent_configs = await outlast_outage_sync(
+            self.ports.agent_configs, self.organization_id
         )
-        _agent_defaults(self.session, agent_configs)
+        if "resume" not in self.turn:
+            _agent_defaults(self.session, agent_configs)
         return _Models(
             resolver.resolve,
             ((config.small_model if config else "") or "").strip(),
@@ -280,7 +317,9 @@ class _NativeRun:
         # instead of holding the live reference).
         # Resolved at call time: tests replace the module's runtime class.
         mcp_runtime = mcp_runtime_module.McpRuntime()
-        self.mcp_runtime = mcp_runtime
+        self.mcp_runtime = self.recordings.runtime = mcp_runtime
+        # What the agent does on the display ends with its servers.
+        self.pause.anchor(lambda: mcp_runtime.holds_desktop)
         setup = TurnSetup(
             self.turn,
             self.agent_key,
@@ -320,16 +359,15 @@ class _NativeRun:
 
     async def _limits(self, model: str) -> _Limits:
         """Read the model's context limits and the previous turn's last step."""
-        context_length, max_output_tokens = await sync_to_async(
-            self.ports.resolve_run_model_limits
-        )(
+        context_length, max_output_tokens = await outlast_outage_sync(
+            self.ports.resolve_run_model_limits,
             self.organization_id,
             model,
             self.run_context.get("initiated_by_id"),
             dict(self.run_context.get("account_ids") or {}),
         )
-        last_step = await sync_to_async(self.ports.last_assistant_step_tokens)(
-            self.session.id, self.assistant.id
+        last_step = await outlast_outage_sync(
+            self.ports.last_assistant_step_tokens, self.session.id, self.assistant.id
         )
         return _Limits(context_length, max_output_tokens, *last_step)
 
@@ -339,7 +377,9 @@ class _NativeRun:
         """Build the loop options: limits, history, skills, gates and subagents."""
         context = self.ports.run_registry.get_context(self.key)
         session = self.session
-        gates = gate_callbacks(self.ports.interactions, session, self.assistant)
+        gates = gate_callbacks(
+            self.ports.interactions, session, self.assistant, self.pause
+        )
         reloader = self.plugin_reloader
         agent_configs = dict(models.agent_configs)
 
@@ -377,6 +417,8 @@ class _NativeRun:
             on_permission=gates.on_permission,
             on_question=gates.on_question,
             run_subagent=run_subagent,
+            pause=self.pause,
+            resume=self.turn.get("resume"),
         )
 
     async def _store(self, result: RunResult) -> None:
@@ -391,31 +433,38 @@ class _NativeRun:
         parts never drift apart.
         """
         session, assistant = self.session, self.assistant
-        await sync_to_async(self.ports.messages.refresh, thread_sensitive=True)(
-            assistant
-        )
+        await outlast_outage_sync(self.ports.messages.refresh, assistant)
         remainder = tail_remainder(assistant.content or "", result.output or "")
         if remainder:
-            await sync_to_async(self.ports.messages.append_content)(
-                assistant, remainder
+            await outlast_outage_sync(
+                self.ports.messages.append_content, assistant, remainder
             )
             await self.ports.timeline.append_tail_text(session, assistant, remainder)
         # Message usage is accumulated per step_finish so abort still keeps
         # completed steps. Session usage is applied once here.
-        await sync_to_async(self.ports.sessions.add_usage)(
-            session,
-            prompt_tokens=result.usage.prompt_tokens,
-            completion_tokens=result.usage.completion_tokens,
-            total_tokens=result.usage.total_tokens,
-            cost=result.cost,
+        await outlast_outage_sync(
+            partial(
+                self.ports.sessions.add_usage,
+                session,
+                prompt_tokens=result.usage.prompt_tokens,
+                completion_tokens=result.usage.completion_tokens,
+                total_tokens=result.usage.total_tokens,
+                cost=result.cost,
+            )
         )
-        await sync_to_async(self.ports.messages.complete)(
-            assistant, finish=result.finish_reason
+        await outlast_outage_sync(
+            partial(
+                self.ports.messages.complete, assistant, finish=result.finish_reason
+            )
         )
-        await self.ports.timeline.settle_open_stream_parts(assistant)
+        await outlast_outage(
+            partial(self.ports.timeline.settle_open_stream_parts, assistant)
+        )
 
     async def record_cancelled(self) -> None:
         """Record a stop: a revoked provider account, else a user interruption."""
+        if self.ownership.lost:
+            return
         revocation = await self.ports.provider_turn_revocation_message(self.session)
         if not revocation:
             await self.ports.record_run_interruption(
@@ -447,35 +496,37 @@ class _NativeRun:
         """Close MCP scopes (LIFO), stop session processes, then finalize.
 
         MCP scopes belong to this task and must close here. Even a
-        cancellation during teardown must reach status finalization.
+        cancellation during teardown must reach status finalization. The
+        session's processes belong to whoever owns the run.
         """
+        if self.departed:
+            self.ports.departure.let_go(self.session)
+            return
         self.ports.run_registry.ensure(self.key).begin_finalization()
         try:
             try:
-                await self._close_mcp()
-            finally:
-                await self.ports.cleanup_session_processes(
-                    workspace_id=str(self.session.workspace_id),
-                    session_id=self.key,
-                    reason="run_finished",
+                await self._close_mcp(
+                    partial(
+                        self.ports.finish_mcp_recordings,
+                        self.recordings,
+                        self.session,
+                        self.assistant,
+                    )
                 )
+            finally:
+                if await self.ownership.still_owned():
+                    await self.ports.cleanup_session_processes(
+                        workspace_id=str(self.session.workspace_id),
+                        session_id=self.key,
+                        reason="run_finished",
+                    )
         finally:
             await self.ports.finalize_run(self.session, self.assistant)
 
-    async def _close_mcp(self) -> None:
-        if self.mcp_runtime is None:
-            return
-        await close_mcp(
-            self.mcp_runtime,
-            self.plugin_reloader,
-            partial(
-                self.ports.finish_mcp_recordings,
-                self.mcp_runtime,
-                self.session,
-                self.assistant,
-            ),
-            self.key,
-        )
+    async def _close_mcp(self, keep: Callable[[], Awaitable[object]]) -> None:
+        """Close the run's servers after *keep* saved their recordings."""
+        await close_mcp(self.mcp_runtime, self.plugin_reloader, keep, self.key)
+        self.mcp_runtime = self.recordings.runtime = self.plugin_reloader = None
 
 
 class RunExecution:
@@ -495,14 +546,26 @@ class RunExecution:
             return
         run = _NativeRun(self.ports, turn)
         try:
+            await self._run_recorded(run, key)
+        except RunOwnershipLostError:
+            log.warning("harness_run_ownership_lost", session_id=key)
+        finally:
+            await run.teardown()
+
+    @staticmethod
+    async def _run_recorded(run: _NativeRun, key: str) -> None:
+        """Run the loop; a stop or failure becomes the answer."""
+        try:
             await run.run()
         except asyncio.CancelledError:
-            await run.record_cancelled()
+            await outlast_outage(run.record_cancelled)
+            raise
+        except RunOwnershipLostError:
             raise
         except Exception as exc:
             # Run boundary: the failure is the answer; operators see unexpected
             # ones with a traceback, provider refusals without one.
-            revoked = bool(await run.record_failure(exc))
+            revoked = bool(await outlast_outage(partial(run.record_failure, exc)))
             if not revoked and isinstance(exc, ProviderError):
                 # Expected: blocked endpoint, rejected key, provider outage.
                 log.warning(
@@ -514,5 +577,3 @@ class RunExecution:
                 )
             elif not revoked:
                 log.exception("harness_run_failed", session_id=key, secret_safe=True)
-        finally:
-            await run.teardown()

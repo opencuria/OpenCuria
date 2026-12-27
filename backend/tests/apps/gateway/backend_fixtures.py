@@ -63,7 +63,7 @@ class FakeRunners:
         access: WorkspaceAccess | None = WorkspaceAccess.OWNER,
     ):
         self.processes = list(processes)
-        self.state = WorkspaceLaunchState(status, None, "online", True, None)
+        self.state = WorkspaceLaunchState(status, None, True, True, None)
         self.access = access
         self.access_checks: list[tuple[int, uuid.UUID, uuid.UUID, WorkspaceAccess]] = []
         self.resumed: list[uuid.UUID] = []

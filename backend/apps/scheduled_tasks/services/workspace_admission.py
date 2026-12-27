@@ -45,7 +45,7 @@ class _LaunchState:
 
     status: str | None
     active_operation: str | None
-    runner_status: str | None
+    runner_available: bool
     owner_is_active: bool
     current_task_id: uuid.UUID | None
     owned: bool
@@ -73,8 +73,8 @@ def _ownership_skip(state: _LaunchState) -> WorkspaceSkip | None:
 
 
 def _running_skip(state: _LaunchState) -> WorkspaceSkip | None:
-    """Refuse a running workspace whose runner is away or that is busy."""
-    if state.runner_status != "online" or state.active_operation:
+    """Refuse a running workspace whose runner is gone or that is busy."""
+    if not state.runner_available or state.active_operation:
         return WorkspaceSkip(
             "workspace_operation_active",
             "Workspace runner is offline or a lifecycle operation is active",
@@ -86,7 +86,7 @@ def _clean_skip(state: _LaunchState) -> WorkspaceSkip | None:
     """Refuse a workspace that is not running cleanly after it was brought up."""
     if (
         state.status != WorkspaceStatus.RUNNING.value
-        or state.runner_status != "online"
+        or not state.runner_available
         or state.active_operation
     ):
         return WorkspaceSkip(
@@ -142,7 +142,7 @@ class WorkspaceAdmission:
         return _LaunchState(
             facts.status,
             facts.active_operation,
-            facts.runner_status,
+            facts.runner_available,
             facts.owner_is_active,
             facts.current_task_id,
             owned,
@@ -165,7 +165,7 @@ class WorkspaceAdmission:
     ) -> WorkspaceSkip | None:
         if state.active_operation == WorkspaceOperation.STARTING.value:
             return await self._resumed(workspace_id)
-        if state.active_operation or state.runner_status != "online":
+        if state.active_operation or not state.runner_available:
             return WorkspaceSkip(
                 "workspace_resume_failed",
                 "Workspace operation is active or its runner is offline",
@@ -188,7 +188,7 @@ class WorkspaceAdmission:
     async def _await_resume(
         self, workspace_id: uuid.UUID, state: _LaunchState
     ) -> WorkspaceSkip | None:
-        if state.runner_status != "online" or state.active_operation not in {
+        if not state.runner_available or state.active_operation not in {
             None,
             WorkspaceOperation.STARTING.value,
         }:
@@ -246,7 +246,7 @@ class WorkspaceAdmission:
             reason = "workspace_unavailable"
         elif facts.current_task_id and not operation:
             reason = "workspace_lifecycle_unresolved"
-        elif operation or facts.runner_status != "online":
+        elif operation or not facts.runner_available:
             reason = "workspace_operation_active"
         elif status != WorkspaceStatus.RUNNING.value:
             reason = "workspace_not_running" if status else "workspace_unavailable"

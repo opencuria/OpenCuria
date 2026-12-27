@@ -64,7 +64,7 @@ class SessionLifecyclePorts:
     abort_run: Callable[[uuid.UUID], Awaitable[HarnessSession]]
     conversation_events: ConversationEvents
     conversations: ConversationService
-    ensure_external_attempt_reconciled: Callable[..., Awaitable[bool]]
+    ensure_run_reconciled: Callable[..., Awaitable[bool]]
     forget_run: Callable[[str], None]
     interactions: InteractionService
     is_running: Callable[[uuid.UUID], bool]
@@ -100,6 +100,7 @@ class _SessionDraft:
     user_id: int | None
     harness_id: str
     connection_id: uuid.UUID | str | None
+    id: uuid.UUID | None
 
     @classmethod
     def from_request(cls, request: NewSession) -> _SessionDraft:
@@ -164,7 +165,14 @@ class SessionLifecycle:
         self.ports = ports
 
     def create(self, request: NewSession) -> HarnessSession:
-        """Create a session row (prompt persisted on run start)."""
+        """Create a session row (prompt persisted on run start).
+
+        A request that names the id of a session there already is gets that one.
+        """
+        if request.id is not None:
+            existing = self.ports.sessions.get_by_id(request.id)
+            if existing is not None:
+                return existing
         draft = _SessionDraft.from_request(request)
         self.ports.workspace_admission.ensure_interactions_available(draft.workspace_id)
         parent = (
@@ -186,6 +194,7 @@ class SessionLifecycle:
             "model": engine.model,
             "reasoning_effort": engine.effort,
             "parent_id": draft.parent_id,
+            "id": draft.id,
         }
         if engine_id != "native":
             self._require_engine_account(draft, engine_id)
@@ -430,7 +439,7 @@ class SessionLifecycle:
             user_id=user_id,
             message="Only the session owner may edit an external conversation",
         )
-        await ports.ensure_external_attempt_reconciled(session, force=True)
+        await ports.ensure_run_reconciled(session, force=True)
         edited = await self.prepare_edit(session, message_id, options)
         return await ports.start_run(
             session,
@@ -441,6 +450,7 @@ class SessionLifecycle:
                 user_id=user_id,
                 skill_ids=await self._edited_skill_ids(session, edited, options),
                 edit_message_id=message_id,
+                client_message_ids=options.client_message_ids,
             ),
         )
 
@@ -457,7 +467,7 @@ class SessionLifecycle:
         child_ids = await self.suffix_child_ids(suffix_ids)
         for child_id in child_ids:
             aborted_child = await ports.abort_run(child_id)
-            await ports.ensure_external_attempt_reconciled(aborted_child, force=True)
+            await ports.ensure_run_reconciled(aborted_child, force=True)
         harness_id = getattr(session, "harness_id", "native")
         restart_state = (
             {"provider_id": codex_provider(session.model, session.engine_state)}
@@ -495,11 +505,11 @@ class SessionLifecycle:
             ):
                 if ports.is_running(parent.id):
                     await ports.abort_run(parent.id)
-                await ports.ensure_external_attempt_reconciled(parent, force=True)
+                await ports.ensure_run_reconciled(parent, force=True)
         if ports.is_running(session.id):
             await ports.abort_run(session.id)
         # A closing attempt with unconfirmed runner cleanup must survive deletion.
-        await ports.ensure_external_attempt_reconciled(session, force=True)
+        await ports.ensure_run_reconciled(session, force=True)
         deleted_ids = await sync_to_async(ports.sessions.list_descendant_ids)(
             session.id
         )

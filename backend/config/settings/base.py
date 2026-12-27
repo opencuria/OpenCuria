@@ -21,9 +21,23 @@ django_stubs_ext.monkeypatch()
 # Build paths: BASE_DIR = backend/
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
-# install.sh tag of this deployment (compose.yml); new runners install the same.
-# Only authenticated admins see it. Empty for source checkouts.
-OPENCURIA_VERSION = os.getenv("OPENCURIA_VERSION", "").strip()
+# Version of the installed release (compose.release.yml); new runners install the
+# same. Installations from a source checkout have none: 0.0-local is never
+# compared, checked for updates or offered to a runner.
+OPENCURIA_VERSION = os.getenv("OPENCURIA_VERSION", "").strip() or "0.0-local"
+# Name of the installed release: unique per build, where a version may be built
+# twice. Execution workers tell each other apart by it.
+OPENCURIA_RELEASE = os.getenv("OPENCURIA_RELEASE", "").strip() or OPENCURIA_VERSION
+# Where the newest release is looked up; install.sh uses the same name for mirrors.
+OPENCURIA_RELEASE_POINTERS = (
+    os.getenv("OPENCURIA_RELEASE_POINTERS", "").strip().rstrip("/")
+    or "https://raw.githubusercontent.com/opencuria/OpenCuria/releases"
+)
+# How long a replaced execution worker lets its runs finish before it asks them
+# to continue in the new one.
+EXECUTION_HANDOVER_AFTER_SECONDS = float(
+    os.getenv("EXECUTION_HANDOVER_AFTER_SECONDS", "600")
+)
 
 # Each environment (development.py, production.py) defines what differs:
 # DEBUG, SECRET_KEY, CREDENTIAL_ENCRYPTION_KEY, MCP_OAUTH_* URLs,
@@ -78,6 +92,7 @@ INSTALLED_APPS = [
     "apps.previews",
     "apps.workspace_files",
     "apps.licensing",
+    "apps.instance",
     # Composition root: process entry points (management commands) wiring the apps
     "config",
 ]
@@ -210,6 +225,12 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 # Socket.IO events reach the clients of every backend process (API server and
 # execution service) through Redis pub/sub; None keeps them in this process.
 SOCKETIO_REDIS_URL: str | None = REDIS_URL
+
+# Streams and requests wait this long for a runner whose connection ended before
+# they fail. Shorter than the runner's leases (420 s), which end after them.
+RUNNER_RECONNECT_GRACE_SECONDS = float(
+    os.getenv("RUNNER_RECONNECT_GRACE_SECONDS", "300")
+)
 
 # A chat's Computer Use REPL and desktop reservation close after this idle time.
 COMPUTER_USE_SESSION_IDLE_SECONDS = float(

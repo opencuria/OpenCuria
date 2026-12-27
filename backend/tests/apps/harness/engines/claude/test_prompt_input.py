@@ -5,13 +5,12 @@ from __future__ import annotations
 import asyncio
 import base64
 from dataclasses import replace
-from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
-from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
-from apps.harness.contracts.steering import SteerEntry
+from apps.harness.contracts.handover import PauseLevel
+from apps.harness.contracts.message_skills import MessageSkills
 from apps.harness.engines.claude import prompt_input
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -19,18 +18,12 @@ from apps.harness.providers.base import LLMMessage
 from apps.harness.tools import default_tool_registry
 from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.contracts.steering_fixtures import recording_channel
-from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
+from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case, continued
 from tests.apps.harness.support.fakes import TINY_PNG, MediaAccessor
+from tests.apps.harness.support.helpers import TERSE, queued_message
 
 IMAGE = "/workspace/shot.png"
 REVIEW = MessageSkills(("s1",), (SkillPackage("---\nname: Review\n---\nRead all."),))
-TERSE = MessageSkills(("s2",), (SkillPackage("---\nname: Terse\n---\nBe brief."),))
-
-
-def _steer(content: str, skills: MessageSkills = NO_MESSAGE_SKILLS) -> SteerEntry:
-    return SteerEntry(
-        id="s1", content=content, created_at=datetime.now(UTC), skills=skills
-    )
 
 
 def _engine(rule: str = "allow", answer: str | None = None) -> ClaudeEngine:
@@ -135,7 +128,7 @@ async def test_attachments_in_prompts_and_steers_are_hydrated() -> None:
     content = await engine._prompt_with_history(f"look @file:{IMAGE}")
     assert isinstance(content, list)
     assert base64.b64encode(TINY_PNG).decode() in str(content)
-    steer = await engine._steer_content(_steer(f"and @file:{IMAGE}"))
+    steer = await engine._steer_content(queued_message(f"and @file:{IMAGE}"))
     assert isinstance(steer, list)
     assert [m.content for m in engine._image_history][-1] == f"and @file:{IMAGE}"
 
@@ -147,9 +140,9 @@ async def test_unhydratable_steers_still_reach_the_agent_as_text(monkeypatch) ->
         raise OSError("runner unavailable")
 
     monkeypatch.setattr(prompt_input, "build_user_content", broken)
-    assert await engine._steer_content(_steer("keep going")) == "keep going"
+    assert await engine._steer_content(queued_message("keep going")) == "keep going"
     assert engine._image_history[-1].content == "keep going"
-    with_skill = await engine._steer_content(_steer("keep going", REVIEW))
+    with_skill = await engine._steer_content(queued_message("keep going", REVIEW))
     assert with_skill == f"{REVIEW.context}keep going"
 
 
@@ -219,3 +212,49 @@ async def test_an_explicit_read_authorizer_wins() -> None:
     content = await engine._prompt_with_history(f"look @file:{IMAGE}")
     assert asked == [IMAGE]
     assert isinstance(content, list)
+
+
+async def test_a_turn_that_goes_on_only_gets_what_the_cli_had_not_read() -> None:
+    engine = _engine()
+    left = queued_message("and be quick", TERSE)
+    continued(engine, arrived=[left])
+    channel, delivered = recording_channel()
+    stream = engine._input_stream("", channel)
+    steer = await anext(stream)
+    assert steer["message"]["content"] == f"{TERSE.context}and be quick"
+    assert steer["priority"] == "next"
+    assert steer["uuid"] == engine._sent_messages[0].uuid
+    assert delivered == [], "the chat shows it already"
+    channel.submit("one more")
+    assert (await anext(stream))["message"]["content"] == "one more"
+    assert [item.entry.content for item in engine._sent_messages] == [
+        "and be quick",
+        "one more",
+    ]
+
+
+async def test_a_steer_for_a_turn_that_leaves_is_kept_for_the_next_worker() -> None:
+    """The CLI would begin a new turn with it and drop the deferred call."""
+    engine = _engine()
+    channel, delivered = recording_channel()
+    assert engine._options is not None
+    engine._options = replace(engine._options, steering=channel)
+    engine._reset_run_state()
+    stream = engine._input_stream("Hello", channel)
+    await anext(stream)
+    pause = engine._options.pause
+    pause.begin()
+    pause.request(PauseLevel.SAFE_POINT)
+    pause.end()
+    assert engine.safe_point.leaving, "nobody works in this test"
+    channel.submit("too late")
+    pending = asyncio.ensure_future(anext(stream))
+    await asyncio.sleep(0.01)
+    assert not pending.done()
+    assert delivered == [["too late"]]
+    assert [(item.entry.content, item.uuid) for item in engine._sent_messages] == [
+        ("too late", "")
+    ]
+    engine._task_gate.release()
+    with pytest.raises(StopAsyncIteration):
+        await pending

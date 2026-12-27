@@ -527,14 +527,13 @@ async def test_folders_stream_as_archives_but_never_in_ranges(file_world):
     (file_world.root / "docs").mkdir()
     (file_world.root / "docs" / "a.txt").write_text("x")
     claims = await read_claims(file_world, "/workspace/docs")
-    archive = await file_world.service.open_content(claims, byte_range=None)
-    assert (archive.filename, archive.ranged) == ("docs.tar.gz", False)
-    assert archive.media.content_type == "application/gzip"
-    assert (await read_body(archive))[:2] == b"\x1f\x8b"
-    error = await refusal(
-        file_world.service.open_content(claims, byte_range=(0, 1, None))
-    )
-    assert (error.status, error.code) == (409, "is_directory")
+    for byte_range in (None, (4, 5, None)):
+        archive = await file_world.service.open_content(claims, byte_range=byte_range)
+        assert (archive.filename, archive.ranged) == ("docs.tar.gz", False)
+        assert archive.media.content_type == "application/gzip"
+        body = await read_body(archive)
+        assert body[:2] == b"\x1f\x8b"
+        assert len(body) == archive.size
 
 
 async def test_transfer_slots_are_released_after_close_and_refusals(

@@ -378,6 +378,7 @@ _DISPLAYS: dict[str, Callable[[_Fields], dict[str, Any]]] = {
     "steer": lambda fields: {
         "steer_id": str(fields.meta.get("steer_id") or fields.call_id or ""),
         "skill_ids": fields.meta.get("skill_ids") or [],
+        "client_message_ids": fields.meta.get("client_message_ids") or [],
     },
 }
 
@@ -504,6 +505,7 @@ class TimelineMessageRow:
     finish: str
     error: str
     skill_ids: list[str]
+    client_message_ids: list[str]
     harness_id: str
     notice_dismissed_at: datetime | None
     position: int

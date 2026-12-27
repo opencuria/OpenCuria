@@ -69,7 +69,7 @@ async def test_ensure_runtime_artifact_emits_correlated_runner_request(
         "artifact_id": "claude-agent",
         "version": "2.1.354",
     }
-    assert re.fullmatch(r"[0-9a-f]{32}", payload["request_id"])
+    assert re.fullmatch(r"[0-9a-f]{16}-[0-9a-f]{32}", payload["request_id"])
     assert waits == [("workspace:artifact_ensure", 600.0)]
     assert result["ok"] is True
     assert result["version"] == "2.1.354"

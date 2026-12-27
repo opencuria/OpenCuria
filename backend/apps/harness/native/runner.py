@@ -16,13 +16,17 @@ event so callers still observe cancellation.
 Independent tool calls in one step run concurrently. Results are fed
 back to the model in the original emitted call order. A single tool
 failure does not cancel its siblings.
+
+When its worker wants to end, a turn pauses at a safe point (see
+:mod:`apps.harness.contracts.handover`) and returns its state; another
+worker's runner continues it from ``RunOptions.resume``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from typing import Any
 
 import structlog
@@ -39,11 +43,13 @@ from apps.harness.agents.definitions import (
 )
 from apps.harness.constants import DEFAULT_MAX_DEPTH
 from apps.harness.contracts import engine as engine_contracts
+from apps.harness.contracts.handover import RunPausing
 from apps.harness.contracts.message_skills import MessageSkills
 from apps.harness.media.budget import AuthorizeRead
 from apps.harness.media.context import hydrate_image_messages
+from apps.harness.native.carry import pause_turn, resume_turn
 from apps.harness.native.provider_steps import ModelBinding, NativeProviderSteps
-from apps.harness.native.turn import NativeTurn, StepOutcome
+from apps.harness.native.turn import NativeTurn, RoundCall, StepOutcome, Totals
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.prompts.composer import PromptInputs, compose_system_prompt
 from apps.harness.prompts.max_steps import MAX_STEPS_TOOL_ERROR
@@ -53,9 +59,9 @@ from apps.harness.tools.invocation import (
     DispatchScope,
     PendingToolCall,
     PermissionAsk,
-    ToolCallOutcome,
 )
 from apps.harness.tools.skill import deliver_message_skills
+from common.task_stops import cancel_once
 
 log = structlog.get_logger(__name__)
 
@@ -83,42 +89,6 @@ _STOP_NOTICES = {
 
 #: How many consecutive identical tool+input calls trigger doom-loop ask.
 DOOM_LOOP_REPEATS = 3
-
-
-@dataclass
-class _Totals:
-    """Usage summed over a turn and the usage of its last step."""
-
-    last_step: Usage
-    usage: Usage = field(default_factory=Usage)
-
-    @classmethod
-    def resume(cls, opts: engine_contracts.RunOptions) -> _Totals:
-        """Start from the last step of the previous turn (first-step compaction)."""
-        return cls(
-            Usage(
-                prompt_tokens=opts.last_step_prompt_tokens,
-                completion_tokens=opts.last_step_completion_tokens,
-                total_tokens=opts.last_step_total_tokens,
-            )
-        )
-
-    def add(self, usage: Usage) -> None:
-        """Count one finished step."""
-        self.last_step = usage
-        self.usage = self.usage.merge(usage)
-
-    def result(
-        self, output: str, steps: int, finish_reason: str
-    ) -> engine_contracts.RunResult:
-        """Return the turn's result with the summed usage and cost."""
-        return engine_contracts.RunResult(
-            output=output,
-            steps=steps,
-            usage=self.usage,
-            cost=self.usage.cost,
-            finish_reason=finish_reason,
-        )
 
 
 def _doom_loop(recent_calls: list[str], call: PendingToolCall) -> bool:
@@ -160,75 +130,100 @@ class HarnessRunner(NativeProviderSteps):
         self.chat_options = models.chat_options or ChatOptions()
 
     async def _send(self, event: dict[str, Any]) -> None:
-        """Emit *event* without breaking the loop on emitter errors."""
+        """Emit *event*; the turn only goes on without what it can spare.
+
+        Raises:
+            EventNotStoredError: When the event records what the turn did.
+        """
+        kind = str(event.get("type"))
         try:
             await self._emit(event)
-        except Exception:
-            # Event delivery is best effort; the turn goes on.
+        except Exception as exc:
+            if kind in engine_contracts.DURABLE_EVENTS:
+                raise engine_contracts.EventNotStoredError(kind) from exc
+            # Delivering anything else is best effort; the turn goes on.
+            log.warning("emit_failed", event_type=kind, exc_info=True, secret_safe=True)
+
+    async def _run_step_tools(self, turn: NativeTurn) -> None:
+        """Execute the round's unfinished calls concurrently.
+
+        Meanwhile the turn may leave this worker as soon as every call that is
+        left only waits.
+        """
+        scope, pause = turn.scope, turn.opts.pause
+        if scope is None:
+            raise RuntimeError("Tool calls need an opened turn")
+        running: set[asyncio.Task[None]] = set()
+        stopping = asyncio.Event()
+        for item in turn.round:
+            if item.result is not None:
+                continue
+            pause.begin()
+            task = asyncio.create_task(
+                self._run_call(item, scope, turn.step, stopping),
+                name=f"harness-tool-{item.call.call_id}",
+            )
+            task.add_done_callback(lambda _task: pause.end())
+            running.add(task)
+        try:
+            with pause.resting():
+                while running:
+                    done, _ = await asyncio.wait(
+                        running, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    running -= done
+                    for task in done:
+                        error = task.exception()
+                        if error is not None and not isinstance(error, RunPausing):
+                            raise error
+        finally:
+            stopping.set()
+            for task in running:
+                cancel_once(task)
+            # A second stop does not interrupt their cleanup again.
+            await asyncio.gather(*running, return_exceptions=True)
+
+    async def _run_call(
+        self,
+        item: RoundCall,
+        scope: DispatchScope,
+        step: int,
+        stopping: asyncio.Event,
+    ) -> None:
+        """Run one call; its failure becomes the result the model sees.
+
+        Raises:
+            EventNotStoredError: When what the call did could not be stored.
+        """
+        call = item.call
+        try:
+            outcome = await self._dispatch_tool_call(call, scope, step=step)
+        except engine_contracts.EventNotStoredError:
+            raise
+        except asyncio.CancelledError:
+            if stopping.is_set():
+                raise
+            # Only this tool was interrupted, not the owning run. Preserve
+            # siblings and let the model recover.
+            error = "Tool execution interrupted unexpectedly"
+            log.warning("tool_interrupted", tool=call.name, call_id=call.call_id)
+        except Exception as exc:
+            error = str(exc)
             log.warning(
-                "emit_failed",
-                event_type=event.get("type"),
+                "tool_dispatch_failed",
+                tool=call.name,
+                call_id=call.call_id,
+                error_type=type(exc).__name__,
                 exc_info=True,
                 secret_safe=True,
             )
-
-    async def _run_step_tools(
-        self, turn: NativeTurn, calls: list[PendingToolCall], step: int
-    ) -> list[ToolCallOutcome]:
-        """Execute *calls* concurrently; return outcomes in original order."""
-        scope = turn.scope
-        if scope is None:
-            raise RuntimeError("Tool calls need an opened turn")
-        doom_flags = [_doom_loop(turn.recent_calls, call) for call in calls]
-        tasks = [
-            asyncio.create_task(
-                self._dispatch_tool_call(call, scope, step=step, doom_loop=doom_loop),
-                name=f"harness-tool-{call.call_id}",
-            )
-            for call, doom_loop in zip(calls, doom_flags, strict=True)
-        ]
-        try:
-            raw = await asyncio.gather(*tasks, return_exceptions=True)
-        except asyncio.CancelledError:
-            for task in tasks:
-                # gather has already cancelled its children. Do not interrupt
-                # their cancellation handlers a second time while they clean up.
-                if not task.done() and not task.cancelling():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            raise
-        return [
-            await self._settled(call, item, step)
-            for call, item in zip(calls, raw, strict=True)
-        ]
-
-    async def _settled(
-        self,
-        call: PendingToolCall,
-        item: ToolCallOutcome | BaseException,
-        step: int,
-    ) -> ToolCallOutcome:
-        """Turn a dispatch task's result into the call's outcome."""
-        if not isinstance(item, BaseException):
-            return item
-        error: BaseException = item
-        if isinstance(item, asyncio.CancelledError):
-            current = asyncio.current_task()
-            if current is not None and current.cancelling():
-                raise item
-            # gather completed normally: only this tool was interrupted,
-            # not the owning run. Preserve siblings and let the model recover.
-            error = RuntimeError("Tool execution interrupted unexpectedly")
-        log.warning(
-            "tool_dispatch_failed",
-            tool=call.name,
-            call_id=call.call_id,
-            error_type=type(error).__name__,
-            exc_info=error,
-            secret_safe=True,
-        )
-        await self._send_tool_error(call, step, str(error))
-        return self._tool_error_outcome(call, f"Tool '{call.name}' failed: {error}")
+        else:
+            item.result = outcome.message
+            return
+        await self._send_tool_error(call, step, error)
+        item.result = self._tool_error_outcome(
+            call, f"Tool '{call.name}' failed: {error}"
+        ).message
 
     def _compaction_runner(self) -> HarnessRunner:
         """Return a fresh runner without event sink for the compaction agent."""
@@ -259,7 +254,8 @@ class HarnessRunner(NativeProviderSteps):
 
         Returns:
             The final text, step count, summed usage/cost, and a finish
-            reason (``stop`` | ``max_steps``).
+            reason (``stop`` | ``max_steps``); a turn that paused for another
+            worker returns ``HANDOVER_FINISH`` and its state.
 
         Raises:
             KeyError: For unknown agent names.
@@ -272,7 +268,7 @@ class HarnessRunner(NativeProviderSteps):
         options.once_approved = set()
         if mode not in ("plan", "build"):
             raise ValueError(f"Invalid mode '{mode}'; expected plan|build")
-        if not prompt or not prompt.strip():
+        if options.resume is None and not (prompt or "").strip():
             raise ValueError("prompt must not be empty")
         agent = get_agent(agent_name)  # raises KeyError for unknown agents
         effective_model = model
@@ -290,35 +286,58 @@ class HarnessRunner(NativeProviderSteps):
             schemas=self._filtered_schemas(
                 agent, mode, depth=depth, max_depth=max_depth
             ),
+            totals=Totals.begin(options),
             cwd=options.cwd or HARNESS_WORKSPACE_ROOT,
             max_steps=options.max_steps or agent.steps,
             depth=depth,
             max_depth=max_depth,
         )
         try:
-            return await self._run_turn(turn, prompt)
+            if options.resume is None:
+                turn.messages = await self._opening_messages(turn, prompt)
+            else:
+                resume_turn(turn, options.resume)
+            return await self._run_turn(turn)
+        except RunPausing:
+            return pause_turn(turn)
         except asyncio.CancelledError:
             await self._send({"type": "aborted", "reason": "cancelled"})
             raise
 
-    async def _run_turn(
-        self, turn: NativeTurn, prompt: str
-    ) -> engine_contracts.RunResult:
-        """Execute the step loop (cancellation handled by :meth:`run`)."""
-        await self._open_turn(turn, prompt)
-        totals = _Totals.resume(turn.opts)
-        step = 0
+    async def _run_turn(self, turn: NativeTurn) -> engine_contracts.RunResult:
+        """Execute the step loop (stops and pauses are handled by :meth:`run`).
+
+        Whatever was done is in *turn* before the loop may pause, so a resumed
+        turn enters here again and finds only what is left to do.
+        """
+        turn.authorize_read = turn.opts.authorize_file_read or self._image_authorizer(
+            turn
+        )
+        turn.scope = DispatchScope(
+            ctx=self._tool_context(turn),
+            agent=turn.agent,
+            mode=turn.mode,
+            opts=turn.opts,
+            depth=turn.depth,
+            max_depth=turn.max_depth,
+        )
+        if turn.opening:
+            await self._load_opening_images(turn)
         while True:
-            step += 1
-            outcome = await self._model_step(turn, step, totals)
-            result = await self._conclusion(turn, step, outcome, totals)
+            if turn.round:
+                await self._finish_round(turn)
+            await self._join_arrivals(turn)
+            await turn.opts.pause.clearance()
+            turn.step += 1
+            outcome = await self._model_step(turn, turn.step)
+            result = await self._conclusion(turn, turn.step, outcome)
             if result is not None:
                 return result
-            if outcome.calls:
-                await self._tool_round(turn, step, outcome)
 
-    async def _open_turn(self, turn: NativeTurn, prompt: str) -> None:
-        """Compose the opening messages and the turn's tool scope."""
+    async def _opening_messages(
+        self, turn: NativeTurn, prompt: str
+    ) -> list[LLMMessage]:
+        """Compose the turn's first messages; their images are not loaded yet."""
         catalog = turn.opts.skill_catalog
         composed = await compose_system_prompt(
             PromptInputs(
@@ -335,7 +354,7 @@ class HarnessRunner(NativeProviderSteps):
                 else None,
             )
         )
-        turn.messages = [
+        return [
             LLMMessage(role="system", content=composed.system),
             *list(turn.opts.history or []),
             replace(
@@ -343,18 +362,12 @@ class HarnessRunner(NativeProviderSteps):
                 message_id=turn.opts.current_user_message_id or "",
             ),
         ]
-        turn.authorize_read = turn.opts.authorize_file_read or self._image_authorizer(
-            turn
-        )
+
+    async def _load_opening_images(self, turn: NativeTurn) -> None:
+        """Load the images the opening messages refer to; the user may be asked."""
         turn.messages = await self._hydrated(turn.messages, turn.authorize_read)
-        turn.scope = DispatchScope(
-            ctx=self._tool_context(turn),
-            agent=turn.agent,
-            mode=turn.mode,
-            opts=turn.opts,
-            depth=turn.depth,
-            max_depth=turn.max_depth,
-        )
+        turn.opening = False
+        turn.refused_reads.clear()
 
     async def _user_message(self, text: str, skills: MessageSkills) -> LLMMessage:
         """Return a user message with the instructions of its selected skills."""
@@ -391,8 +404,21 @@ class HarnessRunner(NativeProviderSteps):
             decision = self._decide(turn.agent, "read", path, turn.mode)
             if decision != "ask":
                 return decision == "allow"
-            ask = PermissionAsk("read", path, f"Read {path}", f"media-{path}")
-            return await self._resolve_ask(ask, turn.opts)
+            if path in turn.refused_reads:
+                return False
+            ask = PermissionAsk(
+                "read",
+                path,
+                f"Read {path}",
+                f"media-{path}",
+                # A resumed turn may have left while it asked for this image.
+                repeated=turn.opts.resume is not None
+                and ("read", path) not in turn.opts.once_approved,
+            )
+            approved = await self._resolve_ask(ask, turn.opts)
+            if not approved:
+                turn.refused_reads.add(path)
+            return approved
 
         return authorize_image
 
@@ -415,28 +441,26 @@ class HarnessRunner(NativeProviderSteps):
             question_timeout=opts.question_timeout,
         )
 
-    async def _model_step(
-        self, turn: NativeTurn, step: int, totals: _Totals
-    ) -> StepOutcome:
+    async def _model_step(self, turn: NativeTurn, step: int) -> StepOutcome:
         """Run one provider step with first-step compaction and one length retry."""
         is_last = turn.is_last(step)
-        if step == 1 and turn.overflowing(totals.last_step):
+        if step == 1 and turn.overflowing(turn.totals.last_step):
             turn.messages = await self._maybe_compact_history(turn)
         await self._send({"type": "step_start", "step": step})
         outcome = await self._provider_step_with_overflow_retry(
             turn, step, is_last_step=is_last
         )
-        await self._count_step(totals, outcome.usage, step)
+        await self._count_step(turn, outcome.usage, step)
         if outcome.finish == "length":
             retried = await self._length_retry_once(turn, step, is_last_step=is_last)
             if retried is not None:
                 outcome = retried
-                await self._count_step(totals, retried.usage, step)
+                await self._count_step(turn, retried.usage, step)
         return outcome
 
-    async def _count_step(self, totals: _Totals, usage: Usage, step: int) -> None:
+    async def _count_step(self, turn: NativeTurn, usage: Usage, step: int) -> None:
         """Add a step's usage to the totals and report it."""
-        totals.add(usage)
+        turn.totals.add(usage)
         await self._send(
             {
                 "type": "step_finish",
@@ -451,39 +475,35 @@ class HarnessRunner(NativeProviderSteps):
         )
 
     async def _conclusion(
-        self, turn: NativeTurn, step: int, outcome: StepOutcome, totals: _Totals
+        self, turn: NativeTurn, step: int, outcome: StepOutcome
     ) -> engine_contracts.RunResult | None:
-        """Return the turn's result when *outcome* ends it, else None."""
+        """Return the turn's result when *outcome* ends it, else what comes next."""
         notice = _STOP_NOTICES.get(outcome.finish)
         if notice is not None:
             turn.messages.append(LLMMessage(role="assistant", content=outcome.text))
-            return totals.result(f"{outcome.text}{notice}", step, outcome.finish)
+            return turn.totals.result(f"{outcome.text}{notice}", step, outcome.finish)
         if turn.is_last(step):
             if outcome.calls:
                 await self._reject_last_step_tools(outcome.calls, step)
-            return totals.result(outcome.text, step, "max_steps")
+            return turn.totals.result(outcome.text, step, "max_steps")
         if outcome.calls:
+            self._open_round(turn, outcome)
             return None
         turn.messages.append(LLMMessage(role="assistant", content=outcome.text))
-        steered = await self._take_steering(
-            turn.opts, authorize_read=turn.authorize_read
-        )
-        if steered:
+        overflowing = turn.overflowing(outcome.usage)
+        if await self._take_steering(turn):
             # The user spoke while the model was answering: continue the
             # turn with their message instead of stopping.
-            turn.messages.extend(steered)
-            if turn.overflowing(outcome.usage):
-                turn.messages = await self._maybe_compact_history(turn)
+            turn.compaction_due = overflowing
             return None
-        if turn.overflowing(outcome.usage):
+        if overflowing:
             # Summarize for the next turn; this one ends with its answer.
             await self._maybe_compact_history(turn)
-        return totals.result(outcome.text, step, "stop")
+        return turn.totals.result(outcome.text, step, "stop")
 
-    async def _tool_round(
-        self, turn: NativeTurn, step: int, outcome: StepOutcome
-    ) -> None:
-        """Run a step's tool calls and prepare the conversation for the next step."""
+    @staticmethod
+    def _open_round(turn: NativeTurn, outcome: StepOutcome) -> None:
+        """Add a step's tool calls to the conversation; none has started yet."""
         turn.messages.append(
             LLMMessage(
                 role="assistant",
@@ -498,18 +518,21 @@ class HarnessRunner(NativeProviderSteps):
                 ],
             )
         )
-        outcomes = await self._run_step_tools(turn, outcome.calls, step)
-        turn.messages.extend(item.message for item in outcomes)
-        if turn.overflowing(outcome.usage):
+        for call in outcome.calls:
+            call.doom_loop = _doom_loop(turn.recent_calls, call)
+        turn.round = [RoundCall(call) for call in outcome.calls]
+
+    async def _finish_round(self, turn: NativeTurn) -> None:
+        """Run what is left of the round and add its results to the conversation."""
+        await self._run_step_tools(turn)
+        turn.messages.extend(item.result for item in turn.round if item.result)
+        turn.round = []
+        if turn.overflowing(turn.totals.last_step):
             turn.messages = await self._maybe_compact_history(turn)
         # Plugins the agent (or the user) enabled or edited during this step
         # become usable with the next provider call.
         await self._refresh_plugins(turn)
-        # Tool results must stay adjacent to their calls, so a steer joins the
-        # conversation only after every outcome (and any compaction).
-        turn.messages.extend(
-            await self._take_steering(turn.opts, authorize_read=turn.authorize_read)
-        )
+        await self._take_steering(turn)
 
     async def _refresh_plugins(self, turn: NativeTurn) -> None:
         """Pick up plugin changes made during the step."""
@@ -524,24 +547,35 @@ class HarnessRunner(NativeProviderSteps):
             )
         turn.messages.append(LLMMessage(role="user", content=change.message()))
 
-    async def _take_steering(
-        self,
-        opts: engine_contracts.RunOptions,
-        *,
-        authorize_read: AuthorizeRead | None = None,
-    ) -> list[LLMMessage]:
-        """Deliver queued steers and return them as user messages."""
-        if opts.steering is None:
-            return []
-        steered: list[LLMMessage] = []
-        for entry in await opts.steering.take():
-            message = await self._user_message(entry.content, entry.skills)
-            steered.extend(
-                await self._hydrated(
-                    [message], authorize_read or opts.authorize_file_read
-                )
-            )
-        return steered
+    @staticmethod
+    async def _take_steering(turn: NativeTurn) -> bool:
+        """Take queued steers over into the transcript; return whether any came."""
+        if turn.opts.steering is None:
+            return False
+        entries = await turn.opts.steering.take()
+        turn.arrived.extend(entries)
+        return bool(entries)
+
+    async def _join_arrivals(self, turn: NativeTurn) -> None:
+        """Add what arrived since the last step to the conversation.
+
+        Tool results must stay adjacent to their calls, so a steer joins only
+        after every outcome (and any compaction). The user may be asked for the
+        images it refers to.
+        """
+        if turn.notice:
+            turn.messages.append(LLMMessage(role="user", content=turn.notice))
+            turn.notice = ""
+        steers: list[LLMMessage] = []
+        for entry in turn.arrived:
+            steer = await self._user_message(entry.content, entry.skills)
+            steers.extend(await self._hydrated([steer], turn.authorize_read))
+        turn.messages.extend(steers)
+        turn.arrived = []
+        turn.refused_reads.clear()
+        if turn.compaction_due:
+            turn.compaction_due = False
+            turn.messages = await self._maybe_compact_history(turn)
 
     async def _reject_last_step_tools(
         self, calls: list[PendingToolCall], step: int

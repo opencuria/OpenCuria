@@ -348,6 +348,7 @@ async def test_current_digests_tolerates_garbage(
         ({"gone": "abc"}, "", False),
         ({"gone": "abc"}, "managed", True),
         ({"gone": "abc"}, "all", True),
+        # LEGACY(unmarked-skill-folders): only its number tells whose it is.
         ({"opencuria-skill-004": ""}, "managed", True),
         ({"opencuria-skill-04": ""}, "managed", False),
         ({"mine": ""}, "managed", False),
@@ -596,6 +597,7 @@ async def test_prune_modes_remove_what_they_name(
     (root / "mine").mkdir()
     (root / "mine/own.md").write_text("mine")
     (root / "notes.txt").write_text("foreign file")
+    # LEGACY(unmarked-skill-folders): only its number tells whose it is.
     (root / "opencuria-skill-007").mkdir()
     (root / "opencuria-skill-007/SKILL.md").write_text("numbered")
     (root / ".tmp-5678").mkdir()

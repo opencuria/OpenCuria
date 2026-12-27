@@ -21,7 +21,6 @@ from apps.runners.domain.provisioning import (
     provisioning_command,
 )
 from apps.runners.enums import TaskType
-from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.workspaces import NewWorkspace, QemuResources
 from apps.runners.services.infra.task_dispatch import WorkspaceDispatch
@@ -30,6 +29,7 @@ from apps.runners.services.qemu_resources import (
     resolve_qemu_resources,
     validate_runner_qemu_limits,
 )
+from apps.runners.services.runner_access import reachable
 from apps.runners.services.windows_activation import windows_activation_payload
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.services.workspace_configuration import (
@@ -186,9 +186,7 @@ class WorkspaceProvisioningService:
 
         *placement* is the runner and the organization the workspace belongs to.
         """
-        runner = placement.runner
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
+        runner = reachable(placement.runner)
         validate_runner_qemu_limits(runner)
         resources = resolve_qemu_resources(
             runner=runner,

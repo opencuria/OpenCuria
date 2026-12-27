@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
 
@@ -13,13 +15,16 @@ from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.runners.services.domains.git_operations import GitOperationsService
 from apps.runners.services.domains.process_rpc import ProcessRpc
 from apps.runners.services.domains.stream_transport import StreamTransportService
-from apps.runners.services.infra.harness_gateway import get_harness_gateway
 from apps.runners.services.infra.runner_transport import (
     HARNESS_REPLY_EVENTS,
     RunnerTransportService,
 )
+from common import realtime
+from common.correlation_ids import PROCESS_ID, owning_process
 from common.generated import realtime_runner as protocol
-from common.runner_reply_relay import ReplyRouting, RunnerReplyRelay
+from common.runner_reply_relay import ReplyDelivery, ReplyRouting, RunnerReplyRelay
+
+logger = structlog.get_logger(__name__)
 
 _PROCESS_REPLY_EVENTS = (
     protocol.HARNESS_PROCESS_START_RESULT,
@@ -28,7 +33,7 @@ _PROCESS_REPLY_EVENTS = (
     protocol.HARNESS_PROCESS_STOP_RESULT,
     protocol.HARNESS_PROCESS_VERIFY_RESULT,
 )
-#: RPC replies: correlated with a waiter by request id, never acknowledged.
+#: RPC replies: correlated with a waiter by request id.
 RPC_REPLY_EVENTS = (
     *HARNESS_REPLY_EVENTS,
     protocol.GIT_OPERATION_RESULT,
@@ -63,41 +68,52 @@ RUNNER_REPLY_METHODS: dict[str, tuple[str, str]] = {
 
 async def _handle_reply(
     service: RunnerService, event: str, data: dict[str, Any], runner_id: str
-) -> bool:
-    """Run the owning domain service's reply handler; return if it took *data*."""
+) -> ReplyDelivery:
+    """Run the owning domain service's reply handler in the owning process."""
+    if event not in RUNNER_REPLY_METHODS:
+        return ReplyDelivery.CLOSED
     domain, method = RUNNER_REPLY_METHODS[event]
     handler: Callable[..., Any] = getattr(getattr(service, domain), method)
-    if event not in STREAM_REPLY_EVENTS:
-        handler = sync_to_async(handler)
-    return bool(await handler(event, data, runner_id=runner_id))
-
-
-def _owns_local_reply(event: str, data: dict[str, Any]) -> bool:
-    """Select a live waiter without querying unrelated peers' persistence."""
-    domain, _method = RUNNER_REPLY_METHODS.get(event, (None, None))
-    if domain == "git_operations":
-        return get_runner_service().rpc_registry.owns_request(
-            "git", str(data.get("request_id", ""))
+    try:
+        if event in STREAM_REPLY_EVENTS:
+            delivery: ReplyDelivery = await handler(event, data, runner_id=runner_id)
+            return delivery
+        taken = await sync_to_async(handler)(event, data, runner_id=runner_id)
+    except Exception:
+        # A failing check (e.g. the database is away) decides nothing.
+        logger.exception(
+            "runner_reply_not_handled", reply_event=event, secret_safe=True
         )
-    if domain == "process_rpc":
-        return get_runner_service().rpc_registry.owns_request(
-            "process", str(data.get("request_id", ""))
-        )
-    return get_harness_gateway().owns_runner_reply(event, data)
+        return ReplyDelivery.RETRY
+    return ReplyDelivery.ACCEPTED if taken else ReplyDelivery.CLOSED
 
 
-async def _dispatch_local(event: str, data: dict[str, Any], runner_id: str) -> bool:
+async def _dispatch_local(
+    event: str, data: dict[str, Any], runner_id: str
+) -> ReplyDelivery:
     """Keep domain checks identical in API and execution worker processes."""
-    if event not in RUNNER_REPLY_METHODS:
-        return False
     return await _handle_reply(get_runner_service(), event, data, runner_id)
 
 
-async def _fail_runner_streams(runner_id: str) -> None:
-    """Wake up remote harness streams when their transport disconnects."""
-    await sync_to_async(get_runner_service().stream_transport.fail_streams_for_runner)(
-        runner_id
-    )
+def _runner_changed(runner_id: str) -> None:
+    """Let everything that waits for the runner look at its connection."""
+    del runner_id
+    get_runner_service().runner_links.refresh()
+
+
+def _interrupted() -> None:
+    """Messages may be lost: look at all runners and repeat what is open."""
+    get_runner_service().runner_links.interrupted()
+
+
+def _events_missed() -> None:
+    """Repeat what is open; all processes do for the runners connected here."""
+    _interrupted()
+    relay = _holder.relay
+    if relay is not None and realtime.holds_any_runner():
+        announcement = asyncio.get_running_loop().create_task(relay.announce_loss())
+        _holder.announcements.add(announcement)
+        announcement.add_done_callback(_holder.announcements.discard)
 
 
 @dataclass
@@ -105,6 +121,10 @@ class _RelayHolder:
     """The reply relay this process started, if any."""
 
     relay: RunnerReplyRelay | None = None
+    #: Announcements under way (tasks have to be referenced while they run).
+    announcements: set[asyncio.Task[None]] = field(
+        default_factory=set[asyncio.Task[None]]
+    )
 
 
 _holder = _RelayHolder()
@@ -119,8 +139,8 @@ async def start_runner_reply_relay() -> None:
         ReplyRouting(
             events=frozenset(RUNNER_REPLY_METHODS),
             dispatch=_dispatch_local,
-            owns=_owns_local_reply,
-            disconnected=_fail_runner_streams,
+            runner_changed=_runner_changed,
+            interrupted=_interrupted,
         ),
     )
     try:
@@ -129,6 +149,7 @@ async def start_runner_reply_relay() -> None:
         await relay.stop()
         raise
     _holder.relay = relay
+    realtime.share_events(missed=_events_missed)
 
 
 async def stop_runner_reply_relay() -> None:
@@ -144,23 +165,19 @@ async def route_runner_reply(
     runner_id: str,
     *,
     service: RunnerService,
-) -> bool:
-    """Run the local consumer, then forward to the remote correlation owner."""
-    if event not in RUNNER_REPLY_METHODS or not runner_id:
-        return False
-    if await _handle_reply(service, event, data, runner_id):
-        if event in STREAM_REPLY_EVENTS:
-            # The ACK goes out when this returns: pace output to its consumer.
-            await service.stream_transport.pace_stream_reply(event, data)
-        return True
+) -> ReplyDelivery:
+    """Hand a reply to the process whose request or stream it answers."""
+    if owning_process(data) == PROCESS_ID:
+        return await _handle_reply(service, event, data, runner_id)
     relay = _holder.relay
     if relay is None:
-        return False
+        return ReplyDelivery.RETRY
     return await relay.forward(event, data, runner_id)
 
 
-async def notify_runner_disconnected(runner_id: str) -> None:
-    """Publish a fenced, successful runner disconnect to all execution peers."""
+async def announce_runner(runner_id: str) -> None:
+    """Tell every process that a runner connected or disconnected."""
+    _runner_changed(runner_id)
     relay = _holder.relay
     if relay is not None:
-        await relay.runner_disconnected(runner_id)
+        await relay.announce_runner(runner_id)

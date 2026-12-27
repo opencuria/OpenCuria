@@ -25,6 +25,7 @@ from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
 from apps.mcp_app.results import clip, compact, preview, timestamp
 from common.exceptions import NotFoundError
+from common.server_end import server_end
 
 _POLL_SECONDS = 1.0
 _TEXT_LIMIT = {"concise": 6_000, "full": 30_000}
@@ -368,7 +369,10 @@ def reply_since(session_id: uuid.UUID, first_index: int) -> dict[str, Any]:
 
 
 async def wait_for_chat(session_id: uuid.UUID, seconds: int) -> None:
-    """Block until the chat is idle or waiting for input, or *seconds* pass."""
+    """Block until the chat is idle or waiting for input, or *seconds* pass.
+
+    A server that ends does not wait: the caller sees a chat that still runs.
+    """
     if seconds <= 0:
         return
 
@@ -378,7 +382,7 @@ async def wait_for_chat(session_id: uuid.UUID, seconds: int) -> None:
 
     deadline = time.monotonic() + seconds
     while await sync_to_async(busy)():
-        if time.monotonic() >= deadline:
+        if server_end.has_begun or time.monotonic() >= deadline:
             return
         await asyncio.sleep(_POLL_SECONDS)
 

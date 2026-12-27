@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 from ninja import Schema
 
+from apps.harness.schemas import ClientMessageId
+
 #: Values of ``ScheduledTask.Recurrence``.
 Recurrence = Literal["once", "daily", "weekly", "cron"]
 #: Values of ``ScheduledTaskRun.Status``.
@@ -34,6 +36,7 @@ class ScheduledTaskIn(Schema):
     local_time: str = "09:00"
     timezone_name: str = "UTC"
     enabled: bool = True
+    client_message_id: ClientMessageId = None
 
 
 class ScheduledTaskPatchIn(Schema):

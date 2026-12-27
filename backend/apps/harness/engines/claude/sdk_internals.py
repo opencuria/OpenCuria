@@ -1,11 +1,12 @@
 """The private API of the pinned Claude Agent SDK that the engine relies on.
 
-The SDK has no public API for three things the engine needs: an MCP server
+The SDK has no public API for four things the engine needs: an MCP server
 whose tool list changes mid-run (plugins enabled while an agent works), adding
-such a server to a connected CLI, and the project key of a Windows guest's
-native working directory. These parts of the SDK are used here and nowhere
-else, against the version pinned in ``catalog.CLAUDE_AGENT_SDK_VERSION``
-(``session_files`` refuses any other) and covered by real-CLI tests.
+such a server to a connected CLI, taking back a user message the CLI has not
+read yet, and the project key of a Windows guest's native working directory.
+These parts of the SDK are used here and nowhere else, against the version
+pinned in ``catalog.CLAUDE_AGENT_SDK_VERSION`` (``session_files`` refuses any
+other) and covered by real-CLI tests.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ __all__ = [
     "build_input_schema",
     "build_meta",
     "build_tool_server",
+    "cancel_queued_message",
     "convert_tool_content",
     "sanitize_project_path",
     "set_mcp_servers",
@@ -83,10 +85,23 @@ def add_sdk_server(
     query._sdk_mcp_bridges[name] = SdkMcpBridge(name, instance)  # pyright: ignore[reportPrivateUsage] -- no public API adds a server to a connected client
 
 
+async def _control(client: ClaudeSDKClient, request: dict[str, Any]) -> dict[str, Any]:
+    """Send the CLI a control request the SDK has no method for."""
+    return await _connected_query(client)._send_control_request(  # pyright: ignore[reportPrivateUsage] -- no public API sends mcp_set_servers or cancel_async_message
+        request
+    )
+
+
 async def set_mcp_servers(
     client: ClaudeSDKClient, servers: dict[str, dict[str, Any]]
 ) -> None:
     """Make the CLI (re)connect exactly *servers* (re-reading their tools)."""
-    await _connected_query(client)._send_control_request(  # pyright: ignore[reportPrivateUsage] -- no public API sends mcp_set_servers
-        {"subtype": "mcp_set_servers", "servers": servers}
+    await _control(client, {"subtype": "mcp_set_servers", "servers": servers})
+
+
+async def cancel_queued_message(client: ClaudeSDKClient, message_uuid: str) -> bool:
+    """Take a user message back; False when the CLI has given it to the model."""
+    response = await _control(
+        client, {"subtype": "cancel_async_message", "message_uuid": message_uuid}
     )
+    return response.get("cancelled") is True

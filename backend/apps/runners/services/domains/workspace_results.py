@@ -22,7 +22,6 @@ if TYPE_CHECKING:
     from apps.runners.services.infra.context import RunnerInfra
     from apps.runners.services.ports import RunnerRepositories
 
-    from .credential_sync import CredentialSyncService
     from .process_state import ProcessStateService
 
 logger = structlog.get_logger(__name__)
@@ -74,13 +73,11 @@ class WorkspaceResultService:
         repositories: RunnerRepositories,
         infra: RunnerInfra,
         *,
-        credential_sync: CredentialSyncService,
         process_state: ProcessStateService,
     ) -> None:
         """Compose this service from explicit collaborators."""
         self.tasks = repositories.tasks
         self.workspaces = repositories.workspaces
-        self.credential_sync = credential_sync
         self.frontend_bus = infra.frontend_bus
         self.ownership = infra.ownership
         self.process_state = process_state
@@ -171,9 +168,6 @@ class WorkspaceResultService:
             self.workspaces.update_active_operation(workspace, None)
             if credentials_present is False:
                 self.workspaces.update_credentials_present(workspace, present=False)
-            self.credential_sync.pending_inject.discard(
-                (str(workspace.runner_id), str(workspace.id))
-            )
             self.process_state.mark_processes_killed(
                 str(workspace.id), reason="workspace_stopped"
             )
@@ -276,9 +270,6 @@ class WorkspaceResultService:
         workspace = task.workspace
         if workspace:
             self.workspaces.update_active_operation(workspace, None)
-            self.credential_sync.pending_inject.discard(
-                (str(workspace.runner_id), str(workspace.id))
-            )
         failure = _Failure(
             error=error,
             recreating=WorkspaceOperationRepository.owns_recreate_child(task.id),

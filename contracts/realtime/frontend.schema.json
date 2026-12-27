@@ -10,6 +10,9 @@
       "description": "Events the backend emits to clients of the /frontend namespace.",
       "type": "object",
       "properties": {
+        "server:restarting": {
+          "$ref": "#/$defs/ServerRestarting"
+        },
         "workspace:status_changed": {
           "$ref": "#/$defs/WorkspaceStatusChanged"
         },
@@ -31,6 +34,9 @@
         "runner:offline": {
           "$ref": "#/$defs/RunnerConnectivity"
         },
+        "runner:update_changed": {
+          "$ref": "#/$defs/RunnerUpdateChanged"
+        },
         "process:status_changed": {
           "$ref": "#/$defs/ProcessStatusChanged"
         },
@@ -39,6 +45,9 @@
         },
         "terminal:started": {
           "$ref": "#/$defs/TerminalStarted"
+        },
+        "terminal:attached": {
+          "$ref": "#/$defs/TerminalAttached"
         },
         "terminal:output": {
           "$ref": "#/$defs/TerminalOutput"
@@ -123,6 +132,9 @@
         "process:status_changed",
         "runner:offline",
         "runner:online",
+        "runner:update_changed",
+        "server:restarting",
+        "terminal:attached",
         "terminal:closed",
         "terminal:error",
         "terminal:output",
@@ -146,6 +158,9 @@
         "frontend:unsubscribe_workspace": {
           "$ref": "#/$defs/WorkspaceSubscription"
         },
+        "frontend:terminal_attach": {
+          "$ref": "#/$defs/TerminalAttach"
+        },
         "frontend:terminal_input": {
           "$ref": "#/$defs/TerminalInput"
         },
@@ -166,6 +181,7 @@
         "frontend:files_find",
         "frontend:files_list",
         "frontend:subscribe_workspace",
+        "frontend:terminal_attach",
         "frontend:terminal_close",
         "frontend:terminal_input",
         "frontend:terminal_resize",
@@ -608,6 +624,13 @@
             "type": "string"
           }
         },
+        "client_message_ids": {
+          "type": "array",
+          "description": "The clients' own ids of the messages this one stands for.",
+          "items": {
+            "type": "string"
+          }
+        },
         "state": {
           "$ref": "#/$defs/HarnessPartState"
         },
@@ -693,6 +716,13 @@
           "items": {
             "type": "string"
           }
+        },
+        "client_message_ids": {
+          "type": "array",
+          "description": "The clients' own ids of the messages this one stands for.",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": {
@@ -739,6 +769,10 @@
         },
         "part_position": {
           "type": "integer"
+        },
+        "text_offset": {
+          "type": "integer",
+          "description": "Where the delta's text or reasoning starts in the part's output, in UTF-16 code units."
         }
       },
       "required": [
@@ -1021,6 +1055,13 @@
             "type": "string"
           }
         },
+        "client_message_ids": {
+          "type": "array",
+          "description": "The clients' own ids of the messages this one stands for.",
+          "items": {
+            "type": "string"
+          }
+        },
         "created_at": {
           "type": "string"
         }
@@ -1033,6 +1074,7 @@
         "status",
         "error",
         "skill_ids",
+        "client_message_ids",
         "created_at"
       ]
     },
@@ -1132,6 +1174,13 @@
             "type": "string"
           }
         },
+        "client_message_ids": {
+          "type": "array",
+          "description": "The clients' own ids of the messages this one stands for.",
+          "items": {
+            "type": "string"
+          }
+        },
         "created_at": {
           "type": "string"
         }
@@ -1140,6 +1189,7 @@
         "id",
         "content",
         "skill_ids",
+        "client_message_ids",
         "created_at"
       ]
     },
@@ -1405,9 +1455,73 @@
         "runner_id"
       ]
     },
+    "RunnerUpdateChanged": {
+      "type": "object",
+      "description": "The version, update or setting of a runner the user manages changed; read the runner again.",
+      "properties": {
+        "runner_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runner_id"
+      ]
+    },
+    "ServerRestarting": {
+      "type": "object",
+      "description": "The API server is about to end this connection. Connect again at once; another one answers."
+    },
+    "TerminalAttach": {
+      "type": "object",
+      "description": "Go on with a terminal of the user, on a new connection or after a gap in its output. Answered by terminal:attached, terminal:closed (reason unknown: it is gone or not the user's) or terminal:error (not possible at the moment: try again).",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Next output byte the client needs; null: everything still kept."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id"
+      ]
+    },
+    "TerminalAttached": {
+      "type": "object",
+      "description": "The connection receives the terminal's output from now on.",
+      "properties": {
+        "workspace_id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "position": {
+          "type": "integer",
+          "description": "Offset of the next output byte. Higher than the requested one when the output in between is lost."
+        }
+      },
+      "required": [
+        "workspace_id",
+        "terminal_id",
+        "position"
+      ]
+    },
     "TerminalClose": {
       "type": "object",
-      "description": "Close a terminal.",
+      "description": "Close a terminal of the user.",
       "properties": {
         "workspace_id": {
           "type": "string"
@@ -1423,7 +1537,7 @@
     },
     "TerminalClosed": {
       "type": "object",
-      "description": "A terminal ended: idle, evicted, detached, closed or exited.",
+      "description": "A terminal ended: idle, evicted, detached, closed or exited; unknown: it is gone or not the user's.",
       "properties": {
         "workspace_id": {
           "type": "string"
@@ -1442,7 +1556,7 @@
     },
     "TerminalError": {
       "type": "object",
-      "description": "A terminal command was refused (for example while the workspace is busy).",
+      "description": "A terminal command was refused for now (the workspace is busy or its runner away).",
       "properties": {
         "workspace_id": {
           "type": "string"
@@ -1496,6 +1610,10 @@
         "data": {
           "type": "string",
           "description": "Base64 encoded bytes."
+        },
+        "position": {
+          "type": "integer",
+          "description": "Offset of the first byte of data in the terminal's output; missing for runners before 1.0. Output may arrive again: skip what is known already, and attach again when bytes before it are missing."
         }
       },
       "required": [
@@ -1528,7 +1646,7 @@
     },
     "TerminalStarted": {
       "type": "object",
-      "description": "A terminal started.",
+      "description": "A terminal of the user started. The connection that asked for it receives its output; any other one attaches first.",
       "properties": {
         "workspace_id": {
           "type": "string"
@@ -1538,6 +1656,10 @@
         },
         "task_id": {
           "type": "string"
+        },
+        "position": {
+          "type": "integer",
+          "description": "Offset of the next output byte; missing for runners before 1.0."
         }
       },
       "required": [

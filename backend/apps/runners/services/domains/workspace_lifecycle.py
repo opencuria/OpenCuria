@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Literal
 
 import structlog
 from asgiref.sync import sync_to_async
+from django.db import InterfaceError, OperationalError
 from django.utils import timezone
 
 from apps.licensing.services.admission import WindowsLicenseAdmission
@@ -16,7 +17,6 @@ from apps.runners.domain.desktop import validate_desktop_geometry
 from apps.runners.domain.provisioning import disk_size_for
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import (
-    RunnerOfflineError,
     WorkspaceNotFoundError,
     WorkspaceOwnerRequiredError,
     WorkspaceStateError,
@@ -30,6 +30,7 @@ from apps.runners.services.qemu_resources import (
     validate_runner_qemu_limits,
 )
 from apps.runners.services.recreate import RecreateResources, RecreateService
+from apps.runners.services.runner_access import reachable
 from apps.runners.services.windows_activation import (
     LicensedWorkspaceView,
     windows_activation_payload,
@@ -179,11 +180,21 @@ class WorkspaceLifecycleService:
         *,
         at: datetime | None = None,
     ) -> None:
-        """Update the workspace last-activity timestamp."""
-        workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
-        if workspace is None:
-            return
-        await sync_to_async(self.workspaces.touch_activity)(workspace, at=at)
+        """Update the workspace last-activity timestamp, best effort.
+
+        The work it follows is done: a database that is away for a moment must
+        not turn it into a failure.
+        """
+        try:
+            workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
+            if workspace is not None:
+                await sync_to_async(self.workspaces.touch_activity)(workspace, at=at)
+        except (OperationalError, InterfaceError) as exc:
+            logger.warning(
+                "workspace_activity_not_recorded",
+                workspace_id=str(workspace_id),
+                error=type(exc).__name__,
+            )
 
     def get_workspace_launch_state(
         self, workspace_id: uuid.UUID
@@ -304,8 +315,7 @@ class WorkspaceLifecycleService:
         if current == values:
             return None
         if workspace.status == WorkspaceStatus.RUNNING:
-            if not runner.is_online:
-                raise RunnerOfflineError(str(workspace.runner_id))
+            reachable(runner)
             await sync_to_async(WorkspaceCapacityService.ensure)(
                 runner.id,
                 values,
@@ -473,9 +483,7 @@ class WorkspaceLifecycleService:
                 f"must be '{WorkspaceStatus.STOPPED}' to resume"
             )
 
-        runner = workspace.runner
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
+        runner = reachable(workspace.runner)
 
         effective = await sync_to_async(WorkspaceCapacityService.previous_resources)(
             workspace
@@ -554,9 +562,7 @@ class WorkspaceLifecycleService:
             organization_id and workspace.organization_id != organization_id
         ):
             raise WorkspaceNotFoundError(str(workspace_id))
-        runner = workspace.runner
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
+        runner = reachable(workspace.runner)
         target = await sync_to_async(self.image_instances.get_by_id)(image_id)
         if target is None or target.runner_id != runner.id:
             raise NotFoundError("Image version", str(image_id))

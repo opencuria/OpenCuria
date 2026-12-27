@@ -14,6 +14,7 @@ and runner orchestration. Setup, processes and operation: [root README](../READM
 - `apps/mcp_app`: the built-in MCP server, an adapter over the same services.
 - `apps/scheduled_tasks`, `apps/notifications`, `apps/licensing`,
   `apps/mobile_apps`, `apps/workspace_files`: feature apps on top of the above.
+- `apps/instance`: the installation itself, with the hint at a newer release.
 - `common/`: app-neutral helpers (errors, egress pinning, realtime transport).
 
 Plugins are core capabilities (on unless an organization opts out), catalog

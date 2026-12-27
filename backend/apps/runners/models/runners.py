@@ -8,13 +8,30 @@ from typing import TYPE_CHECKING
 
 from django.db import models
 
-from apps.runners.enums import RunnerStatus
+from apps.runners.domain import runner_presence, runner_update
+from apps.runners.enums import RunnerStatus, RunnerUpdateState
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
+from common.versions import Version
 
 from .fields import VmMetricsColumn, optional_timestamp
 
 if TYPE_CHECKING:
     from apps.organizations.models import Organization
+
+#: What ``Runner.presence`` reads, for queries of workspaces that load no other
+#: fields of their runner.
+RUNNER_PRESENCE_FIELDS = tuple(
+    f"runner__{name}"
+    for name in (
+        "sid",
+        "status",
+        "capabilities",
+        "process_epoch",
+        "connected_at",
+        "disconnected_at",
+        "last_heartbeat_at",
+    )
+)
 
 
 class Runner(models.Model):
@@ -102,6 +119,59 @@ class Runner(models.Model):
     last_heartbeat_at = optional_timestamp(
         help_text="Timestamp of the last heartbeat received from this runner."
     )
+    version: models.CharField[str, str] = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Version the runner last registered with; empty before 1.0.",
+    )
+    capabilities: models.JSONField[list[str], list[str]] = models.JSONField(
+        blank=True,
+        default=list,
+        db_default=[],
+        help_text="Optional behaviour the runner last registered with.",
+    )
+    process_epoch: models.CharField[str, str] = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "Identity of the runner process that registered on the current "
+            "session; empty until it did."
+        ),
+    )
+    auto_update: models.BooleanField[bool, bool] = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Update the runner by itself whenever the backend is newer.",
+    )
+    update_state: models.CharField[str, str] = models.CharField(
+        max_length=16,
+        choices=RunnerUpdateState.choices,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="State of the last self-update; empty before the first.",
+    )
+    update_target: models.CharField[str, str] = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Version the last self-update installs.",
+    )
+    update_reason: models.CharField[str, str] = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Why the last self-update failed.",
+    )
+    update_requested_at = optional_timestamp(
+        help_text="When the runner was told to update; empty once it reported."
+    )
     organization: models.ForeignKey[Organization | None] = models.ForeignKey(
         "organizations.Organization",
         on_delete=models.CASCADE,
@@ -129,6 +199,53 @@ class Runner(models.Model):
     def is_online(self) -> bool:
         """Whether the runner is connected now."""
         return self.status == RunnerStatus.ONLINE.value
+
+    @property
+    def resumes_work(self) -> bool:
+        """Whether the runner's streams and requests outlive a connection."""
+        return runner_presence.resumes_work(self.capabilities)
+
+    @property
+    def attaches_terminals(self) -> bool:
+        """Whether terminals go on without a client, which can return to them."""
+        return runner_presence.attaches_terminals(self.capabilities)
+
+    def update_status(
+        self, backend: Version, *, now: datetime
+    ) -> runner_update.RunnerUpdateStatus:
+        """Return how the runner's update to the version of *backend* stands."""
+        connected = self.presence(now=now) is runner_presence.RunnerPresence.CONNECTED
+        facts = runner_update.RunnerFacts(
+            version=self.version,
+            # A connected runner registers right away; one that is away did.
+            has_registered=bool(self.process_epoch)
+            or (self.connected_at is not None and not self.is_online),
+            updates_itself=connected
+            and runner_update.updates_itself(self.capabilities),
+            auto_update=self.auto_update,
+            reported=runner_update.ReportedUpdate(
+                self.update_state, self.update_target, self.update_reason
+            ),
+            requested_at=self.update_requested_at,
+        )
+        return runner_update.update_status(facts, backend, now=now)
+
+    def presence(self, *, now: datetime) -> runner_presence.RunnerPresence:
+        """Return whether the runner is connected, away for a moment or gone."""
+        session = runner_presence.RunnerSession(
+            connected=self.is_online and bool(self.sid),
+            resumes=self.resumes_work,
+            process_epoch=self.process_epoch,
+            connected_at=self.connected_at,
+            disconnected_at=self.disconnected_at,
+            last_heartbeat_at=self.last_heartbeat_at,
+        )
+        return runner_presence.presence(session, now=now)
+
+    def takes_work(self, *, now: datetime) -> bool:
+        """Whether work for the runner can begin: it is connected or back soon."""
+        away = self.presence(now=now) is runner_presence.RunnerPresence.AWAY
+        return self.is_online or away
 
     @property
     def is_instance_runner(self) -> bool:

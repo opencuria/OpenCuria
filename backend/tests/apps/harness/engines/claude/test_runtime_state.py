@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import ast
 import asyncio
+import runpy
 import stat
 from dataclasses import replace
 from pathlib import Path
@@ -27,8 +27,9 @@ from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.engines.claude.claude_fixtures import LocalProcessStream
 from tests.apps.harness.support.fakes import FakeAccessor
 
-_RUNNER_AGENT_ENV = (
-    Path(__file__).resolve().parents[6] / "runner/src/runtime/agent_env.py"
+#: The runner's check of the CLI's environment in the guest.
+_RUNNER_LAUNCHER = (
+    Path(__file__).resolve().parents[6] / "runner/src/runtime/guest_agent_env.py"
 )
 
 
@@ -351,28 +352,14 @@ def test_cli_environment_limits_credentials_and_disables_unscoped_forks(
         state.cli_environment(str(tmp_path / "managed/session/config"))
 
 
-def _runner_constant(name: str) -> Any:
-    """Read one literal constant of the runner's Claude environment policy."""
-    source = _RUNNER_AGENT_ENV.read_text()
-    for node in ast.parse(source).body:
-        if (
-            isinstance(node, ast.Assign)
-            and isinstance(node.targets[0], ast.Name)
-            and node.targets[0].id == name
-        ):
-            value = node.value
-            if isinstance(value, ast.Call):  # frozenset({...})
-                value = value.args[0]
-            return ast.literal_eval(value)
-    raise AssertionError(f"{name} not found in the runner's agent_env.py")
-
-
 def test_cli_environment_is_what_the_runner_accepts(tmp_path: Path) -> None:
     """The runner refuses any other CLI environment, so both must agree."""
     state = _runtime(tmp_path / "managed")
     state.sdk_version = CLAUDE_AGENT_SDK_VERSION
     environment = state.cli_environment(str(tmp_path / "managed/session/config"))
-    allowed = set(_runner_constant("_AGENT_ENV_ALLOWLIST"))
-    fixed = _runner_constant("_AGENT_FIXED_ENV")
-    assert set(environment) <= allowed
+    runner = runpy.run_path(str(_RUNNER_LAUNCHER))
+    fixed = runner["AGENT_FIXED_ENV"]
+    assert set(environment) <= runner["AGENT_ENV_ALLOWLIST"]
     assert {key: environment.get(key) for key in fixed} == fixed
+    version = environment["CLAUDE_AGENT_SDK_VERSION"]
+    assert runner["AGENT_SDK_VERSION"].fullmatch(version)

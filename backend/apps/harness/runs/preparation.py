@@ -44,6 +44,7 @@ class RunPreparationPorts:
     provider_turn_context: Callable[..., Any]
     remember_run: Callable[..., Any]
     reconcile_recovered_run: Callable[[uuid.UUID | str, uuid.UUID | str], None]
+    release_stale_busy: Callable[[uuid.UUID], bool]
     resolve_engine_auth: Callable[..., Any]
     run_service_for_engine: Callable[..., Any]
     sessions: type[HarnessSessionRepository]
@@ -67,6 +68,7 @@ class PreparedRun:
     max_depth: int
     depth: int
     edit_message_id: uuid.UUID | None
+    client_message_ids: list[str]
     key: str
     engine_id: str
     inherited_context: dict[str, Any]
@@ -181,6 +183,7 @@ class RunPreparation:
             max_depth=max_depth,
             depth=depth,
             edit_message_id=request.edit_message_id,
+            client_message_ids=options.client_message_ids,
             key=str(session.id),
             engine_id=engine_id,
             inherited_context=inherited_context,
@@ -206,25 +209,21 @@ class RunPreparation:
         await sync_to_async(
             self.ports.workspace_admission.ensure_interactions_available
         )(session.workspace_id)
-        if _engine_id(session) != "native":
-            await self._recover_external_attempt(session)
+        await self._recover_abandoned_run(session)
         if str(session.status) != HarnessSessionStatus.IDLE.value:
-            # Self-heal a stale busy flag: no live task exists, so a previous
-            # run died without reaching its finally block (e.g. question
-            # answered after the waiter was gone) and the session would
-            # otherwise reject every new prompt with 409.
+            # Self-heal a busy flag without a run, which would otherwise reject
+            # every new prompt with 409. A session that got a run meanwhile
+            # stays busy: the reservation then refuses this one.
             log.warning(
                 "harness_stale_busy_reset",
                 session_id=str(session.id),
                 status=str(session.status),
             )
-            await sync_to_async(self.ports.sessions.mark_status)(
-                session, HarnessSessionStatus.IDLE
-            )
-            session.status = HarnessSessionStatus.IDLE
+            if await sync_to_async(self.ports.release_stale_busy)(session.id):
+                session.status = HarnessSessionStatus.IDLE
 
-    async def _recover_external_attempt(self, session: HarnessSession) -> None:
-        """Recover an unresolved external attempt before a new one starts."""
+    async def _recover_abandoned_run(self, session: HarnessSession) -> None:
+        """Recover a run nobody drives any more before a new one starts."""
         run_service = self.ports.run_service_for_engine()
         open_attempt = await sync_to_async(
             run_service.repository.get_open_for_session, thread_sensitive=True

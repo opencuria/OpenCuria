@@ -8,30 +8,55 @@ from collections.abc import Collection
 from datetime import timedelta
 from functools import partial
 
+import structlog
+from cryptography.fernet import InvalidToken
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from apps.harness.contracts.commands import (
+    INTERRUPTED_CODE,
     CommandResult,
     failure,
     parse_payload,
     parse_result,
 )
+from apps.harness.contracts.left_messages import (
+    LEFT_MESSAGE_KEPT_FOR,
+    is_left,
+    next_request,
+)
+from apps.harness.contracts.steering import (
+    NO_ACTIVE_RUN_CODE,
+    STEER_QUEUE_FULL_CODE,
+)
 from apps.harness.json_types import JsonObject
 from apps.harness.models.commands import (
     ADMISSION_COMMAND_KINDS,
     CONTROL_COMMAND_KINDS,
-    EXECUTION_HEARTBEAT_TTL_SECONDS,
+    ExecutionWorkerState,
     HarnessCommand,
     HarnessExecutionHeartbeat,
     HarnessSteeringSnapshot,
 )
+from apps.harness.models.engine_runs import LIVE_RUN_STATUSES, HarnessRun
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.repositories.execution_workers import ExecutionWorkerRepository
 from common.utils import decrypt_value, encrypt_value
 from common.wake_signals import wake_signals
+from common.write_fence import fenced_write
+
+log = structlog.get_logger(__name__)
 
 #: Wake signal of the execution worker: a request was queued.
 QUEUED_SIGNAL = "harness-command-queued"
+#: How long a completed request stays, for whoever looks into a failure. A client
+#: repeats a message under its id for minutes only.
+COMPLETED_KEPT_FOR = timedelta(days=14)
+_FORGOTTEN_AT_ONCE = 1000
+#: Refusals of a message, which change nothing: the chat works already (the code of
+#: a plain ``ConflictError``), it has no turn to steer, or that takes no more.
+_REFUSAL_CODES = frozenset({"conflict", NO_ACTIVE_RUN_CODE, STEER_QUEUE_FULL_CODE})
 #: A steering queue entry as published for reconnecting clients.
 SteerSnapshotEntry = dict[str, str]
 
@@ -47,6 +72,23 @@ def _signal(*names: str) -> None:
         transaction.on_commit(partial(wake_signals().notify, name))
 
 
+def _new_command(
+    kind: str, payload: JsonObject, session_id: uuid.UUID | None
+) -> HarnessCommand:
+    """Return an unsaved request with an encrypted payload."""
+    if kind not in ADMISSION_COMMAND_KINDS | CONTROL_COMMAND_KINDS:
+        raise ValueError(f"Unknown harness command: {kind}")
+    named = payload.get("session_id")
+    payload_session = uuid.UUID(str(named)) if named else None
+    if session_id and payload_session and session_id != payload_session:
+        raise ValueError("Command session identity does not match payload")
+    return HarnessCommand(
+        kind=kind,
+        session_id=session_id or payload_session,
+        payload_encrypted=encrypt_value(json.dumps(payload)),
+    )
+
+
 class HarnessCommandRepository:
     """Claim once and fence every completion by the execution owner's identity.
 
@@ -58,22 +100,131 @@ class HarnessCommandRepository:
         kind: str, payload: JsonObject, session_id: uuid.UUID | None = None
     ) -> HarnessCommand:
         """Commit encrypted intent before an API request waits for execution."""
-        if kind not in ADMISSION_COMMAND_KINDS | CONTROL_COMMAND_KINDS:
-            raise ValueError(f"Unknown harness command: {kind}")
-        payload_session = payload.get("session_id")
-        if (
-            session_id is not None
-            and payload_session is not None
-            and uuid.UUID(str(session_id)) != uuid.UUID(str(payload_session))
-        ):
-            raise ValueError("Command session identity does not match payload")
-        command = HarnessCommand.objects.create(
-            kind=kind,
-            session_id=session_id or payload_session,
-            payload_encrypted=encrypt_value(json.dumps(payload)),
-        )
+        command = _new_command(kind, payload, session_id)
+        command.save(force_insert=True)
         _signal(QUEUED_SIGNAL)
         return command
+
+    @classmethod
+    def enqueue_message(
+        cls,
+        kind: str,
+        payload: JsonObject,
+        session_id: uuid.UUID,
+        client_message_id: uuid.UUID,
+    ) -> HarnessCommand:
+        """Queue a client's message once; a repeat gets the request that took it.
+
+        A request that ended without the message in the chat gives the id back.
+        """
+        while True:
+            earlier = cls._message_request(session_id, client_message_id)
+            if earlier is not None:
+                if not cls._came_to_nothing(earlier):
+                    return earlier
+                cls._give_id_back(earlier)
+            command = _new_command(kind, payload, session_id)
+            command.client_message_id = client_message_id
+            # Of two requests at once one is stored; the other finds it.
+            HarnessCommand.objects.bulk_create([command], ignore_conflicts=True)
+            if HarnessCommand.objects.filter(pk=command.pk).exists():
+                _signal(QUEUED_SIGNAL)
+                return command
+
+    @classmethod
+    def is_message_taken(
+        cls, session_id: uuid.UUID, client_message_id: uuid.UUID
+    ) -> bool:
+        """Whether a request carries or carried this message of a client."""
+        request = cls._message_request(session_id, client_message_id)
+        return request is not None and not cls._came_to_nothing(request)
+
+    @classmethod
+    def release_failed(
+        cls, session_id: uuid.UUID, client_message_id: uuid.UUID
+    ) -> None:
+        """Give a failed message its id back: its author saw that and sends it again."""
+        request = cls._message_request(session_id, client_message_id)
+        if (
+            request is not None
+            and request.state == HarnessCommand.State.COMPLETED
+            and cls.decode_result(request)["ok"] is False
+        ):
+            cls._give_id_back(request)
+
+    @staticmethod
+    def use_up(session_id: uuid.UUID, client_message_id: uuid.UUID) -> None:
+        """Let no request carry this message any more: its author withdrew it."""
+        HarnessCommand.objects.filter(
+            session_id=session_id, client_message_id=client_message_id
+        ).update(client_message_id=None)
+        now = timezone.now()
+        HarnessCommand.objects.create(
+            kind="withdraw",
+            session_id=session_id,
+            client_message_id=client_message_id,
+            state=HarnessCommand.State.COMPLETED,
+            owner_id=uuid.uuid4(),  # No worker had a part in it.
+            claimed_at=now,
+            completed_at=now,
+            result_encrypted=encrypt_value(json.dumps({"ok": True, "value": None})),
+        )
+
+    @staticmethod
+    def _give_id_back(command: HarnessCommand) -> None:
+        """Let another request carry the message this one did not deliver."""
+        HarnessCommand.objects.filter(pk=command.pk).update(client_message_id=None)
+
+    @staticmethod
+    def _message_request(
+        session_id: uuid.UUID, client_message_id: uuid.UUID
+    ) -> HarnessCommand | None:
+        return HarnessCommand.objects.filter(
+            session_id=session_id, client_message_id=client_message_id
+        ).first()
+
+    @classmethod
+    def _came_to_nothing(cls, command: HarnessCommand) -> bool:
+        """Whether a request can be made again without taking effect twice.
+
+        A message was refused, or its worker failed or died before it stored the
+        message. What a later stop ended stays ended, and nobody knows whether a
+        run took a steer whose worker died. Any other request changes what it
+        names once at most.
+        """
+        if command.state != HarnessCommand.State.COMPLETED:
+            return False
+        result = cls.decode_result(command)
+        if result["ok"] is True:
+            return False
+        if command.kind not in ADMISSION_COMMAND_KINDS | {"steer"}:
+            return True
+        code = result["error"]["code"]
+        if code not in _REFUSAL_CODES and cls._was_stopped(command):
+            return False
+        return cls._left_no_message(command, code)
+
+    @staticmethod
+    def _was_stopped(command: HarnessCommand) -> bool:
+        """Whether the user stopped or deleted the chat after this request."""
+        return HarnessCommand.objects.filter(
+            session_id=command.session_id,
+            kind__in={"abort", "delete"},
+            created_at__gt=command.created_at,
+        ).exists()
+
+    @staticmethod
+    def _left_no_message(command: HarnessCommand, code: str) -> bool:
+        """Whether the message of a request that failed is not in the chat."""
+        if code in _REFUSAL_CODES:
+            return True
+        if command.kind not in ADMISSION_COMMAND_KINDS:
+            return False
+        ended = command.completed_at or timezone.now()
+        return not HarnessMessage.objects.filter(
+            session_id=command.session_id,
+            created_at__range=(command.claimed_at, ended),
+        ).exists()
 
     @staticmethod
     def get(command_id: uuid.UUID) -> HarnessCommand:
@@ -105,7 +256,11 @@ class HarnessCommandRepository:
     def claim(
         cls, owner_id: uuid.UUID, *, allowed_kinds: Collection[str] | None = None
     ) -> HarnessCommand | None:
-        """Claim the oldest request in a lane with available execution capacity."""
+        """Claim the oldest request this worker may execute.
+
+        Only the active worker admits runs. A control command belongs to the
+        worker that owns its session's run, without one to the active worker.
+        """
         waiting = HarnessCommand.objects.filter(state=HarnessCommand.State.QUEUED)
         if allowed_kinds is not None:
             waiting = waiting.filter(kind__in=allowed_kinds)
@@ -113,37 +268,154 @@ class HarnessCommandRepository:
         if not waiting.exists():
             return None
         with transaction.atomic():
-            queued = waiting.select_for_update()
-            prior_controls = HarnessCommand.objects.filter(
-                session_id=OuterRef("session_id"),
-                kind__in={"abort", "delete"},
-                state__in={HarnessCommand.State.QUEUED, HarnessCommand.State.CLAIMED},
-            ).filter(
-                Q(created_at__lt=OuterRef("created_at"))
-                | Q(created_at=OuterRef("created_at"), id__lt=OuterRef("id"))
+            now = timezone.now()
+            # Whoever replaces this worker waits for the row: a claim commits
+            # before the replacement or sees it.
+            worker = (
+                HarnessExecutionHeartbeat.objects.select_for_update(no_key=True)
+                .filter(owner_id=owner_id)
+                .first()
             )
-            # A later start must remain queued until an earlier stop has joined
-            # rollback and cleared its session stop intent. Other sessions and
-            # control commands keep their reserved capacity.
-            queued = queued.alias(prior_control=Exists(prior_controls)).filter(
-                ~Q(kind__in=ADMISSION_COMMAND_KINDS) | Q(prior_control=False)
-            )
-            command = queued.order_by("created_at", "id").first()
-            if command is None:
+            if worker is None or worker.state == ExecutionWorkerState.STANDBY.value:
+                return None
+            active = worker.state == ExecutionWorkerState.ACTIVE.value
+            paused = worker.paused_until is not None and worker.paused_until > now
+            if not active or paused:
+                waiting = waiting.exclude(kind__in=ADMISSION_COMMAND_KINDS)
+            command_id = cls._next_for(waiting, owner_id, active=active)
+            if command_id is None:
                 return None
             changed = HarnessCommand.objects.filter(
-                pk=command.id, state=HarnessCommand.State.QUEUED
+                pk=command_id, state=HarnessCommand.State.QUEUED
             ).update(
-                state=HarnessCommand.State.CLAIMED,
-                owner_id=owner_id,
-                claimed_at=timezone.now(),
+                state=HarnessCommand.State.CLAIMED, owner_id=owner_id, claimed_at=now
             )
             if not changed:
                 return None
+            command = HarnessCommand.objects.get(pk=command_id)
             if command.kind in {"abort", "delete"} and command.session_id is not None:
                 cls._supersede_queued_admissions(command, owner_id)
-            command.refresh_from_db()
             return command
+
+    @classmethod
+    def _next_for(
+        cls, waiting: QuerySet[HarnessCommand], owner_id: uuid.UUID, *, active: bool
+    ) -> uuid.UUID | None:
+        """Return the oldest of *waiting* that belongs to the worker *owner_id*."""
+        prior_controls = HarnessCommand.objects.filter(
+            session_id=OuterRef("session_id"),
+            kind__in={"abort", "delete"},
+            state__in={HarnessCommand.State.QUEUED, HarnessCommand.State.CLAIMED},
+        ).filter(
+            Q(created_at__lt=OuterRef("created_at"))
+            | Q(created_at=OuterRef("created_at"), id__lt=OuterRef("id"))
+        )
+        # A later start must remain queued until an earlier stop has joined
+        # rollback and cleared its session stop intent. Other sessions and
+        # control commands keep their reserved capacity.
+        rows = list(
+            waiting.alias(prior_control=Exists(prior_controls))
+            .filter(~Q(kind__in=ADMISSION_COMMAND_KINDS) | Q(prior_control=False))
+            .order_by("created_at", "id")
+            .values_list("id", "kind", "session_id")
+        )
+        owners = cls._session_owners(
+            {
+                session_id
+                for _, kind, session_id in rows
+                if kind in CONTROL_COMMAND_KINDS and session_id is not None
+            }
+        )
+        for command_id, kind, session_id in rows:
+            if kind in ADMISSION_COMMAND_KINDS:
+                return command_id
+            owner = owners.get(session_id)
+            if owner == owner_id or (owner is None and active):
+                return command_id
+        return None
+
+    @staticmethod
+    def _session_owners(session_ids: set[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID]:
+        """Return the worker each session's run belongs to, of those that have one.
+
+        A subagent's session belongs to the worker of its nearest running
+        ancestor. A run that is being admitted counts like a run; the run of a
+        worker that ended or was declared dead does not.
+        """
+        parents: dict[uuid.UUID, uuid.UUID | None] = {}
+        frontier = session_ids
+        while frontier:
+            found = dict(
+                HarnessSession.objects.filter(id__in=frontier).values_list(
+                    "id", "parent_id"
+                )
+            )
+            parents.update(found)
+            frontier = {parent for parent in found.values() if parent} - set(parents)
+        if not parents:
+            return {}
+        workers = set(
+            HarnessExecutionHeartbeat.objects.values_list("owner_id", flat=True)
+        )
+        running = {
+            session_id: worker_id
+            for session_id, worker_id in (
+                *HarnessCommand.objects.filter(
+                    state=HarnessCommand.State.CLAIMED,
+                    kind__in=ADMISSION_COMMAND_KINDS,
+                    session_id__in=parents,
+                ).values_list("session_id", "owner_id"),
+                *HarnessRun.objects.filter(
+                    status__in=LIVE_RUN_STATUSES, session_id__in=parents
+                ).values_list("session_id", "worker_id"),
+            )
+            if worker_id in workers
+        }
+        owners: dict[uuid.UUID, uuid.UUID] = {}
+        for session_id in session_ids:
+            cursor: uuid.UUID | None = session_id
+            while cursor is not None and cursor not in running:
+                cursor = parents.get(cursor)
+            if cursor is not None:
+                owners[session_id] = running[cursor]
+        return owners
+
+    @classmethod
+    def can_be_served(cls, command: HarnessCommand) -> bool:
+        """Whether a live worker will claim this queued request."""
+        if ExecutionWorkerRepository.is_alive():
+            return True
+        if command.kind in ADMISSION_COMMAND_KINDS or command.session_id is None:
+            return False
+        owner = cls._session_owners({command.session_id}).get(command.session_id)
+        return owner is not None and ExecutionWorkerRepository.is_alive(owner)
+
+    @classmethod
+    def belongs_to(cls, command: HarnessCommand, owner_id: uuid.UUID) -> bool:
+        """Whether the control *command* is still the worker *owner_id*'s to run."""
+        owner = (
+            cls._session_owners({command.session_id}).get(command.session_id)
+            if command.session_id is not None
+            else None
+        )
+        if owner is not None:
+            return owner == owner_id
+        return HarnessExecutionHeartbeat.objects.filter(
+            owner_id=owner_id, state=ExecutionWorkerState.ACTIVE
+        ).exists()
+
+    @staticmethod
+    def put_back(command_id: uuid.UUID, owner_id: uuid.UUID) -> bool:
+        """Return a claimed request without effects to the queue.
+
+        Its claimant found that the session's run belongs to another worker.
+        """
+        returned = HarnessCommand.objects.filter(
+            pk=command_id, state=HarnessCommand.State.CLAIMED, owner_id=owner_id
+        ).update(state=HarnessCommand.State.QUEUED, owner_id=None, claimed_at=None)
+        if returned:
+            _signal(QUEUED_SIGNAL)
+        return returned > 0
 
     @staticmethod
     def _supersede_queued_admissions(
@@ -198,69 +470,124 @@ class HarnessCommandRepository:
         return completed > 0
 
     @classmethod
+    def settle(cls, command: HarnessCommand, result: CommandResult) -> bool:
+        """Publish the outcome of a request its claimant still owns.
+
+        A message nobody waits for goes on as its next request instead, unless a
+        stop ended it or the chat shows it.
+        """
+        if command.owner_id is None:
+            return False
+        if result["ok"] is False:
+            # A repetition must not touch what the same worker has claimed since.
+            if not cls._claimed(command).exists():
+                return False
+            following = cls._following(command, result["error"]["code"])
+            if following is not None:
+                return cls._replace(command, *following)
+        return cls.complete(command.id, command.owner_id, result)
+
+    @staticmethod
+    def _claimed(command: HarnessCommand) -> QuerySet[HarnessCommand]:
+        """Find the request while this very claim of it is in progress."""
+        return HarnessCommand.objects.filter(
+            pk=command.pk,
+            state=HarnessCommand.State.CLAIMED,
+            owner_id=command.owner_id,
+            claimed_at=command.claimed_at,
+        )
+
+    @classmethod
+    def _following(
+        cls, command: HarnessCommand, code: str
+    ) -> tuple[str, JsonObject] | None:
+        """Return the kind and payload with which a left message goes on."""
+        try:
+            payload = cls.decode_payload(command)
+        except (InvalidToken, ValueError):
+            return None  # Unreadable, which is what the request failed for.
+        following = next_request(command.kind, payload, code)
+        if following is None:
+            if is_left(payload):
+                log.warning(
+                    "harness_left_message_ended",
+                    command_id=str(command.id),
+                    session_id=str(command.session_id),
+                    code=code,
+                )
+            return None
+        if cls._was_stopped(command) or not cls._left_no_message(command, code):
+            return None
+        if command.created_at < timezone.now() - LEFT_MESSAGE_KEPT_FOR:
+            log.error(
+                "harness_left_message_given_up",
+                command_id=str(command.id),
+                session_id=str(command.session_id),
+                code=code,
+            )
+            return None
+        return following
+
+    @classmethod
+    def _replace(cls, command: HarnessCommand, kind: str, payload: JsonObject) -> bool:
+        """Queue a claimed request as another one, in its old place."""
+        replaced = cls._claimed(command).update(
+            kind=kind,
+            payload_encrypted=encrypt_value(json.dumps(payload)),
+            state=HarnessCommand.State.QUEUED,
+            owner_id=None,
+            claimed_at=None,
+        )
+        if replaced:
+            _signal(QUEUED_SIGNAL)
+        return replaced > 0
+
+    @classmethod
     def interrupt_claimed(cls) -> int:
-        """Settle crashed requests after acquiring exclusive execution ownership.
+        """Settle the requests of workers that ended or were given up.
 
         Never replay a claimed request: effects might already exist although the
-        reply was not committed. Queued requests have not had effects and survive.
+        reply was not committed. Queued requests have not had effects and survive,
+        and so do left messages the chat does not show.
         """
-        rows = list(HarnessCommand.objects.filter(state=HarnessCommand.State.CLAIMED))
+        present = HarnessExecutionHeartbeat.objects.filter(
+            owner_id=OuterRef("owner_id")
+        )
+        rows = HarnessCommand.objects.filter(
+            ~Exists(present), state=HarnessCommand.State.CLAIMED
+        )
         return sum(
-            cls.complete(
-                row.id,
-                row.owner_id,
+            cls.settle(
+                row,
                 failure(
-                    "execution_interrupted",
+                    INTERRUPTED_CODE,
                     "Execution process restarted before completion; "
                     "inspect the conversation before retrying",
                 ),
             )
-            for row in rows
-            if row.owner_id is not None
+            for row in list(rows)
         )
 
-
-class ExecutionHeartbeatRepository:
-    """Presence of execution worker lifetimes, judged by heartbeat age."""
-
     @staticmethod
-    def beat(owner_id: uuid.UUID) -> None:
-        """Renew this lifetime's presence."""
-        now = timezone.now()
-        presence = HarnessExecutionHeartbeat.objects.filter(owner_id=owner_id)
-        if not presence.update(beat_at=now):
-            HarnessExecutionHeartbeat.objects.create(owner_id=owner_id, beat_at=now)
+    def forget_completed() -> int:
+        """Delete some of the requests completed long ago; return how many.
 
-    @staticmethod
-    def remove(owner_id: uuid.UUID) -> None:
-        """Withdraw presence once this lifetime stops accepting commands."""
-        HarnessExecutionHeartbeat.objects.filter(owner_id=owner_id).delete()
-
-    @staticmethod
-    def prune() -> int:
-        """Delete presence left behind by lifetimes that ended without cleanup."""
-        deleted, _ = HarnessExecutionHeartbeat.objects.filter(
-            beat_at__lt=timezone.now()
-            - timedelta(seconds=EXECUTION_HEARTBEAT_TTL_SECONDS)
-        ).delete()
+        The oldest go first: a stop stays as long as the messages it ended.
+        """
+        old = HarnessCommand.objects.filter(
+            state=HarnessCommand.State.COMPLETED,
+            created_at__lt=timezone.now() - COMPLETED_KEPT_FOR,
+        ).order_by("created_at")
+        ids = list(old.values_list("pk", flat=True)[:_FORGOTTEN_AT_ONCE])
+        deleted, _ = HarnessCommand.objects.filter(pk__in=ids).delete()
         return deleted
-
-    @staticmethod
-    def is_alive(owner_id: uuid.UUID | None = None) -> bool:
-        """Whether a worker (or the given owner) renewed its presence recently."""
-        fresh = HarnessExecutionHeartbeat.objects.filter(
-            beat_at__gte=timezone.now()
-            - timedelta(seconds=EXECUTION_HEARTBEAT_TTL_SECONDS)
-        )
-        if owner_id is not None:
-            fresh = fresh.filter(owner_id=owner_id)
-        return fresh.exists()
 
 
 class SteeringSnapshotRepository:
     """Serve reconnect snapshots without reconstructing an execution queue."""
 
     @staticmethod
+    @fenced_write()
     def set(session_id: uuid.UUID, entries: list[SteerSnapshotEntry]) -> None:
         """Publish the authoritative owner's latest queue as an encrypted snapshot."""
         HarnessSteeringSnapshot.objects.update_or_create(
@@ -279,6 +606,9 @@ class SteeringSnapshotRepository:
         return json.loads(decrypt_value(encrypted)) if encrypted else []
 
     @staticmethod
-    def clear() -> None:
-        """Discard old process queues only after exclusive worker ownership."""
-        HarnessSteeringSnapshot.objects.all().delete()
+    def clear_unowned() -> None:
+        """Discard the queues of sessions without a run: their owner is gone."""
+        live = HarnessRun.objects.filter(
+            session_id=OuterRef("session_id"), status__in=LIVE_RUN_STATUSES
+        )
+        HarnessSteeringSnapshot.objects.filter(~Exists(live)).delete()

@@ -1,17 +1,23 @@
-"""Restart recovery coordinating the schedule ledger and harness-owned turns."""
+"""Settlement of scheduled launches whose process is gone."""
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from django.utils import timezone
 
-from apps.harness.runs.recovery import RunRecoveryService
-from apps.scheduled_tasks.models import ScheduledTaskRun
+from apps.harness.runs.recovery import RESTARTED_ERROR, RunRecoveryService
+from apps.scheduled_tasks.models import RESTART_REASON, ScheduledTaskRun
 from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
 from apps.scheduled_tasks.services.ports import TaskStore
 
+#: An API process that launches a run by hand is not known to the database:
+#: after this long it is gone.
+MANUAL_LAUNCH_SECONDS = 15 * 60
+
 
 class ScheduledTaskRecoveryService:
-    """Settle lost occurrences while keeping harness cleanup in its context."""
+    """Link a lost launch to the turn it started, or end it."""
 
     def __init__(
         self,
@@ -21,42 +27,34 @@ class ScheduledTaskRecoveryService:
         self.repository: TaskStore = repository or ScheduledTaskRepository
         self.harness = harness or RunRecoveryService()
 
-    def recover_backend_restart(self) -> int:
-        """Recover active ledger rows and their turns in one locked transaction."""
+    def recover_lost_launches(self) -> int:
+        """Settle every lost launch; return how many.
+
+        The assistant's outcome reaches the ledger as for every other run.
+        """
         now = timezone.now()
-        error = "Execution worker restarted before the run completed"
-        recovered = 0
-        with self.repository.restart_runs() as runs:
-            for run in runs:
-                assistant = self.harness.find_assistant(
-                    run.session_id, run.assistant_message
-                )
-                completed = assistant is not None and assistant.completed_at is not None
-                fields: dict[str, object] = {"assistant_message": assistant}
-                if assistant is not None and assistant.completed_at is not None:
-                    fields.update(
-                        status=(
-                            ScheduledTaskRun.Status.ERROR
-                            if assistant.error or assistant.finish == "error"
-                            else ScheduledTaskRun.Status.SUCCEEDED
-                        ),
-                        finished_at=assistant.completed_at,
-                        error=assistant.error or "",
-                    )
-                else:
-                    fields.update(
-                        status=ScheduledTaskRun.Status.INTERRUPTED,
-                        finished_at=now,
-                        error=error,
-                        reason="backend_restart",
-                    )
-                self.repository.update_run(run, **fields)
-                recovered += 1
-                if not completed and run.session_id is not None:
-                    self.harness.interrupt_turn(
-                        run.session_id,
-                        assistant.id if assistant is not None else None,
-                        at=now,
-                        error=error,
-                    )
-        return recovered
+        settled = 0
+        for run in self.repository.lost_launches(
+            manual_before=now - timedelta(seconds=MANUAL_LAUNCH_SECONDS)
+        ):
+            assistant = self.harness.find_assistant(
+                run.session_id, run.assistant_message
+            )
+            fields: dict[str, object]
+            if assistant is not None:
+                fields = {
+                    "assistant_message": assistant,
+                    "status": ScheduledTaskRun.Status.RUNNING,
+                    "started_at": run.started_at or assistant.created_at,
+                }
+            elif self.harness.awaits_admission(run.session_id):
+                continue  # Its start was requested and is still to come.
+            else:
+                fields = {
+                    "status": ScheduledTaskRun.Status.INTERRUPTED,
+                    "finished_at": now,
+                    "error": RESTARTED_ERROR,
+                    "reason": RESTART_REASON,
+                }
+            settled += self.repository.settle_lost(run, **fields)
+        return settled

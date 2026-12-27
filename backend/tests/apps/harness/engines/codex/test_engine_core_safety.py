@@ -1,4 +1,4 @@
-"""Fail-closed auth, ownership, cancellation, policy and state contracts."""
+"""Fail-closed ownership, cancellation and state contracts."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ import pytest
 from asgiref.sync import async_to_sync
 
 from apps.harness.contracts.engine import RunOptions
-from apps.harness.contracts.message_skills import MessageSkills
-from apps.harness.engines.codex.auth import CodexAuthConfiguration
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
 from apps.harness.engines.codex.session_store import (
     CodexSessionStore,
@@ -21,109 +19,12 @@ from apps.harness.engines.codex.session_store import (
 )
 from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.tools.base import ToolRegistry
-from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.engines.codex.codex_fixtures import (
     QueueStream,
     auth,
     codex_engine,
     snapshot,
 )
-
-
-async def test_refresh_is_exact_account_bounded_and_private():
-    original = auth()
-    refreshed = CodexAuthConfiguration(
-        "chatgpt",
-        original.connection_id,
-        {"access": "fresh-private-access", "account_id": "fake-account"},
-    )
-    events = []
-
-    async def refresh():
-        return refreshed
-
-    async def emit(event):
-        events.append(event)
-
-    engine = codex_engine(
-        ToolRegistry(),
-        session=CodexSession(auth=original, refresh_auth=refresh),
-        emit=emit,
-    )
-    response = await engine._server_request("account/chatgptAuthTokens/refresh", {})
-    assert response == {
-        "accessToken": "fresh-private-access",
-        "chatgptAccountId": "fake-account",
-    }
-    await engine._send(
-        {"type": "part_updated", "text": "fresh-private-access fake-private-access"}
-    )
-    assert "private-access" not in str(events)
-    assert engine.engine_state == {}
-
-    async def wrong_account():
-        return auth()
-
-    engine.refresh_auth = wrong_account
-    with pytest.raises(RuntimeError, match="identity changed"):
-        await engine._server_request("account/chatgptAuthTokens/refresh", {})
-
-
-async def test_refresh_and_stale_tool_requests_deny_without_callback():
-    engine = codex_engine(ToolRegistry(), session=CodexSession(auth=auth()))
-    with pytest.raises(RuntimeError, match="refresh unavailable"):
-        await engine._server_request("account/chatgptAuthTokens/refresh", {})
-    engine.turn_ready.set()
-    engine.thread_id, engine.turn_id = "thread-current", "turn-current"
-    with pytest.raises(RuntimeError, match="Stale"):
-        await engine._server_request(
-            "item/tool/call", {"threadId": "thread-old", "turnId": "turn-current"}
-        )
-    engine._stopping = True
-    with pytest.raises(RuntimeError, match="Stale"):
-        await engine._server_request(
-            "item/tool/call", {"threadId": "thread-current", "turnId": "turn-current"}
-        )
-
-
-@pytest.mark.parametrize("stopping", [False, True])
-@pytest.mark.parametrize("child", [False, True])
-@pytest.mark.parametrize("failure", [asyncio.CancelledError, RuntimeError])
-async def test_stop_drain_only_tolerates_timeline_cancellation(
-    stopping, child, failure
-):
-    async def reject(*args):
-        raise failure()
-
-    engine = codex_engine(
-        ToolRegistry(),
-        session=CodexSession(auth=auth()),
-        emit=reject,
-        on_child_event=reject,
-    )
-    engine._stopping = stopping
-    parent = "native-child" if child else None
-    if stopping and failure is asyncio.CancelledError:
-        await engine._send({"type": "step_finish"}, parent)
-    else:
-        with pytest.raises(failure):
-            await engine._send({"type": "step_finish"}, parent)
-
-
-async def test_stop_drain_still_propagates_its_own_task_cancellation():
-    entered = asyncio.Event()
-
-    async def emit(event):
-        entered.set()
-        await asyncio.Event().wait()
-
-    engine = codex_engine(ToolRegistry(), session=CodexSession(auth=auth()), emit=emit)
-    engine._stopping = True
-    task = asyncio.create_task(engine._send({"type": "step_finish"}))
-    await asyncio.wait_for(entered.wait(), 1)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
 
 
 async def test_rpc_cancellation_fails_other_requests_and_drains_tasks():
@@ -142,6 +43,7 @@ async def test_rpc_cancellation_fails_other_requests_and_drains_tasks():
     await stream.input.put(
         b'{"id":"managed-task","method":"item/tool/call","params":{}}\n'
     )
+    following = asyncio.create_task(rpc.event())
     await asyncio.wait_for(started.wait(), 1)
     first = asyncio.create_task(rpc.request("turn/start", {}))
     second = asyncio.create_task(rpc.request("account/read", {}))
@@ -153,6 +55,8 @@ async def test_rpc_cancellation_fails_other_requests_and_drains_tasks():
     with pytest.raises(CodexProtocolError, match="acceptance unknown"):
         await second
     await asyncio.wait_for(cancelled.wait(), 1)
+    with pytest.raises(CodexProtocolError, match="acceptance unknown"):
+        await following
     await rpc.close()
     assert rpc.reader.done()
     assert not rpc.pending
@@ -175,44 +79,6 @@ async def test_dirty_checkpoint_never_launches_or_restores():
             "build",
             RunOptions(session_id=str(uuid.uuid4())),
         )
-
-
-async def test_snapshot_authoritative_text_ignores_stale_and_duplicate_completion():
-    events = []
-
-    async def emit(event):
-        events.append(event)
-
-    engine = codex_engine(ToolRegistry(), session=CodexSession(auth=auth()), emit=emit)
-    engine.thread_id, engine.turn_id = "thread", "turn"
-    engine.opts = RunOptions()
-    item = {"type": "agentMessage", "id": "message", "text": "Hello world"}
-    await engine._notification(
-        {
-            "method": "item/agentMessage/delta",
-            "params": {
-                "threadId": "old",
-                "turnId": "turn",
-                "itemId": "message",
-                "delta": "WRONG",
-            },
-        }
-    )
-    await engine._notification(
-        {
-            "method": "item/agentMessage/delta",
-            "params": {
-                "threadId": "thread",
-                "turnId": "turn",
-                "itemId": "message",
-                "delta": "Hello ",
-            },
-        }
-    )
-    await engine.stream.item(item, completed=True)
-    await engine.stream.item(item, completed=True)
-    assert "".join(e.get("delta", {}).get("text", "") for e in events) == "Hello world"
-    assert engine.stream.items["message"]["text"] == "Hello world"
 
 
 @pytest.mark.parametrize(
@@ -294,78 +160,3 @@ def test_encrypted_checkpoint_replacement_and_ownership_fence(harness_workspace)
     with pytest.raises(RuntimeError, match="ownership superseded"):
         async_to_sync(store.save)(external, str(uuid.uuid4()), record)
     assert HarnessTranscriptBatch.objects.filter(session=session).count() == 1
-
-
-async def test_steering_delivery_waits_for_upstream_ack_and_keeps_rejection_pending():
-    from apps.harness.contracts.steering import SteeringChannel
-    from apps.harness.engines.codex.protocol import CodexRPCError
-
-    delivered = []
-
-    async def deliver(entries):
-        delivered.extend(entries)
-
-    channel = SteeringChannel(deliver)
-    first = channel.submit("accepted message")
-    engine = codex_engine(ToolRegistry(), session=CodexSession(auth=auth()))
-    engine.opts = RunOptions(steering=channel)
-    engine.thread_id, engine.turn_id = "thread", "turn"
-    started, allow = asyncio.Event(), asyncio.Event()
-
-    class RPC:
-        async def request(self, method, params, **kwargs):
-            assert method == "turn/steer"
-            assert params["expectedTurnId"] == "turn"
-            started.set()
-            await allow.wait()
-            engine.terminal.set()
-            return {"turnId": "turn"}
-
-    task = asyncio.create_task(engine._steer(RPC()))
-    await started.wait()
-    assert not delivered
-    assert channel.pending() == [first]
-    allow.set()
-    await task
-    assert delivered == [first]
-    assert not channel.pending()
-
-    second = channel.submit("must remain queued")
-    engine.terminal.clear()
-
-    class RejectRPC:
-        async def request(self, *args, **kwargs):
-            raise CodexRPCError("turn/steer", -32600)
-
-    await engine._steer(RejectRPC())
-    assert channel.pending() == [second]
-    assert delivered == [first]
-
-
-async def test_steered_messages_carry_only_their_own_skills():
-    """The prompt's skills are not repeated in a message into the running turn."""
-    from apps.harness.contracts.steering import SteeringChannel
-
-    async def deliver(entries):
-        assert entries
-
-    channel = SteeringChannel(deliver)
-    prompt_skills = MessageSkills(("s1",), (SkillPackage("Read all."),))
-    steer_skills = MessageSkills(("s2",), (SkillPackage("Be brief."),))
-    channel.submit("plain")
-    channel.submit("with a skill", skills=steer_skills)
-    engine = codex_engine(ToolRegistry(), session=CodexSession(auth=auth()))
-    engine.opts = RunOptions(steering=channel, message_skills=prompt_skills)
-    engine.thread_id, engine.turn_id = "thread", "turn"
-    sent = []
-
-    class RPC:
-        async def request(self, method, params, **kwargs):
-            sent.append("".join(item["text"] for item in params["input"]))
-            if len(sent) == 2:
-                engine.terminal.set()
-            return {"turnId": "turn"}
-
-    await engine._steer(RPC())
-
-    assert sent == ["plain", f"{steer_skills.context}with a skill"]

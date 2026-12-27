@@ -41,12 +41,14 @@ from apps.runners.repositories.images import (
 )
 from apps.runners.repositories.lifecycle import TaskRepository
 from apps.runners.repositories.processes import WorkspaceProcessRepository
+from apps.runners.repositories.runner_updates import RunnerUpdateRepository
 from apps.runners.repositories.runners import (
     RunnerRepository,
     RunnerSystemMetricsRepository,
 )
 from apps.runners.repositories.workspaces import WorkspaceRepository
 from common.generated import realtime_runner as protocol
+from common.runner_reply_relay import ReplyDelivery
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
@@ -68,6 +70,7 @@ class RunnerRepositories:
     """Persistence adapters selected once at composition time."""
 
     runners: type[RunnerRepository] = RunnerRepository
+    runner_updates: type[RunnerUpdateRepository] = RunnerUpdateRepository
     runner_metrics: type[RunnerSystemMetricsRepository] = RunnerSystemMetricsRepository
     workspaces: type[WorkspaceRepository] = WorkspaceRepository
     tasks: type[TaskRepository] = TaskRepository
@@ -148,6 +151,17 @@ class RunnerTransport(Protocol):
         """Send a request/response call to *runner* and return the reply."""
         ...
 
+    async def deliver(
+        self,
+        runner: Runner,
+        event: protocol.BackendToRunnerEvent[P],
+        data: P,
+        *,
+        ack_timeout: float,
+    ) -> None:
+        """Send an event to *runner* and wait until it has handled it."""
+        ...
+
     async def call_lifecycle(
         self,
         runner: Runner,
@@ -190,10 +204,6 @@ class HarnessGateway(Protocol):
     True when the payload reached a live harness waiter.
     """
 
-    def owns_runner_reply(self, event: str, data: dict[str, object]) -> bool:
-        """Return whether this process owns the live request or stream."""
-        ...
-
     def route_harness_result(self, data: dict[str, object]) -> bool:
         """Route a ``harness:*_result`` payload to its waiting accessor."""
         ...
@@ -202,16 +212,15 @@ class HarnessGateway(Protocol):
         """Route a ``harness:read_file_chunk`` payload to its accessor."""
         ...
 
-    def route_stream_output(self, data: dict[str, object]) -> bool:
-        """Route a ``workspace:stream_output`` chunk to its byte stream."""
+    async def route_stream_output(self, data: dict[str, object]) -> ReplyDelivery:
+        """Route a ``workspace:stream_output`` chunk to its byte stream.
+
+        Accepted output returns once the stream's consumer keeps up.
+        """
         ...
 
-    def route_stream_closed(self, data: dict[str, object]) -> bool:
+    async def route_stream_closed(self, data: dict[str, object]) -> ReplyDelivery:
         """Route a ``workspace:stream_closed`` notice to its byte stream."""
-        ...
-
-    async def wait_stream_capacity(self, data: dict[str, object]) -> None:
-        """Hold an accepted output ACK while the stream's consumer lags."""
         ...
 
     def fail_streams(

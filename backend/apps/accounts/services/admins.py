@@ -25,6 +25,11 @@ def ensure_admin(email: str, password: str) -> User:
     return UserRepository.ensure_superuser(email, password)
 
 
+def list_instance_admins() -> list[User]:
+    """Return everybody who administers the instance."""
+    return UserRepository.list_active_superusers()
+
+
 def is_instance_admin(user: User) -> bool:
     """Whether *user* administers the instance (an active superuser)."""
     return bool(user.is_active and user.is_superuser)

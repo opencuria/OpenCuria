@@ -175,7 +175,7 @@ async def test_claude_bridge_asks_for_approval_and_dispatches_once_approved(
     )
     assert permission_decision(hooked) == "ask"
 
-    result = await bridge.can_use_tool(
+    result = bridge.can_use_tool(
         engine, wire, args, ToolPermissionContext(tool_use_id="approval-call")
     )
     assert isinstance(result, PermissionResultAllow)

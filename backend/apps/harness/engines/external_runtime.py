@@ -10,6 +10,8 @@ from typing import Any, Protocol, TypedDict, Unpack
 from asgiref.sync import sync_to_async
 
 from apps.harness.access.base import RuntimeArtifactDamagedError
+from apps.harness.contracts.engine import EventNotStoredError
+from apps.harness.contracts.handover import HandoverFailedError, HandoverStateError
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts import chatgpt_credentials
 from apps.harness.redaction import redact_text
@@ -90,7 +92,14 @@ class ExternalRuntime:
         """Only explicitly public recovery errors may reach the chat client."""
         if isinstance(
             error,
-            (ClaudeTranscriptError, CodexRecoveryError, RuntimeArtifactDamagedError),
+            (
+                ClaudeTranscriptError,
+                CodexRecoveryError,
+                EventNotStoredError,
+                HandoverFailedError,
+                HandoverStateError,
+                RuntimeArtifactDamagedError,
+            ),
         ):
             return str(error)
         return ""

@@ -1,27 +1,39 @@
 """User permission and question interactions shared by all harness engines.
 
-Own durable pending requests, their live waiters and frontend gate events.
-Run orchestration supplies event delivery and a run-status query; this service
-never imports or manages run execution.
+Own durable pending requests, who waits for them and frontend gate events. The
+answer in the database counts, whichever worker stored it: a run that moves to
+another worker while it asks finds its request there again. Run orchestration
+supplies event delivery and a run-status query; this service never imports or
+manages run execution.
 """
 
 from __future__ import annotations
 
 import asyncio
+import itertools
+import math
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from datetime import datetime
+from functools import partial
+from typing import Any, Protocol, TypeVar
 
 import structlog
 from asgiref.sync import sync_to_async
+from django.utils import timezone
 
 from apps.harness.agents.definitions import get_agent
+from apps.harness.contracts.handover import PauseGate
 from apps.harness.json_types import is_array
-from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.interactions import QuestionRequest, QuestionRequestStatus
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.evaluator import ASK, DENY
-from apps.harness.permissions.models import PermissionRequest
+from apps.harness.permissions.models import (
+    PermissionRequest,
+    PermissionRequestStatus,
+)
+from apps.harness.permissions.requests import answered_signal
 from apps.harness.permissions.scopes import (
     is_permission_scope,
     permission_display_action,
@@ -29,11 +41,14 @@ from apps.harness.permissions.scopes import (
 )
 from apps.harness.permissions.service import PermissionService
 from apps.harness.redaction import redact_action, redact_title
+from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.runners.services.workspace_admission import WorkspaceAdmissionService
-from common.exceptions import NotFoundError
+from common.database_outages import outlast_outage, outlast_outage_sync
+from common.exceptions import ConflictError, NotFoundError
 from common.generated import realtime_frontend as frontend_events
+from common.wake_signals import Wake, wake_signals
 
 log = structlog.get_logger(__name__)
 
@@ -44,12 +59,31 @@ EmitFn = Callable[
     [frontend_events.ServerEvent[Any], dict[str, Any], str], Awaitable[None]
 ]
 
+#: How often a waiting run looks for its answer without a wake signal.
+ANSWER_LOOK_SECONDS = 5.0
+
+_Request = TypeVar("_Request", PermissionRequest, QuestionRequest)
+_Request_co = TypeVar("_Request_co", PermissionRequest, QuestionRequest, covariant=True)
+
+
+class AnsweredRequests(Protocol[_Request_co]):
+    """Reads the requests of one kind and uses their answers once."""
+
+    def get_by_id(self, request_id: uuid.UUID, /) -> _Request_co | None:
+        """Return the request, or None when an edit removed it."""
+        ...
+
+    def consume(self, request_id: uuid.UUID, at: datetime, /) -> bool:
+        """Use the answer; False when it was used before, not by this call."""
+        ...
+
 
 @dataclass(frozen=True)
 class InteractionStores:
     """Persistence and the workspace fence the interaction service settles with."""
 
     sessions: type[HarnessSessionRepository] = HarnessSessionRepository
+    runs: type[HarnessRunRepository] = HarnessRunRepository
     questions: type[QuestionRequestRepository] = QuestionRequestRepository
     permissions: PermissionService = field(default_factory=PermissionService)
     workspace_admission: WorkspaceAdmissionService = field(
@@ -79,6 +113,19 @@ def _normalize_question_answers(answers: list[Any]) -> list[Any]:
     ]
 
 
+async def _stored_once(
+    create: Callable[[], _Request], asked_before: Callable[[], _Request | None]
+) -> _Request:
+    """Create a request; one whose answer got lost in an outage is found again."""
+    attempts = itertools.count()
+
+    def store() -> _Request:
+        stored = asked_before() if next(attempts) else None
+        return create() if stored is None else stored
+
+    return await outlast_outage_sync(store)
+
+
 class InteractionService:
     """Persist, present and settle user interactions without owning agent runs."""
 
@@ -92,13 +139,14 @@ class InteractionService:
         """Compose persistence, the workspace fence and the caller's ports."""
         stores = stores or InteractionStores()
         self.sessions = stores.sessions
+        self._runs = stores.runs
         self.workspace_admission = stores.workspace_admission
         self.questions = stores.questions
         self.permissions = stores.permissions
         self._emit = emit
         self._is_running = is_running
-        self._pending_permissions: dict[str, asyncio.Future[str]] = {}
-        self._pending_questions: dict[str, asyncio.Future[list[Any]]] = {}
+        #: Requests a run of this process waits for.
+        self._awaited: set[uuid.UUID] = set()
 
     def _session_ids(
         self, session_id: uuid.UUID, *, include_descendants: bool
@@ -115,15 +163,52 @@ class InteractionService:
     def cancel_waiters(
         self, permission_ids: list[uuid.UUID], question_ids: list[uuid.UUID]
     ) -> None:
-        """Cancel live waiters for requests removed by a committed message edit."""
-        for pending, request_ids in (
-            (self._pending_permissions, permission_ids),
-            (self._pending_questions, question_ids),
-        ):
-            for request_id in request_ids:
-                future = pending.pop(str(request_id), None)
-                if future is not None and not future.done():
-                    future.cancel()
+        """End the waits for requests that a committed message edit removed."""
+        for request_id in (*permission_ids, *question_ids):
+            wake_signals().notify(answered_signal(request_id))
+
+    async def _answered(
+        self, requests: AnsweredRequests[_Request], request_id: uuid.UUID
+    ) -> _Request:
+        """Return the request once somebody answered it, wherever that was.
+
+        The user may take days: a database that is away meanwhile is waited for
+        as well. The worker decides whether it still owns the run then.
+
+        Raises:
+            asyncio.CancelledError: When a message edit removed the request.
+        """
+        wake, look = Wake(), partial(sync_to_async(requests.get_by_id), request_id)
+        with wake_signals().listen(answered_signal(request_id), wake):
+            while True:
+                row = await outlast_outage(
+                    look, seconds=math.inf, interval=ANSWER_LOOK_SECONDS
+                )
+                if row is None:
+                    raise asyncio.CancelledError
+                if row.status != "pending":
+                    return row
+                await wake.wait(ANSWER_LOOK_SECONDS)
+
+    async def _answer(
+        self,
+        requests: AnsweredRequests[_Request],
+        request_id: uuid.UUID,
+        pause: PauseGate | None,
+    ) -> _Request:
+        """Wait for the answer and use it, unless the run leaves meanwhile."""
+        self._awaited.add(request_id)
+        try:
+            row = await (pause or PauseGate()).rest(
+                self._answered(requests, request_id), for_user=True
+            )
+        finally:
+            self._awaited.discard(request_id)
+        # The run works again and stays here, so the answer belongs to it alone.
+        use = partial(sync_to_async(requests.consume), request_id, timezone.now())
+        if not await outlast_outage(use):
+            raise ConflictError("The answer was used before")
+        return row
 
     def list_pending_interactions(
         self, session_id: uuid.UUID, *, include_descendants: bool = False
@@ -192,10 +277,10 @@ class InteractionService:
         await sync_to_async(self.workspace_admission.ensure_interactions_available)(
             session.workspace_id
         )
-        result = await sync_to_async(self.permissions.resolve)(request_id, response)
-        future = self._pending_permissions.pop(str(request_id), None)
-        if future is not None and not future.done():
-            future.set_result(result.decision)
+        try:
+            result = await sync_to_async(self.permissions.resolve)(request_id, response)
+        except LookupError:
+            raise NotFoundError("PermissionRequest", str(request_id)) from None
         await self._emit(
             FRONTEND_EVENT_PERMISSION,
             {
@@ -235,19 +320,11 @@ class InteractionService:
         )
         status = "rejected" if reject else "answered"
         answers = _normalize_question_answers(list(answers or []))
-        await sync_to_async(self.questions.resolve)(
-            record,
-            answers=answers,
-            status=status,
-        )
-        future = self._pending_questions.pop(str(question_id), None)
-        resumed = False
-        if future is not None and not future.done():
-            if reject:
-                future.set_exception(ValueError("Question rejected by user"))
-            else:
-                future.set_result(answers)
-            resumed = True
+        if not await sync_to_async(self.questions.resolve)(
+            record, answers=answers, status=status
+        ):
+            raise NotFoundError("QuestionRequest", str(question_id))
+        resumed = question_id in self._awaited or await self._has_live_run(session)
         if resumed:
             log.info(
                 "harness_question_resumed",
@@ -256,10 +333,9 @@ class InteractionService:
                 status=status,
             )
         else:
-            # No live waiter: the run task is gone (abort/cancel race or
-            # process restart dropped the in-memory future). The DB row is
-            # resolved, but nothing will wake up — log loudly instead of
-            # silently returning 200 while the session stays busy.
+            # Nobody will use the answer: the run is gone (abort/cancel race).
+            # The DB row is resolved, but nothing will wake up — log loudly
+            # instead of silently returning 200 while the session stays busy.
             log.warning(
                 "harness_question_no_waiter",
                 session_id=str(session.id),
@@ -313,10 +389,26 @@ class InteractionService:
             return approved in {"once", "always", "allow", "approved", "yes"}
         return True
 
+    async def _has_live_run(self, session: HarnessSession) -> bool:
+        """Whether a run of the session, in whichever worker, will read an answer."""
+        run = await sync_to_async(self._runs.get_open_for_session)(session.id)
+        return run is not None
+
     async def request_permission(
-        self, session: HarnessSession, assistant: HarnessMessage, **kwargs: object
+        self,
+        session: HarnessSession,
+        assistant: HarnessMessage,
+        *,
+        pause: PauseGate | None = None,
+        repeated: bool = False,
+        **kwargs: object,
     ) -> str:
-        """Persist an effective ask unless its exact action is allowlisted."""
+        """Persist an effective ask unless its exact action is allowlisted.
+
+        A *repeated* call asked before in the worker its run came from: it goes
+        on with that request, whose answer may have arrived meanwhile. While the
+        user is asked the run may leave this worker through *pause*.
+        """
         tool = str(kwargs.get("tool", ""))
         display_action = redact_action(str(kwargs.get("action", "")))
         provided_action = str(kwargs.get("permission_action", ""))
@@ -327,87 +419,119 @@ class InteractionService:
             scope = permission_scope(raw_action, display_action)
         title = redact_title(str(kwargs.get("title", "")))
         call_id = str(kwargs.get("call_id", ""))
-        allowlisted = await sync_to_async(self.permissions.is_allowlisted)(
-            session.organization_id,
-            tool,
-            scope,
-            session.workspace_id,
-        )
-        if allowlisted:
-            return "once"
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[str] = loop.create_future()
-        request = await sync_to_async(self.permissions.requests.create)(
-            organization_id=session.organization_id,
+        asked_before = partial(
+            self.permissions.requests.find_asked,
             session_id=session.id,
-            workspace_id=session.workspace_id,
-            tool=tool,
-            pattern=scope,
-            title=title,
             message_id=assistant.id,
             call_id=call_id,
+            tool=tool,
+            pattern=scope,
         )
-        self._pending_permissions[str(request.id)] = future
-        await self._emit(
-            FRONTEND_EVENT_PERMISSION,
-            {
-                **(await self._gate_ids(session)),
-                "request_id": str(request.id),
-                "tool": tool,
-                "pattern": display_action,
-                "title": title,
-                "call_id": call_id,
-                "agent_name": session.agent_name or "",
-            },
-            str(session.workspace_id),
-        )
-        try:
-            decision = await future
-        finally:
-            self._pending_permissions.pop(str(request.id), None)
-        return "once" if decision == "allow" else "reject"
+        request = await outlast_outage_sync(asked_before) if repeated else None
+        if request is None:
+            if await outlast_outage_sync(
+                self.permissions.is_allowlisted,
+                session.organization_id,
+                tool,
+                scope,
+                session.workspace_id,
+            ):
+                return "once"
+            create = partial(
+                self.permissions.requests.create,
+                organization_id=session.organization_id,
+                session_id=session.id,
+                workspace_id=session.workspace_id,
+                tool=tool,
+                pattern=scope,
+                title=title,
+                message_id=assistant.id,
+                call_id=call_id,
+            )
+            request = await _stored_once(create, asked_before)
+            await self._emit(
+                FRONTEND_EVENT_PERMISSION,
+                {
+                    **(await self._gate_ids(session)),
+                    "request_id": str(request.id),
+                    "tool": tool,
+                    "pattern": display_action,
+                    "title": title,
+                    "call_id": call_id,
+                    "agent_name": session.agent_name or "",
+                },
+                str(session.workspace_id),
+            )
+        answer = await self._answer(self.permissions.requests, request.id, pause)
+        approved = answer.status == PermissionRequestStatus.APPROVED.value
+        return "once" if approved else "reject"
 
     async def ask_question(
-        self, session: HarnessSession, assistant: HarnessMessage, **kwargs: object
+        self,
+        session: HarnessSession,
+        assistant: HarnessMessage,
+        *,
+        pause: PauseGate | None = None,
+        repeated: bool = False,
+        **kwargs: object,
     ) -> list[Any]:
-        """Persist a question request and wait for user answers."""
+        """Persist a question request and wait for user answers.
+
+        *pause* and *repeated* work as in :meth:`request_permission`.
+        """
         asked = kwargs.get("questions")
         questions = list(asked) if is_array(asked) else []
         call_id = str(kwargs.get("call_id", ""))
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[list[Any]] = loop.create_future()
-        request = await sync_to_async(self.questions.create)(
-            organization_id=session.organization_id,
+        asked_before = partial(
+            self.questions.find_asked,
             session_id=session.id,
-            workspace_id=session.workspace_id,
             message_id=assistant.id,
             call_id=call_id,
             questions=questions,
         )
-        self._pending_questions[str(request.id)] = future
-        await self._emit(
-            FRONTEND_EVENT_QUESTION,
-            {
-                **(await self._gate_ids(session)),
-                "request_id": str(request.id),
-                "questions": questions,
-                "call_id": call_id,
-                "status": "pending",
-                "agent_name": session.agent_name or "",
-            },
-            str(session.workspace_id),
-        )
+        request = await outlast_outage_sync(asked_before) if repeated else None
+        if request is None:
+            create = partial(
+                self.questions.create,
+                organization_id=session.organization_id,
+                session_id=session.id,
+                workspace_id=session.workspace_id,
+                message_id=assistant.id,
+                call_id=call_id,
+                questions=questions,
+            )
+            request = await _stored_once(create, asked_before)
+            await self._emit(
+                FRONTEND_EVENT_QUESTION,
+                {
+                    **(await self._gate_ids(session)),
+                    "request_id": str(request.id),
+                    "questions": questions,
+                    "call_id": call_id,
+                    "status": "pending",
+                    "agent_name": session.agent_name or "",
+                },
+                str(session.workspace_id),
+            )
         try:
-            return await future
+            answer = await self._answer(self.questions, request.id, pause)
         except asyncio.CancelledError:
             # Abort while waiting: mark the gate so it never stays
             # pending after the run is gone. resolve_question() would
             # 404 on it otherwise, and the question sheet would linger.
-            await sync_to_async(self.questions.resolve)(
-                request,
-                answers=[],
-                status="rejected",
-            )
+            await self._reject_question(session, request)
+            raise
+        if answer.status != QuestionRequestStatus.ANSWERED.value:
+            raise ValueError("Question rejected by user")
+        return list(answer.answers)
+
+    async def _reject_question(
+        self, session: HarnessSession, request: QuestionRequest
+    ) -> None:
+        """Withdraw a question nobody waits for any more, unless it was answered."""
+        if await sync_to_async(self.questions.resolve)(
+            request, answers=[], status="rejected"
+        ):
             await self._emit(
                 FRONTEND_EVENT_QUESTION,
                 {
@@ -417,9 +541,6 @@ class InteractionService:
                 },
                 str(session.workspace_id),
             )
-            raise
-        finally:
-            self._pending_questions.pop(str(request.id), None)
 
     async def reject_pending(self, session: HarnessSession) -> None:
         """Reject leftover permission and question gates after abort."""
@@ -429,14 +550,11 @@ class InteractionService:
         pending_questions = await sync_to_async(
             self.questions.list_pending_for_session
         )(session.id)
-        workspace_id = str(session.workspace_id)
         for request in pending_perms:
-            await sync_to_async(self.permissions.requests.mark_resolved)(
+            if not await sync_to_async(self.permissions.requests.mark_resolved)(
                 request, approved=False, remember="once"
-            )
-            future = self._pending_permissions.pop(str(request.id), None)
-            if future is not None and not future.done():
-                future.cancel()
+            ):
+                continue
             await self._emit(
                 FRONTEND_EVENT_PERMISSION,
                 {
@@ -445,26 +563,10 @@ class InteractionService:
                     "decision": "reject",
                     "remember": "once",
                 },
-                workspace_id,
+                str(session.workspace_id),
             )
         for request in pending_questions:
-            await sync_to_async(self.questions.resolve)(
-                request,
-                answers=[],
-                status="rejected",
-            )
-            future = self._pending_questions.pop(str(request.id), None)
-            if future is not None and not future.done():
-                future.cancel()
-            await self._emit(
-                FRONTEND_EVENT_QUESTION,
-                {
-                    **(await self._gate_ids(session)),
-                    "request_id": str(request.id),
-                    "status": "rejected",
-                },
-                workspace_id,
-            )
+            await self._reject_question(session, request)
 
     async def _resolve_sibling_permissions(
         self,
@@ -490,18 +592,15 @@ class InteractionService:
             )
             if not allowlisted:
                 continue
-            await sync_to_async(self.permissions.requests.mark_resolved)(
+            if not await sync_to_async(self.permissions.requests.mark_resolved)(
                 sibling, approved=True, remember="always"
-            )
-            sid = str(sibling.id)
-            future = self._pending_permissions.pop(sid, None)
-            if future is not None and not future.done():
-                future.set_result(decision)
+            ):
+                continue
             await self._emit(
                 FRONTEND_EVENT_PERMISSION,
                 {
                     **(await self._gate_ids(session)),
-                    "request_id": sid,
+                    "request_id": str(sibling.id),
                     "decision": decision,
                     "remember": remember,
                 },
@@ -510,7 +609,7 @@ class InteractionService:
 
     async def _gate_ids(self, session: HarnessSession) -> dict[str, str]:
         """Workspace, session, and root session ids for gate events."""
-        root_id = await sync_to_async(self.sessions.get_root_id)(session)
+        root_id = await outlast_outage_sync(self.sessions.get_root_id, session)
         return {
             "workspace_id": str(session.workspace_id),
             "session_id": str(session.id),

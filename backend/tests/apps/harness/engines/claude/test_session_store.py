@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import uuid
+from functools import partial
 from typing import Any
 
 import pytest
 from asgiref.sync import sync_to_async
+from django.db import OperationalError
 
+from apps.harness.engines.claude import session_store
 from apps.harness.engines.claude.session_store import HarnessClaudeSessionStore
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from common.database_outages import outlast_outage
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -205,3 +209,32 @@ async def test_session_store_keeps_rows_with_object_type_fields(
     await store.append(key, [entry])
 
     assert await store.load(key) == [entry]
+
+
+async def test_an_outage_of_the_database_delays_the_transcript(monkeypatch) -> None:
+    """The CLI hands every entry over once; none may get lost."""
+    calls: list[str] = []
+
+    class Repository(HarnessEngineRepository):
+        @staticmethod
+        def append_transcript_entries(*_args, **_fields) -> list[Any]:
+            calls.append("append")
+            if len(calls) == 1:
+                raise OperationalError("connection refused")
+            return []
+
+        @staticmethod
+        def list_transcript_entries(*_args, **_fields) -> list[Any]:
+            calls.append("list")
+            if len(calls) == 3:
+                raise OperationalError("connection refused")
+            return [{"type": "user"}]
+
+    monkeypatch.setattr(
+        session_store, "outlast_outage", partial(outlast_outage, interval=0.001)
+    )
+    store = HarnessClaudeSessionStore(session_id=uuid.uuid4(), repository=Repository)
+    key = {"project_key": "-workspace", "session_id": str(uuid.uuid4())}
+    await store.append(key, [{"type": "user"}])
+    assert await store.load(key) == [{"type": "user"}]
+    assert calls == ["append", "append", "list", "list"]

@@ -29,7 +29,7 @@ def test_requests_change_to_the_worker_thread_once() -> None:
 
 
 def test_empty_compose_values_keep_the_auth_defaults() -> None:
-    """compose.yml passes the optional SSO variables, empty when unset."""
+    """compose.release.yml passes the optional SSO variables, empty when unset."""
     result = run_python(
         "from django.conf import settings; print(settings.AUTH_BACKEND_CLASS, "
         "settings.SSO_ENABLED, settings.SSO_PROVIDER, settings.SSO_KEYCLOAK_SCOPE, "

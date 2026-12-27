@@ -19,6 +19,17 @@ class RunnerStatus(models.TextChoices):
     OFFLINE = "offline", "Offline"
 
 
+class RunnerUpdateState(models.TextChoices):
+    """What a runner's self-update does, or how the last one ended."""
+
+    #: For running image builds and captures.
+    WAITING = "waiting", "Waiting"
+    PREPARING = "preparing", "Preparing"
+    SWITCHING = "switching", "Switching"
+    DONE = "done", "Done"
+    FAILED = "failed", "Failed"
+
+
 class TaskType(models.TextChoices):
     """Types of tasks the backend can dispatch to runners."""
 

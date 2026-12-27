@@ -1,4 +1,4 @@
-"""The backend image and the health check compose.yml runs in it.
+"""The backend image and the health check compose.release.yml runs in it.
 
 Docker is no part of the test environment, so these tests run what the build
 files say: the settings of the build command and the health check's script.
@@ -51,9 +51,9 @@ def health_server() -> Iterator[int]:
 
 def health_check(port: int) -> str:
     """Return the backend's health check script, pointed at *port*."""
-    compose = (BACKEND.parent / "compose.yml").read_text(encoding="utf-8")
+    compose = (BACKEND.parent / "compose.release.yml").read_text(encoding="utf-8")
     script = re.search(r"- bash.*\n\s+- -c\n\s+- >-\n((?: {10}\S.*\n)+)", compose)
-    assert script is not None, "compose.yml has no bash health check"
+    assert script is not None, "compose.release.yml has no bash health check"
     # Folded YAML text; $$ is Compose's escape for a dollar sign.
     text = " ".join(script[1].split()).replace("$$", "$")
     assert "/dev/tcp/127.0.0.1/8000 " in text
@@ -123,3 +123,11 @@ def test_the_health_check_fails_while_nothing_listens(health_server: int) -> Non
     refused = health_check(health_server).replace(f"/{health_server} ", "/1 ")
 
     assert run_program(["bash", "-c", refused]).returncode != 0
+
+
+def test_no_service_needs_a_stop_signal_of_its_own() -> None:
+    """The lifecycle worker heeds SIGTERM even as PID 1, like every other program."""
+    compose = (BACKEND.parent / "compose.release.yml").read_text(encoding="utf-8")
+
+    assert "entrypoint: [python, manage.py, recover_lifecycle]" in compose
+    assert "stop_signal" not in compose

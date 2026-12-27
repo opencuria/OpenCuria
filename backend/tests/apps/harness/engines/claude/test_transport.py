@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from typing import Any
 
 import pytest
@@ -213,3 +214,21 @@ async def test_transport_maps_windows_mirror_paths_for_the_sdk() -> None:
     }
     assert outside == frames[1]
     assert other == frames[2]
+
+
+async def test_every_message_is_seen_before_the_sdk_gets_it() -> None:
+    """Whoever counts the CLI's tasks must know one before the next hook runs."""
+    stream = FakeStream([b"noise\n", b'{"n":1}\n{"n":2}\n'])
+    transport = ClaudeWorkspaceTransport(
+        FakeAccessor(stream), ["/claude"], cwd="/workspace", env={}
+    )
+    order: list[tuple[str, object]] = []
+
+    def note(kind: str, message: dict[str, Any]) -> None:
+        order.append((kind, message["n"]))
+
+    transport.on_message = partial(note, "seen")
+    await transport.connect()
+    async for message in transport.read_messages():
+        note("read", message)
+    assert order == [("seen", 1), ("read", 1), ("seen", 2), ("read", 2)]

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Protocol
 
@@ -42,11 +41,19 @@ class TaskStore(Protocol):
         ...
 
     def create(self, **fields: object) -> ScheduledTask:
-        """Create a task."""
+        """Create a task; one that has the given ``id`` already stays as it is."""
+        ...
+
+    def was_sent(self, task_id: uuid.UUID) -> bool:
+        """Return whether the task's message started a chat of its own."""
         ...
 
     def update(self, task: ScheduledTask, **fields: object) -> ScheduledTask:
         """Change a task."""
+        ...
+
+    def update_waiting(self, task: ScheduledTask, **fields: object) -> bool:
+        """Change a task unless it ran or was deleted since it was read."""
         ...
 
     def delete(self, task: ScheduledTask) -> None:
@@ -79,12 +86,17 @@ class TaskStore(Protocol):
         *,
         scheduled_for: datetime,
         next_run_at: datetime | None,
+        worker_id: uuid.UUID | None = None,
     ) -> ScheduledTaskRun | None:
         """Claim one occurrence and advance the task; None when taken."""
         ...
 
     def create_run(
-        self, task: ScheduledTask, scheduled_for: datetime
+        self,
+        task: ScheduledTask,
+        scheduled_for: datetime,
+        *,
+        worker_id: uuid.UUID | None = None,
     ) -> ScheduledTaskRun:
         """Record a claimed occurrence."""
         ...
@@ -121,6 +133,7 @@ class TaskStore(Protocol):
         status: str,
         finished_at: datetime,
         error: str,
+        reason: str = "",
     ) -> bool:
         """Settle a run once."""
         ...
@@ -133,8 +146,12 @@ class TaskStore(Protocol):
         """Mark a run's completion as checked."""
         ...
 
-    def restart_runs(self) -> AbstractContextManager[list[ScheduledTaskRun]]:
-        """Lock and return the active runs a backend restart recovers."""
+    def lost_launches(self, *, manual_before: datetime) -> list[ScheduledTaskRun]:
+        """Return the active runs whose launching process is gone."""
+        ...
+
+    def settle_lost(self, run: ScheduledTaskRun, **fields: object) -> bool:
+        """Change a lost run, unless someone else did meanwhile."""
         ...
 
     def mark_missed(
@@ -220,9 +237,9 @@ class UnstartedChats(Protocol):
         ...
 
 
-class RestartRecovery(Protocol):
-    """Recovers run ledger rows after a backend restart."""
+class LostLaunchRecovery(Protocol):
+    """Settles launches whose process is gone (``ScheduledTaskRecoveryService``)."""
 
-    def recover_backend_restart(self) -> int:
-        """Recover active runs; return how many."""
+    def recover_lost_launches(self) -> int:
+        """Settle every lost launch; return how many."""
         ...

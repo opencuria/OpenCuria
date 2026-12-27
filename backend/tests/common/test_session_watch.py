@@ -3,126 +3,190 @@
 from __future__ import annotations
 
 import asyncio
-import threading
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import pytest
+from django.db import OperationalError
+from redis.asyncio import Redis
 
+from common import session_watch
 from common.session_watch import (
     SESSION_ENDED_CLOSE_CODE,
-    SESSION_WATCH,
     ClosingSend,
     SessionWatch,
+    announce_ended_session,
     closed_when_ended,
 )
+from common.wake_signals import WakeSignals
 from tests.support.rendered_logs import SECRET, rendered_logs
 
 Message = dict[str, Any]
 CLOSE: Message = {"type": "websocket.close", "code": SESSION_ENDED_CLOSE_CODE}
+USER, STRANGER = 7, 8
 
 
-async def settle() -> None:
-    """Let callbacks scheduled with ``run_coroutine_threadsafe`` run."""
-    for _ in range(3):
-        await asyncio.sleep(0)
+class Session:
+    """A session in the database, as its connections read it."""
+
+    def __init__(self) -> None:
+        self.live = True
+        self.failure: Exception | None = None
+        self.read = asyncio.Event()
+        self.closed = asyncio.Event()
+
+    async def lasts(self) -> bool:
+        self.read.set()
+        if self.failure is not None:
+            raise self.failure
+        return self.live
+
+    async def close(self) -> None:
+        self.closed.set()
+
+    async def was_read(self) -> None:
+        """Wait for a read from now on."""
+        self.read.clear()
+        await asyncio.wait_for(self.read.wait(), 5)
 
 
-async def test_ending_a_session_runs_its_watchers_only() -> None:
-    watch = SessionWatch()
-    ended: list[str] = []
-
-    async def mark(name: str) -> None:
-        ended.append(name)
-
-    watch.watch("s:a", lambda: mark("a1"))
-    watch.watch("s:a", lambda: mark("a2"))
-    watch.watch("s:b", lambda: mark("b"))
-    assert (watch.watched("s:a"), watch.watched("s:b")) == (2, 1)
-
-    watch.end(["s:a", "s:unknown"])
-    await settle()
-
-    assert sorted(ended) == ["a1", "a2"]
-    assert (watch.watched("s:a"), watch.watched("s:b")) == (0, 1)
-    watch.end(["s:a"])
-    await settle()
-    assert sorted(ended) == ["a1", "a2"]
+def watches() -> int:
+    return sum(t.get_name() == "session-watch" for t in asyncio.all_tasks())
 
 
-async def test_closed_connections_stop_watching() -> None:
-    watch = SessionWatch()
-    ended: list[str] = []
+async def test_connections_read_their_session_when_one_of_the_user_ends() -> None:
+    ended, kept, foreign = Session(), Session(), Session()
+    watched = [
+        SessionWatch(USER, ended.lasts, ended.close),
+        SessionWatch(USER, kept.lasts, kept.close),
+        SessionWatch(STRANGER, foreign.lasts, foreign.close),
+    ]
+    for session in (ended, kept, foreign):
+        await asyncio.wait_for(session.read.wait(), 5)
+    foreign.read.clear()
 
-    async def mark() -> None:
-        ended.append("x")
+    ended.live = False
+    # Sync views end sessions in a thread.
+    await asyncio.to_thread(announce_ended_session, USER)
 
-    unwatch = watch.watch("s:a", mark)
-    other = watch.watch("s:a", mark)
-    unwatch()
-    unwatch()
-    assert watch.watched("s:a") == 1
-    other()
-    assert watch.watched("s:a") == 0
-
-    watch.end(["s:a"])
-    await settle()
-    assert ended == []
-
-
-async def test_sessions_end_from_worker_threads_on_the_watchers_loop() -> None:
-    """Sync views end sessions in a thread; connections close on their loop."""
-    watch = SessionWatch()
-    loop = asyncio.get_running_loop()
-    seen: list[asyncio.AbstractEventLoop] = []
-    done = asyncio.Event()
-
-    async def record() -> None:
-        seen.append(asyncio.get_running_loop())
-        done.set()
-
-    watch.watch("s:a", record)
-    thread = threading.Thread(target=watch.end, args=(["s:a"],))
-    thread.start()
-    thread.join()
-
-    await asyncio.wait_for(done.wait(), 5)
-    assert seen == [loop]
+    await asyncio.wait_for(ended.closed.wait(), 5)
+    assert not kept.closed.is_set()
+    assert not foreign.read.is_set()
+    for watch in watched:
+        watch.stop()
+    await asyncio.sleep(0)
+    assert watches() == 0
 
 
-async def test_a_watcher_that_fails_is_logged_not_raised() -> None:
-    watch = SessionWatch()
+@pytest.fixture
+async def processes(
+    relay_redis: tuple[str, Redis], monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[Callable[[int], None]]:
+    """Give two API processes one Redis; yield how to act as one of them."""
+    url, _ = relay_redis
+    signals = [WakeSignals(url), WakeSignals(url)]
+
+    def act_as(process: int) -> None:
+        monkeypatch.setattr(session_watch, "wake_signals", lambda: signals[process])
+
+    yield act_as
+    for each in signals:
+        await each.close()
+
+
+async def test_a_session_ends_in_another_api_process(
+    processes: Callable[[int], None],
+) -> None:
+    """Two API processes serve while an update switches from one to the other."""
+    session = Session()
+    processes(0)
+    watch = SessionWatch(USER, session.lasts, session.close)
+    # Once by itself, and again when the subscription is there.
+    await asyncio.wait_for(session.read.wait(), 5)
+    await session.was_read()
+
+    session.live = False
+    processes(1)
+    await asyncio.to_thread(announce_ended_session, USER)
+
+    await asyncio.wait_for(session.closed.wait(), 5)
+    watch.stop()
+
+
+async def test_a_session_that_ended_while_the_connection_opened_closes_it() -> None:
+    session = Session()
+    session.live = False
+
+    SessionWatch(USER, session.lasts, session.close)
+
+    await asyncio.wait_for(session.closed.wait(), 5)
+
+
+async def test_an_end_that_nobody_announces_is_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A session expires, and a signal can get lost."""
+    monkeypatch.setattr(session_watch, "READ_SECONDS", 0.01)
+    session = Session()
+    SessionWatch(USER, session.lasts, session.close)
+    await session.was_read()
+
+    session.live = False
+
+    await asyncio.wait_for(session.closed.wait(), 5)
+
+
+async def test_a_database_that_is_away_closes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(session_watch, "RETRY_SECONDS", 0.01)
+    session = Session()
+    session.failure = OperationalError(f"server closed the connection {SECRET}")
+
+    with rendered_logs() as logs:
+        SessionWatch(USER, session.lasts, session.close)
+        await session.was_read()
+        await session.was_read()
+        assert not session.closed.is_set()
+        session.failure, session.live = None, False
+        await asyncio.wait_for(session.closed.wait(), 5)
+
+    assert "session_watch_read_failed" in logs.text
+    assert SECRET not in logs.text
+
+
+async def test_a_connection_that_fails_to_close_is_logged_not_raised() -> None:
+    session = Session()
+    session.live = False
     called = asyncio.Event()
 
     async def broken() -> None:
         called.set()
         raise RuntimeError(f"socket already gone {SECRET}")
 
-    watch.watch("s:a", broken)
     with rendered_logs() as logs:
-        watch.end(["s:a"])
+        SessionWatch(USER, session.lasts, broken)
         await asyncio.wait_for(called.wait(), 5)
-        await settle()
+        await asyncio.sleep(0)
 
     assert logs.event("session_watch_close_failed")["level"] == "warning"
     assert SECRET not in logs.text
 
 
-def test_watchers_of_closed_loops_are_skipped() -> None:
-    watch = SessionWatch()
-    loop = asyncio.new_event_loop()
+async def test_closing_a_connection_may_stop_its_watch() -> None:
+    """Disconnecting a client runs its disconnect handler, and then goes on."""
+    session = Session()
+    session.live = False
+    started: list[SessionWatch] = []
 
-    async def register() -> None:
-        async def never() -> None:
-            raise AssertionError("must not run")
+    async def close() -> None:
+        started[0].stop()
+        await asyncio.sleep(0)
+        await session.close()
 
-        watch.watch("s:a", never)
+    started.append(SessionWatch(USER, session.lasts, close))
 
-    loop.run_until_complete(register())
-    loop.close()
-
-    watch.end(["s:a"])
-
-    assert watch.watched("s:a") == 0
+    await asyncio.wait_for(session.closed.wait(), 5)
 
 
 async def test_a_closing_send_closes_once_and_drops_later_messages() -> None:
@@ -153,33 +217,42 @@ async def test_a_websocket_that_closed_itself_is_not_closed_again() -> None:
     assert sent == [{"type": "websocket.close", "code": 1000}]
 
 
-async def test_closed_when_ended_watches_while_the_connection_is_open() -> None:
+async def test_a_websocket_is_watched_while_it_is_open() -> None:
     sent: list[Message] = []
-    closed = asyncio.Event()
+    session = Session()
 
     async def send(message: Message) -> None:
         sent.append(message)
         if message["type"] == "websocket.close":
-            closed.set()
+            await session.close()
 
-    async with closed_when_ended("s:guarded", send, CLOSE) as guarded:
+    async with closed_when_ended(USER, session.lasts, send, CLOSE) as guarded:
         await guarded({"type": "websocket.accept"})
-        assert SESSION_WATCH.watched("s:guarded") == 1
-        SESSION_WATCH.end(["s:guarded"])
-        await asyncio.wait_for(closed.wait(), 5)
+        await asyncio.wait_for(session.read.wait(), 5)
+        session.live = False
+        announce_ended_session(USER)
+        await asyncio.wait_for(session.closed.wait(), 5)
         await guarded({"type": "websocket.send", "text": "dropped"})
 
     assert sent == [{"type": "websocket.accept"}, CLOSE]
-    assert SESSION_WATCH.watched("s:guarded") == 0
 
 
 @pytest.mark.parametrize("error", [RuntimeError, ValueError])
-async def test_the_watch_ends_even_when_the_connection_fails(error) -> None:
+async def test_the_watch_ends_even_when_the_connection_fails(
+    error: type[Exception],
+) -> None:
+    session = Session()
+
     async def send(_message: Message) -> None:
         return None
 
-    with pytest.raises(error):
-        async with closed_when_ended("s:failing", send, CLOSE):
+    async def fail(work: Awaitable[object]) -> None:
+        async with closed_when_ended(USER, session.lasts, send, CLOSE):
+            await work
             raise error("proxy failed")
 
-    assert SESSION_WATCH.watched("s:failing") == 0
+    with pytest.raises(error):
+        await fail(session.was_read())
+
+    await asyncio.sleep(0)
+    assert watches() == 0

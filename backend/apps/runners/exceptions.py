@@ -60,6 +60,13 @@ class RunnerTimeoutError(ConflictError):
         self.timeout = timeout
 
 
+class RunnerCallTimeoutError(RuntimeError):
+    """Raised when a runner does not acknowledge a call in time."""
+
+    def __init__(self, event: str) -> None:
+        super().__init__(f"Runner call timed out for event '{event}'")
+
+
 class WorkspaceNotFoundError(NotFoundError):
     """Raised when a workspace is not found."""
 

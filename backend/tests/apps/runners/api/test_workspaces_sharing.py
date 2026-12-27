@@ -262,7 +262,9 @@ def test_managers_rename_and_stop_a_shared_workspace(
     assert emit.await_args.args[1] == "task:stop_workspace"
 
 
-def test_members_who_use_a_workspace_open_its_terminal(workspace, member_client, emit):
+def test_members_who_use_a_workspace_open_their_own_terminal(
+    workspace, colleague, member_client, emit
+):
     _share(workspace, WorkspaceSharing.USE)
 
     response = _send(
@@ -270,7 +272,8 @@ def test_members_who_use_a_workspace_open_its_terminal(workspace, member_client,
     )
 
     assert response.status_code == 202, response.content
-    assert emit.await_args.args[1] == "task:start_terminal"
+    event, request = emit.await_args.args[1:3]
+    assert (event, request["owner"]) == ("task:start_terminal", str(colleague.pk))
 
 
 def test_former_members_lose_a_shared_workspace(

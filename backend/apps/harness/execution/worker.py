@@ -1,4 +1,10 @@
-"""Independent execution lifetime for native agents and supervised background jobs."""
+"""The life of one execution worker: join, serve, drain, end.
+
+Several workers live at once while a release is replaced. Each one follows its
+state in the database: the active one admits runs and runs the scheduled work,
+a draining one brings its own runs to an end and exits, one that stands by
+waits for the active one to be dead.
+"""
 
 from __future__ import annotations
 
@@ -6,47 +12,24 @@ import asyncio
 import contextlib
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 import structlog
-from asgiref.sync import sync_to_async
 
-from apps.harness.contracts.commands import CommandFailed, CommandResult, failure
-from apps.harness.execution.commands import HarnessCommandDispatcher
-from apps.harness.models.commands import (
-    ADMISSION_COMMAND_KINDS,
-    COMMAND_POLL_SECONDS,
-    CONTROL_COMMAND_KINDS,
-    EXECUTION_HEARTBEAT_SECONDS,
-    HarnessCommand,
-)
-from apps.harness.repositories.commands import (
-    QUEUED_SIGNAL,
-    ExecutionHeartbeatRepository,
-    HarnessCommandRepository,
-    SteeringSnapshotRepository,
-)
+from apps.harness.execution.command_lane import CommandLane
+from apps.harness.models.commands import COMMAND_POLL_SECONDS, ExecutionWorkerState
 from apps.runners.services.reply_routing import (
     start_runner_reply_relay,
     stop_runner_reply_relay,
 )
-from common.exceptions import NotFoundError, ServiceError
-from common.process_ownership import ExecutionProcessGuard, execution_process_lock_path
-from common.realtime import get_sio_server
-from common.wake_signals import Wake, wake_signals
 
 if TYPE_CHECKING:
+    from apps.harness.execution.handover import RunHandover
+    from apps.harness.execution.membership import WorkerMembership
     from apps.harness.services import HarnessService
 
 log = structlog.get_logger(__name__)
-
-_CommandTask = asyncio.Task[None]
-
-
-async def _start_transport() -> None:
-    get_sio_server().manager.initialize()
-    await start_runner_reply_relay()
 
 
 class BackgroundWorker(Protocol):
@@ -61,342 +44,283 @@ class BackgroundWorker(Protocol):
         ...
 
 
-class ExecutionScheduler(Protocol):
-    """Scheduler startup must repair interrupted runs before dispatch."""
+class DrainableWorker(BackgroundWorker, Protocol):
+    """A background job whose work in progress may outlast its loop."""
 
-    async def start(self, *, before_dispatch: Callable[[], Awaitable[None]]) -> None:
-        """Run *before_dispatch*, then begin dispatching scheduled work."""
+    async def drain(self) -> None:
+        """Begin nothing new; what is in progress goes on. ``start`` resumes."""
         ...
 
-    async def stop(self) -> None:
-        """Stop dispatching and join scheduled work."""
+    @property
+    def busy(self) -> bool:
+        """Whether work is still in progress."""
         ...
 
 
-class _IdleWorker:
-    """A background job slot nothing fills."""
+class LaunchingWorker(DrainableWorker, Protocol):
+    """A background job whose work in progress begins runs."""
 
-    async def start(self) -> None:
-        """Do nothing."""
-
-    async def stop(self) -> None:
-        """Do nothing."""
+    async def finish_launches(self) -> None:
+        """Return once every launch in progress has begun its run or failed."""
+        ...
 
 
 @dataclass(frozen=True)
 class SupervisedJobs:
     """The background lifecycles one execution process starts and stops."""
 
-    scheduler: ExecutionScheduler
+    #: Dispatches scheduled work and repairs what dead workers left behind, in
+    #: the one worker that holds its lease.
+    scheduler: LaunchingWorker
     notifications: BackgroundWorker
-    recovery: BackgroundWorker
     #: Runs queued plugin setups in workspaces.
-    plugin_setups: BackgroundWorker = field(default_factory=_IdleWorker)
+    plugin_setups: DrainableWorker
 
 
 @dataclass(frozen=True)
 class WorkerSettings:
-    """Polling cadence, command capacities and the runner transport hooks.
+    """Polling cadence, command capacities, time limits and transport hooks.
 
     Wake signals start the worker at once; ``interval`` is how often it looks
     for commands without one.
     """
 
     interval: float = COMMAND_POLL_SECONDS
-    heartbeat_interval: float = EXECUTION_HEARTBEAT_SECONDS
     max_admissions: int = 8
     max_controls: int = 32
-    start_transport: Callable[[], Awaitable[None]] = _start_transport
+    #: How long the runs of a replaced worker may go on before they move.
+    handover_after: float = 600.0
+    #: How long runs get to move when the process is stopped,
+    stop_handover_seconds: float = 45.0
+    #: and how much of it the scheduled launches under way get to begin theirs.
+    stop_launch_seconds: float = 10.0
+    #: When a stop gives up on what does not end; below the 150 seconds after
+    #: which Docker and systemd kill the process.
+    stop_seconds: float = 120.0
+    #: It gives up earlier once the database has been silent for so long.
+    stop_cut_off_seconds: float = 10.0
+    start_transport: Callable[[], Awaitable[None]] = start_runner_reply_relay
     stop_transport: Callable[[], Awaitable[None]] = stop_runner_reply_relay
 
 
-def _failure_result(exc: Exception) -> CommandFailed:
-    """Describe a failed command; only service and value errors keep their text."""
-    expected = isinstance(exc, (ServiceError, ValueError))
-    result = failure(
-        str(getattr(exc, "code", "execution_failed")),
-        str(exc) if expected else "Execution request failed",
-        kind=type(exc).__name__,
-    )
-    if isinstance(exc, NotFoundError):
-        result["error"]["resource"] = exc.resource
-        result["error"]["identifier"] = exc.identifier
-    return result
-
-
-def _interrupted_result() -> CommandFailed:
-    return failure(
-        "execution_interrupted", "Execution request was interrupted before completion"
-    )
-
-
 class ExecutionWorker:
-    """Own task memory and claim durable API commands under exclusive ownership."""
+    """Own the runs of one process and follow its place among the workers."""
 
     def __init__(
         self,
         service: HarnessService,
+        membership: WorkerMembership,
         jobs: SupervisedJobs,
         *,
-        guard: ExecutionProcessGuard | None = None,
+        handover: RunHandover,
         settings: WorkerSettings | None = None,
     ) -> None:
-        settings = settings or WorkerSettings()
-        if settings.max_admissions < 1 or settings.max_controls < 1:
-            raise ValueError("Execution command capacities must be positive")
-        self.max_admissions = settings.max_admissions
-        self.max_controls = settings.max_controls
+        self.settings = settings or WorkerSettings()
         self.service = service
-        self.repository = HarnessCommandRepository
-        self.heartbeats = ExecutionHeartbeatRepository
-        self.heartbeat_interval = settings.heartbeat_interval
-        self.guard = guard or ExecutionProcessGuard(execution_process_lock_path())
+        self.membership = membership
+        self.lane = CommandLane(
+            service,
+            membership.owner_id,
+            interval=self.settings.interval,
+            max_admissions=self.settings.max_admissions,
+            max_controls=self.settings.max_controls,
+        )
         self.scheduler = jobs.scheduler
         self.notifications = jobs.notifications
-        self.recovery = jobs.recovery
         self.plugin_setups = jobs.plugin_setups
-        self.owner_id = uuid.uuid4()
-        self.dispatcher = HarnessCommandDispatcher(service)
-        self.start_transport = settings.start_transport
-        self.stop_transport = settings.stop_transport
-        self.interval = settings.interval
-        self._poller: _CommandTask | None = None
-        self._heartbeat: _CommandTask | None = None
-        self._commands: dict[_CommandTask, HarnessCommand] = {}
-        #: Set by a queued command and by one that ends: it frees capacity and
-        #: releases the starts queued behind a stop.
-        self._wake = Wake()
-        self._started = False
+        self.handover = handover
+        service.run_service_for_engine().worker_id = membership.owner_id
+        self._leading = False
+        self._serving = False
+        #: In how many seconds the runs were asked to leave; None: they stay.
+        self._leaving_in: float | None = None
+        self._supervisor: asyncio.Task[None] | None = None
+
+    @property
+    def owner_id(self) -> uuid.UUID:
+        """The identity this worker owns runs and requests with."""
+        return self.membership.owner_id
 
     async def start(self) -> None:
-        """Acquire execution ownership and repair old effects before accepting work."""
-        if self._started:
-            return
-        self.guard.acquire()
-        try:
-            await self.start_transport()
-            await self.scheduler.start(before_dispatch=self._recover)
-            await self.notifications.start()
-            await self.plugin_setups.start()
-            # Publish presence before claiming so API waiters see a live owner.
-            await sync_to_async(self.heartbeats.beat)(self.owner_id)
-            self._heartbeat = asyncio.create_task(
-                self._beat(), name="harness-execution-heartbeat"
-            )
-            self._poller = asyncio.create_task(
-                self._run(), name="harness-command-worker"
-            )
-            self._started = True
-        except BaseException:
-            await self.plugin_setups.stop()
-            await self.notifications.stop()
-            await self.recovery.stop()
-            await self.scheduler.stop()
-            await self.stop_transport()
-            # Retain process ownership: startup may already have dispatched tasks.
-            raise
+        """Prepare everything, then join the workers and follow the own state.
 
-    async def _recover(self) -> None:
-        """Interrupt claimed commands: after a crash they must never be replayed."""
-        await self.recovery.start()
-        await sync_to_async(self.repository.interrupt_claimed)()
-        await sync_to_async(SteeringSnapshotRepository.clear)()
-        await sync_to_async(self.heartbeats.prune)()
+        Joining may replace the active worker, so it comes last: from then on
+        this one serves.
+        """
+        if self._supervisor is not None:
+            return
+        try:
+            await self.settings.start_transport()
+            await self.membership.start()
+        except BaseException:
+            await self.settings.stop_transport()
+            raise
+        self._supervisor = asyncio.create_task(
+            self._supervise(), name="harness-execution-worker"
+        )
+
+    async def wait_drained(self) -> None:
+        """Return once the worker was replaced and owns nothing any more."""
+        if self._supervisor is not None:
+            await asyncio.shield(self._supervisor)
 
     async def stop(self) -> None:
-        """Stop admission and supervised jobs, then settle the worker's task trees."""
-        if self._poller is not None:
-            self._poller.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._poller
-            self._poller = None
-        await self.scheduler.stop()
-        await self.plugin_setups.stop()
-        await self.notifications.stop()
-        await self.recovery.stop()
-        # Commands are independently supervised so an abort/question can proceed
-        # while another request is awaiting workspace or provider preparation.
-        await self._cancel_commands(tuple(self._commands.items()))
-        # Every claimed command has its reply now; queued ones fail fast instead
-        # of waiting for this lifetime while native runs drain.
-        await self._stop_heartbeat()
-        await self.service.shutdown_runs()
-        await self.stop_transport()
-        self._started = False
-        # Process exclusion deliberately lasts until exit, including cleanup.
+        """End within ``stop_seconds``, whatever is in progress.
 
-    async def _beat(self) -> None:
-        """Renew presence for as long as this lifetime accepts commands."""
-        while True:
-            await asyncio.sleep(self.heartbeat_interval)
-            try:
-                await sync_to_async(self.heartbeats.beat)(self.owner_id)
-            except Exception:
-                log.exception("harness_execution_heartbeat_failed", secret_safe=True)
-
-    async def _stop_heartbeat(self) -> None:
-        if self._heartbeat is None:
+        What does not end in time is left to the next worker: this one then no
+        longer counts as present, so its runs are recovered at once.
+        """
+        if self._supervisor is None:
             return
-        self._heartbeat.cancel()
+        self._supervisor.cancel()
         with contextlib.suppress(asyncio.CancelledError):
-            await self._heartbeat
-        self._heartbeat = None
+            await self._supervisor
+        self._supervisor = None
+        settling = asyncio.create_task(self._settle(), name="harness-execution-stop")
+        if not await self._settled(settling):
+            log.error("harness_execution_stop_timed_out", owner_id=str(self.owner_id))
+        await self.membership.stop()
+        await self.settings.stop_transport()
+
+    async def _settled(self, settling: asyncio.Task[None]) -> bool:
+        """Wait for the work of a stop; False when it is given up.
+
+        Without the database nothing can be handed over or recorded, and what asks
+        a runner waits for its time limit: the host or its Docker goes down, and
+        every second of waiting only makes that last longer.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.settings.stop_seconds
+        while (left := deadline - loop.time()) > 0:
+            pause = min(left, self.settings.interval)
+            if (await asyncio.wait({settling}, timeout=pause))[0]:
+                return True
+            silent = self.membership.seconds_without_database
+            if silent > self.settings.stop_cut_off_seconds:
+                return False
+        return False
+
+    async def _settle(self) -> None:
+        """Take nothing new, let the runs move, then end what is still here."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.settings.stop_handover_seconds
+        await self._end(self.handover.stop())
+        self.handover.request(delay=0)
+        await self._end(self._finish_launches())
+        await self.membership.drain()
+        jobs = asyncio.create_task(self._stop_jobs())
+        moved = asyncio.create_task(self._end(self._let_runs_move()))
+        await asyncio.wait({jobs, moved}, timeout=max(0.0, deadline - loop.time()))
+        moved.cancel()
+        await asyncio.wait({moved})
+        # Also ends the starts that scheduled launches still wait for.
+        await self._end(self.lane.stop())
+        await jobs
+        await self._end(self.service.shutdown_runs())
+
+    async def _finish_launches(self) -> None:
+        """Let the scheduled launches under way begin their runs, which then move.
+
+        Their requests need a worker that still admits runs: maybe only this one.
+        """
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(self.settings.stop_launch_seconds):
+                await self.scheduler.drain()
+                await self.scheduler.finish_launches()
+
+    async def _let_runs_move(self) -> None:
+        """Return once every run that can move has left or ended."""
+        await self.lane.finish_admissions()
+        await self.handover.join()
+
+    async def _stop_jobs(self) -> None:
+        await self._end(self.notifications.stop())
+        await self._end(self.plugin_setups.stop())
+        await self._end(self.scheduler.stop())
+
+    @staticmethod
+    async def _end(step: Awaitable[None]) -> None:
+        """Carry out one step of a stop; its failure keeps no other from ending."""
         try:
-            await sync_to_async(self.heartbeats.remove)(self.owner_id)
+            await step
         except Exception:
-            # The presence expires on its own; shutdown must still settle runs.
-            log.exception("harness_execution_heartbeat_remove_failed", secret_safe=True)
+            log.exception("harness_execution_stop_step_failed", secret_safe=True)
 
-    def _allowed_kinds(self) -> set[str]:
-        """Return the command kinds this worker still has capacity for."""
-        admission_count = sum(
-            row.kind in ADMISSION_COMMAND_KINDS for row in self._commands.values()
-        )
-        control_count = len(self._commands) - admission_count
-        allowed: set[str] = set()
-        if admission_count < self.max_admissions:
-            allowed.update(ADMISSION_COMMAND_KINDS)
-        if control_count < self.max_controls:
-            allowed.update(CONTROL_COMMAND_KINDS)
-        return allowed
-
-    async def _claim(self, allowed: set[str]) -> HarnessCommand | None:
-        """Claim one command; a claim in flight is never abandoned on shutdown."""
-        claim = asyncio.create_task(
-            sync_to_async(self.repository.claim)(self.owner_id, allowed_kinds=allowed)
-        )
-        try:
-            return await asyncio.shield(claim)
-        except asyncio.CancelledError:
-            # A committing claim cannot be abandoned between storage and task
-            # creation, even during graceful process shutdown.
-            while not claim.done():
-                with contextlib.suppress(asyncio.CancelledError):
-                    await asyncio.wait({claim})
-            try:
-                row = claim.result()
-            except Exception:
-                log.exception("harness_claim_failed_during_shutdown", secret_safe=True)
-                raise asyncio.CancelledError from None
-            if row is not None:
-                self._launch_command(row)
-            raise
-
-    async def _run(self) -> None:
-        with wake_signals().listen(QUEUED_SIGNAL, self._wake):
-            while True:
-                try:
-                    allowed = self._allowed_kinds()
-                    row = await self._claim(allowed) if allowed else None
-                    if row is None:
-                        await self._wake.wait(self.interval)
-                        continue
-                    self._launch_command(row)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    log.exception("harness_command_poll_failed", secret_safe=True)
-                    await asyncio.sleep(self.interval)
-
-    def _launch_command(self, row: HarnessCommand) -> None:
-        task = asyncio.create_task(self._execute(row), name=f"harness-command:{row.id}")
-        self._commands[task] = row
-        task.add_done_callback(self._command_ended)
-
-    def _command_ended(self, task: _CommandTask) -> None:
-        self._commands.pop(task)
-        self._wake.set()
-
-    async def _cancel_commands(
-        self, commands: tuple[tuple[_CommandTask, HarnessCommand], ...]
-    ) -> bool:
-        """Join cancellation/rollback once, including tasks cancelled before entry."""
-        for task, _ in commands:
-            if not task.done() and not task.cancelling():
-                task.cancel()
-        if commands:
-            joined = asyncio.gather(
-                *(task for task, _ in commands), return_exceptions=True
-            )
-            # A control or shutdown waiter must not cancel an admission again
-            # while that admission is rolling back or persisting its outcome.
-            while not joined.done():
-                try:
-                    await asyncio.shield(joined)
-                except asyncio.CancelledError:
-                    continue
-            for task, row in commands:
-                if task.cancelled():
-                    await self._complete(row, _interrupted_result())
-        owner = asyncio.current_task()
-        return owner is not None and bool(owner.cancelling())
-
-    async def _settle_earlier_admissions(
-        self, control: HarnessCommand, session_id: uuid.UUID
-    ) -> None:
-        """Close the claim-to-entry gap before a stop or deletion of *session_id*."""
-        earlier = tuple(
-            (task, row)
-            for task, row in self._commands.items()
-            if row.session_id == session_id
-            and row.kind in ADMISSION_COMMAND_KINDS
-            and (row.created_at, row.id.int) < (control.created_at, control.id.int)
-        )
-        if earlier:
-            # Preserve explicit stop provenance even when the admission has
-            # already created its assistant shell but has not returned its reply.
-            await self.service.request_stop(session_id)
-            if await self._cancel_commands(earlier):
-                raise asyncio.CancelledError
-
-    async def _execute(self, row: HarnessCommand) -> None:
-        result: CommandResult
-        try:
-            if row.kind in {"abort", "delete"} and row.session_id is not None:
-                await self._settle_earlier_admissions(row, row.session_id)
-            payload = self.repository.decode_payload(row)
-            result = {
-                "ok": True,
-                "value": await self.dispatcher.execute(row.kind, payload),
-            }
-        except asyncio.CancelledError:
-            result = _interrupted_result()
-        except Exception as exc:
-            # Task boundary: every failure becomes the command's reply; errors
-            # that are not service or value errors are logged with traceback.
-            result = _failure_result(exc)
-            if not isinstance(exc, (ServiceError, ValueError)):
-                log.exception(
-                    "harness_command_failed", command_id=str(row.id), secret_safe=True
-                )
-        await self._complete(row, result)
-
-    async def _complete(self, row: HarnessCommand, result: CommandResult) -> None:
-        """Retain the original outcome through cancellation of writes or backoff."""
-        completion = asyncio.create_task(self._persist_result(row, result))
-        # The worker owns this terminal outcome even if stop() cancels its
-        # command waiter. Shield the whole retry lifetime, including sleeps.
-        while not completion.done():
-            try:
-                await asyncio.shield(completion)
-            except asyncio.CancelledError:
-                continue
-        completion.result()
-
-    async def _persist_result(self, row: HarnessCommand, result: CommandResult) -> None:
-        """Retry only persistence; effects and outcome selection run exactly once."""
+    async def _supervise(self) -> None:
+        """Follow the worker's state until it is drained."""
         while True:
             try:
-                await sync_to_async(self.repository.complete)(
-                    row.id, self.owner_id, result
-                )
+                await self._follow()
+                if await self._end_if_drained():
+                    return
             except Exception:
-                # Persistence boundary: the outcome is fixed, keep retrying it.
-                log.exception(
-                    "harness_command_completion_failed",
-                    command_id=str(row.id),
-                    secret_safe=True,
-                )
-                await asyncio.sleep(self.interval)
-            else:
-                return
+                # The worker outlives every failure of one step and repeats it.
+                log.exception("harness_execution_worker_step_failed", secret_safe=True)
+            await self.membership.changed.wait(self.settings.interval)
+
+    async def _follow(self) -> None:
+        """Bring the jobs of this process in line with the worker's state."""
+        membership = self.membership
+        if membership.take_was_dead():
+            await self._abandon()
+        serving = membership.state != ExecutionWorkerState.STANDBY.value
+        if serving and not self._serving:
+            self.lane.start()
+        elif self._serving and not serving:
+            await self.lane.stop()
+        self._serving = serving
+        if membership.leads and not self._leading:
+            await self._lead()
+        elif self._leading and not membership.leads:
+            await self._stop_leading()
+        self._move_runs(serving=serving)
+
+    def _move_runs(self, *, serving: bool) -> None:
+        """Ask the runs to leave while another worker or a pause wants them to."""
+        delay = None
+        if serving and not self.membership.leads:
+            delay = 0 if self.membership.paused else self.settings.handover_after
+        if delay == self._leaving_in:
+            return
+        self._leaving_in = delay
+        if delay is None:
+            self.handover.withdraw()
+        else:
+            self.handover.request(delay=delay)
+
+    async def _lead(self) -> None:
+        await self.notifications.start()
+        await self.handover.start()
+        await self.plugin_setups.start()
+        await self.scheduler.start()
+        self._leading = True
+        self.lane.look()
+
+    async def _abandon(self) -> None:
+        """End what another worker settled while this one counted as dead."""
+        if self._leading:
+            await self._stop_leading()
+        await self.scheduler.stop()
+        await self.lane.interrupt()
+
+    async def _stop_leading(self) -> None:
+        """Release what the next worker waits for."""
+        await self.handover.stop()
+        await self.scheduler.drain()
+        await self.plugin_setups.drain()
+        await self.notifications.stop()
+        self._leading = False
+
+    async def _end_if_drained(self) -> bool:
+        """Leave the workers once a replaced one owns nothing any more."""
+        if self.membership.state != ExecutionWorkerState.DRAINING.value:
+            return False
+        if (
+            self.lane.busy
+            or self.scheduler.busy
+            or self.plugin_setups.busy
+            or self.service.local_runs.busy
+            or self.service.background.busy
+        ):
+            return False
+        return await self.membership.leave_drained()

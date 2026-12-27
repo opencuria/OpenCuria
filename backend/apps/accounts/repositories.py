@@ -96,6 +96,11 @@ class UserRepository:
         return user
 
     @staticmethod
+    def list_active_superusers() -> list[User]:
+        """Return the active superusers."""
+        return list(User.objects.filter(is_active=True, is_superuser=True))
+
+    @staticmethod
     def update_profile(user: User, **fields: str) -> User:
         """Persist only the supplied profile changes."""
         for field, value in fields.items():

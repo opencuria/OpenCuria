@@ -8,6 +8,7 @@ from apps.accounts.services.admins import (
     admin_exists,
     ensure_admin,
     is_instance_admin,
+    list_instance_admins,
     require_instance_admin,
 )
 from common.exceptions import AuthenticationError
@@ -61,6 +62,7 @@ def test_instance_admins_are_the_active_superusers(
     )
 
     assert is_instance_admin(user) is expected
+    assert list_instance_admins() == ([user] if expected else [])
     if expected:
         require_instance_admin(user)
     else:

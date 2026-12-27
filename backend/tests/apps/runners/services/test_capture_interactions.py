@@ -9,19 +9,19 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from apps.runners.enums import ProcessStatus
+from apps.runners.enums import ProcessStatus, RunnerStatus
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
 from apps.runners.realtime import desktop_proxy, desktop_stream
 from apps.runners.repositories.lifecycle import TaskRepository
 from apps.runners.repositories.workspaces import WorkspaceRepository
 from apps.runners.services.composition import RunnerRepositories, RunnerService
 from apps.runners.services.domains.process_manager import ProcessLaunch
-from apps.runners.services.session_state import TerminalRoute
 from common.exceptions import ConflictError
 from common.tickets import DESKTOP_TICKETS, EntryGrant
 from common.workspace_lifecycle import WorkspaceStatus
 from common.workspace_sharing import WorkspaceSharing
 from tests.apps.runners.support.workflows import mocked_repository
+from tests.support.runner_links import RunnerRow
 
 
 @pytest.fixture
@@ -41,17 +41,9 @@ def interaction_service():
         active_operation="capturing_image",
         current_task_id=uuid.uuid4(),
         sharing=WorkspaceSharing.PRIVATE,
-        runner=SimpleNamespace(id=uuid.uuid4(), is_online=True),
+        runner=RunnerRow().read(),
     )
     workspaces.get_by_id.return_value = workspace
-    # The client "tab" started the terminals the requests below drive.
-    for terminal_id in ("terminal", "term"):
-        service.terminal_sessions.state.terminals[terminal_id] = TerminalRoute(
-            workspace_id=str(workspace.id),
-            runner_id=str(workspace.runner.id),
-            owners={"tab"},
-            user_id="1",
-        )
     service.runner_transport.emit_to_runner = AsyncMock()
     service.runner_transport.call_runner = AsyncMock()
     return service, workspace
@@ -66,17 +58,13 @@ def interaction_service():
         ("stop_desktop", ()),
         ("write_desktop_clipboard", ("clipboard",)),
         ("read_desktop_clipboard", ()),
-        ("forward_terminal_input", ("terminal", "echo danger")),
-        ("forward_terminal_resize", ("terminal", 120, 40)),
-        ("forward_terminal_close", ("terminal",)),
     ],
 )
 async def test_capture_blocks_interactive_dispatch(
     interaction_service, method, args, monkeypatch
 ):
     service, workspace = interaction_service
-    workspace_id = str(workspace.id) if method.startswith("forward") else workspace.id
-    kwargs: dict[str, object] = {}
+    kwargs: dict[str, object] = {"user_id": 1}
     if method in {
         "start_desktop",
         "stop_desktop",
@@ -99,13 +87,11 @@ async def test_capture_blocks_interactive_dispatch(
         }
         if method in {"start_desktop", "stop_desktop"}:
             kwargs.update(viewer_client_id=uuid.uuid4(), intent_revision=1)
-    elif method.startswith("forward_terminal"):
-        kwargs = {"sid": "tab"}
     sessions = (
         service.terminal_sessions if "terminal" in method else service.desktop_sessions
     )
     with pytest.raises(ConflictError):
-        await getattr(sessions, method)(workspace_id, *args, **kwargs)
+        await getattr(sessions, method)(workspace.id, *args, **kwargs)
     if "user" in kwargs:
         service.desktop_sessions._viewer_rpc.assert_not_awaited()
     service.runner_transport.emit_to_runner.assert_not_awaited()
@@ -178,20 +164,9 @@ def test_process_guard_preserves_state_and_offline_errors(interaction_service):
     workspace.status = WorkspaceStatus.RUNNING
     workspace.active_operation = ""
     workspace.current_task_id = None
-    workspace.runner.is_online = False
+    workspace.runner.status = RunnerStatus.OFFLINE
     with pytest.raises(RunnerOfflineError):
         service.ownership.ensure_process_dispatchable(workspace)
-
-
-@pytest.mark.asyncio
-async def test_normal_terminal_input_dispatches(interaction_service):
-    service, workspace = interaction_service
-    workspace.active_operation = ""
-    workspace.current_task_id = None
-    await service.terminal_sessions.forward_terminal_input(
-        str(workspace.id), "term", "ok", sid="tab"
-    )
-    service.runner_transport.emit_to_runner.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -202,7 +177,7 @@ async def test_new_proxy_requests_blocked_after_auth(monkeypatch, scope_type):
         str(workspace_id), EntryGrant(user_id=1, session="s:viewer")
     )
     access = AsyncMock(return_value=True)
-    monkeypatch.setattr(desktop_proxy, "_grant_live", AsyncMock(return_value=True))
+    monkeypatch.setattr(desktop_proxy, "grant_lasts", AsyncMock(return_value=True))
     monkeypatch.setattr(desktop_proxy, "_user_can_access_workspace", access)
     monkeypatch.setattr(
         desktop_proxy, "desktop_workspace_available", AsyncMock(return_value=False)
@@ -351,7 +326,10 @@ async def test_file_normal_dispatch_and_offline_error(
     service, workspace = interaction_service
     workspace.active_operation = ""
     workspace.current_task_id = None
-    workspace.runner.is_online = online
+    if not online:
+        row = RunnerRow()
+        row.disconnect(seconds_ago=301)
+        workspace.runner = row.read()
     emit = AsyncMock()
     monkeypatch.setattr("common.realtime.emit_to_frontend", emit)
     await service.file_transfer.forward_files_list(

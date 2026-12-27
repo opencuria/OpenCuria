@@ -3789,6 +3789,19 @@
       "HarnessMessageEditIn": {
         "description": "Request schema for editing a user message and rerunning.\n\nWithout ``skill_ids`` the message keeps the skills it was sent with.",
         "properties": {
+          "client_message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.",
+            "title": "Client Message Id"
+          },
           "mode": {
             "default": "",
             "title": "Mode",
@@ -3826,6 +3839,19 @@
       "HarnessMessageIn": {
         "description": "Request schema for a follow-up prompt on a session.",
         "properties": {
+          "client_message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.",
+            "title": "Client Message Id"
+          },
           "mode": {
             "default": "",
             "title": "Mode",
@@ -3972,6 +3998,19 @@
       "HarnessScheduledMessageIn": {
         "description": "Request schema for a message sent into the conversation later.\n\nRun options apply when the message starts a new turn; a message arriving\nwhile the agent works steers the running turn instead.",
         "properties": {
+          "client_message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.",
+            "title": "Client Message Id"
+          },
           "mode": {
             "default": "",
             "title": "Mode",
@@ -4015,6 +4054,15 @@
       "HarnessScheduledMessageOut": {
         "description": "A message waiting to be sent into its conversation.",
         "properties": {
+          "client_message_ids": {
+            "default": [],
+            "description": "Ids under which the messages this one stands for were sent: each the client's own, or for one without that of its queue entry.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Client Message Ids",
+            "type": "array"
+          },
           "content": {
             "title": "Content",
             "type": "string"
@@ -4070,6 +4118,7 @@
           "status",
           "error",
           "skill_ids",
+          "client_message_ids",
           "created_at"
         ],
         "title": "HarnessScheduledMessageOut",
@@ -4097,6 +4146,19 @@
             "default": "build",
             "title": "Agent Name",
             "type": "string"
+          },
+          "client_message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.",
+            "title": "Client Message Id"
           },
           "connection_id": {
             "anyOf": [
@@ -4327,6 +4389,19 @@
       "HarnessSteerIn": {
         "description": "Request schema for a message sent into a running turn.",
         "properties": {
+          "client_message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.",
+            "title": "Client Message Id"
+          },
           "prompt": {
             "title": "Prompt",
             "type": "string"
@@ -4349,6 +4424,15 @@
       "HarnessSteerOut": {
         "description": "A queued (or withdrawn) message addressed to a running turn.",
         "properties": {
+          "client_message_ids": {
+            "default": [],
+            "description": "Ids under which the messages this one stands for were sent: each the client's own, or for one without that of its queue entry.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Client Message Ids",
+            "type": "array"
+          },
           "content": {
             "title": "Content",
             "type": "string"
@@ -4376,6 +4460,7 @@
           "id",
           "content",
           "skill_ids",
+          "client_message_ids",
           "created_at"
         ],
         "title": "HarnessSteerOut",
@@ -5686,6 +5771,93 @@
           "update_available"
         ],
         "title": "ImageVersionRefOut",
+        "type": "object"
+      },
+      "InstanceUpdateIn": {
+        "description": "What an instance admin may change.",
+        "properties": {
+          "check_enabled": {
+            "title": "Check Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "check_enabled"
+        ],
+        "title": "InstanceUpdateIn",
+        "type": "object"
+      },
+      "InstanceUpdateOut": {
+        "description": "The version of the installation and the hint at a newer one.",
+        "properties": {
+          "available": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          },
+          "changes_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changes Url"
+          },
+          "check_enabled": {
+            "title": "Check Enabled",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "finishing_runs": {
+            "title": "Finishing Runs",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "available",
+          "changes_url",
+          "command",
+          "check_enabled",
+          "checked_at",
+          "finishing_runs"
+        ],
+        "title": "InstanceUpdateOut",
         "type": "object"
       },
       "InvitationAcceptedOut": {
@@ -9345,10 +9517,31 @@
           "status": {
             "$ref": "#/components/schemas/RunnerStatus"
           },
+          "update": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunnerSelfUpdateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
           }
         },
         "required": [
@@ -9356,6 +9549,8 @@
           "name",
           "status",
           "organization_id",
+          "version",
+          "update",
           "connected_at",
           "disconnected_at",
           "qemu_min_vcpus",
@@ -9374,6 +9569,79 @@
           "updated_at"
         ],
         "title": "RunnerOut",
+        "type": "object"
+      },
+      "RunnerSelfUpdateOut": {
+        "description": "The update of a runner to the version of this backend.",
+        "properties": {
+          "auto_update": {
+            "title": "Auto Update",
+            "type": "boolean"
+          },
+          "available": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          },
+          "can_update": {
+            "title": "Can Update",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "",
+              "waiting",
+              "preparing",
+              "switching",
+              "done",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "too_old": {
+            "title": "Too Old",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available",
+          "state",
+          "target",
+          "reason",
+          "too_old",
+          "can_update",
+          "auto_update"
+        ],
+        "title": "RunnerSelfUpdateOut",
         "type": "object"
       },
       "RunnerStatus": {
@@ -9526,6 +9794,17 @@
       "RunnerUpdateIn": {
         "description": "Request schema for updating runner QEMU resource limits/defaults.",
         "properties": {
+          "auto_update": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Update"
+          },
           "instance": {
             "anyOf": [
               {
@@ -9700,6 +9979,19 @@
       "ScheduledTaskIn": {
         "description": "A new scheduled task in one of the caller's workspaces.",
         "properties": {
+          "client_message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.",
+            "title": "Client Message Id"
+          },
           "cron_expression": {
             "default": "",
             "title": "Cron Expression",
@@ -11517,7 +11809,7 @@
                 "type": "null"
               }
             ],
-            "description": "Socket.IO connection id of the client that uses the terminal. The terminal closes when that connection ends.",
+            "description": "Socket.IO connection id of the client that receives the terminal at once. Without it every connection of the user that watches the workspace does.",
             "title": "Client Id"
           },
           "cols": {
@@ -11801,6 +12093,25 @@
           "organizations"
         ],
         "title": "UserWithOrgsOut",
+        "type": "object"
+      },
+      "VersionOut": {
+        "description": "The version of the backend, for open tabs, apps and installers.",
+        "properties": {
+          "major": {
+            "title": "Major",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "major"
+        ],
+        "title": "VersionOut",
         "type": "object"
       },
       "VmMetricsOut": {
@@ -17105,7 +17416,7 @@
     },
     "/api/v1/harness/sessions/{session_id}/abort": {
       "post": {
-        "description": "Cancel the active run task and mark message/parts aborted.",
+        "description": "Cancel the active run task and mark message/parts aborted.\n\nA repeat with the same ``client_request_id`` is answered like the first one: it\ndoes not stop a run that started since.",
         "operationId": "apps_harness_api_sessions_abort_harness_session",
         "parameters": [
           {
@@ -17116,6 +17427,23 @@
               "format": "uuid",
               "title": "Session Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "client_request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Client Request Id"
             }
           }
         ],
@@ -17773,7 +18101,7 @@
     },
     "/api/v1/harness/sessions/{session_id}/permissions/{request_id}": {
       "post": {
-        "description": "Resolve a pending permission request (once|always|reject).",
+        "description": "Resolve a pending permission request (once|always|reject).\n\nA repeat with the same ``client_request_id`` is answered like the first one.",
         "operationId": "apps_harness_api_conversations_resolve_harness_permission",
         "parameters": [
           {
@@ -17794,6 +18122,23 @@
               "format": "uuid",
               "title": "Request Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "client_request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Client Request Id"
             }
           }
         ],
@@ -17886,7 +18231,7 @@
     },
     "/api/v1/harness/sessions/{session_id}/questions/{question_id}": {
       "post": {
-        "description": "Submit answers for a pending question request (resumes the tool).",
+        "description": "Submit answers for a pending question request (resumes the tool).\n\nA repeat with the same ``client_request_id`` is answered like the first one.",
         "operationId": "apps_harness_api_conversations_resolve_harness_question",
         "parameters": [
           {
@@ -17907,6 +18252,23 @@
               "format": "uuid",
               "title": "Question Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "client_request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Client Request Id"
             }
           }
         ],
@@ -18061,7 +18423,7 @@
     },
     "/api/v1/harness/sessions/{session_id}/scheduled-messages": {
       "post": {
-        "description": "Store a message the server sends at ``send_at``.\n\nAt that time it starts a turn like ``/message``, or steers the running turn\nlike ``/steer`` while the agent is working.",
+        "description": "Store a message the server sends at ``send_at``.\n\nAt that time it starts a turn like ``/message``, or steers the running turn\nlike ``/steer`` while the agent is working. A repeat with the same\n``client_message_id`` moves the message to its ``send_at``; 409\n``message_already_sent`` once it was sent or withdrawn.",
         "operationId": "apps_harness_api_scheduled_messages_schedule_harness_message",
         "parameters": [
           {
@@ -18164,7 +18526,7 @@
     },
     "/api/v1/harness/sessions/{session_id}/scheduled-messages/{message_id}": {
       "delete": {
-        "description": "Delete the message and return it, e.g. to edit it in the composer.",
+        "description": "Take the message back and return it, e.g. to edit it in the composer.",
         "operationId": "apps_harness_api_scheduled_messages_withdraw_harness_scheduled_message",
         "parameters": [
           {
@@ -18469,7 +18831,7 @@
     },
     "/api/v1/harness/sessions/{session_id}/steer": {
       "post": {
-        "description": "Queue a message the active run picks up at its next step boundary.\n\nAnswers 409 ``no_active_run`` when the run already ended; clients then\nsend the message as a regular prompt. A message still queued when the\nrun settles automatically starts a follow-up run.",
+        "description": "Queue a message the active run picks up at its next step boundary.\n\nAnswers 409 ``no_active_run`` when the run already ended; clients then\nsend the message as a regular prompt, with the same ``client_message_id``. A\nmessage still queued when the run settles automatically starts a follow-up run.\n409 ``message_already_sent``: a regular prompt already took this message.",
         "operationId": "apps_harness_api_sessions_steer_harness_session",
         "parameters": [
           {
@@ -18572,7 +18934,7 @@
     },
     "/api/v1/harness/sessions/{session_id}/steer/{steer_id}": {
       "delete": {
-        "description": "Remove a queued message; 404 ``not_found`` once the run consumed it.",
+        "description": "Remove a queued message; 404 ``not_found`` once the run consumed it.\n\nA repeat with the same ``client_request_id`` is answered like the first one.",
         "operationId": "apps_harness_api_sessions_withdraw_harness_steer",
         "parameters": [
           {
@@ -18593,6 +18955,23 @@
               "format": "uuid",
               "title": "Steer Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "client_request_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Client Request Id"
             }
           }
         ],
@@ -19286,6 +19665,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "security": [
@@ -19913,6 +20302,102 @@
         "summary": "Cancel Image Deletion",
         "tags": [
           "image-instances"
+        ]
+      }
+    },
+    "/api/v1/instance/update/": {
+      "get": {
+        "description": "Return the installed version and whether a newer release is out.\n\nOnce a day this asks the project's GitHub, for up to three seconds.",
+        "operationId": "apps_instance_api_get_instance_update",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceUpdateOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Get Instance Update",
+        "tags": [
+          "instance"
+        ]
+      },
+      "patch": {
+        "description": "Switch the daily check for a newer release on or off.",
+        "operationId": "apps_instance_api_change_instance_update",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstanceUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceUpdateOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Change Instance Update",
+        "tags": [
+          "instance"
         ]
       }
     },
@@ -24981,7 +25466,7 @@
         ]
       },
       "patch": {
-        "description": "Update per-runner QEMU resource defaults and limits (admin only).\n\n``instance`` hands the runner to the instance or to the active\norganization; only instance admins do that.",
+        "description": "Update per-runner QEMU resource defaults and limits (admin only).\n\n``auto_update`` lets the runner update by itself. ``instance`` hands the\nrunner to the instance or to the active organization; only instance admins\ndo that.",
         "operationId": "apps_runners_api_runners_update_runner",
         "parameters": [
           {
@@ -25068,7 +25553,7 @@
             "APIKeyInHeader": []
           }
         ],
-        "summary": "Update runner QEMU settings",
+        "summary": "Update runner settings",
         "tags": [
           "runners"
         ]
@@ -25430,6 +25915,81 @@
         ]
       }
     },
+    "/api/v1/runners/{runner_id}/update/": {
+      "post": {
+        "description": "Let the runner update itself, always to exactly the backend's version.\n\nWhoever manages the runner may do that. The runner fetches and verifies the\nrelease by itself; workspaces and agents go on. ``update.state`` tells how\nit goes. Repeating the call while an update is under way changes nothing.",
+        "operationId": "apps_runners_api_runners_start_runner_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "runner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Runner Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerOut"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "security": [
+          {
+            "JWTAuth": []
+          },
+          {
+            "APIKeyBearer": []
+          },
+          {
+            "APIKeyInHeader": []
+          }
+        ],
+        "summary": "Update a runner to the version of this backend",
+        "tags": [
+          "runners"
+        ]
+      }
+    },
     "/api/v1/scheduled-tasks/": {
       "get": {
         "description": "List the caller's scheduled tasks in the organization.",
@@ -25504,7 +26064,7 @@
         ]
       },
       "post": {
-        "description": "Schedule a prompt in one of the caller's workspaces.",
+        "description": "Schedule a prompt in one of the caller's workspaces.\n\nA repeat with the same ``client_message_id`` creates nothing twice; 409\n``message_already_sent`` when the task ran or was deleted since.",
         "operationId": "apps_scheduled_tasks_api_create_scheduled_task",
         "parameters": [],
         "requestBody": {
@@ -25563,6 +26123,18 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "security": [
@@ -26195,6 +26767,29 @@
         "summary": "Save (upsert) the org-wide subagent depth config",
         "tags": [
           "harness"
+        ]
+      }
+    },
+    "/api/v1/version/": {
+      "get": {
+        "description": "Tell clients and installers which version answers them.",
+        "operationId": "config_urls_version",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Version",
+        "tags": [
+          "health"
         ]
       }
     },
@@ -30525,7 +31120,7 @@
     },
     "/api/v1/workspaces/{workspace_id}/terminal/": {
       "post": {
-        "description": "Start an interactive PTY terminal in a workspace VM.",
+        "description": "Start an interactive PTY terminal in a workspace VM.\n\nIt belongs to the user: ``terminal:started`` names it, and any connection of\nthe user goes on with it after ``frontend:terminal_attach``. Without a\nconnection it ends after 15 minutes.",
         "operationId": "apps_runners_api_interactive_sessions_start_terminal",
         "parameters": [
           {

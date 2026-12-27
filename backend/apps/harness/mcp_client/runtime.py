@@ -207,6 +207,14 @@ class McpRuntime:
         #: Website logins are attached and the guest has a Linux desktop.
         self._browser_logins = False
 
+    @property
+    def holds_desktop(self) -> bool:
+        """Whether one of its servers works on the workspace's desktop now."""
+        leases = [connection.desktop_lease for connection in self.connections]
+        return any(lease is not None and lease.held for lease in leases) or any(
+            child.holds_desktop for child in self._child_order
+        )
+
     async def execution_accessor(
         self, accessor: WorkspaceAccessor
     ) -> ExecutionEnvironmentAccessor:

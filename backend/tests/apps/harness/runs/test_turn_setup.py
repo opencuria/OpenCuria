@@ -20,6 +20,7 @@ from apps.harness.agent_settings.service import (
     ComputerUseSettings,
 )
 from apps.harness.browser.secrets import WorkspaceLoginSecrets
+from apps.harness.contracts.handover import PauseGate
 from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client.discovery import McpServerHealthError
 from apps.harness.mcp_client.reload import PluginReloader, PluginSource
@@ -139,22 +140,33 @@ class Interactions(InteractionService):
 async def test_gate_callbacks_ask_for_the_bound_turn() -> None:
     interactions = Interactions()
     turn = _turn()
-    gates = turn_setup.gate_callbacks(interactions, turn["session"], turn["assistant"])
+    pause = PauseGate()
+    gates = turn_setup.gate_callbacks(
+        interactions, turn["session"], turn["assistant"], pause
+    )
 
     assert await gates.on_permission(tool="bash", action="ls") == "allow"
-    assert await gates.on_question(call_id="c1", questions=[{"q": "?"}]) == [["yes"]]
+    answers = await gates.on_question(
+        call_id="c1", questions=[{"q": "?"}], repeated=True
+    )
+    assert answers == [["yes"]]
     assert interactions.asked == [
         (
             "permission",
             turn["session"],
             turn["assistant"],
-            {"tool": "bash", "action": "ls"},
+            {"tool": "bash", "action": "ls", "pause": pause, "repeated": False},
         ),
         (
             "question",
             turn["session"],
             turn["assistant"],
-            {"call_id": "c1", "questions": [{"q": "?"}]},
+            {
+                "call_id": "c1",
+                "questions": [{"q": "?"}],
+                "pause": pause,
+                "repeated": True,
+            },
         ),
     ]
 

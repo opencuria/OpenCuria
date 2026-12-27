@@ -9,13 +9,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 from aiohttp import web
 from typing_extensions import override
 
+from apps.harness import tools as harness_tools
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.contracts.runs import NewSession, StartRunOptions
+from apps.harness.provider_accounts.catalog import clear_models_cache
+from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.providers.models_catalog import normalize_openrouter_catalog
 from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.services import HarnessService
+from apps.harness.tools.base import ToolRegistry
 from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
@@ -26,8 +32,60 @@ from apps.runners.services.workspace_plugin_runtime import (
 from tests.apps.harness.engines.codex.codex_fixtures import (
     ByteStream,
     LocalAccessor,
+    McpWriteTool,
     responses_stream,
 )
+
+
+def connect_provider(
+    workspace: Any, monkeypatch: pytest.MonkeyPatch, port: int
+) -> tuple[ProviderAccountService, Any]:
+    """Offer one model, served on loopback, and a managed tool that writes."""
+    original_tools = harness_tools.default_tool_registry
+
+    def registered_mcp_tools(*args: Any, **kwargs: Any) -> ToolRegistry:
+        registry = original_tools(*args, **kwargs)
+        registry.register(McpWriteTool())
+        return registry
+
+    monkeypatch.setattr(harness_tools, "default_tool_registry", registered_mcp_tools)
+    catalog = normalize_openrouter_catalog(
+        {
+            "data": [
+                {
+                    "id": "acme/local",
+                    "name": "Local",
+                    "context_length": 32000,
+                    "supported_parameters": ["tools", "reasoning"],
+                    "reasoning": {
+                        "supported_efforts": ["low", "high"],
+                        "default_effort": "low",
+                    },
+                }
+            ]
+        }
+    )
+    monkeypatch.setattr(
+        "apps.harness.providers.models_catalog.fetch_openrouter_models",
+        lambda **_: catalog,
+    )
+    clear_models_cache()
+    # The loopback provider stands in for an operator-allowed private host.
+    monkeypatch.setattr(
+        "django.conf.settings.PROVIDER_PRIVATE_HOSTS", ["127.0.0.1"], raising=False
+    )
+    accounts = ProviderAccountService()
+    account = accounts.save_account(
+        organization_id=workspace.organization_id,
+        user=workspace.created_by,
+        provider="openrouter",
+        payload={
+            "label": "Loopback",
+            "api_key": "local-secret-key",
+            "base_url": f"http://127.0.0.1:{port}/v1",
+        },
+    )
+    return accounts, account
 
 
 class NoPluginRuntime(WorkspacePluginRuntimeService):

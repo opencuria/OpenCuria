@@ -6,12 +6,14 @@ import pytest
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
+from apps.harness.models.sessions import HarnessSession
 from apps.organizations.models import Membership, MembershipRole, Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.runners.models.workspaces import Workspace
 from apps.scheduled_tasks import api as scheduled_tasks_api
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
+from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
 from common.utils import generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 from common.workspace_sharing import WorkspaceSharing
@@ -150,6 +152,137 @@ def test_create_list_and_pause_schedule_owner_scoped(schedule_api_setup, monkeyp
     )
     assert paused.status_code == 200, paused.content
     assert paused.json()["enabled"] is False
+
+
+@pytest.fixture
+def repeats(schedule_api_setup, monkeypatch):
+    """Create the same one-time task as often as asked, at the given time."""
+    from apps.harness.services import HarnessService
+
+    monkeypatch.setattr(
+        HarnessService,
+        "validate_provider_for_run",
+        lambda self, organization_id, session, provider=None: "openrouter/test",
+    )
+    org, owner, _, workspace = schedule_api_setup
+    client = schedule_client(owner, org, [APIKeyPermission.HARNESS_RUN.value])
+    message_id = str(uuid.uuid4())
+
+    def create(local_time: str = "09:15", **values: object):
+        return client.post(
+            "/api/v1/scheduled-tasks/",
+            data={
+                "name": "Later",
+                "workspace_id": str(workspace.id),
+                "prompt": "Review changes",
+                "recurrence": "once",
+                "run_date": "2099-01-01",
+                "local_time": local_time,
+                "client_message_id": message_id,
+                **values,
+            },
+            content_type="application/json",
+        )
+
+    return create
+
+
+def test_a_repeated_creation_keeps_one_task_at_the_time_asked_last(repeats) -> None:
+    first, again = repeats(), repeats()
+    assert (first.status_code, again.status_code) == (201, 201), first.content
+    assert again.json() | {"updated_at": ""} == first.json() | {"updated_at": ""}
+    moved = repeats("10:30")
+    assert (moved.json()["id"], moved.json()["local_time"]) == (
+        first.json()["id"],
+        "10:30",
+    )
+    assert ScheduledTask.objects.count() == 1
+    another = repeats(client_message_id=str(uuid.uuid4()))
+    unnamed = [repeats(client_message_id=None) for _ in range(2)]
+    ids = {first.json()["id"], *(task.json()["id"] for task in (another, *unnamed))}
+    assert len(ids) == ScheduledTask.objects.count() == 4
+
+
+def test_a_repeated_creation_takes_what_was_edited_since(repeats) -> None:
+    """The user corrected the text after the first answer got lost."""
+    first = repeats()
+    edited = repeats(prompt="Check the logs instead", name="Logs")
+    assert edited.status_code == 201, edited.content
+    task = ScheduledTask.objects.get()
+    assert (str(task.id), task.prompt, task.name) == (
+        first.json()["id"],
+        "Check the logs instead",
+        "Logs",
+    )
+
+
+def test_a_task_whose_time_comes_during_the_repeat_is_not_moved(
+    repeats, monkeypatch
+) -> None:
+    """It would run a second time at the new time."""
+    assert repeats().status_code == 201
+    read = ScheduledTaskRepository.get_for_owner
+
+    def read_just_before_it_runs(*args, **kwargs):
+        task = read(*args, **kwargs)
+        assert task is not None
+        assert ScheduledTaskRepository.claim(
+            task, scheduled_for=task.next_run_at, next_run_at=None
+        )
+        return task
+
+    monkeypatch.setattr(
+        ScheduledTaskRepository, "get_for_owner", staticmethod(read_just_before_it_runs)
+    )
+    refused = repeats("10:30")
+    assert (refused.status_code, refused.json()["code"]) == (
+        409,
+        "message_already_sent",
+    )
+    assert not ScheduledTask.objects.get().enabled
+
+
+@pytest.mark.parametrize("since", [{"enabled": False}, {"is_deleted": True}])
+def test_a_task_that_ran_or_was_deleted_is_not_created_again(repeats, since) -> None:
+    assert repeats().status_code == 201
+    ScheduledTask.objects.update(**since)
+    refused = repeats()
+    assert (refused.status_code, refused.json()["code"]) == (
+        409,
+        "message_already_sent",
+    )
+    assert ScheduledTask.objects.count() == 1
+
+
+def test_a_message_that_started_a_chat_is_not_scheduled_as_well(
+    repeats, schedule_api_setup
+) -> None:
+    """Its sender saw no answer and chose "Send later" for the same text."""
+    org, owner, _, workspace = schedule_api_setup
+    message_id = uuid.uuid4()
+    HarnessSession.objects.create(
+        id=uuid.uuid5(workspace.id, f"{owner.id}:{message_id}"),
+        workspace_id=workspace.id,
+        organization_id=org.id,
+    )
+    refused = repeats(client_message_id=str(message_id))
+    assert (refused.status_code, refused.json()["code"]) == (
+        409,
+        "message_already_sent",
+    )
+    assert not ScheduledTask.objects.exists()
+
+
+def test_the_message_id_of_one_member_never_finds_the_task_of_another(
+    repeats, schedule_api_setup
+) -> None:
+    mine = repeats().json()["id"]
+    _, _, stranger, workspace = schedule_api_setup
+    Workspace.objects.filter(id=workspace.id).update(created_by=stranger)
+    APIKey.objects.update(user=stranger)
+    theirs = repeats()
+    assert theirs.status_code == 201, theirs.content
+    assert theirs.json()["id"] != mine
 
 
 def test_patch_moves_schedule_to_another_owned_workspace(

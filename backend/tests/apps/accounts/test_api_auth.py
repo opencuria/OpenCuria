@@ -12,12 +12,14 @@ from ninja.errors import AuthenticationError
 from apps.accounts.api_auth import (
     API_KEY_ATTRIBUTE,
     LOGIN_SESSION_ATTRIBUTE,
+    JWTAuth,
     authenticated_user,
     check_api_key_permission,
     entry_grant,
     login_session_id,
 )
-from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.auth_backends import DjangoJWTBackend
+from apps.accounts.models import APIKey, APIKeyPermission, LoginSession
 from common.tickets import EntryGrant
 from tests.apps.accounts.factories import create_user
 
@@ -41,6 +43,18 @@ def test_authenticated_user_answers_401_without_an_account(rf: RequestFactory) -
         authenticated_user(request)
 
     assert error.value.status_code == 401
+
+
+def test_a_token_signs_the_request_in_as_its_user_and_session(
+    rf: RequestFactory,
+) -> None:
+    user = create_user("signed-in@example.com")
+    token = DjangoJWTBackend().generate_tokens(user).access_token
+    request = rf.get("/")
+
+    assert JWTAuth().authenticate(request, token) == user
+    assert request.user == user
+    assert login_session_id(request) == LoginSession.objects.get(user=user).id
 
 
 def test_jwt_requests_pass_every_api_key_permission_check(rf: RequestFactory) -> None:

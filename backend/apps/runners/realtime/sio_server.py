@@ -14,13 +14,17 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any, TypeVar
 
 import socketio
 import structlog
 from asgiref.sync import sync_to_async
+from django.db import InterfaceError, OperationalError
 from socketio.exceptions import ConnectionRefusedError as ConnectionRefused
 
+from apps.runners.domain.runner_presence import RunnerRegistration
+from apps.runners.domain.runner_update import NO_UPDATE, ReportedUpdate
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.disposition import DispositionService
 from apps.runners.services.infra.desktop_tunnels import (
@@ -31,18 +35,35 @@ from apps.runners.services.infra.desktop_tunnels import (
 from apps.runners.services.reply_routing import (
     RPC_REPLY_EVENTS,
     STREAM_REPLY_EVENTS,
-    notify_runner_disconnected,
+    announce_runner,
     route_runner_reply,
 )
 from apps.runners.services.storage import StorageService
+from common.database_outages import outlast_outage
+from common.exceptions import AuthenticationError
 from common.generated import realtime_runner as protocol
 from common.realtime import get_sio_server
 from common.realtime_contract import parse_payload
+from common.runner_reply_relay import ReplyDelivery
 from common.shared_reads import SharedReads
 
 P = TypeVar("P")
 
+#: Bounds of what a runner says about itself.
+_NAME_LENGTH = 64
+_MAX_CAPABILITIES = 64
+
 logger = structlog.get_logger(__name__)
+
+#: Replies that are followed by the request's result.
+_PARTIAL_REPLIES = frozenset({protocol.HARNESS_READ_FILE_CHUNK})
+
+#: What a query raises while the database restarts or cannot be reached.
+_DATABASE_AWAY = (OperationalError, InterfaceError)
+
+#: How long the events of a session wait for its check. The runner sends terminal
+#: output and desktop frames once, and in order: all of them wait together.
+_SESSION_CHECK_SECONDS = 5.0
 
 #: A runner event handler: socket id, authenticated runner id, parsed payload.
 Handler = Callable[[str, str, P], Awaitable[None]]
@@ -68,9 +89,13 @@ def create_sio_app(
 
 async def _read_current(key: tuple[str, str, bool]) -> bool:
     runner_id, sid, require_online = key
-    return await sync_to_async(
+    check = sync_to_async(
         get_runner_service().runner_lifecycle.is_current_runner_session
-    )(runner_id, sid, require_online=require_online)
+    )
+    return await outlast_outage(
+        partial(check, runner_id, sid, require_online=require_online),
+        seconds=_SESSION_CHECK_SECONDS,
+    )
 
 
 #: Whether a session is its runner's current one. Streams and terminals send
@@ -92,10 +117,20 @@ async def _require_runner_id(
     if not runner_id:
         logger.warning("runner_event_unauthenticated", event_name=event, sid=sid)
         return None
-    current = await _CURRENT_SESSIONS(
-        (str(runner_id), sid, event != protocol.RUNNER_HEARTBEAT)
-    )
-    return str(runner_id) if current else None
+    heartbeat = event == protocol.RUNNER_HEARTBEAT
+    if await _CURRENT_SESSIONS((str(runner_id), sid, not heartbeat)):
+        return str(runner_id)
+    if heartbeat:
+        # Nothing this session sends counts any more. Closing it lets a runner
+        # that knows no newer one (two connects overtook each other) start over.
+        logger.warning("runner_session_superseded", runner_id=runner_id, sid=sid)
+        await sio.disconnect(sid)
+    return None
+
+
+def _log_unchecked(event: str, exc: Exception) -> None:
+    """Log a reply whose sender could not be looked up; the runner keeps it."""
+    logger.warning("runner_reply_unchecked", event_name=event, error=type(exc).__name__)
 
 
 def _on(
@@ -106,12 +141,20 @@ def _on(
     """Register *handle* for an authenticated runner event with a valid payload."""
 
     async def receive(sid: str, data: object) -> None:
-        runner_id = await _require_runner_id(sio, sid, event)
-        if not runner_id:
-            return
-        payload = parse_payload(event, data)
-        if payload is not None:
-            await handle(sid, runner_id, payload)
+        try:
+            runner_id = await _require_runner_id(sio, sid, event)
+            payload = parse_payload(event, data) if runner_id else None
+            if runner_id and payload is not None:
+                await handle(sid, runner_id, payload)
+        except Exception:
+            # For example while the database is away.
+            logger.exception(
+                "runner_event_failed", event_name=event, sid=sid, secret_safe=True
+            )
+            if event == protocol.RUNNER_REGISTER:
+                # Sent once per connection, and nothing goes on without it: the
+                # runner connects again.
+                await sio.disconnect(sid)
 
     sio.on(event, receive)
 
@@ -120,15 +163,31 @@ def _on_reply(
     sio: socketio.AsyncServer,
     event: protocol.RunnerToBackendEvent[Any],
 ) -> None:
-    """Route an RPC reply to its owning domain service (local or relayed)."""
+    """Route an RPC reply to its owning domain service (local or relayed).
+
+    The waiter acknowledges the result it takes. A result nobody waits for any
+    more is acknowledged here, so the runner need not keep it.
+    """
 
     async def receive(sid: str, data: object) -> None:
-        runner_id = await _require_runner_id(sio, sid, event)
+        try:
+            runner_id = await _require_runner_id(sio, sid, event)
+        except _DATABASE_AWAY as exc:
+            # The request is repeated, and the runner answers it once more.
+            _log_unchecked(event, exc)
+            return
         payload = parse_payload(event, data) if runner_id else None
-        if runner_id and payload is not None:
-            await route_runner_reply(
-                event, dict(payload), runner_id, service=get_runner_service()
-            )
+        if not runner_id or payload is None:
+            return
+        delivery = await route_runner_reply(
+            event, dict(payload), runner_id, service=get_runner_service()
+        )
+        if delivery is not ReplyDelivery.CLOSED or event in _PARTIAL_REPLIES:
+            return
+        session = await sio.get_session(sid)
+        if session.get("resumes"):
+            ack: protocol.RequestAck = {"request_ids": [str(payload["request_id"])]}
+            await sio.emit(protocol.REQUEST_ACK, ack, to=sid)
 
     sio.on(event, receive)
 
@@ -137,19 +196,31 @@ def _on_stream_reply(
     sio: socketio.AsyncServer,
     event: protocol.RunnerToBackendCall[Any, Any],
 ) -> None:
-    """Route a stream reply and answer the runner's ack callback."""
+    """Route a stream reply and answer the runner's ack callback.
+
+    Only the process that owns the stream says that it is closed; every other
+    refusal leaves the reply with the runner, which sends it again.
+    """
 
     async def receive(sid: str, data: object) -> protocol.StreamReplyAck:
-        runner_id = await _require_runner_id(sio, sid, event)
+        try:
+            runner_id = await _require_runner_id(sio, sid, event)
+        except _DATABASE_AWAY as exc:
+            _log_unchecked(event, exc)
+            return {"ok": False, "error": "unavailable"}
         if not runner_id:
             return {"ok": False, "error": "unauthenticated"}
         payload = parse_payload(event, data)
         if payload is None:
-            return {"ok": False}
-        accepted = await route_runner_reply(
+            return {"ok": False, "error": "invalid"}
+        delivery = await route_runner_reply(
             event, dict(payload), runner_id, service=get_runner_service()
         )
-        return {"ok": bool(accepted)}
+        if delivery is ReplyDelivery.ACCEPTED:
+            return {"ok": True}
+        if delivery is ReplyDelivery.CLOSED:
+            return {"ok": False, "closed": True, "error": "closed"}
+        return {"ok": False, "error": "unavailable"}
 
     sio.on(event, receive)
 
@@ -158,8 +229,9 @@ def _register_event_handlers(sio: socketio.AsyncServer) -> None:
     """Register the connection handlers and every runner→backend event."""
     sio.on("connect", _connect_handler(sio))
     sio.on("disconnect", _disconnect)
-    _on(sio, protocol.RUNNER_REGISTER, _runner_register)
+    _on(sio, protocol.RUNNER_REGISTER, _runner_register_handler(sio))
     _on(sio, protocol.RUNNER_HEARTBEAT, _runner_heartbeat)
+    _on(sio, protocol.RUNNER_UPDATE_STATUS, _runner_update_status)
     _on(sio, protocol.RUNNER_INVENTORY, _runner_inventory)
     _on(sio, protocol.RUNNER_SYSTEM_METRICS, _runner_system_metrics)
     _on(sio, protocol.OPERATION_HEARTBEAT, _operation_heartbeat)
@@ -209,11 +281,21 @@ def _connect_handler(
             runner = await sync_to_async(service.runner_lifecycle.authenticate_runner)(
                 token
             )
-        except Exception as exc:
+            await sync_to_async(service.runner_lifecycle.connect_runner)(
+                runner, sid=sid
+            )
+        except AuthenticationError as exc:
             logger.warning("runner_connection_rejected", reason="token", sid=sid)
             raise ConnectionRefused("Invalid API token") from exc
-
-        await sync_to_async(service.runner_lifecycle.register_runner)(runner, sid=sid)
+        except _DATABASE_AWAY as exc:
+            # Says nothing about the token: the runner tries again.
+            logger.warning(
+                "runner_connection_rejected",
+                reason="database",
+                error=type(exc).__name__,
+                sid=sid,
+            )
+            raise ConnectionRefused("The backend is not ready") from exc
         # Store runner_id in the session for later lookups
         await sio.save_session(sid, {"runner_id": str(runner.id)})
         logger.info("runner_connected", runner_id=str(runner.id), sid=sid)
@@ -227,7 +309,7 @@ async def _disconnect(sid: str) -> None:
     service = get_runner_service()
     runner_id = await sync_to_async(service.runner_lifecycle.unregister_runner)(sid)
     if runner_id:
-        await notify_runner_disconnected(runner_id)
+        await announce_runner(runner_id)
     logger.info("runner_disconnected", sid=sid)
 
 
@@ -252,50 +334,86 @@ def _deleted_runner(event: str, runner_id: str, sid: str) -> None:
     )
 
 
-async def _runner_register(
-    sid: str, runner_id: str, data: protocol.RunnerRegister
-) -> None:
-    """Handle runner registration with runtime capabilities.
+def _runner_register_handler(
+    sio: socketio.AsyncServer,
+) -> Handler[protocol.RunnerRegister]:
+    """Return the handler that records what a connected runner says it can do."""
 
-    The DB worker owns lifecycle delivery. Result replay from the runner runs
-    before its first heartbeat; reconnect never authorizes cleanup.
-    """
-    runner = await sync_to_async(
-        get_runner_service().runner_lifecycle.get_runner_or_none
-    )(uuid.UUID(runner_id))
-    if runner is None:
-        _deleted_runner(protocol.RUNNER_REGISTER, runner_id, sid)
-        return
-    await sync_to_async(get_runner_service().runner_lifecycle.register_runner)(
-        runner, sid=sid, desktop_epoch=data["desktop_leases"]["epoch"]
+    async def runner_register(
+        sid: str, runner_id: str, data: protocol.RunnerRegister
+    ) -> None:
+        """Make the session usable: requests and streams go on from here.
+
+        The DB worker owns lifecycle delivery. Result replay from the runner
+        runs before its first heartbeat; reconnect never authorizes cleanup.
+        """
+        runner = await sync_to_async(
+            get_runner_service().runner_lifecycle.register_runner
+        )(
+            uuid.UUID(runner_id),
+            sid,
+            _registration(data),
+            desktop_epoch=data["desktop_leases"]["epoch"],
+        )
+        if runner is None:
+            logger.warning("runner_registration_outdated", runner_id=runner_id, sid=sid)
+            return
+        await sio.save_session(
+            sid, {"runner_id": runner_id, "resumes": runner.resumes_work}
+        )
+        await announce_runner(runner_id)
+
+    return runner_register
+
+
+def _registration(data: protocol.RunnerRegister) -> RunnerRegistration:
+    """Read a registration; what does not fit its columns is cut off."""
+    capabilities = [
+        name for name in data.get("capabilities", []) if len(name) <= _NAME_LENGTH
+    ]
+    return RunnerRegistration(
+        process_epoch=data["inventory_epoch"][:_NAME_LENGTH],
+        version=data.get("version", "")[:_NAME_LENGTH],
+        capabilities=tuple(sorted(set(capabilities))[:_MAX_CAPABILITIES]),
+        update=_reported_update(data.get("update")),
+    )
+
+
+def _reported_update(update: protocol.RunnerUpdateState | None) -> ReportedUpdate:
+    if update is None:
+        return NO_UPDATE
+    return ReportedUpdate(update["state"], update["target"], update.get("reason", ""))
+
+
+async def _runner_update_status(
+    _sid: str, runner_id: str, data: protocol.RunnerUpdateState
+) -> None:
+    """Record how the update of a runner goes on."""
+    await sync_to_async(get_runner_service().runner_updates.record)(
+        uuid.UUID(runner_id), _reported_update(data)
     )
 
 
 async def _runner_heartbeat(
     sid: str, runner_id: str, data: protocol.RunnerHeartbeat
 ) -> None:
-    """Refresh liveness, renew terminal leases and reconcile workspace states."""
+    """Refresh liveness, reconcile workspace states and follow the updates."""
     service = get_runner_service()
-    runner = await sync_to_async(
-        get_runner_service().runner_lifecycle.get_runner_or_none
-    )(uuid.UUID(runner_id))
+    runner = await sync_to_async(service.runner_lifecycle.get_runner_or_none)(
+        uuid.UUID(runner_id)
+    )
     if runner is None:
         _deleted_runner(protocol.RUNNER_HEARTBEAT, runner_id, sid)
         return
     # Refresh transport liveness before potentially slow reconciliation.
     await sync_to_async(service.runner_lifecycle.record_runner_heartbeat)(runner)
-    # Leases lapse on the runner unless an attached client is confirmed.
-    try:
-        await service.terminal_sessions.renew_terminal_leases(runner)
-    except Exception:
-        logger.exception(
-            "terminal_lease_renewal_failed", runner_id=runner_id, secret_safe=True
-        )
+    await service.runner_updates.follow_up(runner)
     if not data["workspace_states_observed"]:
         return
     credential_sync_ids = await sync_to_async(
         service.heartbeat_reconciler.handle_heartbeat
     )(runner=runner, workspaces=data["workspaces"])
+    service.session_store.note_desktop_report(runner_id, sid)
     # Async verify pass for heartbeat-vanished process rows: the sync
     # heartbeat only stashes candidates (no RPCs allowed there); this
     # resolves them against the runner: live rows reattach as RUNNING,
@@ -397,37 +515,24 @@ async def _workspace_error(
 async def _terminal_started(
     _sid: str, runner_id: str, data: protocol.TerminalStarted
 ) -> None:
-    """Route a started PTY to the client that requested it."""
+    """Hand a started PTY to the user that requested it."""
     await get_runner_service().terminal_sessions.handle_terminal_started(
-        task_id=data["task_id"],
-        workspace_id=data["workspace_id"],
-        terminal_id=data["terminal_id"],
-        runner_id=runner_id,
+        runner_id, data
     )
 
 
 async def _terminal_output(
     _sid: str, runner_id: str, data: protocol.TerminalOutput
 ) -> None:
-    """Forward PTY output to the frontend."""
-    await get_runner_service().terminal_sessions.handle_terminal_output(
-        workspace_id=data["workspace_id"],
-        terminal_id=data["terminal_id"],
-        data=data["data"],
-        runner_id=runner_id,
-    )
+    """Forward PTY output to the attached clients."""
+    await get_runner_service().terminal_sessions.handle_terminal_output(runner_id, data)
 
 
 async def _terminal_closed(
     _sid: str, runner_id: str, data: protocol.TerminalClosed
 ) -> None:
-    """Drop the route of an ended PTY."""
-    await get_runner_service().terminal_sessions.handle_terminal_closed(
-        workspace_id=data["workspace_id"],
-        terminal_id=data["terminal_id"],
-        runner_id=runner_id,
-        reason=data["reason"],
-    )
+    """Tell the attached clients that a PTY ended."""
+    await get_runner_service().terminal_sessions.handle_terminal_closed(runner_id, data)
 
 
 # --- Desktop ----------------------------------------------------------------

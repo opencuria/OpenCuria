@@ -45,4 +45,4 @@ def test_static_files_are_served_from_the_apps_without_collectstatic(
 
     assert response.status_code == 200
     assert response.headers["Content-Type"].startswith("text/css")
-    response.close()
+    assert b"".join(response)

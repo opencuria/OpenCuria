@@ -12,6 +12,7 @@ from apps.harness.contracts.runs import NewSession
 from apps.harness.interactions.service import InteractionService
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
@@ -95,6 +96,7 @@ async def test_resolve_requires_pending_request_from_same_session(
             request_id=uuid.uuid4() if state == "missing" else row.id,
             response="reject",
         )
+    row.refresh_from_db()
     previous_status = row.status
     with pytest.raises(NotFoundError):
         await resolve
@@ -130,7 +132,7 @@ async def test_question_rejection_wakes_waiter(
     row = QuestionRequestRepository.get_by_id(uuid.UUID(pending["request_id"]))
     assert row is not None
     assert row.status == "rejected"
-    assert service._pending_questions == {}
+    assert service._awaited == set()
     assert events[-1] == (
         "harness.question_required",
         {
@@ -159,7 +161,7 @@ async def test_cancelled_question_rejects_persistence_and_clears_waiter(
     assert row is not None
     assert row.status == "rejected"
     assert row.answers == []
-    assert service._pending_questions == {}
+    assert service._awaited == set()
     assert events[-1][1]["status"] == "rejected"
 
 
@@ -220,9 +222,12 @@ async def test_message_edit_cancels_only_removed_interaction_waiters(
             for title in ("Removed?", "Keep?")
         ]
 
+        # Whatever changes the rows wakes the waits: removed ones end.
+        PermissionRequest.objects.filter(id=permission["request_id"]).delete()
+        QuestionRequest.objects.filter(id=removed["request_id"]).delete()
         service.cancel_waiters(
             [uuid.UUID(permission["request_id"])],
-            [uuid.UUID(removed["request_id"])],
+            [uuid.UUID(removed["request_id"]), uuid.UUID(kept["request_id"])],
         )
         for task in tasks[:2]:
             with pytest.raises(asyncio.CancelledError):
@@ -268,15 +273,50 @@ async def test_resolve_question_decodes_multi_select_answers(
             {"question": "Name?"},
         ],
     )
-    future: asyncio.Future[list[Any]] = asyncio.get_running_loop().create_future()
-    service.interactions._pending_questions[str(request.id)] = future
-
     await service.interactions.resolve_question(
         session=session,
         question_id=request.id,
         answers=["Python\x00Go\x00my own", "Ada"],
     )
 
-    assert future.result() == ["Python, Go, my own", "Ada"]
     stored = await sync_to_async(QuestionRequest.objects.get)(id=request.id)
     assert stored.answers == ["Python, Go, my own", "Ada"]
+
+
+async def test_ending_sessions_rejects_only_what_nobody_answered(
+    interaction_setup: InteractionSetup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The user may answer while the run ends; keys of other work are no sessions."""
+    service, session, _, events, _ = interaction_setup
+    answered, waiting = [
+        PermissionRequestRepository.create(
+            organization_id=session.organization_id,
+            session_id=session.id,
+            workspace_id=session.workspace_id,
+            tool="bash",
+            pattern=pattern,
+        )
+        for pattern in ("ls", "pwd")
+    ]
+    question = QuestionRequestRepository.create(
+        organization_id=session.organization_id,
+        session_id=session.id,
+        workspace_id=session.workspace_id,
+        questions=[{"question": "Go?"}],
+    )
+    seen = list(PermissionRequestRepository.list_pending_for_session(session.id))
+    monkeypatch.setattr(
+        service.permissions.requests, "list_pending_for_session", lambda _id: seen
+    )
+    PermissionRequestRepository.mark_resolved(answered, approved=True, remember="once")
+
+    await service.reject_sessions({"not-a-session"})
+    assert not events
+    await service.reject_sessions({"not-a-session", str(session.id)})
+
+    assert [
+        (data["request_id"], data.get("decision", data.get("status")))
+        for _, data in events
+    ] == [(str(waiting.id), "reject"), (str(question.id), "rejected")]
+    await answered.arefresh_from_db()
+    assert answered.status == "approved"

@@ -17,6 +17,7 @@ from claude_agent_sdk.types import (
 from typing_extensions import override
 
 from apps.harness.access.base import RuntimeArtifactDamagedError
+from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.catalog import (
     CLAUDE_CODE_CLI_VERSION,
 )
@@ -24,6 +25,7 @@ from apps.harness.engines.claude import session_files
 from apps.harness.engines.claude.engine import ClaudeEngine, ClaudeSession
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
 from apps.harness.tools import default_tool_registry
+from tests.apps.harness.engines.claude.bridge_fixtures import continued
 from tests.apps.harness.engines.claude.claude_fixtures import (
     FixtureSessionStore,
 )
@@ -311,3 +313,31 @@ async def test_restored_transcripts_are_bounded(monkeypatch, where) -> None:
     engine, _, _ = _restoring(store, monkeypatch)
     with pytest.raises(ClaudeTranscriptError, match="restore limit"):
         await engine._restore_transcript(external_id=EXTERNAL, config_dir="/cfg")
+
+
+@pytest.mark.parametrize("goes_on", [True, False])
+async def test_only_a_turn_that_goes_on_gets_its_deferred_call(
+    monkeypatch, goes_on
+) -> None:
+    """A new message must not carry out what an abandoned turn left open."""
+    store = FixtureSessionStore()
+    mark = {"type": "hook_deferred_tool", "toolUseID": "a"}
+    await _seed(
+        store,
+        "",
+        {"type": "user", "uuid": "1", "parentUuid": None},
+        {"type": "attachment", "uuid": "2", "parentUuid": "1", "attachment": mark},
+        {"type": "user", "uuid": "3", "parentUuid": "2"},
+    )
+    engine, written, _ = _restoring(store, monkeypatch)
+    if goes_on:
+        engine._options = RunOptions()
+        engine.external_session_id = ""
+        continued(engine)
+    await engine._restore_transcript(external_id=EXTERNAL, config_dir="/cfg")
+    (transcript,) = written.values()
+    rows = [json.loads(line) for line in transcript.splitlines()]
+    assert [(row["uuid"], row["parentUuid"]) for row in rows] == (
+        [("1", None), ("2", "1"), ("3", "2")] if goes_on else [("1", None), ("3", "1")]
+    )
+    assert engine._begun_entries == 3

@@ -49,7 +49,7 @@ class Proxy:
 
 async def warm_up(config, proxy: Proxy, *keys: str) -> PreviewHosts:
     hosts = PreviewHosts(
-        configuration=lambda: config, transport=httpx.MockTransport(proxy)
+        configuration=lambda: config, network=lambda: httpx.MockTransport(proxy)
     )
     for key in keys:
         hosts.warm_up(key)
@@ -82,7 +82,7 @@ async def test_nobody_waits_for_a_visit():
     proxy = Proxy()
     proxy.release.clear()
     hosts = PreviewHosts(
-        configuration=lambda: DOMAIN, transport=httpx.MockTransport(proxy)
+        configuration=lambda: DOMAIN, network=lambda: httpx.MockTransport(proxy)
     )
     hosts.warm_up(KEY)
     (visit,) = hosts._visits

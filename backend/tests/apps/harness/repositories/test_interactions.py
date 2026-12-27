@@ -7,6 +7,7 @@ import uuid
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from apps.harness.models.interactions import QuestionRequestStatus
 from apps.harness.repositories.interactions import QuestionRequestRepository
@@ -89,10 +90,54 @@ def test_empty_session_lists_need_no_query() -> None:
 def test_resolving_stores_answers_and_time(harness_session) -> None:
     request = _ask(harness_session)
     answers: list[object] = [["main"]]
-    resolved = QuestionRequestRepository.resolve(
+    assert QuestionRequestRepository.resolve(
         request, answers=answers, status=QuestionRequestStatus.ANSWERED
     )
-    resolved.refresh_from_db()
-    assert resolved.answers == [["main"]]
-    assert resolved.status == QuestionRequestStatus.ANSWERED
-    assert resolved.resolved_at is not None
+    request.refresh_from_db()
+    assert request.answers == [["main"]]
+    assert request.status == QuestionRequestStatus.ANSWERED
+    assert request.resolved_at is not None
+
+
+def test_the_first_answer_counts_and_is_used_once(harness_session) -> None:
+    request = _ask(harness_session)
+    assert not QuestionRequestRepository.consume(request.id, timezone.now())
+    assert QuestionRequestRepository.resolve(request, answers=["a"], status="answered")
+    assert not QuestionRequestRepository.resolve(request, answers=[], status="rejected")
+    request.refresh_from_db()
+    assert (request.status, request.answers) == ("answered", ["a"])
+    assert QuestionRequestRepository.consume(request.id, timezone.now())
+    assert not QuestionRequestRepository.consume(request.id, timezone.now())
+
+
+def test_a_repeated_call_finds_its_unused_request(harness_session) -> None:
+    """By its ID; an engine that repeats it under a new one by its questions."""
+    message_id = uuid.uuid4()
+    rows = [
+        QuestionRequestRepository.create(
+            organization_id=harness_session.organization_id,
+            session_id=harness_session.id,
+            message_id=message_id,
+            call_id=call_id,
+            questions=[{"question": question}],
+        )
+        for call_id, question in (("a", "Go?"), ("b", "Go?"), ("", "Stay?"))
+    ]
+
+    def find(call_id: str, question: str) -> uuid.UUID | None:
+        found = QuestionRequestRepository.find_asked(
+            session_id=harness_session.id,
+            message_id=message_id,
+            call_id=call_id,
+            questions=[{"question": question}],
+        )
+        return found.id if found else None
+
+    assert find("b", "Go?") == rows[1].id
+    assert find("new", "Go?") == rows[0].id
+    assert find("", "Go?") == rows[0].id
+    assert find("new", "Else?") is None
+    QuestionRequestRepository.resolve(rows[0], answers=["x"], status="answered")
+    assert find("a", "Go?") == rows[0].id
+    QuestionRequestRepository.consume(rows[0].id, timezone.now())
+    assert find("a", "Go?") == rows[1].id

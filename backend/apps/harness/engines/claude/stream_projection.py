@@ -109,6 +109,9 @@ class ClaudeStreamProjection(ClaudeEngineBase):
             if state.current_message_id and state.started:
                 await self._finish_step(parent)
             state.current_message_id = message_id
+            if not parent:
+                self._turns += 1
+                await self._settle_passed_calls(self.deferred.message_began())
         if not state.started:
             await self.start_new_step(parent or None)
         return state
@@ -409,16 +412,16 @@ class ClaudeStreamProjection(ClaudeEngineBase):
         return float(value) if math.isfinite(value) and value > 0 else 0.0
 
     def _per_run_usage(self, usage: Usage) -> Usage:
-        """Reduce the CLI's cumulative cost to what this run spent.
+        """Return what this run spent, the workers before this one included.
 
-        ``total_cost_usd`` includes every turn the CLI restored on ``--resume``.
-        If the restored state was lost, the total restarts below the stored
-        baseline and already is this run's cost.
+        The CLI's ``total_cost_usd`` includes every turn it restored on
+        ``--resume``. If the restored state was lost, the total restarts below
+        the stored baseline and already is this process's cost.
         """
         total = usage.cost if math.isfinite(usage.cost) else 0.0
         baseline = self._cost_baseline
         run_cost = total - baseline if total >= baseline else total
-        return replace(usage, cost=max(0.0, run_cost))
+        return self._usage_before.merge(replace(usage, cost=max(0.0, run_cost)))
 
     def _reconcile_closed_root_usage(
         self, root: StepState | None, usage: Usage

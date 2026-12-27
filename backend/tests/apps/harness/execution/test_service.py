@@ -1,4 +1,4 @@
-"""The harness service of a process: a remote facade unless execution installed one."""
+"""The harness service of a process: always a facade that submits commands."""
 
 from __future__ import annotations
 
@@ -25,17 +25,21 @@ def test_api_processes_get_one_remote_facade():
     assert process.get_harness_service() is facade
 
 
-def test_the_execution_process_installs_its_live_service_once():
+def test_the_execution_process_submits_commands_too():
+    """Another worker may own the run an agent's tool or a due task means."""
     live = HarnessService()
-    process.configure_execution_service(live)
-    process.configure_execution_service(live)
-    assert process.get_harness_service() is live
+    facade = process.configure_execution_service(live)
+    assert isinstance(facade, RemoteHarnessService)
+    assert process.get_harness_service() is facade
+    assert facade._reads is live
     with pytest.raises(RuntimeError, match="already configured"):
         process.configure_execution_service(HarnessService())
 
 
 def test_a_facade_already_in_use_cannot_be_replaced():
-    process.get_harness_service()
+    facade = process.get_harness_service()
+    assert isinstance(facade, RemoteHarnessService)
+    assert not facade._reads.run_registry.records
     with pytest.raises(RuntimeError, match="already configured"):
         process.configure_execution_service(HarnessService())
 

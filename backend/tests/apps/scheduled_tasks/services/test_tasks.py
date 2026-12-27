@@ -75,7 +75,7 @@ class FakeRepository(StoreStub):
         return []
 
     @override
-    def claim(self, task, *, scheduled_for, next_run_at):
+    def claim(self, task, *, scheduled_for, next_run_at, worker_id=None):
         return claimed_run(task, scheduled_for)
 
     @override
@@ -102,7 +102,7 @@ class FakeRepository(StoreStub):
         return True
 
     @override
-    def create_run(self, task, scheduled_for):
+    def create_run(self, task, scheduled_for, *, worker_id=None):
         return claimed_run(task, scheduled_for)
 
     @override
@@ -180,6 +180,28 @@ async def test_dispatch_skips_missed_occurrence_and_advances_without_catchup():
 
 
 @pytest.mark.asyncio
+async def test_one_late_run_stands_for_the_occurrences_of_a_pause():
+    due = datetime(2025, 1, 1, 9, tzinfo=UTC)
+    claims: list[tuple[datetime, datetime | None]] = []
+
+    class Claims(FakeRepository):
+        @override
+        def claim(self, task, *, scheduled_for, next_run_at, worker_id=None):
+            claims.append((scheduled_for, next_run_at))
+            return claimed_run(task, scheduled_for)
+
+    repo = Claims()
+    task = make_task(next_run_at=due, recurrence="cron", cron_expression="*/5 * * * *")
+    repo.rows = [task]
+    service = ScheduledRunLauncher(repository=repo)
+
+    now = datetime(2025, 1, 1, 9, 12, 30, tzinfo=UTC)
+    await service.dispatch_due(now=now, on_claim=lambda *_args: None)
+
+    assert claims == [(due, datetime(2025, 1, 1, 9, 15, tzinfo=UTC))]
+
+
+@pytest.mark.asyncio
 async def test_stopped_workspace_resumes_then_starts_a_new_root_session():
     repo = FakeRepository()
 
@@ -237,15 +259,15 @@ async def test_heartbeat_running_status_does_not_end_own_resume_wait(monkeypatch
 @pytest.mark.parametrize(
     "state",
     [
-        ("running", None, "offline"),
-        ("running", WorkspaceOperation.STOPPING.value, "online"),
+        ("running", None, False),
+        ("running", WorkspaceOperation.STOPPING.value, True),
     ],
 )
 async def test_running_workspace_is_skipped_when_runner_unavailable_or_busy(state):
     repo = FakeRepository()
-    status, operation, runner_status = state
+    status, operation, available = state
     runner = FakeRunner()
-    runner.states = lambda: Launch(status, operation, runner_status)
+    runner.states = lambda: Launch(status, operation, available)
     task = make_task(next_run_at=datetime.now(UTC))
     harness = UnexpectedHarness("an unsafe workspace cannot start a harness run")
     service = make_service(repo, runner=runner, harness=harness)
@@ -475,6 +497,9 @@ async def test_admission_conflict_uses_fresh_lifecycle_state(
     ("now", "expected"),
     [
         (datetime(2025, 1, 1, 9, 0, 30, tzinfo=UTC), "claimed"),
+        # The work was paused for an update meanwhile.
+        (datetime(2025, 1, 1, 9, 30, tzinfo=UTC), "claimed"),
+        (datetime(2025, 1, 1, 9, 31, tzinfo=UTC), "missed_occurrence"),
         (datetime(2025, 1, 3, 12, tzinfo=UTC), "missed_occurrence"),
     ],
 )
@@ -485,7 +510,7 @@ async def test_one_time_task_claims_or_misses_its_only_occurrence(now, expected)
 
     class Outcomes(FakeRepository):
         @override
-        def claim(self, task, *, scheduled_for, next_run_at):
+        def claim(self, task, *, scheduled_for, next_run_at, worker_id=None):
             outcomes.append(("claimed", next_run_at))
             return claimed_run(task, scheduled_for)
 

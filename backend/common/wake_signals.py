@@ -20,17 +20,16 @@ from dataclasses import dataclass
 import structlog
 from django.conf import settings as django_settings
 from redis import Redis
-from redis.asyncio import Redis as AsyncRedis
 from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
 from redis.retry import Retry
+
+from common.redis_pubsub import RECONNECT_DELAY, pubsub_redis
 
 log = structlog.get_logger(__name__)
 
 #: How long a publisher may block its thread per attempt when Redis hangs.
 PUBLISH_TIMEOUT_SECONDS = 1.0
-#: Pause before subscribing again after Redis went away.
-RECONNECT_SECONDS = 1.0
 
 
 class Wake:
@@ -150,10 +149,7 @@ class WakeSignals:
     async def _receive(self, redis_url: str) -> None:
         while True:
             try:
-                async with (
-                    AsyncRedis.from_url(redis_url, decode_responses=True) as redis,
-                    redis.pubsub() as pubsub,
-                ):
+                async with pubsub_redis(redis_url) as redis, redis.pubsub() as pubsub:
                     await pubsub.subscribe(self._channel)
                     async for message in pubsub.listen():
                         if message["type"] == "subscribe":
@@ -164,7 +160,7 @@ class WakeSignals:
                             self._wake(name)
             except RedisError as exc:
                 log.warning("wake_signals_reconnecting", error=type(exc).__name__)
-            await asyncio.sleep(RECONNECT_SECONDS)
+            await asyncio.sleep(RECONNECT_DELAY)
 
 
 @dataclass

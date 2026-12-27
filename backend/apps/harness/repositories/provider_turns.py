@@ -10,6 +10,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.harness.models.provider_turns import ProviderTurn, ProviderTurnMutex
+from common.write_fence import hold_write_fence
 
 
 class ProviderTurnRepository:
@@ -26,6 +27,7 @@ class ProviderTurnRepository:
     def admission_transaction(cls) -> Generator[None]:
         """Hold the revocation fence through snapshot reads, policy and writes."""
         with transaction.atomic():
+            hold_write_fence()
             cls.lock_mutex()
             yield
 
@@ -158,6 +160,7 @@ class ProviderTurnRepository:
     def finish_once(cls, turn_id: uuid.UUID | str, holder: str) -> bool:
         """Idempotently release a named holder, retaining all other work."""
         with transaction.atomic():
+            hold_write_fence()
             cls.lock_mutex()
             turn = (
                 ProviderTurn.objects.select_for_update()
@@ -183,6 +186,7 @@ class ProviderTurnRepository:
     def set_monitor_required(cls, turn_id: uuid.UUID | str) -> None:
         """Mark turn cancellation as retained until local followers drain."""
         with transaction.atomic():
+            hold_write_fence()
             cls.lock_mutex()
             ProviderTurn.objects.filter(id=turn_id, active=True).update(
                 monitor_required=True
@@ -201,6 +205,7 @@ class ProviderTurnRepository:
     def clear_monitor_required(cls, turn_id: uuid.UUID | str) -> None:
         """Release the monitor hold after its follower tree drains."""
         with transaction.atomic():
+            hold_write_fence()
             cls.lock_mutex()
             turn = (
                 ProviderTurn.objects.select_for_update()
@@ -221,6 +226,7 @@ class ProviderTurnRepository:
     def add_hold(cls, turn_id: uuid.UUID | str, holder: str) -> bool:
         """Keep a turn snapshot active for one unique follow-up holder."""
         with transaction.atomic():
+            hold_write_fence()
             cls.lock_mutex()
             turn = (
                 ProviderTurn.objects.select_for_update()

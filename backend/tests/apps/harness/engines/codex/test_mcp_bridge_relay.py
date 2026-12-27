@@ -19,7 +19,11 @@ from typing_extensions import override
 from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.guest import LINUX_GUEST
 from apps.harness.access.process_launch import ProcessStreamLaunch
-from apps.harness.engines.codex.mcp_bridge import ManagedMcpBridge, relay_socket_path
+from apps.harness.engines.codex.mcp_bridge import (
+    ManagedMcpBridge,
+    ManagedMcpCalls,
+    relay_socket_path,
+)
 from tests.apps.harness.support.fakes import FakeAccessor
 from tests.support.rendered_logs import SECRET, rendered_logs
 
@@ -79,6 +83,7 @@ class _LocalAccessor(FakeAccessor):
             sys.executable,
             *launch.command[1:],
             cwd=launch.workdir,
+            env=launch.env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
         )
@@ -147,6 +152,59 @@ async def test_relay_runs_as_owned_helper_and_dispatches_only_offered_tools(
                 client.kill()
             await client.communicate()
     assert not socket_path.parent.exists()
+
+
+async def test_a_call_that_is_never_answered_does_not_delay_the_end(
+    tmp_path: Path,
+) -> None:
+    """A turn that leaves its worker puts its open calls off."""
+    called = asyncio.Event()
+
+    async def never(_request: dict[str, Any]) -> dict[str, Any]:
+        called.set()
+        await asyncio.Event().wait()
+        return {}
+
+    schemas: list[dict[str, Any]] = [{"name": "ask", "inputSchema": {}}]
+    bridge = ManagedMcpBridge(schemas, never)
+    client = None
+    try:
+        config = await bridge.start(_LocalAccessor(), str(tmp_path), {})
+        client = await asyncio.create_subprocess_exec(
+            sys.executable,
+            *config["args"],
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+        )
+        assert client.stdin is not None
+        client.stdin.write(b'{"id":1,"method":"tools/call","params":{"name":"ask"}}\n')
+        await asyncio.wait_for(called.wait(), 5)
+        await bridge.close()
+        assert await asyncio.wait_for(client.communicate(), 5) == (b"", None)
+    finally:
+        await bridge.close()
+        if client is not None and client.returncode is None:
+            client.kill()
+            await client.wait()
+    assert not Path(config["args"][-1]).parent.exists()
+
+
+async def test_a_call_of_an_agent_that_ended_is_refused_at_once() -> None:
+    """It must not keep the calls of the others waiting."""
+    calls = ManagedMcpCalls()
+    calls.observe({"threadId": "child", "turnId": "turn"}, "call", "tool")
+    params = {
+        "sourceThreadId": "child",
+        "sourceTurnId": "turn",
+        "sourceCallId": "call",
+        "tool": "tool",
+    }
+    waiting = asyncio.create_task(calls.claim(params, lambda: "root"))
+    await asyncio.sleep(0)
+    calls.scope_started("child:turn")
+    calls.scope_finished("child", "turn")
+    with pytest.raises(RuntimeError, match="has ended"):
+        await asyncio.wait_for(waiting, 1)
 
 
 def _guest(*parts: str) -> str:

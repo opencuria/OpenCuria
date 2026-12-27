@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from apps.harness.engines.claude import tool_projection
+from apps.harness.engines.claude.deferred_calls import DeferredCall, DeferredCalls
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.events import QueuedCall, StepState
 from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
@@ -255,3 +256,35 @@ async def test_last_finished_call_awaits_the_next_step(parent) -> None:
     assert engine.step_states[scope].awaiting_next_step is False
     await engine.finish_tool_error("b", "no", parent_id=parent)
     assert engine.step_states[scope].awaiting_next_step is True
+
+
+async def test_a_call_that_ran_when_its_turn_moved_is_waited_for_again() -> None:
+    """The chat knows that it started; the step has to wait for its end."""
+    engine, events = _engine()
+    _call(engine, "c1", started=True)
+    await engine.start_tool("c1", parent_id=None)
+    assert events == []
+    assert engine.step_states[""].active_calls == {"c1"}
+
+
+async def test_a_call_of_a_message_that_is_asked_again_is_not_shown_twice() -> None:
+    engine, events = _engine()
+    call = DeferredCall("b", "b", "Read", "identity", "read", 1, queued=True)
+    engine.deferred = DeferredCalls([call])
+    await engine._queue_stream_tool(parent="", call_id="r2", source_name="Read")
+    assert events == []
+    await engine._queue_stream_tool(parent="task", call_id="r3", source_name="Read")
+    assert "r3" in engine.early_queued_calls, "a subagent's calls are its own"
+
+
+async def test_a_subagent_is_waited_for_until_the_chat_has_a_place_for_it() -> None:
+    engine, _ = _engine()
+    await asyncio.wait_for(engine.await_subagent("unknown"), 0.5)
+    engine.pending_task_tool_ids.add("t1")
+    waiting = asyncio.create_task(engine.await_subagent("agent"))
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    engine.agent_parent_tool["agent"] = "t1"
+    engine._mark_tool_projected("agent")
+    await asyncio.wait_for(waiting, 1)
+    await asyncio.wait_for(engine.await_subagent("agent"), 0.5)

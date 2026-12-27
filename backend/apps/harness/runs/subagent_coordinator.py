@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, NotRequired, TypedDict, Unpack
 
@@ -21,14 +21,16 @@ from apps.harness.providers.models_catalog import normalize_reasoning_effort
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.settings import SessionSettingsService
-from apps.harness.tools.base import ToolContext, ToolError, ToolResult
+from apps.harness.tools.base import SubtaskLink, ToolContext, ToolError, ToolResult
 from apps.harness.tools.subagents import (
     TASK_OUTPUT_MAX_CHARS,
     TaskArgs,
     build_task_result,
     validate_subagent_delegation,
 )
+from common.database_outages import outlast_outage_sync
 from common.exceptions import AuthenticationError, NotFoundError
+from common.task_stops import cancel_once
 
 from .state import RunRegistry
 
@@ -117,6 +119,8 @@ class _Subtask:
     parent_assistant: HarnessMessage
     subtask_id: str
     agent: str
+    #: The call continues an earlier child.
+    resumed: bool
 
 
 class SubagentCoordinator:
@@ -149,7 +153,13 @@ class SubagentCoordinator:
         child; foreign or busy children are rejected with ``ToolError``.
         A ``subagent_type`` mismatch on resume is ignored — the stored
         child agent keeps running.
+
+        A call that already waited for its child in the worker its run came
+        from goes on waiting for the same one.
         """
+        link = ctx.subtask or SubtaskLink()
+        if link.child_session_id:
+            return await self._wait_again(parent, link, ctx)
         if ctx.depth >= ctx.max_depth:
             raise ToolError(
                 f"Subagent depth limit reached (depth={ctx.depth}, "
@@ -169,7 +179,9 @@ class SubagentCoordinator:
             route.agent = (child.agent_name or route.agent).strip().lower() or "general"
         validate_subagent_delegation(parent.agent_name, route.agent)
         effort = await self._child_effort(parent, route, organization_id)
-        subtask = _Subtask(parent, parent_assistant, subtask_id, route.agent)
+        subtask = _Subtask(
+            parent, parent_assistant, subtask_id, route.agent, resumed=child is not None
+        )
         if child is None:
             child = await sync_to_async(self.ports.create_session)(
                 NewSession(
@@ -185,27 +197,72 @@ class SubagentCoordinator:
                     user_id=getattr(parent, "created_by_id", None),
                 ),
             )
-            resumed = False
         else:
             child = await self._resume(parent, child, route)
-            resumed = True
+        link.subtask_id, link.agent = subtask_id, route.agent
+        link.resumed = subtask.resumed
+        link.child_session_id = str(child.id)
         await self._announce_started(subtask, child, args.description)
-        output = await self._run_child(
-            subtask, child, args.prompt, ctx, organization_id
+
+        async def admit() -> HarnessMessage:
+            answer: HarnessMessage = await self.ports.start_run(
+                child,
+                args.prompt,
+                StartRunOptions(
+                    organization_id=organization_id,
+                    workspace_id=str(parent.workspace_id),
+                    max_depth=ctx.max_depth,
+                    user_id=getattr(parent, "created_by_id", None),
+                ),
+            )
+            link.message_id = str(answer.id)
+            return answer
+
+        return await self._finish_child(subtask, child, admit, ctx)
+
+    async def _wait_again(
+        self, parent: HarnessSession, link: SubtaskLink, ctx: ToolContext
+    ) -> ToolResult:
+        """Go on with a call whose child began in another worker."""
+        parent_assistant = await self._parent_assistant(parent)
+        child = await outlast_outage_sync(
+            self.ports.sessions.get_by_id, uuid.UUID(link.child_session_id)
         )
+        if child is None:
+            raise ToolError("The subagent's chat was deleted", tool="task")
+        return await self._finish_child(
+            _Subtask(
+                parent, parent_assistant, link.subtask_id, link.agent, link.resumed
+            ),
+            child,
+            lambda: outlast_outage_sync(
+                self.ports.messages.get_required, uuid.UUID(link.message_id)
+            ),
+            ctx,
+        )
+
+    async def _finish_child(
+        self,
+        subtask: _Subtask,
+        child: HarnessSession,
+        admit: Callable[[], Awaitable[HarnessMessage]],
+        ctx: ToolContext,
+    ) -> ToolResult:
+        """Wait for the child's answer, report it and shape the call's result."""
+        output = await self._run_child(subtask, child, admit)
         await self._announce_finished(subtask, child, "completed", output)
         return await build_task_result(
             str(child.id),
             output,
             ctx,
-            agent=route.agent,
+            agent=subtask.agent,
             metadata={
-                "subtask_id": subtask_id,
+                "subtask_id": subtask.subtask_id,
                 "child_session_id": str(child.id),
                 "task_id": str(child.id),
-                "agent": route.agent,
+                "agent": subtask.agent,
                 "status": "completed",
-                "resumed": resumed,
+                "resumed": subtask.resumed,
             },
         )
 
@@ -232,7 +289,7 @@ class SubagentCoordinator:
             raise ToolError(
                 "Parent assistant message missing for subagent run", tool="task"
             )
-        return await sync_to_async(self.ports.messages.get_required)(message_id)
+        return await outlast_outage_sync(self.ports.messages.get_required, message_id)
 
     async def _child_effort(
         self, parent: HarnessSession, route: _Route, organization_id: uuid.UUID
@@ -281,7 +338,9 @@ class SubagentCoordinator:
                 child.reasoning_effort,
                 account_ids=self.ports.provider_turn_context(parent).get("account_ids"),
             )
-        return await sync_to_async(self.ports.sessions.set_model)(child, route.override)
+        return await outlast_outage_sync(
+            self.ports.sessions.set_model, child, route.override
+        )
 
     async def _announce_started(
         self, subtask: _Subtask, child: HarnessSession, description: str
@@ -320,29 +379,20 @@ class SubagentCoordinator:
         self,
         subtask: _Subtask,
         child: HarnessSession,
-        prompt: str,
-        ctx: ToolContext,
-        organization_id: uuid.UUID,
+        admit: Callable[[], Awaitable[HarnessMessage]],
     ) -> str:
-        """Run the child to its end and return its answer; failures become tool errors."""
+        """Wait for the child's end and return its answer; failures become tool errors.
+
+        *admit* starts the child or returns the answer it is working on.
+        """
         assistant: HarnessMessage | None = None
         child_task: asyncio.Task[object] | None = None
         try:
-            started: HarnessMessage = await self.ports.start_run(
-                child,
-                prompt,
-                StartRunOptions(
-                    organization_id=organization_id,
-                    workspace_id=str(subtask.parent.workspace_id),
-                    max_depth=ctx.max_depth,
-                    user_id=getattr(subtask.parent, "created_by_id", None),
-                ),
-            )
+            started = await admit()
             assistant = started
             child_task = self.ports.run_registry.get_task(str(child.id))
             if child_task is not None:
-                # Cancel execution explicitly below, not an already-settling owner.
-                await asyncio.shield(child_task)
+                await self._join_child(subtask.parent, child, child_task)
             # A stopped parent must not treat the child outcome as a tool
             # error the model can recover from by launching another subagent.
             if self.ports.parent_stop_in_progress(subtask.parent):
@@ -365,8 +415,26 @@ class SubagentCoordinator:
                 tool="task",
             ) from exc
 
+    async def _join_child(
+        self,
+        parent: HarnessSession,
+        child: HarnessSession,
+        child_task: asyncio.Task[object],
+    ) -> None:
+        """Wait for the child's owner; both runs may leave this worker meanwhile."""
+        registry = self.ports.run_registry
+        # Cancel execution explicitly later, not an already-settling owner.
+        settled = asyncio.shield(child_task)
+        tree = registry.get_tree(str(parent.id))
+        if tree is not None and registry.get_tree(str(child.id)) is tree:
+            await tree.gate.rest(settled)
+        else:
+            await settled
+
     async def _child_answer(self, assistant: HarnessMessage) -> str:
-        assistant = await sync_to_async(self.ports.messages.get_required)(assistant.id)
+        assistant = await outlast_outage_sync(
+            self.ports.messages.get_required, assistant.id
+        )
         output = assistant.content or ""
         if assistant.finish in ("error", "aborted"):
             error = assistant.error or "Subagent run interrupted"
@@ -391,8 +459,8 @@ class SubagentCoordinator:
         key = str(child.id)
         tracked = child_task or self.ports.run_registry.get_task(key)
         if tracked is not None and not tracked.done():
-            if not tracked.cancelling() and not self.ports.run_registry.finalizing(key):
-                tracked.cancel()
+            if not self.ports.run_registry.finalizing(key):
+                cancel_once(tracked)
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.wait({tracked})
         # A task cancelled before entry installs a replacement finalizer.
@@ -417,9 +485,7 @@ class SubagentCoordinator:
         )
         if assistant is None:
             return "Subagent run aborted"
-        await sync_to_async(self.ports.messages.refresh, thread_sensitive=True)(
-            assistant
-        )
+        await outlast_outage_sync(self.ports.messages.refresh, assistant)
         error = assistant.error or "Subagent run aborted"
         if assistant.content:
             error += "\n\nPartial output:\n" + assistant.content[:TASK_OUTPUT_MAX_CHARS]
@@ -452,7 +518,7 @@ class SubagentCoordinator:
             child_id = uuid.UUID(raw)
         except (ValueError, TypeError, AttributeError):
             return None
-        child = await sync_to_async(self.ports.sessions.get_by_id)(child_id)
+        child = await outlast_outage_sync(self.ports.sessions.get_by_id, child_id)
         if child is None:
             # OpenCode parity: an unknown task_id starts a fresh child.
             return None

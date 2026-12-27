@@ -1,4 +1,4 @@
-"""Runner byte streams: ownership, chunk validation and authoritative ACKs."""
+"""Runner byte streams: ownership, routed replies and authoritative ACKs."""
 
 import uuid
 from unittest.mock import AsyncMock, Mock
@@ -12,12 +12,16 @@ from apps.runners.models.runners import Runner
 from apps.runners.realtime import sio_server
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.domains.stream_transport import StreamTransportService
+from common.correlation_ids import new_correlation_id
 from common.generated import realtime_runner as runner_events
+from common.runner_reply_relay import ReplyDelivery
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_stream_service_validation(runner, workspace, monkeypatch):
-    """Only valid chunks from the workspace's runner reach a live stream."""
+async def test_only_the_workspaces_runner_reaches_its_streams(
+    runner, workspace, monkeypatch
+):
+    """Replies of the owner go on to the stream, whose answer the runner gets."""
     transport: StreamTransportService = RunnerService().stream_transport
     good = {
         "connection_id": "connection",
@@ -25,49 +29,74 @@ async def test_stream_service_validation(runner, workspace, monkeypatch):
         "stream": "stdout",
         "data": "aGk=",
     }
-    assert not await transport.handle_stream_reply(
-        "workspace:stream_output", good, runner_id=str(runner.id)
-    )  # No live accessor owns this connection.
-
-    routed = []
-    monkeypatch.setattr(
-        runner_streams, "route_stream_output", lambda data: routed.append(data) or True
-    )
-    monkeypatch.setattr(
-        runner_streams, "route_stream_closed", lambda data: routed.append(data) or True
-    )
-    for event in ("workspace:stream_output", "workspace:stream_closed"):
-        assert await transport.handle_stream_reply(
-            event, good, runner_id=str(runner.id)
+    assert (
+        await transport.handle_stream_reply(
+            "workspace:stream_output", good, runner_id=str(runner.id)
         )
-    # Decoded off the event loop.
-    large = {**good, "data": "AAAA" * (64 * 1024)}
-    assert await transport.handle_stream_reply(
-        "workspace:stream_output", large, runner_id=str(runner.id)
+        is ReplyDelivery.CLOSED
+    )  # No stream has this id.
+
+    routed: list[tuple[str, dict[str, object]]] = []
+    answers = iter([ReplyDelivery.ACCEPTED, ReplyDelivery.RETRY])
+
+    def route(kind: str):
+        async def deliver(data: dict[str, object]) -> ReplyDelivery:
+            routed.append((kind, data))
+            return next(answers)
+
+        return deliver
+
+    monkeypatch.setattr(runner_streams, "route_stream_output", route("output"))
+    monkeypatch.setattr(runner_streams, "route_stream_closed", route("closed"))
+    assert (
+        await transport.handle_stream_reply(
+            "workspace:stream_output", good, runner_id=str(runner.id)
+        )
+        is ReplyDelivery.ACCEPTED
     )
-    assert routed == [good, good, large]
+    assert (
+        await transport.handle_stream_reply(
+            "workspace:stream_closed", good, runner_id=str(runner.id)
+        )
+        is ReplyDelivery.RETRY
+    )
+    assert routed == [("output", good), ("closed", good)]
     routed.clear()
 
-    for data, owner in (
-        ({**good, "data": "!!!"}, str(runner.id)),
-        ({**good, "data": ""}, str(runner.id)),
-        (good, str(uuid.uuid4())),
-        ({**good, "workspace_id": str(uuid.uuid4())}, str(runner.id)),
+    for event, data, owner in (
+        ("workspace:stream_output", good, str(uuid.uuid4())),
+        ("workspace:stream_closed", good, str(uuid.uuid4())),
+        (
+            "workspace:stream_output",
+            {**good, "workspace_id": str(uuid.uuid4())},
+            str(runner.id),
+        ),
+        ("workspace:stream_output", {**good, "workspace_id": "w"}, str(runner.id)),
+        ("workspace:stream_output", {**good, "connection_id": " "}, str(runner.id)),
+        ("workspace:stream_output", [good], str(runner.id)),
+        ("workspace:stream_bogus", good, str(runner.id)),
     ):
-        assert not await transport.handle_stream_reply(
-            "workspace:stream_output", data, runner_id=owner
+        assert (
+            await transport.handle_stream_reply(event, data, runner_id=owner)
+            is ReplyDelivery.CLOSED
         )
-    assert not await transport.handle_stream_reply(
-        "workspace:stream_bogus", good, runner_id=str(runner.id)
-    )
     assert routed == []
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_stream_output_ack_rejects_unknown_connection(
-    runner, workspace, monkeypatch
+@pytest.mark.parametrize(
+    ("connection_id", "ack"),
+    [
+        # This process issued the id and has no such stream: it is over.
+        (new_correlation_id(), {"ok": False, "closed": True, "error": "closed"}),
+        # Only its own process can say that of another process's stream.
+        (new_correlation_id("f" * 16), {"ok": False, "error": "unavailable"}),
+    ],
+    ids=["own", "foreign"],
+)
+async def test_only_the_owning_process_tells_that_a_stream_is_closed(
+    runner, workspace, monkeypatch, connection_id, ack
 ):
-    """A real service rejection becomes a NACK at the Socket.IO boundary."""
     server = socketio.AsyncServer(async_mode="asgi")
     sio_server._register_event_handlers(server)
     server.get_session = AsyncMock(return_value={"runner_id": str(runner.id)})
@@ -77,13 +106,13 @@ async def test_stream_output_ack_rejects_unknown_connection(
     result = await server.handlers["/"]["workspace:stream_output"](
         runner.sid,
         {
-            "connection_id": "no-such-connection",
+            "connection_id": connection_id,
             "workspace_id": str(workspace.id),
             "stream": "stdout",
             "data": "aGk=",
         },
     )
-    assert result == {"ok": False}
+    assert result == ack
 
 
 @pytest.mark.parametrize(

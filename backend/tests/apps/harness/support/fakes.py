@@ -463,6 +463,12 @@ class _RecordingRunnerTransport(RunnerTransportService):
             }
         )
 
+    @override
+    async def deliver(
+        self, runner: Runner, event: Any, data: Any, *, ack_timeout: float
+    ) -> None:
+        self.recorder.delivered.append((str(runner.sid), event, data))
+
 
 class _RecordingStreamTransport(StreamTransportService):
     """Stream control calls of a recording runner service (always acked)."""
@@ -485,6 +491,7 @@ class RecordingRunnerService(RunnerService):
         super().__init__()
         self.emitted: list[tuple[str, str, dict[str, Any]]] = []
         self.called: list[tuple[str, str, dict[str, Any]]] = []
+        self.delivered: list[tuple[str, str, dict[str, Any]]] = []
         self.runner_transport = _RecordingRunnerTransport(self)
         self.stream_transport = _RecordingStreamTransport(self)
 

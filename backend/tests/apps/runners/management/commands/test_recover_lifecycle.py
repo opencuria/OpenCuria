@@ -1,6 +1,7 @@
 """The supervisor receives health only after successful recovery progress."""
 
 import asyncio
+import signal
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
@@ -40,9 +41,7 @@ async def test_worker_publishes_on_the_socketio_channel_of_the_api_server(
     monkeypatch.setattr(recover_lifecycle, "RecoveryService", lambda: service)
     monkeypatch.setattr(recover_lifecycle, "close_old_connections", Mock())
     monkeypatch.setattr(
-        recover_lifecycle.asyncio,
-        "sleep",
-        AsyncMock(side_effect=asyncio.CancelledError),
+        recover_lifecycle, "_pause", AsyncMock(side_effect=asyncio.CancelledError)
     )
     monkeypatch.setattr(recover_lifecycle, "notify_systemd", Mock())
 
@@ -64,9 +63,7 @@ async def test_worker_refuses_to_run_without_the_socketio_redis(
     service = Mock(tick=AsyncMock())
     monkeypatch.setattr(recover_lifecycle, "RecoveryService", lambda: service)
     monkeypatch.setattr(
-        recover_lifecycle.asyncio,
-        "sleep",
-        AsyncMock(side_effect=asyncio.CancelledError),
+        recover_lifecycle, "_pause", AsyncMock(side_effect=asyncio.CancelledError)
     )
 
     with pytest.raises(CommandError, match="SOCKETIO_REDIS_URL"):
@@ -83,8 +80,8 @@ async def test_worker_readiness_watchdog_and_recovery_after_failed_tick(
     service = Mock(tick=AsyncMock(side_effect=[RuntimeError("db busy"), None, None]))
     monkeypatch.setattr(recover_lifecycle, "RecoveryService", lambda: service)
     monkeypatch.setattr(recover_lifecycle, "close_old_connections", Mock())
-    sleep = AsyncMock(side_effect=[None, None, asyncio.CancelledError])
-    monkeypatch.setattr(recover_lifecycle.asyncio, "sleep", sleep)
+    pause = AsyncMock(side_effect=[None, None, asyncio.CancelledError])
+    monkeypatch.setattr(recover_lifecycle, "_pause", pause)
     notify = Mock()
     monkeypatch.setattr(recover_lifecycle, "notify_systemd", notify)
     with pytest.raises(asyncio.CancelledError):
@@ -96,7 +93,7 @@ async def test_worker_readiness_watchdog_and_recovery_after_failed_tick(
     assert "WATCHDOG=1" in notifications[1]
     assert "WATCHDOG=1" in notifications[2]
     assert "READY=1" not in notifications[2]
-    assert [call.args[0] for call in sleep.call_args_list] == [4, 2, 2]
+    assert [call.args[1] for call in pause.call_args_list] == [4, 2, 2]
     assert service.tick.await_count == 3
     assert broker.ping.await_count == 3
 
@@ -108,8 +105,8 @@ async def test_failing_worker_never_reports_ready_or_renews_watchdog(
     service = Mock(tick=AsyncMock(side_effect=RuntimeError("db busy")))
     monkeypatch.setattr(recover_lifecycle, "RecoveryService", lambda: service)
     monkeypatch.setattr(recover_lifecycle, "close_old_connections", Mock())
-    sleep = AsyncMock(side_effect=[None, asyncio.CancelledError])
-    monkeypatch.setattr(recover_lifecycle.asyncio, "sleep", sleep)
+    pause = AsyncMock(side_effect=[None, asyncio.CancelledError])
+    monkeypatch.setattr(recover_lifecycle, "_pause", pause)
     notify = Mock()
     monkeypatch.setattr(recover_lifecycle, "notify_systemd", notify)
     with pytest.raises(asyncio.CancelledError):
@@ -118,7 +115,7 @@ async def test_failing_worker_never_reports_ready_or_renews_watchdog(
         "READY=1" not in call.args[0] and "WATCHDOG=1" not in call.args[0]
         for call in notify.call_args_list
     )
-    assert [call.args[0] for call in sleep.call_args_list] == [4, 8]
+    assert [call.args[1] for call in pause.call_args_list] == [4, 8]
 
 
 @pytest.mark.asyncio
@@ -129,9 +126,7 @@ async def test_redis_outage_does_not_report_healthy_or_mutate_commands(
     service = Mock(tick=AsyncMock())
     monkeypatch.setattr(recover_lifecycle, "RecoveryService", lambda: service)
     monkeypatch.setattr(
-        recover_lifecycle.asyncio,
-        "sleep",
-        AsyncMock(side_effect=asyncio.CancelledError),
+        recover_lifecycle, "_pause", AsyncMock(side_effect=asyncio.CancelledError)
     )
     notify = Mock()
     monkeypatch.setattr(recover_lifecycle, "notify_systemd", notify)
@@ -140,3 +135,35 @@ async def test_redis_outage_does_not_report_healthy_or_mutate_commands(
     service.tick.assert_not_awaited()
     assert "WATCHDOG=1" not in notify.call_args.args[0]
     assert "READY=1" not in notify.call_args.args[0]
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
+def test_a_stop_signal_ends_the_worker_after_its_tick(
+    monkeypatch, broker, signum: signal.Signals
+):
+    """It returns normally and at once, although the next tick is seconds away."""
+    ticks: list[str] = []
+
+    async def tick(_manager):
+        ticks.append("begun")
+        signal.raise_signal(signum)
+        await asyncio.sleep(0.01)
+        ticks.append("done")
+
+    monkeypatch.setattr(recover_lifecycle, "RecoveryService", lambda: Mock(tick=tick))
+    monkeypatch.setattr(recover_lifecycle, "close_old_connections", Mock())
+    monkeypatch.setattr(recover_lifecycle, "notify_systemd", Mock())
+
+    recover_lifecycle.Command().handle()
+
+    assert ticks == ["begun", "done"]
+
+
+async def test_a_stop_signal_interrupts_the_wait_for_the_next_tick():
+    stopped = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.01, stopped.set)
+    async with asyncio.timeout(5):
+        await recover_lifecycle._pause(stopped, 60)
+    stopped.clear()
+    await recover_lifecycle._pause(stopped, 0.01)
+    assert not stopped.is_set()

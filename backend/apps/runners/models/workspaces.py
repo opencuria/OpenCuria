@@ -262,6 +262,24 @@ class Task(models.Model):
         choices=TaskStatus.choices,
         default=TaskStatus.PENDING,
     )
+    requested_by: models.ForeignKey[User | None] = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        # Tasks are found by their id; an index would lock the table to build it.
+        db_index=False,
+        help_text="Who asked for a terminal; empty for every other task.",
+    )
+    requested_by_id: int | None
+    requesting_client: models.CharField[str, str] = models.CharField(
+        max_length=128,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Socket.IO session that asked for a terminal and receives it.",
+    )
     error = blank_text()
     created_at = creation_timestamp()
     completed_at = optional_timestamp()

@@ -78,45 +78,52 @@ def test_api_key_grants_last_as_long_as_their_key(user: User) -> None:
     assert not live(ref, user.id)
 
 
-def test_revoking_an_api_key_closes_what_it_opened(
-    user: User, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ended: list[list[str]] = []
+@pytest.fixture
+def announced(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Collect the users whose open connections read their sessions again."""
+    users: list[int] = []
     monkeypatch.setattr(
-        "apps.accounts.services.sessions.SESSION_WATCH.end",
-        lambda refs: ended.append(list(refs)),
+        "apps.accounts.services.sessions.announce_ended_session", users.append
     )
+    return users
+
+
+def test_revoking_an_api_key_closes_what_it_opened(
+    user: User, announced: list[int], django_capture_on_commit_callbacks
+) -> None:
     key, _token = APIKeyService().create_key(
         user=user, name="viewer", expires_at=None, permissions=[]
     )
 
-    APIKeyService().revoke(user=user, key_id=key.id)
+    with django_capture_on_commit_callbacks() as committed:
+        APIKeyService().revoke(user=user, key_id=key.id)
 
-    assert ended == [[api_key_ref(key.id)]]
+    assert announced == []
+    for callback in committed:
+        callback()
+    assert announced == [user.id]
 
 
 def test_ending_sessions_closes_their_connections_once_committed(
-    user: User, monkeypatch: pytest.MonkeyPatch, django_capture_on_commit_callbacks
+    user: User, announced: list[int], django_capture_on_commit_callbacks
 ) -> None:
-    ended: list[list[str]] = []
-    monkeypatch.setattr(
-        "apps.accounts.services.sessions.SESSION_WATCH.end",
-        lambda refs: ended.append(list(refs)),
-    )
-    first, second = login_grant(user), login_grant(user)
+    first, _second = login_grant(user), login_grant(user)
     service = LoginSessionService()
 
-    with django_capture_on_commit_callbacks(execute=True):
+    with django_capture_on_commit_callbacks() as committed:
         service.end(user, _id(first.session))
-    assert ended == [[first.session]]
+    assert announced == []
+    for callback in committed:
+        callback()
+    assert announced == [user.id]
 
     with django_capture_on_commit_callbacks(execute=True):
         service.end_all(user)
-    assert ended == [[first.session], [second.session]]
-
+    # Once for all of them; a sign-out that ends nothing announces nothing.
+    assert announced == [user.id] * 2
     with django_capture_on_commit_callbacks(execute=True):
         service.end_all(user)
-    assert len(ended) == 2
+    assert announced == [user.id] * 2
 
 
 def test_the_end_of_sessions_is_announced_once_committed(

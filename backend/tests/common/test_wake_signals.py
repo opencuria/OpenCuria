@@ -109,7 +109,7 @@ async def test_waiters_look_again_after_redis_was_gone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Signals sent while the subscription was down may be lost: wake everyone."""
-    monkeypatch.setattr(module, "RECONNECT_SECONDS", 0.01)
+    monkeypatch.setattr(module, "RECONNECT_DELAY", 0.01)
     url, redis = relay_redis
     signals = connect(url)
     wake = Wake()

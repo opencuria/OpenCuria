@@ -281,7 +281,14 @@ class DjangoJWTBackend(AuthBackend):
         """
         label = token_type.title()
         try:
-            payload = jwt.decode(token, self._secret, algorithms=[self._algorithm])
+            # A clock that is set back makes the newest tokens come "from the
+            # future". They are this server's own; that must not end sessions.
+            payload = jwt.decode(
+                token,
+                self._secret,
+                algorithms=[self._algorithm],
+                options={"verify_iat": False},
+            )
         except jwt.ExpiredSignatureError:
             raise AuthenticationError(f"{label} token has expired") from None
         except jwt.InvalidTokenError:

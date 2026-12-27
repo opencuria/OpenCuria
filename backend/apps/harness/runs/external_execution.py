@@ -10,7 +10,7 @@ from functools import partial
 from typing import Any, Unpack
 
 import structlog
-from asgiref.sync import sync_to_async
+from django.db import DatabaseError
 
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.agent_settings.service import (
@@ -18,6 +18,11 @@ from apps.harness.agent_settings.service import (
 )
 from apps.harness.computer_use.recordings import append_video_to_output
 from apps.harness.contracts.engine import HarnessEngine, RunOptions, RunResult
+from apps.harness.contracts.handover import (
+    HANDOVER_FINISH,
+    HandoverFailedError,
+    PauseGate,
+)
 from apps.harness.engines.claude.runtime_state import CLI_TOTAL_COST_KEY
 from apps.harness.engines.codex.catalog import codex_provider
 from apps.harness.engines.external_runtime import (
@@ -40,6 +45,8 @@ from apps.harness.repositories.engine_transcripts import (
     TurnOutcome,
 )
 from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.runs.departure import RunDeparture, RunRecordings
+from apps.harness.runs.run_tree import TreeBrokenError
 from apps.harness.runs.state import AdmittedTurn
 from apps.harness.runs.timeline import streamed_text, tail_remainder
 from apps.harness.runs.turn_setup import (
@@ -55,6 +62,7 @@ from apps.harness.tools.base import ToolContext, ToolRegistry, ToolResult
 from apps.harness.tools.subagents import TaskArgs
 from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
+from common.database_outages import outlast_outage, outlast_outage_sync
 from common.exceptions import ConflictError
 
 log = structlog.get_logger("apps.harness.services")
@@ -76,16 +84,20 @@ class ExternalExecutionPorts:
 
     begin_finalization: Callable[..., Any]
     accessor_factory: Callable[..., Any] | None
-    cancel_owned_task: Callable[..., Any]
     cleanup_session_processes: Callable[..., Any]
+    departure: RunDeparture
     drop_run_tracking: Callable[..., Any]
     engine_registry_for_run: Callable[..., Any]
     finalize_external_children: Callable[..., Any]
     finalize_owned_claude_error: Callable[..., Any]
     finalize_run: Callable[..., Any]
     finish_mcp_recordings: Callable[..., Any]
+    forget_lost_children: Callable[[str], None]
+    forget_provider_turn: Callable[[dict[str, Any]], None]
     on_external_child_event: Callable[..., Any]
     on_external_root_event: Callable[..., Any]
+    #: Where the run may leave this worker.
+    pause: PauseGate
     provider_turn_revocation_message: Callable[..., Any]
     run_subagent_tool: Callable[..., Any]
     settle_stream: Callable[[HarnessSession], Awaitable[None]]
@@ -169,6 +181,7 @@ class _ExternalRun:
         self.label = "Codex" if engine_id == "codex" else "Claude"
         self.key = str(self.session.id)
         self.ownership: RunOwnership | None = context.get("ownership")
+        self.recordings = RunRecordings(context.get("recordings", []))
         self.mcp_runtime: McpRuntime | None = None
         self.plugin_reloader: PluginReloader | None = None
         self.runtime: ExternalRuntime | None = None
@@ -181,6 +194,8 @@ class _ExternalRun:
         self.result: RunResult | None = None
         self.allowed_metadata: dict[str, Any] = {}
         self.remainder = ""
+        #: The next worker continues the run.
+        self.departed = False
 
     async def run_recorded(self) -> None:
         """Run, recording a stop or failure on the turn before it propagates."""
@@ -210,15 +225,16 @@ class _ExternalRun:
             raise ConflictError(f"{self.label} run ownership was superseded")
 
     async def run(self) -> None:
-        """Claim ownership, prepare tools and runtime, run the engine."""
+        """Claim ownership, prepare tools and runtime, run the engine.
+
+        A run that paused is given to the next worker instead of ending.
+        """
         if self.ownership is None:
             raise RuntimeError(f"{self.label} run ownership was not initialized")
         ownership = self.ownership
-        if not await ownership.start():
+        adopted = "resume" in self.turn
+        if not await (ownership.still_owned() if adopted else ownership.start()):
             raise ConflictError(f"{self.label} run ownership was superseded")
-        ownership.start_heartbeat(
-            on_lost=lambda: self.ports.cancel_owned_task(self.key)
-        )
         self.context["cleanup_confirmed"] = True
         await self.ensure_current()
         self.context["write_guard"] = self.ensure_current
@@ -233,8 +249,10 @@ class _ExternalRun:
                 self.organization_id,
             )
         # The same credential snapshot is fail-closed for native and SDK tools.
-        mcp_snapshot = await sync_to_async(self.ports.plugin_runtime.prepare)(
-            self.session.workspace_id, self.organization_id
+        mcp_snapshot = await outlast_outage_sync(
+            self.ports.plugin_runtime.prepare,
+            self.session.workspace_id,
+            self.organization_id,
         )
         tools, computer_options = await base_tools(
             accessor, self.organization_id, self.session.workspace_id
@@ -258,11 +276,33 @@ class _ExternalRun:
         engine = self._engine(tools, accessor, runtime)
         await self.ensure_current()
         result = await self._run_engine(engine, runtime, options)
-        if self.mcp_runtime is not None:
-            for path in await self.mcp_runtime.finish():
-                result.output = append_video_to_output(result.output or "", path)
+        if result.finish_reason == HANDOVER_FINISH:
+            await self._leave(result)
+            return
+        for path in await self.recordings.finish():
+            result.output = append_video_to_output(result.output or "", path)
         self.result = result
         await self._settle_result(result)
+
+    async def _leave(self, result: RunResult) -> None:
+        """Give the paused run away; its servers close in the task that opened them.
+
+        Raises:
+            HandoverFailedError: When the run ends here instead.
+        """
+        if result.handover is None:
+            raise RuntimeError("A paused engine returned no state")
+        await self._close_mcp(self.recordings.finish)
+        if not self.cleanup_confirmed:
+            raise HandoverFailedError("its tools could not be closed")
+        await self.ports.finalize_external_children(self.session)
+        try:
+            await self.ports.departure.leave(
+                self.turn, self.engine_id, result.handover, self.recordings.paths
+            )
+        except (DatabaseError, TreeBrokenError) as exc:
+            raise HandoverFailedError("its state could not be stored") from exc
+        self.departed = True
 
     async def _setup_mcp(
         self,
@@ -274,7 +314,9 @@ class _ExternalRun:
         """Connect plugin MCP servers; Claude also reloads plugins mid-run."""
         # Resolved at call time: tests replace the module's runtime class.
         mcp_runtime = mcp_runtime_module.McpRuntime()
-        self.mcp_runtime = mcp_runtime
+        self.mcp_runtime = self.recordings.runtime = mcp_runtime
+        # What the agent does on the display ends with its servers.
+        self.ports.pause.anchor(lambda: mcp_runtime.holds_desktop)
         setup = TurnSetup(
             self.turn,
             self.session.agent_name,
@@ -301,7 +343,7 @@ class _ExternalRun:
     ) -> RunOptions:
         session, assistant, ports = self.session, self.assistant, self.ports
         reloader = self.plugin_reloader
-        gates = gate_callbacks(ports.interactions, session, assistant)
+        gates = gate_callbacks(ports.interactions, session, assistant, ports.pause)
 
         async def run_subagent(
             args: TaskArgs, ctx: ToolContext, subtask_id: str
@@ -324,6 +366,8 @@ class _ExternalRun:
             steering=self.context.get("steering"),
             refresh_plugins=reloader.check if reloader is not None else None,
             run_subagent=run_subagent,
+            pause=ports.pause,
+            resume=self.turn.get("resume"),
         )
         options.authorize_file_read = lambda path: (
             ports.interactions.authorize_file_read(session, assistant, path)
@@ -375,9 +419,7 @@ class _ExternalRun:
 
     async def _settle_result(self, result: RunResult) -> None:
         """Record the answer's new tail, metadata, run status and error text."""
-        await sync_to_async(self.ports.messages.refresh, thread_sensitive=True)(
-            self.assistant
-        )
+        await outlast_outage_sync(self.ports.messages.refresh, self.assistant)
         self.remainder = tail_remainder(
             self.assistant.content or "", result.output or ""
         )
@@ -428,7 +470,6 @@ class _ExternalRun:
         if self.engine_id == "codex":
             # Checkpoint persistence follows runner-confirmed shutdown.
             # Preserve this owner's finalization authority, not tool use.
-            await ownership.stop_heartbeat()
             self.context["engine_closing"] = True
         self._unconfirm_cleanup()
         if not await ownership.begin_close():
@@ -454,22 +495,21 @@ class _ExternalRun:
         ):
             raise ConflictError("Codex checkpoint authorization was revoked")
         ownership = self._owner()
-        bound = await sync_to_async(
-            HarnessEngineRepository.bind_external_session_if_owner,
-            thread_sensitive=True,
-        )(
-            ownership.run_id,
-            ownership.owner_token,
-            self.session.id,
-            ExternalBinding(external_id, dict(metadata or {})),
-            codex_provider=codex_provider,
+        bound = await outlast_outage_sync(
+            partial(
+                HarnessEngineRepository.bind_external_session_if_owner,
+                ownership.run_id,
+                ownership.owner_token,
+                self.session.id,
+                ExternalBinding(external_id, dict(metadata or {})),
+                codex_provider=codex_provider,
+            )
         )
         if not bound:
             raise ConflictError(
                 f"{self.label} session binding ownership was superseded"
             )
-        if external_id:
-            self.session.external_session_id = external_id
+        self.session.external_session_id = external_id
         self.session.engine_state = {
             **(self.session.engine_state or {}),
             **(metadata or {}),
@@ -496,9 +536,7 @@ class _ExternalRun:
         ):
             self.cleanup_confirmed = False
             return False
-        await sync_to_async(self.ports.messages.refresh, thread_sensitive=True)(
-            self.assistant
-        )
+        await outlast_outage_sync(self.ports.messages.refresh, self.assistant)
         self.context["pending_assistant_content"] = self.assistant.content or ""
         return True
 
@@ -540,14 +578,30 @@ class _ExternalRun:
 
     async def teardown(self) -> None:
         """Close plugins and processes, settle ownership, finalize the turn."""
+        if self.departed:
+            self.ports.departure.let_go(self.session)
+            return
         self.ports.begin_finalization()
         try:
-            await self._close_mcp()
-            await self.ports.cleanup_session_processes(
-                workspace_id=str(self.session.workspace_id),
-                session_id=self.key,
-                reason="run_finished",
+            await self._close_mcp(
+                partial(
+                    self.ports.finish_mcp_recordings,
+                    self.recordings,
+                    self.session,
+                    self.assistant,
+                )
             )
+            # The session's processes belong to whoever owns the run.
+            if self.ownership is None or await self.ownership.still_owned():
+                await self.ports.cleanup_session_processes(
+                    workspace_id=str(self.session.workspace_id),
+                    session_id=self.key,
+                    reason="run_finished",
+                )
+                # The model need not come back to a call it asked the user for.
+                await outlast_outage(
+                    partial(self.ports.interactions.reject_pending, self.session)
+                )
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -559,30 +613,25 @@ class _ExternalRun:
             )
             self.cleanup_confirmed = False
         finally:
-            if self.ownership is not None:
-                await self._settle_ownership(self.ownership)
-            await self._finalize()
+            try:
+                if self.ownership is not None:
+                    await self._settle_ownership(self.ownership)
+            except BaseException:
+                # Recovery settles the run; it must not stay tracked here.
+                self.context["cleanup_confirmed"] = False
+                raise
+            finally:
+                await self._finalize()
 
-    async def _close_mcp(self) -> None:
-        if self.mcp_runtime is None:
-            return
-        closed = await close_mcp(
-            self.mcp_runtime,
-            self.plugin_reloader,
-            partial(
-                self.ports.finish_mcp_recordings,
-                self.mcp_runtime,
-                self.session,
-                self.assistant,
-            ),
-            self.key,
-        )
+    async def _close_mcp(self, keep: Callable[[], Awaitable[object]]) -> None:
+        """Close the run's servers after *keep* saved their recordings."""
+        closed = await close_mcp(self.mcp_runtime, self.plugin_reloader, keep, self.key)
+        self.mcp_runtime = self.recordings.runtime = self.plugin_reloader = None
         if not closed:
             self.cleanup_confirmed = False
 
     async def _settle_ownership(self, ownership: RunOwnership) -> None:
         """Commit the turn while cleanup is proven, else keep a fenced shell."""
-        await ownership.stop_heartbeat()
         # A confirmed SDK lease release is the only proof that an attempted
         # CLI process can no longer overlap the next run.
         try:
@@ -602,9 +651,7 @@ class _ExternalRun:
             finalized = await self._finalize_turn(ownership)
         if finalized:
             self.session.status = HarnessSessionStatus.IDLE
-            await sync_to_async(self.ports.messages.refresh, thread_sensitive=True)(
-                self.assistant
-            )
+            await outlast_outage_sync(self.ports.messages.refresh, self.assistant)
             return
         # A replaced owner or unconfirmed process cleanup must not release
         # durable admission or publish terminal UI.
@@ -617,9 +664,7 @@ class _ExternalRun:
             return self.context.get(
                 "pending_assistant_content", self.assistant.content or ""
             )
-        await sync_to_async(self.ports.messages.refresh, thread_sensitive=True)(
-            self.assistant
-        )
+        await outlast_outage_sync(self.ports.messages.refresh, self.assistant)
         return (self.assistant.content or "") + self.remainder
 
     def _public_error(self) -> str:
@@ -697,4 +742,7 @@ class _ExternalRun:
             # Tracking may be released locally, but the durable busy state and
             # unresolved CLOSING attempt remain the admission fence for the
             # next worker.
+            if self.ownership is not None and self.ownership.lost:
+                self.ports.forget_lost_children(self.key)
+                self.ports.forget_provider_turn(self.context)
             self.ports.drop_run_tracking(self.key)

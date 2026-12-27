@@ -6,6 +6,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from datetime import timedelta
+from unittest.mock import patch
 
 import jwt
 import pytest
@@ -13,6 +14,7 @@ from django.conf import settings
 from django.test import Client
 from django.utils import timezone
 
+from apps.accounts import auth_backends
 from apps.accounts.auth_backends import (
     SESSION_TOUCH_INTERVAL,
     DjangoJWTBackend,
@@ -259,6 +261,8 @@ def test_logins_open_separate_sessions_and_purge_expired_ones(user: User) -> Non
 
     assert not LoginSession.objects.filter(id=first_id).exists()
     assert LoginSession.objects.filter(user=user).count() == 2
+    # A client that does not name itself.
+    assert LoginSession.objects.filter(user=user, user_agent="").count() == 1
 
 
 def test_requests_record_use_at_most_every_few_minutes(user: User) -> None:
@@ -274,6 +278,17 @@ def test_requests_record_use_at_most_every_few_minutes(user: User) -> None:
 
     backend.validate_access_token(tokens.access_token)
     assert LoginSession.objects.get(id=session.id).last_used_at == touched
+
+    due = touched + SESSION_TOUCH_INTERVAL
+    with patch.object(auth_backends, "datetime") as clock:
+        for now, recorded in (
+            (due - timedelta(microseconds=1), touched),
+            (due, due),
+        ):
+            clock.now.return_value = now
+            backend.validate_access_token(tokens.access_token)
+            stored = LoginSession.objects.get(id=session.id).last_used_at
+            assert stored == recorded
 
 
 def test_a_refresh_keeps_the_session_alive(settings, user: User) -> None:
@@ -292,6 +307,22 @@ def test_a_refresh_keeps_the_session_alive(settings, user: User) -> None:
         refreshed.refresh_token, jwt_signing_key(), algorithms=["HS256"]
     )
     assert claims["exp"] == int(extended.timestamp())
+
+
+def test_a_clock_that_is_set_back_ends_no_session(user: User) -> None:
+    """A server that started with a wrong time gets the right one from the network."""
+    backend = DjangoJWTBackend()
+    tokens = backend.generate_tokens(user)
+
+    def from_the_future(token: str) -> str:
+        claims = jwt.decode(token, jwt_signing_key(), algorithms=["HS256"])
+        claims = {**claims, "iat": claims["iat"] + 7200, "exp": claims["exp"] + 7200}
+        return jwt.encode(claims, jwt_signing_key(), algorithm="HS256")
+
+    access = from_the_future(tokens.access_token)
+    assert backend.validate_access_token(access).user == user
+    refreshed = backend.refresh_tokens(from_the_future(tokens.refresh_token))
+    assert backend.validate_access_token(refreshed.access_token).user == user
 
 
 @pytest.mark.parametrize("token_type", ["access", "refresh"])

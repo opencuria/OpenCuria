@@ -3,8 +3,8 @@
 The REST and MCP adapters, the durable command facade, the execution service
 and run admission all take these objects, so a new option is declared once
 with its default. Durable commands carry :class:`StartRunOptions` and
-:class:`EditOptions` as JSON; pydantic rebuilds them on arrival under the
-command payloads' configuration (unknown keys are refused).
+:class:`EditOptions` as JSON to an execution worker, maybe of another release:
+pydantic rebuilds them there and ignores options that release does not know.
 """
 
 from __future__ import annotations
@@ -33,6 +33,8 @@ class StartRunOptions:
     max_depth: int | None = None
     #: The edited user message an edit rerun replaces (set by message edits).
     edit_message_id: uuid.UUID | None = None
+    #: The sending clients' own ids of the messages the prompt holds.
+    client_message_ids: list[str] = field(default_factory=list[str])
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,8 @@ class EditOptions:
     workspace_id: str = ""
     #: Who edits (ownership of external conversations, skills).
     user_id: int | None = None
+    #: The editing client's own id of the message, as in a start.
+    client_message_ids: list[str] = field(default_factory=list[str])
 
 
 @dataclass(frozen=True)
@@ -83,6 +87,8 @@ class NewSession:
     harness_id: str = "native"
     #: Claude engine: the provider account to use (None: the selected one).
     connection_id: uuid.UUID | str | None = None
+    #: Id the caller derives itself, so that a repeat finds the session.
+    id: uuid.UUID | None = None
 
 
 #: The parameter objects of callers that pass no options (frozen, shared).

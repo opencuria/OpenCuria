@@ -353,6 +353,13 @@ async def test_waiting_polls_a_running_chat_until_the_deadline(monkeypatch):
     assert seen == ["running"] * 3
 
 
+async def test_a_server_that_ends_answers_with_the_chat_still_running(monkeypatch):
+    monkeypatch.setattr(chat_transcripts, "server_end", SimpleNamespace(has_begun=True))
+    seen = _poll_states(monkeypatch, ["running"] * 2)
+    await asyncio.wait_for(wait_for_chat(uuid.uuid4(), 60), 5)
+    assert seen == ["running"]
+
+
 @pytest.mark.parametrize("settled", ["idle", "waiting_for_input"])
 async def test_waiting_returns_once_the_chat_settles(monkeypatch, settled):
     seen = _poll_states(monkeypatch, ["running", "running", settled])

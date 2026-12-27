@@ -9,20 +9,38 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from django.db import DataError
 from structlog.testing import capture_logs
 
 from apps.harness.access.base import RunnerAccessorError, RuntimeArtifactDamagedError
+from apps.harness.contracts.handover import HandoverFailedError
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
 from apps.harness.engines.claude.session_store import HarnessClaudeSessionStore
 from apps.harness.engines.connections import AuthConfiguration
 from apps.harness.engines.external_runtime import ExternalRuntime
+from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.repositories.run_handover import RunHandoverRepository
 from apps.harness.runs import external_execution
 from apps.harness.runs.external_execution import (
     ExternalExecutionPorts,
     execute_external_run,
 )
+from common.exceptions import ConflictError
+from tests.apps.harness.runs.external_fixtures import begin_external, employ
+from tests.apps.harness.runs.handover_fixtures import office
+from tests.apps.harness.support.workers import (
+    Office,
+    Worker,
+    answer_of,
+    is_ready,
+    pending_question,
+    run_of,
+)
 from tests.support.rendered_logs import rendered_logs
+
+__all__ = ["office"]
 
 SECRET = "sk-ant-oat01-supersecret"
 
@@ -303,3 +321,165 @@ async def test_buffered_text_is_stored_before_the_run_gives_up_its_writes() -> N
     await run._on_owner({}, "closing")
 
     assert order == ["text", "close"]
+
+
+# -- a run that moves to another worker
+
+
+async def test_a_run_goes_on_only_in_the_worker_that_adopted_it() -> None:
+    """An adopted run is running already; it must still be this worker's."""
+    ownership = AsyncMock()
+    ownership.still_owned.return_value = False
+    accessors = AsyncMock()
+    run = _owned_run(_ports(accessor_factory=accessors), ownership)
+    run.turn["resume"] = {"said": ""}
+
+    with pytest.raises(ConflictError, match="superseded"):
+        await run.run()
+
+    ownership.start.assert_not_awaited()
+    accessors.assert_not_awaited()
+
+
+async def _asked(office: Office) -> tuple[Worker, HarnessSession, QuestionRequest]:
+    """Return a worker, a chat whose external run asks the user there, and what."""
+    worker = await office.open()
+    chat = await begin_external(office, worker)
+    return worker, chat, await pending_question(chat)
+
+
+def _idle_events(worker: Worker, chat: HarnessSession) -> int:
+    """Count how often this worker told the frontend that the chat rests."""
+    return sum(
+        event.get("status") == "idle" and event["session_id"] == str(chat.id)
+        for event in worker.events
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_an_external_run_goes_on_in_the_next_worker(office: Office) -> None:
+    script = employ(office, "which?", "and then?")
+    old, chat, first = await _asked(office)
+    session = (await HarnessSession.objects.aget(id=chat.id)).external_session_id
+    new = await office.open()
+    await old.send_away()
+
+    run = await run_of(chat)
+    assert await is_ready(chat)
+    # Its engine has ended: no runner lease is left for a recovery to end.
+    assert (run.lease_id, run.lease_epoch, run.status) == (None, "", "running")
+    assert not old.service.is_running(chat.id)
+    assert (await answer_of(chat)).session.status == "busy"
+    assert _idle_events(old, chat) == 0
+
+    await new.handovers.adopt_ready()
+    await new.reply(first, "this")
+    second = await pending_question(chat)
+    newer = await office.open()
+    await new.send_away()
+    await newer.handovers.adopt_ready()
+    await newer.reply(second, "that")
+    answer = await newer.finished(chat)
+
+    assert (answer.content, answer.finish) == ("this.that.", "stop")
+    assert answer.session.status == "idle"
+    assert answer.session.tokens == {"prompt": 10, "completion": 5, "total": 15}
+    assert script.carried == [None, {"said": ""}, {"said": "this."}]
+    assert script.sessions == ["", session, session]
+    run = await run_of(chat)
+    assert (run.status, run.handover_count) == ("completed", 2)
+    asked = QuestionRequest.objects.filter(session_id=chat.id).order_by("created_at")
+    assert [question.answers async for question in asked] == [[["this"]], [["that"]]]
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_question_the_engine_does_not_come_back_to_is_withdrawn(
+    office: Office,
+) -> None:
+    """The model may take another way after the move; nobody waits for the user."""
+    employ(office, "which?").remembers = False
+    old, chat, asked = await _asked(office)
+    new = await office.open()
+    await old.send_away()
+    await new.handovers.adopt_ready()
+    assert (await new.finished(chat)).finish == "stop"
+    await asked.arefresh_from_db()
+    assert asked.status == "rejected"
+
+
+async def _assert_failed(
+    worker: Worker, chat: HarnessSession, reason: str, status: str
+) -> None:
+    """The run ended in the worker it could not leave, and the chat says why."""
+    answer = await answer_of(chat)
+    assert (answer.finish, answer.error) == ("error", str(HandoverFailedError(reason)))
+    run = await run_of(chat)
+    assert (run.status, run.handover_status) == (status, "")
+    assert not worker.service.is_running(chat.id)
+    assert not await QuestionRequest.objects.filter(status="pending").aexists()
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_run_whose_state_cannot_be_stored_ends_with_a_reason(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    employ(office, "which?")
+    old, chat, _asked_for = await _asked(office)
+    store = RunHandoverRepository.store_ready
+
+    def refuse(_runs: object) -> None:
+        raise DataError("the row is broken")
+
+    monkeypatch.setattr(RunHandoverRepository, "store_ready", staticmethod(refuse))
+    with capture_logs() as logs:
+        await old.send_away()
+    await _assert_failed(old, chat, "its state could not be stored", "error")
+    assert _idle_events(old, chat) == 1
+    [failure] = [log for log in logs if log["event"] == "external_harness_run_failed"]
+    assert "the row is broken" not in failure["error"]
+
+    # The user goes on with the next message, in the same external session.
+    monkeypatch.setattr(RunHandoverRepository, "store_ready", staticmethod(store))
+    old.handovers.withdraw()
+    session = await HarnessSession.objects.aget(id=chat.id)
+    assert session.status == "idle"
+    await old.service.start_run(session, "again", office.options(chat))
+    await old.reply(await pending_question(chat), "this")
+    assert (await old.finished(chat)).content == "this."
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_run_whose_tools_do_not_close_keeps_its_session(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What may still act for it must have ended before the run goes on elsewhere."""
+    employ(office, "which?")
+    old, chat, _asked_for = await _asked(office)
+
+    async def stuck(_runtime: McpRuntime) -> None:
+        raise RuntimeError("a server does not close")
+
+    monkeypatch.setattr(McpRuntime, "aclose", stuck)
+    with capture_logs():
+        await old.send_away()
+    await _assert_failed(old, chat, "its tools could not be closed", "closing")
+    # The recovery ends the run once the workspace confirms that nothing is left.
+    assert (await HarnessSession.objects.aget(id=chat.id)).status == "busy"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_stop_overtakes_an_external_run_on_its_way_out(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    employ(office, "which?")
+    old, chat, _asked_for = await _asked(office)
+
+    def stopped(_runs: object) -> None:
+        old.service.run_registry.request_abort(str(chat.id))
+        raise DataError("no")
+
+    monkeypatch.setattr(RunHandoverRepository, "store_ready", staticmethod(stopped))
+    await old.send_away()
+    answer = await answer_of(chat)
+    assert (answer.finish, answer.session.status) == ("aborted", "idle")
+    assert (await run_of(chat)).status == "interrupted"

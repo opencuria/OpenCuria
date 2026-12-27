@@ -27,6 +27,7 @@ from apps.harness.models.sessions import (
     HarnessSessionStatus,
 )
 from common.utils import decrypt_value, encrypt_value
+from common.write_fence import fenced_write, hold_write_fence
 
 _TRANSCRIPT_LOOKUP_BATCH_SIZE = 500
 # Limit PostgreSQL's transient SQL buffers for encrypted payloads.
@@ -254,10 +255,9 @@ def _existing_batches(
 
 
 def _append_batch(
-    key: _TranscriptKey, prepared: list[_PreparedEntry]
+    session: HarnessSession, key: _TranscriptKey, prepared: list[_PreparedEntry]
 ) -> list[HarnessTranscriptBatch]:
-    """Insert the entries not stored yet, in order, inside one transaction."""
-    session = _lock_transcript_session(key)
+    """Insert the entries not stored yet, in order, for the locked *session*."""
     top = HarnessTranscriptBatch.objects.filter(
         session_id=session.id, external_session_id=key.external_id, subpath=key.subpath
     ).aggregate(top=Max("position"))["top"]
@@ -378,7 +378,8 @@ class HarnessEngineRepository:
         """Persist one external binding while this run still owns writes.
 
         *codex_provider* resolves the provider a Codex conversation is bound to;
-        a binding never changes it.
+        a binding never changes it. Without a thread, a Codex session begins a new
+        one with the next message.
         """
         external_id = (binding.external_session_id or "").strip()
         if len(external_id) > 64:
@@ -403,7 +404,8 @@ class HarnessEngineRepository:
                     raise ValueError("external_session_id must be 1..64 characters")
                 return False
             current = (session.external_session_id or "").strip()
-            if current and current != external_id:
+            # Only Codex forgets its thread (see above); another never replaces it.
+            if external_id and current and current != external_id:
                 return False
             session.external_session_id = external_id
             previous = dict(session.engine_state or {})
@@ -450,7 +452,8 @@ class HarnessEngineRepository:
         for attempt in range(1, _TRANSCRIPT_APPEND_ATTEMPTS + 1):
             try:
                 with transaction.atomic():
-                    return _append_batch(key, prepared)
+                    hold_write_fence()
+                    return _append_batch(_lock_transcript_session(key), key, prepared)
             except IntegrityError:
                 if attempt >= _TRANSCRIPT_APPEND_ATTEMPTS:
                     raise
@@ -465,9 +468,19 @@ class HarnessEngineRepository:
         Deletion, encryption and insertion share a transaction, so any failure
         preserves the previous generation. Domain snapshot validation belongs
         to the engine's store; this boundary validates persistence identifiers.
+        A session without a thread stays unbound: only the binding that names the
+        generation too makes the checkpoint usable.
         """
         uuid.UUID(str(checkpoint.generation))
         uuid.UUID(str(checkpoint.external_session_id))
+        key = _TranscriptKey(
+            checkpoint.session_id, checkpoint.external_session_id, checkpoint.subpath
+        )
+        entry: JsonObject = {
+            "uuid": checkpoint.generation,
+            "generation": checkpoint.generation,
+            "snapshot": checkpoint.snapshot,
+        }
         with transaction.atomic():
             live_owner = HarnessRun.objects.filter(
                 id=checkpoint.run_id,
@@ -477,24 +490,16 @@ class HarnessEngineRepository:
             )
             if not live_owner.select_for_update().exists():
                 raise RuntimeError("Codex checkpoint ownership superseded")
-            HarnessSession.objects.select_for_update().get(id=checkpoint.session_id)
+            session = HarnessSession.objects.select_for_update().get(
+                id=checkpoint.session_id
+            )
+            if session.external_session_id not in ("", checkpoint.external_session_id):
+                raise ValueError("Codex checkpoint belongs to another thread")
+            # Including one of a thread the session has forgotten since.
             HarnessEngineRepository.clear_transcript(
-                checkpoint.session_id,
-                external_session_id=checkpoint.external_session_id,
-                subpath=checkpoint.subpath,
+                checkpoint.session_id, subpath=checkpoint.subpath
             )
-            HarnessEngineRepository.append_transcript_entries(
-                checkpoint.session_id,
-                external_session_id=checkpoint.external_session_id,
-                subpath=checkpoint.subpath,
-                entries=[
-                    {
-                        "uuid": checkpoint.generation,
-                        "generation": checkpoint.generation,
-                        "snapshot": checkpoint.snapshot,
-                    }
-                ],
-            )
+            _append_batch(session, key, _prepare_entries([entry]))
 
     @staticmethod
     def list_transcript_subpaths(
@@ -551,6 +556,7 @@ class HarnessEngineRepository:
         return [parse_object(decrypt_value(row.payload_encrypted)) for row in rows]
 
     @staticmethod
+    @fenced_write()
     def clear_transcript(
         session_id: uuid.UUID,
         *,

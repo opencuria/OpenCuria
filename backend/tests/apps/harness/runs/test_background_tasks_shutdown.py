@@ -12,6 +12,7 @@ from structlog.testing import capture_logs
 
 from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.sessions import HarnessSession
+from apps.harness.repositories.run_fence import RunOwnershipLostError
 from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
 from apps.harness.runs.state import RunPhase
 from apps.harness.services import HarnessService
@@ -396,3 +397,20 @@ async def test_a_failed_background_task_is_logged_and_forgotten():
     assert [(log["event"], log["error"]) for log in logs] == [
         ("harness_supervised_task_failed", "no persistence")
     ]
+
+
+async def test_work_for_a_run_that_is_gone_ends_without_an_error():
+    """Its chat was deleted or it moved on while the work was under way."""
+    supervisor = BackgroundTaskSupervisor()
+
+    async def write() -> None:
+        raise RunOwnershipLostError
+
+    with capture_logs() as logs:
+        await asyncio.wait({supervisor.spawn(write())})
+        await asyncio.sleep(0)
+
+    assert [(log["event"], log["log_level"]) for log in logs] == [
+        ("harness_supervised_task_superseded", "info")
+    ]
+    assert not supervisor.busy

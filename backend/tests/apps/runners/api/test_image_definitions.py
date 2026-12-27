@@ -137,6 +137,39 @@ def test_create_recipe_persists_fields(as_admin, organization):
     assert (created.packages, created.env_vars) == (["python3"], {"A": "1"})
 
 
+def test_a_taken_name_is_a_conflict(as_admin, organization, recipe):
+    other = ImageDefinition.objects.create(name="Other", organization=organization)
+
+    created = _post(as_admin, RECIPES, {"name": recipe.name})
+    renamed = _patch(as_admin, f"{RECIPES}{other.id}/", {"name": recipe.name})
+
+    for answer in (created, renamed):
+        assert answer.status_code == 409, answer.content
+        body = answer.json()
+        assert body["code"] == "image_name_taken"
+        assert body["detail"] == f"An image named '{recipe.name}' already exists"
+    other.refresh_from_db()
+    assert other.name == "Other"
+
+
+def test_the_name_of_a_deleted_image_is_free_again(as_admin, organization, recipe):
+    ImageDefinition.objects.filter(id=recipe.id).update(
+        status=ImageDefinition.Status.DELETED
+    )
+
+    created = _post(as_admin, RECIPES, {"name": recipe.name})
+    ImageDefinition.objects.filter(id=created.json()["id"]).update(
+        status=ImageDefinition.Status.DELETED
+    )
+    other = ImageDefinition.objects.create(name="Other", organization=organization)
+    copied = _post(as_admin, f"{RECIPES}{other.id}/duplicate/", {"name": recipe.name})
+
+    assert (created.status_code, copied.status_code) == (201, 201), copied.content
+    assert created.json()["name"] == copied.json()["name"] == recipe.name
+    recipe.refresh_from_db()
+    assert recipe.name.startswith(f"{created.json()['name']} (deleted ")
+
+
 def test_recipe_mutations_require_org_admin(as_member, recipe, runner):
     count = ImageDefinition.objects.count()
     responses = [

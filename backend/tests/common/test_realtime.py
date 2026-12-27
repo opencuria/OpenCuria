@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from collections import defaultdict
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 import socketio
 from django.test import override_settings
 
 from common import realtime
 from common.generated import realtime_frontend, realtime_runner
+from tests.support.socketio_clients import SocketIoClient
+
+#: How a client without WebSockets asks for its events.
+POLL = "/socket.io/?EIO=4&transport=polling"
 
 
 @pytest.fixture
@@ -25,6 +33,91 @@ def transport(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     return server
 
 
+async def test_a_runner_is_held_by_the_process_it_is_connected_to(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sessions of another API process, or ended ones, are not held here."""
+    server = socketio.AsyncServer(async_mode="asgi")
+    monkeypatch.setattr(realtime._server, "server", server)
+    manager: Any = server.manager
+    sid = await manager.connect("connection", "/")
+    assert realtime.holds_runner(sid)
+    assert realtime.holds_any_runner()
+    assert not realtime.holds_runner("of-another-process")
+    await manager.disconnect(sid, "/")
+    assert not realtime.holds_runner(sid)
+    assert not realtime.holds_any_runner()
+
+
+async def test_events_are_shared_once_and_a_loss_is_told(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first client of a server would start a second listener otherwise."""
+    server = socketio.AsyncServer(async_mode="asgi")
+    monkeypatch.setattr(realtime, "_server", realtime._ServerHolder(server))
+    started = Mock()
+    monkeypatch.setattr(server.manager, "initialize", started)
+    missed = Mock()
+    realtime._events_missed()
+    realtime.share_events(missed)
+    realtime.share_events(missed)
+    started.assert_called_once_with()
+    assert server.manager_initialized
+    missed.assert_not_called()
+    realtime._events_missed()
+    missed.assert_called_once_with()
+
+
+async def test_clients_that_may_have_missed_events_connect_again(
+    transport: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """They reload after that; the ones of other processes missed nothing."""
+    monkeypatch.setattr(realtime._server, "missed", None)
+    ended: set[tuple[str, str]] = set()
+
+    async def disconnect(sid: str, namespace: str) -> None:
+        realtime.drop_frontend(sid)
+        ended.add((sid, namespace))
+
+    transport.disconnect = disconnect
+    realtime.register_frontend("tab-1", "1")
+    realtime.register_frontend("tab-2", "2")
+    realtime._events_missed()
+    await asyncio.gather(*realtime._server.renewals)
+    assert ended == {("tab-1", "/frontend"), ("tab-2", "/frontend")}
+    realtime._events_missed()
+    assert not realtime._server.renewals
+
+
+async def test_the_clients_of_a_process_that_ends_are_told(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The server closes WebSockets; a waiting poll has to be ended here."""
+    server = socketio.AsyncServer(async_mode="asgi", monitor_clients=False)
+    server.on("connect", AsyncMock(), namespace="/frontend")
+    monkeypatch.setattr(realtime._server, "server", server)
+    browser = SocketIoClient(server, "/frontend")
+    await browser.start()
+    app: Any = socketio.ASGIApp(server)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://api") as phone:
+        opened = await phone.get(POLL)
+        path = f"{POLL}&sid={json.loads(opened.text[1:])['sid']}"
+        await phone.post(path, content="40/frontend,")
+        await phone.get(path)
+        waiting = asyncio.create_task(phone.get(path))
+        await asyncio.sleep(0)
+
+        await realtime.tell_frontends_of_end()
+
+        assert "server:restarting" in (await waiting).text
+        ended = await phone.get(path)
+    assert ended.status_code == 400
+    assert await browser.hears() == ["server:restarting", {}]
+    assert await browser.hears_nothing()
+    await browser.stop()
+
+
 @pytest.mark.parametrize(
     "redis_url", ["redis://localhost:6379/0", "redis://cache:6380/2"]
 )
@@ -35,7 +128,7 @@ def test_server_is_lazy_shared_and_preserves_transport_settings(
     monkeypatch.setattr(realtime._server, "server", None)
     manager = Mock()
     server = Mock()
-    monkeypatch.setattr(realtime.socketio, "AsyncRedisManager", manager)
+    monkeypatch.setattr(realtime, "RedisEventManager", manager)
     monkeypatch.setattr(realtime.socketio, "AsyncServer", server)
     manager.assert_not_called()
     server.assert_not_called()
@@ -47,7 +140,9 @@ def test_server_is_lazy_shared_and_preserves_transport_settings(
         assert realtime.get_sio_server() is server.return_value
         assert realtime.get_sio_server() is server.return_value
 
-    manager.assert_called_once_with(redis_url, channel="opencuria-runner")
+    manager.assert_called_once_with(
+        redis_url, channel="opencuria-runner", missed=realtime._events_missed
+    )
     server.assert_called_once_with(
         async_mode="asgi",
         client_manager=manager.return_value,
@@ -140,23 +235,21 @@ def test_owners_and_members_watch_a_workspace_in_separate_rooms():
 
 
 @pytest.mark.asyncio
-async def test_client_events_reach_only_the_named_clients(transport):
+async def test_events_reach_only_the_named_rooms(transport):
     payload: realtime_frontend.TerminalOutput = {
         "workspace_id": "workspace",
         "terminal_id": "terminal",
         "data": "ls\r\n",
     }
-    await realtime.emit_to_clients(
-        realtime_frontend.TERMINAL_OUTPUT, payload, {"sid-a"}
-    )
+    await realtime.emit_to_rooms(realtime_frontend.TERMINAL_OUTPUT, payload, {"sid-a"})
     transport.emit.assert_awaited_once_with(
         "terminal:output", payload, to=["sid-a"], namespace="/frontend"
     )
 
 
 @pytest.mark.asyncio
-async def test_client_events_without_clients_emit_nothing(transport):
-    await realtime.emit_to_clients(
+async def test_events_without_rooms_emit_nothing(transport):
+    await realtime.emit_to_rooms(
         realtime_frontend.TERMINAL_OUTPUT,
         {"workspace_id": "workspace", "terminal_id": "terminal", "data": "x"},
         (),
@@ -165,14 +258,47 @@ async def test_client_events_without_clients_emit_nothing(transport):
 
 
 @pytest.mark.asyncio
-async def test_client_delivery_failure_is_swallowed(transport):
+async def test_room_delivery_failure_is_swallowed(transport):
     transport.emit.side_effect = RuntimeError("connection lost")
-    await realtime.emit_to_clients(
+    await realtime.emit_to_rooms(
         realtime_frontend.TERMINAL_OUTPUT,
         {"workspace_id": "workspace", "terminal_id": "terminal", "data": "x"},
         ["sid-a"],
     )
     transport.emit.assert_awaited_once()
+
+
+async def test_a_process_knows_the_rooms_of_its_own_clients(
+    transport, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = socketio.AsyncServer(async_mode="asgi")
+    monkeypatch.setattr(realtime._server, "server", server)
+    manager: Any = server.manager
+    assert not realtime.has_frontends()
+    assert not realtime.frontend_rooms("terminal:")
+    assert not realtime.in_frontend_room("sid", "terminal:1")
+    first, second = [await manager.connect(f"c{i}", "/frontend") for i in range(2)]
+    realtime.register_frontend(first, "7")
+    assert realtime.has_frontends()
+
+    await realtime.join_frontend_room(first, "terminal:1")
+    await realtime.join_frontend_room(second, "terminal:1")
+    await realtime.join_frontend_room(second, "terminal:2")
+    await realtime.join_frontend_room(second, "workspace:1")
+    assert realtime.frontend_rooms("terminal:") == {
+        "terminal:1": [first, second],
+        "terminal:2": [second],
+    }
+    assert realtime.in_frontend_room(first, "terminal:1")
+    assert not realtime.in_frontend_room(first, "terminal:2")
+
+    await realtime.leave_frontend_room(second, "terminal:1")
+    await realtime.close_frontend_room("terminal:2")
+    assert realtime.frontend_rooms("terminal:") == {"terminal:1": [first]}
+    await manager.disconnect(first, "/frontend")
+    assert not realtime.frontend_rooms("terminal:")
+    realtime.drop_frontend(first)
+    assert not realtime.has_frontends()
 
 
 @pytest.mark.asyncio
@@ -231,13 +357,15 @@ def test_with_a_redis_url_events_cross_processes_on_the_shared_channel(
 ) -> None:
     monkeypatch.setattr(realtime._server, "server", None)
     redis_manager = Mock(return_value=socketio.AsyncManager())
-    monkeypatch.setattr(realtime.socketio, "AsyncRedisManager", redis_manager)
+    monkeypatch.setattr(realtime, "RedisEventManager", redis_manager)
 
     with override_settings(SOCKETIO_REDIS_URL="redis://events:6379/5"):
         server = realtime.get_sio_server()
 
     redis_manager.assert_called_once_with(
-        "redis://events:6379/5", channel=realtime.SOCKETIO_REDIS_CHANNEL
+        "redis://events:6379/5",
+        channel=realtime.SOCKETIO_REDIS_CHANNEL,
+        missed=realtime._events_missed,
     )
     assert server.manager is redis_manager.return_value
 
@@ -246,7 +374,7 @@ def test_without_a_redis_url_events_stay_in_the_process(monkeypatch) -> None:
     """The test suite runs without Redis: no Redis manager, no connection."""
     monkeypatch.setattr(realtime._server, "server", None)
     redis_manager = Mock(side_effect=AssertionError("no Redis without a URL"))
-    monkeypatch.setattr(realtime.socketio, "AsyncRedisManager", redis_manager)
+    monkeypatch.setattr(realtime, "RedisEventManager", redis_manager)
 
     with override_settings(SOCKETIO_REDIS_URL=None):
         server = realtime.get_sio_server()

@@ -81,7 +81,13 @@ def _shape(schema: dict[str, Any], definitions: dict[str, Any]) -> object:
 
 @pytest.mark.parametrize(("rest", "realtime"), ENTITIES)
 def test_shared_entities_have_one_shape(rest: str, realtime: str) -> None:
-    assert _shape(REALTIME[realtime], REALTIME) == _shape(REST[rest], REST)
+    entity, result = REALTIME[realtime], REST[rest]
+    # Events of an older server lack the fields that came later: only there are they
+    # optional (``python3 -m contracts``).
+    assert set(entity["required"]) <= set(result["required"])
+
+    same = {**entity, "required": result["required"]}
+    assert _shape(same, REALTIME) == _shape(result, REST)
 
 
 @pytest.mark.parametrize(("rest", "realtime"), RESULTS)

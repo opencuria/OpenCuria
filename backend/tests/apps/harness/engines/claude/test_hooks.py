@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Mapping
+from datetime import timedelta
 from typing import Any
 
 import pytest
 
+from apps.harness.contracts.handover import PauseLevel, RunPausing
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.events import WORKFLOW_AGENT_TYPE
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
@@ -23,6 +25,8 @@ from tests.apps.harness.engines.claude.bridge_fixtures import (
 )
 from tests.apps.harness.engines.claude.events_fixtures import stream_event
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.support.rendered_logs import SECRET as LOGGED_SECRET
+from tests.support.rendered_logs import rendered_logs
 
 
 def _policy_engine(
@@ -113,7 +117,7 @@ async def test_early_tool_queue_is_updated_by_policy_hook_without_duplicate_queu
         "path": "/workspace/doc.md"
     }
     assert permission_decision(result) == "ask"
-    approval = await bridge.can_use_tool(
+    approval = bridge.can_use_tool(
         engine,
         "Read",
         {"file_path": "/workspace/doc.md"},
@@ -404,10 +408,119 @@ async def test_stops_are_remembered_for_the_task_update() -> None:
 
 
 async def test_task_calls_awaiting_approval_are_no_subagent_parents() -> None:
+    asked, answered = asyncio.Event(), asyncio.Event()
+
+    async def answer_later(**_kwargs: Any) -> str:
+        asked.set()
+        await answered.wait()
+        return "once"
+
     engine, bridge, _, _ = bridge_case(
         FakeAccessor(),
         evaluator=PermissionEvaluator(global_rules={"*": "allow", "task": "ask"}),
+        on_permission=answer_later,
     )
-    hooks = ClaudeToolHooks(bridge, engine)
-    assert permission_decision(await _pre(hooks, "Task", TASK, "t1")) == "ask"
+    call = asyncio.create_task(
+        _pre(ClaudeToolHooks(bridge, engine), "Task", TASK, "t1")
+    )
+    await asked.wait()
     assert engine.pending_task_tool_ids == set()
+    answered.set()
+    assert permission_decision(await call) == "ask"
+    assert engine.pending_task_tool_ids == {"t1"}
+
+
+def _leaving(engine: ClaudeEngine) -> None:
+    """Send the engine's turn to another worker before its next call."""
+    assert engine._options is not None
+    engine._reset_run_state()
+    pause = engine._options.pause
+    pause.begin()
+    pause.request(PauseLevel.SAFE_POINT)
+    pause.end()
+    assert engine.safe_point.leaving, "nobody works in this test"
+
+
+async def test_a_turn_that_leaves_defers_its_calls_and_shows_them() -> None:
+    engine, hooks, events = _hooks()
+    _leaving(engine)
+    engine.step_states[""].streams_partials = False
+    engine.wire_to_registry = {"question": "question"}
+    question = "mcp__opencuria__question"
+    for tool, call in (("Bash", "b1"), (question, "q1")):
+        result = await _pre(hooks, tool, {}, call)
+        assert permission_decision(result) == "defer"
+    shown = [
+        (event["type"], event.get("call_id"), event.get("tool")) for event in events
+    ]
+    assert shown == [
+        ("step_start", None, None),
+        ("tool_queued", "b1", "bash"),
+        ("tool_queued", "q1", "question"),
+    ]
+    assert [(call.id, call.queued) for call in engine.deferred] == [
+        ("b1", True),
+        ("q1", True),
+    ]
+    assert engine.tool_events == {}
+
+
+async def test_a_subagents_call_is_never_deferred() -> None:
+    """The CLI would end the subagent and take that for its result."""
+
+    async def leaves(**_fields: Any) -> str:
+        raise RunPausing
+
+    engine, bridge, _, events = bridge_case(
+        FakeAccessor(),
+        evaluator=PermissionEvaluator(global_rules={"*": "ask"}),
+        on_permission=leaves,
+    )
+    engine.agent_parent_tool["agent"] = "t1"
+    engine.agent_type_raw["agent"] = engine._agent_kind["agent"] = "general"
+    engine.agent_depth["agent"] = 1
+    asked = {"tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_use_id": "c1"}
+    result = await ClaudeToolHooks(bridge, engine).pre_tool_use(
+        {**asked, "agent_id": "agent"}, None, None
+    )
+    assert permission_decision(result) == "deny"
+    assert "c1" not in engine.tool_events
+    assert len(engine.deferred) == 0
+    assert events == [], "the subagent's events go to its own chat"
+
+
+async def test_a_call_that_runs_although_it_was_put_off_gets_its_result() -> None:
+    """Its effect is there; asking for it again must not hide that."""
+    engine, hooks, events = _hooks()
+    _leaving(engine)
+    engine.step_states[""].streams_partials = False
+    await _pre(hooks, "Bash", {"command": "ls"}, "b1")
+    with rendered_logs() as logs:
+        await hooks.post_tool_use(
+            {"tool_use_id": "b1", "tool_response": f"files {SECRET}"}, None, None
+        )
+    assert logs.event("claude_deferral_ignored")
+    assert (events[-1]["type"], events[-1]["output"]) == (
+        "tool_completed",
+        "files [redacted]",
+    )
+    assert len(engine.deferred) == 0
+
+
+async def test_a_call_that_cannot_be_decided_is_refused_and_logged() -> None:
+    async def fails(**_fields: Any) -> str:
+        raise RuntimeError(f"cannot ask {LOGGED_SECRET}")
+
+    engine, bridge, _ = _policy_engine(FakeAccessor(), {"bash": "ask"}, fails)
+    with rendered_logs() as logs, pytest.raises(RuntimeError):
+        await _pre(ClaudeToolHooks(bridge, engine), "Bash", {"command": "ls"}, "b1")
+    logs.assert_secret_safe("claude_tool_admission_failed")
+    assert not engine.tool_events["b1"]["started"]
+
+
+async def test_a_decision_may_take_the_user_days() -> None:
+    _, hooks, _ = _hooks()
+    (gate,) = hooks.matchers()["PreToolUse"]
+    assert gate.timeout is not None
+    assert timedelta(seconds=gate.timeout) > timedelta(days=20)
+    assert gate.timeout * 1000 < 2**31, "the CLI's timers cannot count further"

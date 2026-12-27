@@ -3,12 +3,14 @@
 Every client event comes from the catalogue in ``contracts/realtime``: a
 handler runs only with a payload that conforms to the event's contract
 (``parse_payload``), and every workspace-scoped event re-checks workspace
-access before it reaches the runner services.
+access before it reaches the runner (terminal events in their service, which
+keeps them in order).
 """
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any, TypeVar
 
 import socketio
@@ -16,10 +18,13 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.accounts import auth_backends
-from apps.accounts.services.sessions import session_ref
+from apps.accounts.services.sessions import grant_lasts, session_ref
 from apps.runners.services.composition import get_runner_service
 from common.exceptions import ConflictError
 from common.generated import realtime_frontend as protocol
+from common.realtime import (
+    FRONTEND_NAMESPACE as NAMESPACE,
+)
 from common.realtime import (
     drop_frontend,
     register_frontend,
@@ -30,17 +35,15 @@ from common.realtime import (
     workspace_room,
 )
 from common.realtime_contract import parse_payload
-from common.session_watch import SESSION_WATCH
+from common.session_watch import SessionWatch
 from common.workspace_sharing import WorkspaceAccess
 
 P = TypeVar("P")
 
-NAMESPACE = "/frontend"
-
 logger = structlog.get_logger(__name__)
 
-#: Stop watching the login session of a connected client (by Socket.IO sid).
-_session_watches: dict[str, Callable[[], None]] = {}
+#: The watch over the login session of a connected client (by Socket.IO sid).
+_session_watches: dict[str, SessionWatch] = {}
 
 #: A client event handler: socket id and the parsed payload.
 Handler = Callable[[str, P], Awaitable[None]]
@@ -192,9 +195,10 @@ def register_frontend_handlers(sio: socketio.AsyncServer) -> None:
     terminal, files_list, files_find = _replies(sio)
     _on(sio, protocol.FRONTEND_SUBSCRIBE_WORKSPACE, _subscribe_handler(sio))
     _on(sio, protocol.FRONTEND_UNSUBSCRIBE_WORKSPACE, _unsubscribe_handler(sio))
-    _on(sio, protocol.FRONTEND_TERMINAL_INPUT, _terminal_input(sio), terminal)
-    _on(sio, protocol.FRONTEND_TERMINAL_RESIZE, _terminal_resize(sio), terminal)
-    _on(sio, protocol.FRONTEND_TERMINAL_CLOSE, _terminal_close(sio), terminal)
+    _on(sio, protocol.FRONTEND_TERMINAL_ATTACH, _terminal_attach, terminal)
+    _on(sio, protocol.FRONTEND_TERMINAL_INPUT, _terminal_input, terminal)
+    _on(sio, protocol.FRONTEND_TERMINAL_RESIZE, _terminal_resize, terminal)
+    _on(sio, protocol.FRONTEND_TERMINAL_CLOSE, _terminal_close, terminal)
     _on(sio, protocol.FRONTEND_FILES_LIST, _files_list(sio), files_list)
     _on(sio, protocol.FRONTEND_FILES_FIND, _files_find(sio), files_find)
 
@@ -225,12 +229,16 @@ def _connect_handler(
             await sio.save_session(
                 sid, {"user_id": str(user.id), "email": user.email}, namespace=NAMESPACE
             )
-            register_frontend(sid, str(user.id))
             # Owner-scoped events (e.g. a workspace created on another device)
             # reach the user without a workspace subscription.
             await sio.enter_room(sid, user_room(str(user.id)), namespace=NAMESPACE)
-            _session_watches[sid] = SESSION_WATCH.watch(
-                session_ref(authentication.session_id),
+            # A client that left meanwhile was refused above; from here on nothing
+            # waits, so its disconnect finds everything to clean up.
+            register_frontend(sid, str(user.id))
+            get_runner_service().terminal_sessions.keep_renewing()
+            _session_watches[sid] = SessionWatch(
+                user.id,
+                partial(grant_lasts, session_ref(authentication.session_id), user.id),
                 lambda: sio.disconnect(sid, namespace=NAMESPACE),
             )
             logger.info("frontend_connected", sid=sid, user_id=str(user.id))
@@ -247,15 +255,11 @@ def _connect_handler(
 
 
 async def _disconnect(sid: str) -> None:
-    """Clean up subscriptions and terminals when a frontend disconnects."""
-    unwatch = _session_watches.pop(sid, None)
-    if unwatch is not None:
-        unwatch()
+    """Clean up the subscriptions of a frontend; its terminals wait for it."""
+    watch = _session_watches.pop(sid, None)
+    if watch is not None:
+        watch.stop()
     drop_frontend(sid)
-    try:
-        await get_runner_service().terminal_sessions.release_frontend_terminals(sid)
-    except Exception:
-        logger.exception("frontend_terminal_release_failed", sid=sid, secret_safe=True)
     logger.info("frontend_disconnected", sid=sid)
 
 
@@ -291,9 +295,7 @@ def _unsubscribe_handler(
         for room in (workspace_room(workspace_id), shared_workspace_room(workspace_id)):
             await sio.leave_room(sid, room, namespace=NAMESPACE)
         unsubscribe_frontend(sid, workspace_id)
-        await get_runner_service().terminal_sessions.release_frontend_terminals(
-            sid, workspace_id
-        )
+        await get_runner_service().terminal_sessions.detach_client(sid, workspace_id)
         logger.debug("frontend_unsubscribed", sid=sid, workspace_id=workspace_id)
 
     return unsubscribe
@@ -302,52 +304,24 @@ def _unsubscribe_handler(
 # --- Terminals --------------------------------------------------------------
 
 
-def _terminal_input(sio: socketio.AsyncServer) -> Handler[protocol.TerminalInput]:
-    """Return the handler that forwards terminal input to the runner."""
-
-    async def terminal_input(sid: str, data: protocol.TerminalInput) -> None:
-        if not await _ensure_frontend_workspace_access(sio, sid, data["workspace_id"]):
-            return
-        await get_runner_service().terminal_sessions.forward_terminal_input(
-            workspace_id=data["workspace_id"],
-            terminal_id=data["terminal_id"],
-            data=data["data"],
-            sid=sid,
-        )
-
-    return terminal_input
+async def _terminal_attach(sid: str, data: protocol.TerminalAttach) -> None:
+    """Let a client go on with a terminal of its user."""
+    await get_runner_service().terminal_sessions.attach_terminal(sid, data)
 
 
-def _terminal_resize(sio: socketio.AsyncServer) -> Handler[protocol.TerminalResize]:
-    """Return the handler that forwards a terminal resize to the runner."""
-
-    async def terminal_resize(sid: str, data: protocol.TerminalResize) -> None:
-        if not await _ensure_frontend_workspace_access(sio, sid, data["workspace_id"]):
-            return
-        await get_runner_service().terminal_sessions.forward_terminal_resize(
-            workspace_id=data["workspace_id"],
-            terminal_id=data["terminal_id"],
-            cols=data.get("cols", 80),
-            rows=data.get("rows", 24),
-            sid=sid,
-        )
-
-    return terminal_resize
+async def _terminal_input(sid: str, data: protocol.TerminalInput) -> None:
+    """Forward terminal input to the runner."""
+    await get_runner_service().terminal_sessions.forward_terminal_input(sid, data)
 
 
-def _terminal_close(sio: socketio.AsyncServer) -> Handler[protocol.TerminalClose]:
-    """Return the handler that forwards a terminal close to the runner."""
+async def _terminal_resize(sid: str, data: protocol.TerminalResize) -> None:
+    """Forward a terminal resize to the runner."""
+    await get_runner_service().terminal_sessions.forward_terminal_resize(sid, data)
 
-    async def terminal_close(sid: str, data: protocol.TerminalClose) -> None:
-        if not await _ensure_frontend_workspace_access(sio, sid, data["workspace_id"]):
-            return
-        await get_runner_service().terminal_sessions.forward_terminal_close(
-            workspace_id=data["workspace_id"],
-            terminal_id=data["terminal_id"],
-            sid=sid,
-        )
 
-    return terminal_close
+async def _terminal_close(sid: str, data: protocol.TerminalClose) -> None:
+    """Forward a terminal close to the runner."""
+    await get_runner_service().terminal_sessions.forward_terminal_close(sid, data)
 
 
 # --- File explorer ----------------------------------------------------------

@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from django.utils import timezone
 
 from apps.harness.permissions.models import PermissionRequest
-from apps.harness.permissions.repositories import PermissionRequestRepository
+from apps.harness.permissions.repositories import (
+    AllowlistRepository,
+    PermissionRequestRepository,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -166,3 +170,81 @@ def test_pending_reads_of_some_sessions_leave_other_sessions_out(
     assert listed
     assert other.id not in {row.id for row in listed}
     assert PermissionRequestRepository.list_pending_for_sessions([]) == []
+
+
+def test_the_first_answer_counts_and_is_used_once(
+    pending_requests: list[PermissionRequest],
+) -> None:
+    """A second answer changes nothing, not even the grants."""
+    request = pending_requests[0]
+    assert not PermissionRequestRepository.consume(request.id, timezone.now())
+    assert PermissionRequestRepository.mark_resolved(
+        request, approved=False, remember="once"
+    )
+    assert not PermissionRequestRepository.mark_resolved(
+        request, approved=True, remember="always", grant=True
+    )
+    request.refresh_from_db()
+    assert (request.status, request.remember) == ("rejected", "once")
+    assert not AllowlistRepository.patterns_for(
+        organization_id=request.organization_id,
+        tool=request.tool,
+        workspace_id=request.workspace_id,
+    )
+    assert PermissionRequestRepository.consume(request.id, timezone.now())
+    assert not PermissionRequestRepository.consume(request.id, timezone.now())
+
+
+def test_a_repeated_call_finds_its_unused_request() -> None:
+    """By its ID; an engine that repeats it under a new one by what it does."""
+    scope: dict[str, Any] = {"session_id": uuid.uuid4(), "message_id": uuid.uuid4()}
+    rows = [
+        PermissionRequestRepository.create(
+            organization_id=uuid.uuid4(),
+            call_id=call_id,
+            tool="bash",
+            pattern=pattern,
+            **scope,
+        )
+        for call_id, pattern in (("a", "ls"), ("b", "ls"), ("", "pwd"))
+    ]
+
+    def find(call_id: str, pattern: str) -> uuid.UUID | None:
+        found = PermissionRequestRepository.find_asked(
+            call_id=call_id, tool="bash", pattern=pattern, **scope
+        )
+        return found.id if found else None
+
+    assert find("b", "ls") == rows[1].id
+    assert find("new", "ls") == rows[0].id
+    assert find("", "ls") == rows[0].id
+    assert find("new", "whoami") is None
+    PermissionRequestRepository.mark_resolved(rows[1], approved=True, remember="once")
+    assert find("b", "ls") == rows[1].id
+    PermissionRequestRepository.consume(rows[1].id, timezone.now())
+    assert find("b", "ls") == rows[0].id
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"session_id": uuid.uuid4()},
+        {"message_id": uuid.uuid4()},
+        {"tool": "read"},
+        {"pattern": "pwd"},
+    ],
+    ids=["session", "message", "tool", "pattern"],
+)
+def test_a_repeated_call_never_finds_what_another_one_asked(
+    other: dict[str, Any],
+) -> None:
+    asked: dict[str, Any] = {
+        "session_id": uuid.uuid4(),
+        "message_id": uuid.uuid4(),
+        "tool": "bash",
+        "pattern": "ls",
+    }
+    row = PermissionRequestRepository.create(organization_id=uuid.uuid4(), **asked)
+
+    assert PermissionRequestRepository.find_asked(call_id="", **asked) == row
+    assert PermissionRequestRepository.find_asked(call_id="", **asked | other) is None

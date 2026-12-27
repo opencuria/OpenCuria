@@ -59,6 +59,14 @@ OPERATIONS = {
 }
 
 
+#: Persisted lifecycle event names, resolved back to their catalogue events.
+LIFECYCLE_EVENTS = {
+    str(event): event
+    for event in runner_events.BACKEND_TO_RUNNER_CALLS
+    if event.startswith("task:")
+}
+
+
 INSPECTION_PHASES = {"intervention", "attention_required"}
 
 
@@ -73,11 +81,19 @@ WINDOWS_ACTIVATION_KEY = "windows_activation"
 #: Secret delivery inputs: never persisted, resolved again for every delivery.
 SECRET_PAYLOAD_KEYS = (*CREDENTIAL_PAYLOAD_KEYS, WINDOWS_ACTIVATION_KEY)
 
+#: Marks a payload whose credentials nobody can resolve again: it is never sent.
+UNREPRODUCIBLE_CREDENTIALS = "_unreproducible_credentials"
+_NOT_RESTORED = "Credential inputs could not be restored. Attach the credentials."
+
 #: Task states in which a command may still be delivered.
 LIVE_TASK_STATUSES = ("pending", "in_progress")
 
 #: Hold of an idle or live command before its delivery deadline expires.
 DEADLINE = timedelta(hours=2)
+
+#: How long a task without a command stays, for whoever looks into a failure.
+REQUESTS_KEPT_FOR = timedelta(days=14)
+_FORGOTTEN_AT_ONCE = 1000
 
 
 class ChildFenceNotice(TypedDict):
@@ -101,6 +117,9 @@ class NewTask:
     operation_payload: Mapping[str, object] | None = None
     capture_request_id: uuid.UUID | None = None
     recreate_request_id: uuid.UUID | None = None
+    #: Who asked for a terminal, and on which Socket.IO session.
+    requested_by_id: int | None = None
+    requesting_client: str = ""
     task_id: uuid.UUID = field(default_factory=uuid.uuid4)
 
 
@@ -172,7 +191,7 @@ class OperationRepository:
             needs_credentials = any(payload.get(k) for k in CREDENTIAL_PAYLOAD_KEYS)
             workspace = task.workspace if needs_credentials else None
             if workspace is not None and not workspace.credentials.exists():
-                clean["_unreproducible_credentials"] = True
+                clean[UNREPRODUCIBLE_CREDENTIALS] = True
             if task.type == "build_image":
                 image = ImageInstance.objects.get(creating_task=task)
                 clean["_revision_id"] = str(image.revision_id)
@@ -199,11 +218,9 @@ class OperationRepository:
             payload.update(
                 ImageRevision.objects.get(pk=revision_id).rendered_input or {}
             )
-        if payload.pop("_unreproducible_credentials", False):
+        if payload.pop(UNREPRODUCIBLE_CREDENTIALS, False):
             OperationRepository.fail_unissued(
-                command.task,
-                "Credential inputs could not be restored. "
-                "Retry with attached credentials.",
+                command.task, f"{_NOT_RESTORED} Retry the action."
             )
             raise ConflictError("Unreproducible credential inputs")
         return payload
@@ -307,42 +324,25 @@ class OperationRepository:
         runner locks before expiring unissued commands and allocating leases.
         """
         now = timezone.now()
-        stale_runners = Runner.objects.filter(status="online").filter(
-            Q(last_heartbeat_at__lt=now - timedelta(seconds=90))
-            | Q(
-                last_heartbeat_at__isnull=True,
-                connected_at__lt=now - timedelta(seconds=90),
-            )
-        )
         due = LifecycleCommand.objects.filter(
             task__status__in=LIVE_TASK_STATUSES,
             next_delivery_at__lte=now,
             lease_until__lte=now,
         )
         # Idle polling only reads: no transaction and no row locks.
-        # Repeat both predicates under the runner locks when there is work.
-        if not due.exists() and not stale_runners.exists():
+        # Repeat the predicate under the runner locks when there is work.
+        if not due.exists():
             return []
         with transaction.atomic():
             for runner_id in Runner.objects.order_by("id").values_list("id", flat=True):
                 lock_runner(runner_id)
-            stale_runners.update(status="offline")
             # Match allocation/results: runner -> workspace -> image -> task.
             # Graph approval and inventory writes serialize at runner boundary.
-            due_ids = LifecycleCommand.objects.filter(
-                task__status__in=LIVE_TASK_STATUSES,
-                next_delivery_at__lte=now,
-                lease_until__lte=now,
-            ).values_list("task_id", flat=True)
+            due_ids = due.values_list("task_id", flat=True)
             list(Task.objects.select_for_update().filter(pk__in=due_ids).order_by("id"))
             rows = list(
-                LifecycleCommand.objects.select_for_update(of=("self",))
+                due.select_for_update(of=("self",))
                 .select_related("task__runner", "task__workspace")
-                .filter(
-                    task__status__in=LIVE_TASK_STATUSES,
-                    next_delivery_at__lte=now,
-                    lease_until__lte=now,
-                )
                 .order_by("next_delivery_at", "task_id")[:100]
             )
             # Rotate every inspected row, including offline, withheld and live
@@ -354,7 +354,8 @@ class OperationRepository:
             return [
                 row
                 for row in rows
-                if _claim(row, now, delivery_allowed=delivery_allowed)
+                if _deliverable(row, now)
+                and _claim(row, now, delivery_allowed=delivery_allowed)
             ]
 
     @staticmethod
@@ -488,6 +489,8 @@ class TaskRepository:
                 workspace=workspace,
                 type=new.task_type,
                 status=TaskStatus.PENDING,
+                requested_by_id=new.requested_by_id,
+                requesting_client=new.requesting_client,
             )
             OperationRepository.allocate(
                 task,
@@ -516,6 +519,18 @@ class TaskRepository:
         )
         task.refresh_from_db()
         return task
+
+    @staticmethod
+    def forget_requests() -> None:
+        """Delete old tasks that have no command: they only match a runner's answer.
+
+        Those are the terminals and desktops somebody opened.
+        """
+        old = Task.objects.exclude(type__in=LIFECYCLE_TYPES).filter(
+            created_at__lt=timezone.now() - REQUESTS_KEPT_FOR
+        )
+        ids = list(old.order_by().values_list("pk", flat=True)[:_FORGOTTEN_AT_ONCE])
+        Task.objects.filter(pk__in=ids).delete()
 
     @staticmethod
     def release_workspace(task: Task) -> None:
@@ -641,6 +656,23 @@ def _extend_deadline(row: LifecycleCommand, now: datetime) -> None:
     row.save(update_fields=["deadline_at"])
 
 
+def _deliverable(row: LifecycleCommand, now: datetime) -> bool:
+    """Whether this version can deliver a command; fail one that nobody can."""
+    foreign = bool(row.event) and row.event not in LIFECYCLE_EVENTS
+    if not row.event and row.created_at < now - timedelta(seconds=60):
+        reason = "Operation preparation was interrupted before delivery."
+    elif row.payload.get(UNREPRODUCIBLE_CREDENTIALS):
+        reason = _NOT_RESTORED
+    elif foreign and row.deadline_at <= now:
+        # Left behind by an update that was taken back.
+        reason = f"This version does not know the operation {row.event!r}."
+    else:
+        # During an update the other release delivers what only it knows.
+        return not foreign
+    OperationRepository.fail_unissued(row.task, f"{reason} Retry the action.")
+    return False
+
+
 def _claim(
     row: LifecycleCommand,
     now: datetime,
@@ -648,12 +680,6 @@ def _claim(
     delivery_allowed: Callable[[uuid.UUID], bool],
 ) -> bool:
     """Lease one due command for delivery, or settle why it is not delivered."""
-    if not row.event and row.created_at < now - timedelta(seconds=60):
-        OperationRepository.fail_unissued(
-            row.task,
-            "Operation preparation was interrupted before delivery. Retry the action.",
-        )
-        return False
     if not row.deliveries and not delivery_allowed(row.task_id):
         # An explicitly withheld, never-executed approval is idle,
         # not an ambiguous runtime deadline failure.

@@ -1,0 +1,25 @@
+# Written by install-recovery-service.sh (backend/systemd). Without this line the unit
+# is yours: the script then leaves it alone and only restarts it.
+[Unit]
+Description=OpenCuria API, release __RELEASE__
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# Opens the port and hands it over as file descriptor 3.
+Sockets=__API_SOCKET__
+WorkingDirectory=__WORKING_DIR__
+Environment=OPENCURIA_RELEASE=__RELEASE__
+EnvironmentFile=__ENV_FILE__
+# The other options are those of backend/entrypoint.sh.
+ExecStart=__API_COMMAND__
+KillMode=mixed
+# Running requests get 30 seconds.
+TimeoutStopSec=45
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

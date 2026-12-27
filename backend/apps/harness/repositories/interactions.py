@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection
+from datetime import datetime
 from typing import NotRequired, TypedDict, Unpack
 
-from django.utils import timezone
-
 from apps.harness.models.interactions import QuestionRequest, QuestionRequestStatus
+from apps.harness.permissions.requests import consume_request, settle_request
+from common.write_fence import fenced_write
 
 
 class NewQuestionRequest(TypedDict):
@@ -34,6 +35,7 @@ class QuestionRequestRepository:
     model = QuestionRequest
 
     @staticmethod
+    @fenced_write()
     def create(**request: Unpack[NewQuestionRequest]) -> QuestionRequest:
         """Persist a pending question request."""
         return QuestionRequest.objects.create(
@@ -90,17 +92,40 @@ class QuestionRequestRepository:
         )
 
     @staticmethod
-    def resolve(
-        request: QuestionRequest,
+    def find_asked(
         *,
-        answers: list[object],
-        status: str,
-    ) -> QuestionRequest:
-        """Mark *request* answered/rejected and store answers."""
-        request.answers = list(answers or [])
-        request.status = status
-        request.resolved_at = timezone.now()
-        request.save(
-            update_fields=["answers", "status", "resolved_at"],
+        session_id: uuid.UUID,
+        message_id: uuid.UUID,
+        call_id: str,
+        questions: list[dict[str, object]],
+    ) -> QuestionRequest | None:
+        """Return the request a repeated call asked before, if its answer is unused.
+
+        A call keeps its ID; engines that repeat it under a new one are matched
+        by their questions.
+        """
+        unused = QuestionRequest.objects.filter(
+            session_id=session_id, message_id=message_id, consumed_at__isnull=True
+        ).order_by("created_at")
+        by_call = unused.filter(call_id=call_id).first() if call_id else None
+        return by_call or unused.filter(questions=questions).first()
+
+    @staticmethod
+    def resolve(
+        request: QuestionRequest, *, answers: list[object], status: str
+    ) -> bool:
+        """Answer or reject a pending *request*.
+
+        Returns False, and stores nothing, when it was answered before.
+        """
+        return settle_request(
+            QuestionRequest.objects.all(),
+            request.id,
+            answers=list(answers or []),
+            status=status,
         )
-        return request
+
+    @staticmethod
+    def consume(request_id: uuid.UUID, at: datetime) -> bool:
+        """Use the answer; False when there is none or it was used before."""
+        return consume_request(QuestionRequest.objects.all(), request_id, at)

@@ -179,7 +179,6 @@ async def test_native_mcp_child_identity_and_replay_are_fenced(monkeypatch):
     engine.model = "chatgpt/gpt-6.1-sol"
     engine.allowed = {tool.name}
     engine.native_managed_tools = {f"mcp__{tool.native_mcp_server}__desktop"}
-    engine.turn_ready.set()
     engine.projector.children["child-thread"] = {
         "finished": False,
         "turn_id": "child-turn",
@@ -248,7 +247,7 @@ async def test_native_mcp_child_identity_and_replay_are_fenced(monkeypatch):
     assert seen == ["codex:child-thread:child-turn", ""]
     ended = AsyncMock()
     monkeypatch.setattr(
-        "apps.harness.engines.codex.engine.close_desktop_agent_scope", ended
+        "apps.harness.engines.codex.engine_base.close_desktop_agent_scope", ended
     )
     await engine._notification(
         {

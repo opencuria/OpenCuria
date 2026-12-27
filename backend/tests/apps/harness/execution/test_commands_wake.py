@@ -15,14 +15,14 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.execution.commands import HarnessCommandClient
-from apps.harness.execution.worker import WorkerSettings
 from apps.harness.models.commands import CONTROL_COMMAND_KINDS, HarnessCommand
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
 from common.exceptions import ConflictError
 from tests.apps.harness.execution.commands_fixtures import (
     claim,
+    lane_for,
+    present,
     service_double,
-    worker_for,
 )
 from tests.apps.harness.support.helpers import poll_until
 
@@ -35,31 +35,21 @@ def _client() -> HarnessCommandClient:
     return HarnessCommandClient(interval=NEVER, liveness_interval=NEVER)
 
 
-def _settings(**settings: int) -> WorkerSettings:
-    return WorkerSettings(
-        start_transport=AsyncMock(),
-        stop_transport=AsyncMock(),
-        interval=NEVER,
-        **settings,
-    )
-
-
 def _resolved_sessions() -> SimpleNamespace:
     return SimpleNamespace(
         get_session=Mock(side_effect=lambda key: SimpleNamespace(id=key))
     )
 
 
-async def test_a_request_and_its_reply_wake_the_waiting_side(execution_guards) -> None:
+async def test_a_request_and_its_reply_wake_the_waiting_side() -> None:
     """An idle worker takes a request at once, and its waiter the reply."""
     session_id = uuid.uuid4()
     service = service_double(
         conversations=_resolved_sessions(),
         abort_run=AsyncMock(return_value=SimpleNamespace(id=session_id)),
-        run_registry=SimpleNamespace(records={}),
     )
-    worker = worker_for(service, execution_guards, settings=_settings())
-    await worker.start()
+    lane = await lane_for(service, interval=NEVER)
+    lane.start()
     try:
         for _ in range(3):
             reply = await asyncio.wait_for(
@@ -67,12 +57,10 @@ async def test_a_request_and_its_reply_wake_the_waiting_side(execution_guards) -
             )
             assert reply == str(session_id)
     finally:
-        await worker.stop()
+        await lane.stop()
 
 
-async def test_a_finished_command_frees_its_place_for_the_next(
-    execution_guards,
-) -> None:
+async def test_a_finished_command_frees_its_place_for_the_next() -> None:
     """A start that waited for capacity is taken when another one ends."""
     gate = asyncio.Event()
 
@@ -84,10 +72,9 @@ async def test_a_finished_command_frees_its_place_for_the_next(
     service = service_double(
         conversations=_resolved_sessions(),
         start_run=start_run,
-        run_registry=SimpleNamespace(records={}),
     )
-    worker = worker_for(service, execution_guards, settings=_settings(max_admissions=1))
-    await worker.start()
+    lane = await lane_for(service, interval=NEVER, max_admissions=1)
+    lane.start()
     try:
         calls = [
             asyncio.create_task(
@@ -104,7 +91,7 @@ async def test_a_finished_command_frees_its_place_for_the_next(
         assert start_run.await_count == 2
     finally:
         gate.set()
-        await worker.stop()
+        await lane.stop()
 
 
 async def test_a_stop_answers_the_start_it_supersedes() -> None:
@@ -115,7 +102,8 @@ async def test_a_stop_answers_the_start_it_supersedes() -> None:
         await poll_until(sync_to_async(HarnessCommand.objects.exists))
         await sync_to_async(Commands.enqueue)("abort", dict(payload))
         # The admission lane is full, so the stop overtakes the start.
-        await sync_to_async(claim)(uuid.uuid4(), allowed_kinds=CONTROL_COMMAND_KINDS)
+        worker = await sync_to_async(present)()
+        await sync_to_async(claim)(worker, allowed_kinds=CONTROL_COMMAND_KINDS)
 
         with pytest.raises(ConflictError):
             await asyncio.wait_for(start, 5)

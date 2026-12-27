@@ -8,10 +8,11 @@ import json
 import re
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
 from asgiref.sync import sync_to_async
+from pydantic import TypeAdapter
 
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.access.skill_trees import (
@@ -204,10 +205,54 @@ async def state_action(
     return result.stdout.strip()
 
 
+@dataclass(frozen=True)
+class ResponseUsage:
+    """The tokens of one response of the model."""
+
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+
+
+@dataclass(frozen=True)
+class OpenCalls:
+    """What the thread's own record says about the calls of its running turn."""
+
+    #: The calls without a recorded result: the tool of each by its id.
+    calls: dict[str, str]
+    #: How many scripts of the model run.
+    scripts: int
+    #: The calls that ended since the oldest of these scripts began.
+    carried_out: list[str]
+    #: Whether the state is small enough for a checkpoint.
+    fits: bool
+    #: The responses Codex has not added to a total it reported.
+    unreported: list[ResponseUsage] = field(default_factory=list[ResponseUsage])
+
+
+_OPEN_CALLS = TypeAdapter(OpenCalls)
+
+
+async def read_open_calls(
+    accessor: WorkspaceAccessor, home: str, thread: str
+) -> OpenCalls:
+    """Read from *home* what the running turn of *thread* waits for."""
+    return _OPEN_CALLS.validate_json(
+        await state_action(accessor, "calls", home, thread)
+    )
+
+
 async def restore_snapshot(
-    accessor: WorkspaceAccessor, home: str, snapshot: dict[str, Any]
+    accessor: WorkspaceAccessor,
+    home: str,
+    snapshot: dict[str, Any],
+    *,
+    keep_skills: bool = False,
 ) -> None:
-    """Upload bounded pieces, respecting the shared 10 MiB file-write ceiling."""
+    """Replace the managed home by *snapshot*, maybe but for its skill folders.
+
+    It is uploaded in pieces that respect the shared 10 MiB file-write ceiling.
+    """
     validate_snapshot(snapshot, home)
     payload = json.dumps(snapshot, separators=(",", ":")).encode()
     if len(payload) > MAX_SNAPSHOT:
@@ -225,7 +270,9 @@ async def restore_snapshot(
     await state_action(
         accessor, "assemble", home, str(count), hashlib.sha256(payload).hexdigest()
     )
-    await state_action(accessor, "restore", home)
+    await state_action(
+        accessor, "restore", home, *(["keep-skills"] if keep_skills else [])
+    )
 
 
 async def capture(accessor: WorkspaceAccessor, home: str) -> dict[str, Any]:
@@ -334,8 +381,13 @@ async def prepare_home(
     home: str,
     checkpoint: ThreadCheckpoint,
     skills: object,
+    *,
+    adopted: bool = False,
 ) -> None:
-    """Restore the thread's checkpoint into *home* (or start fresh) with skills."""
+    """Restore the thread's checkpoint into *home* (or start fresh) with skills.
+
+    A turn that was *adopted* from another worker keeps the skills it began with.
+    """
     if checkpoint.external_id:
         if checkpoint.store is None:
             raise CodexRecoveryError(
@@ -346,7 +398,8 @@ async def prepare_home(
             raise CodexRecoveryError(
                 "Codex checkpoint generation mismatch; fork or start a new conversation"
             )
-        await restore_snapshot(accessor, home, stored["snapshot"])
+        await restore_snapshot(accessor, home, stored["snapshot"], keep_skills=adopted)
     else:
         await state_action(accessor, "fresh", home)
-    await materialize_skills(accessor, home, skills)
+    if not adopted:
+        await materialize_skills(accessor, home, skills)

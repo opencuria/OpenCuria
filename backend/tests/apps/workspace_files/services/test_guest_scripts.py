@@ -52,8 +52,11 @@ def window(
     *,
     maximum: int = MAXIMUM,
     etag: str = "",
+    if_range: str = "",
 ) -> ReadWindow:
-    return ReadWindow(first, last, suffix, maximum=maximum, etag=etag)
+    return ReadWindow(
+        first, last, suffix, maximum=maximum, etag=etag, if_range=if_range
+    )
 
 
 async def read(
@@ -145,6 +148,19 @@ async def test_a_matching_etag_answers_not_modified(root):
     assert (await read(root, "/workspace/a.txt", window(etag="3-1")))[1] == b"abc"
 
 
+async def test_a_range_of_another_version_selects_the_whole_file(root):
+    (root / "a.txt").write_bytes(b"abc")
+    version = f"3-{mtime(root / 'a.txt')}"
+    for held, first in ((version, 1), ("9-1", 0)):
+        for view in (window(1, if_range=held), window(suffix=2, if_range=held)):
+            assert await read(root, "/workspace/a.txt", view) == (
+                f"OK 3 {mtime(root / 'a.txt')} {first} 2",
+                b"abc"[first:],
+            )
+    beyond = window(7, if_range="9-1")
+    assert (await read(root, "/workspace/a.txt", beyond))[1] == b"abc"
+
+
 async def test_an_empty_file_has_a_header_and_no_payload(root):
     (root / "empty").write_bytes(b"")
     assert await read(root, "/workspace/empty") == (
@@ -228,6 +244,26 @@ async def test_writes_create_folders_and_rename_on_conflict(root):
     assert (root / "new" / "dir" / "a.txt").read_bytes() == b"one"
     assert (root / "new" / "dir" / "a_1.txt").read_bytes() == b"two"
     assert oct((root / "new" / "dir" / "a.txt").stat().st_mode)[-3:] == "644"
+
+
+async def test_the_same_file_sent_again_stays_one_file(root):
+    (root / "a.txt").write_bytes(b"old")
+    first = await write(root, "/workspace", "a.txt", b"new")
+    assert first == ("OK 3", f"{root}/a_1.txt\n".encode())
+    assert await write(root, "/workspace", "a.txt", b"new") == first
+    assert sorted(path.name for path in root.iterdir()) == ["a.txt", "a_1.txt"]
+
+
+async def test_folders_and_links_of_the_name_are_kept(root):
+    (root / "docs").mkdir()
+    (root / "docs_1").symlink_to("docs")
+    (root / "docs_2").symlink_to("target")
+    (root / "target").write_bytes(b"x")
+    assert await write(root, "/workspace", "docs", b"x") == (
+        "OK 1",
+        f"{root}/docs_3\n".encode(),
+    )
+    assert list((root / "docs").iterdir()) == []
 
 
 async def test_replace_overwrites_but_never_a_folder(root):
@@ -321,6 +357,9 @@ async def test_git_read_streams_blobs_ranges_and_not_modified(root, repo):
         "NOTMOD 10 0",
         b"",
     )
+    for held, rest in ((oid, b"789"), ("0" * 40, b"0123456789")):
+        view = window(7, if_range=held)
+        assert (await guest(root, read_blob("/workspace/repo", oid, view)))[1] == rest
     assert await guest(root, read_blob("/workspace/repo", oid, window(maximum=5))) == (
         "ERR too_large 10",
         b"",
@@ -359,5 +398,12 @@ def test_thumbnail_arguments_encode_edge_and_seek():
 
 
 def test_read_windows_encode_absent_numbers_as_dashes():
-    assert window().args() == ["-", "-", "-", str(MAXIMUM), "-"]
-    assert window(0, 9, etag="1-2").args() == ["0", "9", "-", str(MAXIMUM), "1-2"]
+    assert window().args() == ["-", "-", "-", str(MAXIMUM), "-", "-"]
+    assert window(0, 9, etag="1-2", if_range="3-4").args() == [
+        "0",
+        "9",
+        "-",
+        str(MAXIMUM),
+        "1-2",
+        "3-4",
+    ]

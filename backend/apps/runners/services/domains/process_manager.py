@@ -21,6 +21,8 @@ from apps.runners.repositories.processes import (
 from apps.runners.services.infra.frontend_bus import ProcessStatusUpdate
 from apps.runners.services.previews import PreviewRegistry
 from apps.runners.services.process_lookup import ProcessLookupService
+from apps.runners.services.runner_access import reachable
+from common.correlation_ids import new_correlation_id
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
 from common.utils import generate_uuid
@@ -318,7 +320,7 @@ class ProcessManagerService:
         """
         process_id, run_count = run.process_id, run.run_count
         log_path_abs, exit_path_abs = process_log_paths(process_id, run_count)
-        request_id = uuid.uuid4().hex
+        request_id = new_correlation_id()
         try:
             result = await self.rpc.call(
                 request_id=request_id,
@@ -638,8 +640,7 @@ class ProcessManagerService:
                 workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
                 if workspace is None:
                     raise WorkspaceNotFoundError(str(workspace_id))
-                if not workspace.runner.is_online:
-                    raise RunnerOfflineError(str(workspace.runner.id))
+                reachable(workspace.runner)
                 final = await self.state.stop_running(workspace, row)
             except (ConflictError, RunnerOfflineError, RuntimeError) as exc:
                 logger.warning(

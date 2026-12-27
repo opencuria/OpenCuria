@@ -13,7 +13,7 @@ from apps.runners.models.workspaces import Task
 from apps.runners.services.infra.ownership import OwnershipService
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
-from tests.apps.runners.factories import create_runner
+from tests.apps.runners.factories import create_runner, take_away
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -95,6 +95,18 @@ def test_live_work_needs_a_running_workspace_on_an_online_runner(
     ):
         with pytest.raises(RunnerOfflineError):
             check()
+
+
+def test_work_for_a_runner_that_is_away_for_a_moment_waits_for_it(
+    ownership, workspace, settings
+):
+    settings.RUNNER_RECONNECT_GRACE_SECONDS = 300
+    take_away(workspace.runner, seconds=299)
+    assert ownership.running_runner(workspace, "to stop") == workspace.runner
+    assert ownership.ensure_process_dispatchable(workspace) == workspace.runner
+    take_away(workspace.runner, seconds=301)
+    with pytest.raises(RunnerOfflineError):
+        ownership.running_runner(workspace, "to stop")
 
 
 def test_tasks_belong_only_to_their_runner(ownership, runner):

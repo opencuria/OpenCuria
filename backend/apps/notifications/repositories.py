@@ -256,8 +256,9 @@ class NotificationRepository:
     def devices_of_sessions(session_ids: list[uuid.UUID]) -> list[uuid.UUID]:
         """Return the IDs of the devices registered by a user's ended sessions.
 
-        A registration of an earlier release names no session. It may belong
-        to any of its user's, so it ends with the first one that does.
+        LEGACY(device-without-session): a registration of an earlier release
+        names no session. It may belong to any of its user's, so it ends with
+        the first one that does.
         """
         MobileDevice.objects.filter(
             login_session=None, user__login_sessions__in=session_ids

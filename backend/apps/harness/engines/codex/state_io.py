@@ -32,9 +32,11 @@ def dirs(p):
     cur=pathlib.Path('/')
     for part in p.parts[1:]:
         cur=cur/part
-        if cur.exists() or cur.is_symlink():
-            assert stat.S_ISDIR(cur.lstat().st_mode) and not cur.is_symlink()
-        else: cur.mkdir(mode=0o700)
+        if not (cur.exists() or cur.is_symlink()):
+            # Another chat may create it at the same time.
+            try: cur.mkdir(mode=0o700)
+            except FileExistsError: pass
+        assert stat.S_ISDIR(cur.lstat().st_mode)
 def regular(p,limit=MAX):
     s=p.lstat()
     assert stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_size<=limit
@@ -55,6 +57,66 @@ def read(p,limit=MAX):
         assert len(data)<=limit
         return data
     finally: os.close(fd)
+def state_files():
+    dirs(root)
+    paths=list(root.iterdir())
+    for subtree in ('sessions','archived_sessions','memories','memories_v2'):
+        base=root/subtree
+        if base.exists():
+            dirs(base)
+            for directory,children,names in os.walk(base,followlinks=False):
+                assert len(paths)+len(children)+len(names)<=4096
+                for name in children:
+                    assert not (pathlib.Path(directory)/name).is_symlink()
+                paths.extend(pathlib.Path(directory)/name for name in names)
+    for p in sorted(paths):
+        name=str(p.relative_to(root))
+        if p.is_symlink(): raise ValueError('Symlink in managed Codex state')
+        if valid(name): yield name,p
+def keep_skills(source,target):
+    kept=source/'skills'
+    if kept.is_dir() and not kept.is_symlink() and not (target/'skills').exists():
+        os.rename(kept,target/'skills')
+def hold_marker():
+    assert re.fullmatch(r'[1-9]\d{0,8}',sys.argv[3])
+    return root/('hold-'+sys.argv[3])
+def spoken(payload):
+    output=payload.get('output')
+    if isinstance(output,list):
+        output=next((x.get('text') for x in output if isinstance(x,dict)),'')
+    return output if isinstance(output,str) else ''
+def open_calls(rollout):
+    # A script that takes long goes on in the background; its number tells which.
+    # The usage of a response is recorded at once, the total only after its calls.
+    calls={};scripts={};done=[];used=[]
+    lines=rollout.split(b'\n')
+    for index,line in enumerate(lines[:-1]):
+        if not (b'"call_id"' in line or b'"item_completed"' in line
+                or b'"task_started"' in line or b'"token_' in line): continue
+        row=json.loads(line);payload=row['payload']
+        kind=payload.get('type') or row['type']
+        if kind=='task_started': calls={};scripts={};done=[];used=[]
+        elif kind=='token_count': used=[]
+        elif kind=='token_usage_record': used.append(payload['usage'])
+        elif kind=='item_completed': done.append((index,payload['item'].get('id')))
+        elif kind in ('function_call','custom_tool_call'):
+            arguments=payload.get('arguments') or '{}'
+            script=''
+            if payload['name']=='wait':
+                try: script=str(json.loads(arguments).get('cell_id',''))
+                except (ValueError,AttributeError): pass
+            calls[payload['call_id']]=(payload['name'],index,script)
+        elif kind in ('function_call_output','custom_tool_call_output'):
+            name,began,script=calls.pop(payload['call_id'],('',index,''))
+            going=re.search(r'^Script running with cell ID (\S+)',spoken(payload))
+            if name=='wait' and not going: scripts.pop(script,None)
+            elif going and name in ('exec','wait'):
+                scripts.setdefault(going.group(1),began)
+    began=[*scripts.values(),*(at for name,at,_ in calls.values() if name=='exec')]
+    first=min(began,default=len(lines))
+    return {'calls':{key:call[0] for key,call in calls.items()},
+            'scripts':len(began),'carried_out':[key for at,key in done if at>first],
+            'unreported':used}
 dirs(root.parent)
 os.umask(0o077)
 action=sys.argv[1]
@@ -65,6 +127,10 @@ if action=='prepare':
     for target in root.parent.glob('restore-*.part'):
         assert re.fullmatch(r'restore-\d+\.part',target.name)
         target.unlink()
+    # What a worker that died in the middle left behind.
+    for target in (*root.parent.glob('.restore-*'),*root.parent.glob('.snapshot-*')):
+        if target.is_dir() and not target.is_symlink(): shutil.rmtree(target)
+        else: target.unlink()
 elif action=='assemble':
     count=int(sys.argv[3]);digest=sys.argv[4]
     assert 1<=count<=MAX_CHUNKS and re.fullmatch(r'[a-f0-9]{64}',digest)
@@ -97,38 +163,32 @@ elif action=='restore':
             target=stage/name;target.parent.mkdir(parents=True,exist_ok=True)
             target.write_bytes(data);target.chmod(0o600)
         old=root.parent/'previous'
-        assert not old.exists() and not old.is_symlink()
+        if old.exists() or old.is_symlink():
+            # A worker died between the steps below; go on where it was.
+            dirs(old)
+            if root.exists(): keep_skills(old,root);shutil.rmtree(old)
+            else: os.rename(old,root)
         if root.exists():
             dirs(root);os.rename(root,old)
         os.rename(stage,root)
-        if old.exists(): shutil.rmtree(old)
+        if old.exists():
+            if sys.argv[3:]==['keep-skills']: keep_skills(old,root)
+            shutil.rmtree(old)
     finally:
         if stage.exists(): shutil.rmtree(stage)
     (root.parent/'restore.json').unlink()
 elif action=='fresh':
     # Fork/edit deliberately clears the retained runtime, never user workspace files.
-    if root.exists() or root.is_symlink():
-        dirs(root);shutil.rmtree(root)
+    for target in (root,root.parent/'previous'):
+        if target.exists() or target.is_symlink():
+            dirs(target);shutil.rmtree(target)
     dirs(root)
 elif action=='snapshot':
-    dirs(root);files=[];total=0
-    paths=list(root.iterdir())
-    for subtree in ('sessions','archived_sessions','memories','memories_v2'):
-        base=root/subtree
-        if base.exists():
-            dirs(base)
-            for directory,children,names in os.walk(base,followlinks=False):
-                assert len(paths)+len(children)+len(names)<=4096
-                for name in children:
-                    assert not (pathlib.Path(directory)/name).is_symlink()
-                paths.extend(pathlib.Path(directory)/name for name in names)
-    for p in sorted(paths):
-        name=str(p.relative_to(root))
-        if p.is_symlink(): raise ValueError('Symlink in managed Codex state')
-        if not valid(name): continue
+    files=[];total=0
+    for name,p in state_files():
         regular(p)
         if DB.fullmatch(name):
-            fd,tmp=tempfile.mkstemp(dir=root.parent);os.close(fd)
+            fd,tmp=tempfile.mkstemp(prefix='.snapshot-',dir=root.parent);os.close(fd)
             try:
                 src=sqlite3.connect('file:'+str(p)+'?mode=ro',uri=True)
                 dst=sqlite3.connect(tmp);src.backup(dst);dst.close();src.close()
@@ -169,6 +229,21 @@ elif action=='config':
     fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     assert os.fstat(fd).st_nlink==1
     with os.fdopen(fd,'wb') as f:f.write(data)
+elif action=='hold':
+    # The hooks of the running app-server wait as long as this file exists.
+    dirs(root)
+    os.close(os.open(hold_marker(),os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600))
+elif action=='release':
+    marker=hold_marker()
+    if marker.exists() or marker.is_symlink(): marker.unlink()
+elif action=='calls':
+    thread=sys.argv[3];assert re.fullmatch(r'[0-9a-f-]{36}',thread)
+    rollouts=[p for name,p in state_files() if name.endswith(thread+'.jsonl')]
+    assert len(rollouts)==1
+    sizes=[regular(p,float('inf')).st_size for _,p in state_files()]
+    fits=sum(sizes)<=MAX*9//10 and len(sizes)<MAX_FILES
+    # What does not fit stays with its worker, and may be too large to read.
+    print(json.dumps({**open_calls(read(rollouts[0]) if fits else b''),'fits':fits}))
 else: raise ValueError('Unknown state action')
 """
 )

@@ -54,8 +54,8 @@ class LaunchFacts(Protocol):
         ...
 
     @property
-    def runner_status(self) -> str | None:
-        """Status of the workspace's runner."""
+    def runner_available(self) -> bool:
+        """Whether work can begin: the runner is connected or back soon."""
         ...
 
     @property

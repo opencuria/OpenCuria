@@ -244,8 +244,9 @@ class TerminalStartIn(Schema):
         default=None,
         max_length=128,
         description=(
-            "Socket.IO connection id of the client that uses the terminal. "
-            "The terminal closes when that connection ends."
+            "Socket.IO connection id of the client that receives the terminal "
+            "at once. Without it every connection of the user that watches the "
+            "workspace does."
         ),
     )
 

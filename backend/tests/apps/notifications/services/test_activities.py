@@ -526,7 +526,7 @@ def test_a_phone_signed_out_from_elsewhere_shows_and_hears_nothing_more(
 def test_a_registration_of_an_earlier_release_ends_with_any_sign_out(
     courier, setup, shown
 ):
-    """It names no session, so the phone may be the one that was signed out."""
+    """LEGACY(device-without-session): it may be the phone that was signed out."""
     user = setup[1]
     courier.run(minutes=1)
     LoginSessionService().end(user, signed_in(user))

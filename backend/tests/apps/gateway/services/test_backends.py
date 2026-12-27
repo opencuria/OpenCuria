@@ -167,7 +167,7 @@ async def test_start_that_never_confirms_is_restarted(monkeypatch):
 
 async def test_offline_runner_answers_at_once():
     runners = FakeRunners(process())
-    runners.state = runners.state._replace(runner_status="offline")
+    runners.state = runners.state._replace(runner_available=False)
     service = service_for(runners, FakeWorkspace(ALIVE))
 
     with pytest.raises(BackendError) as offline:
@@ -216,7 +216,8 @@ async def test_every_request_waits_its_own_time_for_the_port(monkeypatch):
         clock=lambda: now[0],
     )
     first = asyncio.create_task(service.resolve(GRANT, API))
-    await pause(0.01)
+    while not workspace.probes:  # Its time runs once it looks for the port.
+        await pause(0.001)
     now[0] += backends.PORT_WAIT_SECONDS - 1
     late = asyncio.create_task(service.resolve(GRANT, API))
     await pause(0.01)

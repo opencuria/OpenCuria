@@ -227,6 +227,14 @@ class ExternalChildProjection:
         child_ctx["finished"] = True
         self.ports.drop_run_tracking(str(session.id))
 
+    def forget_children(self, root_key: str) -> None:
+        """Drop the children of a run another worker took over, as they are."""
+        children = self.ports.run_registry.get_context(root_key).get(
+            "external_children", {}
+        )
+        for child_ctx in children.values():
+            self.ports.drop_run_tracking(str(child_ctx["session"].id))
+
     async def finalize_children(self, session: HarnessSession) -> None:
         """Close any child projections left open by a cancelled native stream."""
         children = self.ports.run_registry.get_context(str(session.id)).get(

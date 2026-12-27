@@ -31,7 +31,9 @@ def desktop_state() -> dict[str, object]:
 def desktop_service(runner: Runner, monkeypatch: pytest.MonkeyPatch) -> RunnerService:
     """The process-wide runner service, with *runner*'s desktop epoch registered."""
     service = RunnerService(sio_server=AsyncMock())
-    service.session_store.set_runner_desktop_epoch(str(runner.id), EPOCH)
+    service.session_store.set_runner_epochs(
+        str(runner.id), desktop=EPOCH, process="process-1"
+    )
     monkeypatch.setattr("apps.runners.services.composition._root.service", service)
     return service
 

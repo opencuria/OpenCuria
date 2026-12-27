@@ -9,6 +9,7 @@ import pytest
 from django.utils import timezone
 
 from apps.organizations.models import Organization
+from apps.runners.domain.runner_presence import RunnerRegistration
 from apps.runners.enums import RunnerStatus, TaskType
 from apps.runners.models.images import (
     ImageBuildJob,
@@ -45,35 +46,52 @@ def test_disconnect_only_affects_the_current_online_session(
         sid = "unknown-session"
     runner.save()
     service = RunnerService()
-    fail_streams = Mock()
     notify = Mock()
-    monkeypatch.setattr(
-        service.stream_transport, "fail_streams_for_runner", fail_streams
-    )
     monkeypatch.setattr(
         service.frontend_bus, "forward_runner_status_to_frontend", notify
     )
 
-    service.runner_lifecycle.unregister_runner(sid)
+    disconnected = service.runner_lifecycle.unregister_runner(sid)
 
     runner.refresh_from_db()
     if connection == "current":
+        assert disconnected == str(runner.id)
         assert runner.status == RunnerStatus.OFFLINE
         assert runner.sid == ""
-        fail_streams.assert_called_once_with(str(runner.id))
         notify.assert_called_once_with(runner, "offline")
     else:
+        assert disconnected is None
         assert runner.status == (
             RunnerStatus.OFFLINE if connection == "offline" else RunnerStatus.ONLINE
         )
         assert runner.sid == (
             "replacement-session" if connection == "superseded" else "test-sid-123"
         )
-        fail_streams.assert_not_called()
         notify.assert_not_called()
 
 
-def test_registration_shows_the_runner_online_to_frontends(
+def test_a_runner_that_is_back_already_is_shown_online_last(
+    runner, monkeypatch
+) -> None:
+    """The online event of its next session (at another API) may have come first."""
+    service = RunnerService()
+    shown: list[str] = []
+
+    def notify(_runner: Runner, status: str) -> None:
+        if not shown:
+            Runner.objects.filter(id=runner.id).update(
+                status=RunnerStatus.ONLINE, sid="next"
+            )
+        shown.append(status)
+
+    monkeypatch.setattr(
+        service.frontend_bus, "forward_runner_status_to_frontend", notify
+    )
+    service.runner_lifecycle.unregister_runner(runner.sid)
+    assert shown == ["offline", "online"]
+
+
+def test_a_connection_shows_the_runner_online_to_frontends(
     offline_runner, monkeypatch
 ) -> None:
     """A reconnected runner's workspaces leave the offline state in open clients."""
@@ -83,11 +101,31 @@ def test_registration_shows_the_runner_online_to_frontends(
         service.frontend_bus, "forward_runner_status_to_frontend", notify
     )
 
-    runner = service.runner_lifecycle.register_runner(offline_runner, sid="new-sid")
+    runner = service.runner_lifecycle.connect_runner(offline_runner, sid="new-sid")
 
     assert runner.status == RunnerStatus.ONLINE
     assert runner.sid == "new-sid"
     notify.assert_called_once_with(runner, "online")
+
+
+def test_a_registration_records_the_runner_and_its_epochs(runner) -> None:
+    service = RunnerService()
+    registration = RunnerRegistration("process-1", "1.2", ("requests.replay",))
+    lifecycle = service.runner_lifecycle
+
+    outdated = lifecycle.register_runner(
+        runner.id, "earlier", registration, desktop_epoch="lease"
+    )
+    assert outdated is None
+    assert service.session_store.state.runner_epochs == {}
+
+    registered = lifecycle.register_runner(
+        runner.id, runner.sid, registration, desktop_epoch="lease"
+    )
+    assert registered is not None
+    assert registered.version == "1.2"
+    assert service.session_store.state.runner_epochs == {str(runner.id): "lease"}
+    assert service.session_store.state.runner_processes == {str(runner.id): "process-1"}
 
 
 @pytest.mark.parametrize(

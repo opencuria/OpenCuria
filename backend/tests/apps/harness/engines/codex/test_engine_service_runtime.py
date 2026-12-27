@@ -18,6 +18,7 @@ import pytest
 
 from apps.harness import tools as harness_tools
 from apps.harness.contracts.runs import NewSession
+from apps.harness.engines.codex.errors import NOT_BEGUN
 from apps.harness.engines.codex.session_store import CodexSessionStore, home_for
 from apps.harness.models.engine_runs import HarnessTranscriptBatch
 from apps.harness.models.provider_turns import ProviderTurn
@@ -166,7 +167,8 @@ async def test_user_stop_checkpoint_and_cold_same_thread_followup(
     await asyncio.gather(task, return_exceptions=True)
     session.refresh_from_db()
     assistant.refresh_from_db()
-    assert stream.terminal_statuses == ["interrupted"]
+    if failure != "owner":  # Who lost the run only ends its own process.
+        assert stream.terminal_statuses == ["interrupted"]
     assert all(s.process.returncode is not None for s in data.accessor.streams)
     if failure in {"release", "owner"}:
         run = HarnessRunRepository.model.objects.get(assistant_message=assistant)
@@ -442,16 +444,20 @@ async def test_revoke_captured_account_does_not_fall_back_to_new_selection(runti
     assert not turn.active
 
 
-@pytest.mark.parametrize("failure", ["malformed", "count", "bytes"])
-async def test_failed_process_protocol_retains_dirty_and_public_recovery(
-    runtime: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, failure: str
-) -> None:
+def _corrupt_transport(data, monkeypatch, failure: str, *, after: bytes) -> None:
+    """Break the byte transport of the real app-server once it sent *after*."""
     from apps.harness.engines.codex import protocol
 
-    monkeypatch.setattr(protocol, "MAX_EVENTS", 2)
-    monkeypatch.setattr(protocol, "MAX_QUEUE_BYTES", 256)
-    data = runtime
-    data.provider.script = []
+    event = {
+        "method": "item/agentMessage/delta",
+        "params": {"delta": "local-secret-key" * (32 if failure == "bytes" else 1)},
+    }
+    line = json.dumps(event).encode() + b"\n"
+    broken = {
+        "malformed": b"not-json local-secret-key\n",
+        "count": line * 3,
+        "bytes": line,
+    }[failure]
     open_process = data.accessor.open_process
 
     async def corrupted_process(*args, **kwargs):
@@ -459,24 +465,27 @@ async def test_failed_process_protocol_retains_dirty_and_public_recovery(
         receive = stream.receive
 
         async def broken_receive():
-            await receive()
-            if failure == "malformed":
-                return b"not-json local-secret-key\n"
-            event = {
-                "method": "item/agentMessage/delta",
-                "params": {
-                    "delta": "local-secret-key" * (32 if failure == "bytes" else 1)
-                },
-            }
-            return (json.dumps(event).encode() + b"\n") * (
-                3 if failure == "count" else 1
-            )
+            if after not in (received := await receive()):
+                return received
+            if failure != "malformed":
+                monkeypatch.setattr(protocol, "MAX_EVENTS", 2)
+                monkeypatch.setattr(protocol, "MAX_QUEUE_BYTES", 256)
+            return received + broken
 
-        # Real CLI launched normally; corrupt only its byte transport.
         stream.receive = broken_receive
         return stream
 
     data.accessor.open_process = corrupted_process
+
+
+@pytest.mark.parametrize("failure", ["malformed", "count", "bytes"])
+async def test_failed_process_protocol_retains_dirty_and_public_recovery(
+    runtime: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """Nobody knows what a turn did whose app-server is gone."""
+    data = runtime
+    data.provider.script = ["block"]
+    _corrupt_transport(data, monkeypatch, failure, after=b'"turn/started"')
     session = new_session(data)
     assistant = await finish(data, session)
     assert_settled(data, session, assistant, "error")
@@ -488,6 +497,27 @@ async def test_failed_process_protocol_retains_dirty_and_public_recovery(
     assert session.engine_state["codex_dirty"]
     assert not HarnessTranscriptBatch.objects.filter(session=session).exists()
     assert "local-secret-key" not in json.dumps(data.events)
+
+
+async def test_a_turn_that_never_began_leaves_a_usable_session(
+    runtime: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex broke while it started, so nothing was carried out."""
+    data = runtime
+    open_process = data.accessor.open_process
+    _corrupt_transport(data, monkeypatch, "malformed", after=b"{")
+    session = new_session(data)
+    assistant = await finish(data, session)
+    assert_settled(data, session, assistant, "error")
+    assert assistant.error == NOT_BEGUN
+    assert not session.engine_state.get("codex_dirty")
+    assert "local-secret-key" not in json.dumps(data.events)
+
+    data.accessor.open_process = open_process
+    data.provider.script = [Responses.text("Here I am.")]
+    assistant = await finish(data, session, "Again")
+    assert_settled(data, session, assistant)
+    assert assistant.content == "Here I am."
 
 
 @pytest.mark.parametrize(
