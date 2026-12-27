@@ -10,9 +10,12 @@ says so in its run. The installer then works from the branch.
 ## Create the keys (once)
 
 On a trusted computer with openssl 3 and `gh`, logged in as an admin of the repository,
-in a clone of it.
+in a clone of it. A fine-grained token needs write access to "Administration" for step 1
+and to "Environments" for step 2; step 1 can also be done in the settings on GitHub.
 
-1. The environment that holds the signing key; only `main` and `dev` may use it:
+1. The environment that holds the signing key, which only `main` and `dev` may use, and
+   immutable releases: nobody can change the files or move the tag of a published one.
+   This applies only to releases published afterwards.
 
    ```bash
    gh api --method PUT 'repos/{owner}/{repo}/environments/release' --input - <<'EOF'
@@ -22,6 +25,7 @@ in a clone of it.
      gh api --method POST 'repos/{owner}/{repo}/environments/release/deployment-branch-policies' \
        -f name="${branch}"
    done
+   gh api --method PUT 'repos/{owner}/{repo}/immutable-releases'
    ```
 
 2. The keys, and the active one as a secret of that environment. A secret of this name
