@@ -1,4 +1,4 @@
-"""Ask a task to stop, once."""
+"""Stop a task: ask it once, and wait until it has ended."""
 
 from __future__ import annotations
 
@@ -20,3 +20,24 @@ def cancel_once(task: asyncio.Task[object]) -> None:
         return
     _asked.add(task)
     task.cancel()
+
+
+async def end_task(task: asyncio.Task[None]) -> None:
+    """Stop *task* and return once it has ended; raise what it failed with.
+
+    A cancellation of the caller meanwhile does not cut the end of *task* short
+    and is raised after it. ``suppress(CancelledError)`` around ``await task``
+    would take it for the one of *task*: the caller then goes on, and whoever
+    waits for its end waits for good.
+    """
+    cancel_once(task)
+    interrupted = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            interrupted = True
+    if interrupted:
+        raise asyncio.CancelledError
+    if not task.cancelled():
+        task.result()

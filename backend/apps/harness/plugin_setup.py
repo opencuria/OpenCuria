@@ -37,6 +37,7 @@ from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntim
 from common.database_outages import outlast_outage_sync
 from common.exceptions import ServiceError
 from common.guest_os import WINDOWS
+from common.task_stops import end_task
 
 log = structlog.get_logger(__name__)
 
@@ -183,11 +184,9 @@ class PluginSetupWorker:
     async def drain(self) -> None:
         """Stop polling; runs in flight go on. ``start`` polls again."""
         _state.worker_alive = False
-        if self._task is not None:
-            self._task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._task
-            self._task = None
+        task, self._task = self._task, None
+        if task is not None:
+            await end_task(task)
 
     async def stop(self) -> None:
         """Stop polling; runs in flight are interrupted (their claim expires)."""

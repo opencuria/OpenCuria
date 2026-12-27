@@ -32,6 +32,7 @@ from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.recovery import RunRecoveryService
 from apps.runners.services.composition import get_runner_service
 from common.exceptions import NotFoundError
+from common.task_stops import end_task
 from common.wake_signals import Wake
 
 log = structlog.get_logger(__name__)
@@ -105,11 +106,9 @@ class HarnessRecoveryWorker:
 
     async def stop(self) -> None:
         """End before another worker may repair."""
-        if self._task is not None:
-            self._task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._task
-            self._task = None
+        task, self._task = self._task, None
+        if task is not None:
+            await end_task(task)
 
     async def _run(self, repaired: asyncio.Event) -> None:
         sweep = True

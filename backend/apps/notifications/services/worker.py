@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import math
 import time
 from collections.abc import Coroutine, Sequence
@@ -15,6 +14,7 @@ from apps.notifications.proxy import PushProxyClient, PushSender
 from apps.notifications.services.activities import ActivityDelivery
 from apps.notifications.services.delivery import NotificationDelivery
 from apps.notifications.services.outbox import NotificationOutbox
+from common.task_stops import end_task
 
 log = structlog.get_logger(__name__)
 REPAIR_SECONDS = 60
@@ -61,14 +61,14 @@ class NotificationWorker:
 
     async def stop(self) -> None:
         """Cancel safely; claimed jobs become eligible again after their lease."""
-        if self._task:
-            self._task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._task
-            self._task = None
-        if self.proxy:
-            await self.proxy.close()
-            self.proxy = None  # A closed client does not reopen.
+        task, self._task = self._task, None
+        try:
+            if task is not None:
+                await end_task(task)
+        finally:
+            if self.proxy:
+                await self.proxy.close()
+                self.proxy = None  # A closed client does not reopen.
 
     @classmethod
     async def _run(

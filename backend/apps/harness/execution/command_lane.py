@@ -29,7 +29,7 @@ from apps.harness.models.commands import (
 )
 from apps.harness.repositories.commands import QUEUED_SIGNAL, HarnessCommandRepository
 from common.exceptions import ConflictError, NotFoundError, ServiceError
-from common.task_stops import cancel_once
+from common.task_stops import cancel_once, end_task
 from common.wake_signals import Wake, wake_signals
 
 if TYPE_CHECKING:
@@ -125,11 +125,9 @@ class CommandLane:
 
     async def stop(self) -> None:
         """Claim nothing more and settle every claimed request."""
-        if self._poller is not None:
-            self._poller.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._poller
-            self._poller = None
+        poller, self._poller = self._poller, None
+        if poller is not None:
+            await end_task(poller)
         await self.interrupt()
 
     async def interrupt(self) -> None:

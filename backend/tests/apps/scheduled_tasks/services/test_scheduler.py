@@ -6,11 +6,14 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from structlog.testing import capture_logs
 from typing_extensions import override
 
+from apps.harness.execution import recovery_worker
+from apps.harness.execution.recovery_worker import HarnessRecoveryWorker
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.scheduled_tasks.models import ScheduledTaskRun
 from apps.scheduled_tasks.services import scheduler as scheduler_module
@@ -311,6 +314,61 @@ async def test_a_scheduler_that_waits_for_the_lease_can_always_be_stopped(world)
     world.leases.free = True
     await asyncio.sleep(0.03)
     assert world.events == []
+
+
+async def _drain_during(world: World, ending: asyncio.Event, end: asyncio.Event):
+    """Lose the lease and drain the scheduler while *ending* its work takes time."""
+    world.leases.renewal = lambda: False
+    await asyncio.wait_for(ending.wait(), 1)
+    drain = asyncio.create_task(world.scheduler.drain())
+    done, _ = await asyncio.wait({drain}, timeout=0.02)
+    assert not done
+    assert not world.leases.free  # Nobody else may repair yet.
+    end.set()
+    done, _ = await asyncio.wait({drain}, timeout=1)
+    assert done
+    assert world.leases.free
+
+
+async def test_a_scheduler_that_ends_its_repair_can_be_stopped(world, monkeypatch):
+    """A worker that lost its lease because it stood still is replaced, too."""
+    ending, end = asyncio.Event(), asyncio.Event()
+
+    async def repair(*, sweep: bool) -> None:
+        del sweep
+        world.events.append("repair")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ending.set()
+            await end.wait()
+
+    monkeypatch.setattr(recovery_worker, "FIRST_PASS_SECONDS", 0.01)
+    worker = HarnessRecoveryWorker(AsyncMock(), Mock())
+    monkeypatch.setattr(worker, "repair", repair)
+    world.scheduler.repair = worker
+    await world.scheduler.start()
+    await world.seen("dispatch")
+    await _drain_during(world, ending, end)
+    await asyncio.sleep(0.03)
+    assert world.events.count("acquire") == 1
+
+
+async def test_a_scheduler_that_ends_its_dispatch_ends_its_repair_too(world):
+    ending, end = asyncio.Event(), asyncio.Event()
+
+    async def reconcile() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ending.set()
+            await end.wait()
+
+    world.launcher.reconcile_runs = reconcile
+    await world.scheduler.start()
+    await world.seen("recover")
+    await _drain_during(world, ending, end)
+    assert world.events[-2:] == ["rest", "release"]
 
 
 async def test_a_failing_iteration_does_not_end_the_scheduler(world):

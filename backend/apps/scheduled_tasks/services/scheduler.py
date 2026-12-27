@@ -24,6 +24,7 @@ from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services.messages import ScheduledMessageDispatcher
 from apps.scheduled_tasks.services.ports import LostLaunchRecovery
 from apps.scheduled_tasks.services.recovery import ScheduledTaskRecoveryService
+from common.task_stops import end_task
 
 log = structlog.get_logger(__name__)
 
@@ -158,11 +159,12 @@ class ScheduledTaskScheduler:
                     log.critical("scheduled_task_lease_lost")
                     return
         finally:
-            if dispatching is not None:
-                dispatching.cancel()
-                await asyncio.gather(dispatching, return_exceptions=True)
-            if self.repair is not None:
-                await self.repair.stop()
+            try:
+                if dispatching is not None:
+                    await end_task(dispatching)
+            finally:
+                if self.repair is not None:
+                    await self.repair.stop()
 
     @staticmethod
     async def _still_held(lease: ScheduledTaskLease) -> bool:

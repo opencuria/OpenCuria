@@ -19,11 +19,13 @@ from apps.harness.execution.membership import MembershipTiming
 from apps.harness.execution.worker import ExecutionWorker, SupervisedJobs
 from apps.harness.json_types import JsonObject
 from apps.harness.models.commands import HarnessCommand, HarnessExecutionHeartbeat
+from apps.harness.plugin_setup import PluginSetupWorker
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
 from apps.harness.repositories.execution_workers import (
     ExecutionWorkerRepository as Workers,
 )
 from apps.harness.services import HarnessService
+from apps.notifications.services.worker import NotificationWorker
 from tests.apps.harness.execution.commands_fixtures import (
     drainable_double,
     failure_code,
@@ -184,6 +186,48 @@ async def test_a_replaced_worker_stays_until_nothing_is_left(holder, monkeypatch
         assert await _state(worker) is None
     finally:
         await worker.stop()
+
+
+@pytest.mark.parametrize("name", ["lane", "plugin_setups", "notifications"])
+async def test_a_stop_while_a_job_still_ends_is_not_forgotten(name, monkeypatch):
+    """The process stops while its worker hands the jobs on."""
+    ending, end = asyncio.Event(), asyncio.Event()
+
+    async def loop(*_args: object) -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ending.set()
+            await end.wait()
+
+    jobs = SupervisedJobs(
+        scheduler=launching_double(),
+        notifications=NotificationWorker(proxy=AsyncMock()),
+        plugin_setups=PluginSetupWorker(runtime=Mock()),
+    )
+    worker = worker_for(service_double(), jobs=jobs)
+    monkeypatch.setattr(PluginSetupWorker, "_loop", loop)
+    monkeypatch.setattr(NotificationWorker, "_run", loop)
+    monkeypatch.setattr(worker.lane, "_run", loop)
+    slow = getattr(worker, name)
+    for other in {worker.lane, *vars(jobs).values()} - {slow}:
+        monkeypatch.setattr(other, "stop", AsyncMock())
+        if hasattr(other, "drain"):
+            monkeypatch.setattr(other, "drain", AsyncMock())
+    await worker.start()
+    await _reach(worker, leading=True)
+    await sync_to_async(present)(release="next")
+    await HarnessExecutionHeartbeat.objects.filter(owner_id=worker.owner_id).aupdate(
+        state="standby"
+    )
+    await asyncio.wait_for(ending.wait(), 3)
+    stop = asyncio.create_task(worker.stop())
+    done, _ = await asyncio.wait({stop}, timeout=0.05)
+    assert not done
+    end.set()
+    done, _ = await asyncio.wait({stop}, timeout=5)
+    assert done
+    assert await _state(worker) is None
 
 
 async def test_a_draining_worker_that_is_activated_again_goes_on(monkeypatch):

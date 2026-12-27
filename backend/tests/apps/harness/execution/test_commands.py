@@ -25,7 +25,7 @@ from apps.harness.json_types import JsonObject, parse_object
 from apps.harness.models.commands import HarnessCommand
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.services import HarnessService
-from common.exceptions import ConflictError, NotFoundError
+from common.exceptions import ConflictError, NotFoundError, ServiceError
 from tests.apps.harness.execution.commands_fixtures import (
     HeldProvider,
     service_double,
@@ -217,3 +217,18 @@ def test_a_failure_crosses_the_command_as_the_closest_type_callers_know() -> Non
     assert error_kind(RunMovedError("moved")) == "ConflictError"
     assert error_kind(NotFoundError("Run", "1")) == "NotFoundError"
     assert error_kind(ZeroDivisionError()) == "ZeroDivisionError"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_reply_that_names_nothing_usable_is_an_error_of_its_own() -> None:
+    """The worker may run another release, and a chat may be gone meanwhile."""
+    client = Mock(call=AsyncMock(return_value={"id": "1"}))
+    facade = RemoteHarnessService(HarnessService(), client=client)
+    session = _session()
+    with pytest.raises(ServiceError, match="not an identifier"):
+        await facade.abort_run(session.id)
+    client.call.return_value = str(uuid.uuid4())
+    with pytest.raises(NotFoundError, match="HarnessSession"):
+        await facade.abort_run(session.id)
+    with pytest.raises(ServiceError, match="not a steer"):
+        await facade.steer_run(session, "hello")

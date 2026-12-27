@@ -179,6 +179,7 @@ async def test_it_starts_once_and_survives_failed_passes(monkeypatch):
         await worker.stop()
     assert worker._task is None
     assert first.done()
+    await worker.stop()
 
 
 async def test_an_unreachable_runner_does_not_hold_up_the_start(monkeypatch):
