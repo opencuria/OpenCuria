@@ -224,6 +224,13 @@ test_without_any_key_the_branch_is_installed() {
   run update
   expect_status 0
   expect_serving "${release}"
+  # Nor does a commit make another one that changes nothing in it, or whose images are
+  # not finished.
+  cp "${RELEASES}/archive/next-commit.tar.gz" "${FAKE}/www/main.tar.gz"
+  run_command update
+  expect_status 0
+  expect_serving "${release}"
+  rm "${FAKE}/www/main.tar.gz"
   # Newer images under the same tag are another build.
   echo 2 >"${FAKE}/tags"
   run update
@@ -322,11 +329,18 @@ hand_over_by_old_installer() { # hand_over_by_old_installer TREE ARGS...
 }
 
 test_download_of_an_old_installer_is_used() {
+  local release
   touch "${FAKE}/unsigned"
   hand_over_by_old_installer "${INSTALL_TEST_WORK}/unsigned" "${SERVER_ARGS[@]}" --version latest
   expect_status 0
   expect_not_called "archive/"
-  [[ "$(fake_docker serving)" == src-* ]] || fail "the build does not serve"
+  release="$(fake_docker serving)"
+  [[ "${release}" == src-* ]] || fail "the build does not serve"
+  # The old installer does not tell the commit of its download, which an update knows.
+  run_command update
+  expect_status 0
+  expect_called "archive/main.tar.gz"
+  expect_serving "${release}"
 }
 
 test_old_installer_moves_to_the_signed_release() {

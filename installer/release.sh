@@ -94,6 +94,18 @@ remove_tree() {
   rm -rf "${1:?}.partial"
 }
 
+# same_release DIR: it holds the release in RELEASE_DIR.
+same_release() {
+  release_tree "$1" || return 1
+  if is_source_release; then
+    # The ID stands for the files and images. The commit may be another one, or unknown
+    # because the installer from before releases made the download.
+    [[ -f "$1/SOURCE" && "$(json_file "$1/release.json" release)" == "$(release_id)" ]]
+  else
+    cmp -s "$1/release.json" "${RELEASE_DIR}/release.json"
+  fi
+}
+
 # place_release ID: the files of RELEASE_DIR into releases/ID, in one step.
 place_release() {
   local dir="${RELEASES_DIR}/$1"
@@ -101,7 +113,7 @@ place_release() {
   rm -rf "${RELEASES_DIR}"/*.partial
   if [[ -e "${dir}" ]]; then
     # The same build; a signed one is complete, or it would not be here.
-    release_tree "${dir}" && cmp -s "${dir}/release.json" "${RELEASE_DIR}/release.json" && return 0
+    if same_release "${dir}"; then return 0; fi
     [[ "$1" != "${FROM}" && "$1" != "$(installed_release)" ]] ||
       die "${dir} differs from the release of the same name. Nothing was changed."
     remove_tree "${dir}"

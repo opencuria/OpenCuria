@@ -53,10 +53,12 @@ sign_release() { # sign_release FILE [KEY]
     base64 -w 0 >"$1.sig"
 }
 
-make_archive() { # make_archive TREE NAME: a branch as an archive of GitHub
+# make_archive TREE NAME: a branch as an archive of GitHub, which holds the commit.
+make_archive() {
   mkdir -p "${INSTALL_TEST_WORK}/www/archive" "${INSTALL_TEST_WORK}/github"
   cp -a "${INSTALL_TEST_WORK}/$1" "${INSTALL_TEST_WORK}/github/OpenCuria-$2"
-  tar -czf "${INSTALL_TEST_WORK}/www/archive/$2.tar.gz" -C "${INSTALL_TEST_WORK}/github" "OpenCuria-$2"
+  tar --format=posix --pax-option="comment=$(digest "$2" | cut -c 1-40)" \
+    -czf "${INSTALL_TEST_WORK}/www/archive/$2.tar.gz" -C "${INSTALL_TEST_WORK}/github" "OpenCuria-$2"
 }
 
 make_releases() {
@@ -90,6 +92,7 @@ make_releases() {
   make_archive signed main
   make_archive signed dev
   make_archive unsigned unsigned
+  make_archive unsigned next-commit
   # An installer that only reports how it was called.
   cp -a "${INSTALL_TEST_WORK}/signed" "${INSTALL_TEST_WORK}/reporting"
   cat >"${INSTALL_TEST_WORK}/reporting/install.sh" <<'EOF'
