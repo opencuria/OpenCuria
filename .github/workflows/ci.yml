@@ -1,6 +1,14 @@
-# Run every gate and build/push deployable Docker images to GHCR: main as latest,
-# dev as dev, release tags (v*) as the tag name for `install.sh --version <tag>`,
-# each also as the short commit SHA. Other branches build nothing.
+# Run every gate; a green push to main or dev becomes a release (1.43 or 1.44-dev.17).
+#
+# Its number is claimed first (`version`), then the images are built with it and pushed
+# by digest only, and one last job (`release`) publishes everything at once: the signed
+# files on GitHub, then the image tags and the pointer installations follow. A run that
+# stops before it changes nothing anybody sees, and can be repeated. While release-keys/
+# holds no key only the image tags move: latest and main or dev, and the short commit.
+# The logic is scripts/release; withdraw.yml and prune.yml use it too.
+#
+# Actions of others are pinned to a commit, here and in every other workflow: their tags
+# can be moved, and what they leave behind runs beside the signing key.
 #
 # The gate commands are the local ones (AGENTS.md "Verify"): Python tools run from
 # each project's .venv (requirements-dev.txt pins them), TypeScript tools from the
@@ -14,8 +22,6 @@ on:
     branches:
       - main
       - dev
-    tags:
-      - "v*"
   pull_request:
   workflow_dispatch:
 
@@ -36,16 +42,16 @@ jobs:
     name: Security audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install system dependencies
         # pip-audit installs the runner's requirements (libvirt-python) to resolve them.
         run: |
           sudo apt-get update
           sudo apt-get install -y libvirt-dev
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
           cache: pip
@@ -65,6 +71,7 @@ jobs:
         run: >-
           python scripts/check_python_critical_vulns.py
           runner/requirements.txt runner/requirements-dev.txt
+          runner/requirements-build.lock runner/requirements.lock
       - name: Audit push proxy Python dependencies
         run: >-
           python scripts/check_python_critical_vulns.py
@@ -93,7 +100,7 @@ jobs:
       run:
         working-directory: ${{ matrix.project }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/python-project
         with:
           project: ${{ matrix.project }}
@@ -113,6 +120,9 @@ jobs:
       - name: Dependencies (deptry)
         if: matrix.project != 'packages/computer-use'
         run: .venv/bin/deptry .
+      - name: The runner's exact packages match its requirements
+        if: matrix.project == 'runner'
+        run: ../scripts/lock-runner.sh && git diff --exit-code -- requirements-build.lock requirements.lock
       - name: Migrations match the models
         if: matrix.project == 'backend'
         env:
@@ -124,7 +134,7 @@ jobs:
     name: Lint TypeScript
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/node-workspace
       - name: ESLint (every workspace and the root) and Prettier
         run: npm run lint
@@ -141,7 +151,7 @@ jobs:
     name: Repository rules and scripts
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # The ratchet check compares with the merge base of the change.
           fetch-depth: 0
@@ -157,8 +167,13 @@ jobs:
       - name: Pyright over scripts/
         working-directory: scripts
         run: ../push-proxy/.venv/bin/pyright --pythonpath ../push-proxy/.venv/bin/python
-      - name: Repository rules (sizes, words, suppressions, test layout, floors)
-        run: push-proxy/.venv/bin/python -m pytest scripts/repo_rules -q
+      - uses: ./.github/actions/oasdiff
+      - name: Repository rules, and the tests of the scripts behind contracts and releases
+        # The rules: sizes, words, suppressions, test layout, floors, compatibility code.
+        run: push-proxy/.venv/bin/python -m pytest scripts -q -n 2
+      - name: Open compatibility code, with its age
+        working-directory: scripts
+        run: ../push-proxy/.venv/bin/python -m repo_rules.compatibility
       - name: Ratchets against the base (budgets, floors, strict lists, contracts, exceptions)
         # A deliberate loosening needs a "RATCHET-RELAX: <reason>" line in the
         # pull request body or a commit message of the change; the step prints it.
@@ -174,7 +189,7 @@ jobs:
     name: Contract drift
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/python-project
         with:
           project: backend
@@ -197,6 +212,10 @@ jobs:
         run: .venv/bin/python -m push_proxy.contract --check
       - name: Mobile app runtime spec matches the host modules
         run: node mobile/scripts/sync-app-runtime.mjs --check
+      - uses: ./.github/actions/oasdiff
+      - name: Installations of the last release can live with every contract
+        working-directory: scripts
+        run: python3 -m contracts
 
   test-backend:
     name: Test backend
@@ -204,7 +223,7 @@ jobs:
     services:
       # The database of compose.yml with the role of scripts/setup-dev.sh.
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
         env:
           POSTGRES_USER: opencuria
           POSTGRES_PASSWORD: opencuria
@@ -217,7 +236,7 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # The coverage floors count on every optional test dependency: an isolated
       # redis-server (runner reply relay), ffmpeg (thumbnails), Node (viewer
       # bridge), the pinned Codex runtime and the Claude CLI of claude-agent-sdk.
@@ -225,11 +244,14 @@ jobs:
         with:
           project: backend
           system-packages: redis-server ffmpeg
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
       - name: Install the pinned Codex test runtime
         run: python3 ../scripts/fetch-codex-test-runtime.py
+      - name: Name the migrations of the last release for the migration rule
+        working-directory: scripts
+        run: python3 -m release migrations
       - name: Run tests with branch coverage
         # Random order: `-p randomly --randomly-seed=<seed>` (header) reproduces it.
         run: >-
@@ -247,6 +269,40 @@ jobs:
         with:
           project: backend
 
+  mixed-versions:
+    name: Test with the runner and worker of earlier releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      # As in test-backend.
+      postgres:
+        image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+        env:
+          POSTGRES_USER: opencuria
+          POSTGRES_PASSWORD: opencuria
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U opencuria" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/python-project
+        with:
+          project: backend
+          system-packages: redis-server
+      # libvirt-dev: libvirt-python is built from source.
+      - uses: ./.github/actions/python-project
+        with:
+          project: runner
+          system-packages: libvirt-dev
+      - name: Provide guest workspace root
+        # The host is the runner's guest, whose terminals start in /workspace.
+        run: sudo install -d -o "$(id -u)" -g "$(id -g)" /workspace
+      - name: Run the tests with their programs
+        working-directory: scripts
+        run: python3 -m release.mixed_versions
+
   test-runner:
     name: Test runner
     runs-on: ubuntu-latest
@@ -254,7 +310,7 @@ jobs:
       run:
         working-directory: runner
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # genisoimage/isoinfo: libvirt test-driver image builds (qemu floors).
       - uses: ./.github/actions/python-project
         with:
@@ -286,7 +342,7 @@ jobs:
       run:
         working-directory: push-proxy
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/python-project
         with:
           project: push-proxy
@@ -310,7 +366,7 @@ jobs:
     name: Test shared packages
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/node-workspace
       - name: Run tests with coverage
         run: >-
@@ -323,7 +379,7 @@ jobs:
     name: Test webapp
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/node-workspace
       - name: Run tests with coverage
         run: npm run test:coverage -w webapp
@@ -334,7 +390,7 @@ jobs:
     name: Test mobile
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/node-workspace
       - name: Run tests with coverage (Vitest logic, Jest UI)
         run: npm run test:coverage -w mobile
@@ -348,9 +404,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/node-workspace
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: "17"
@@ -385,21 +441,43 @@ jobs:
     name: Test installer
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Run installer tests
         # Stubbed host in a private mount namespace; needs root and /dev/kvm.
         run: sudo scripts/test-install.sh
 
-  build-images:
-    name: Build ${{ matrix.name }} image
-    if: >-
-      github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' ||
-      startsWith(github.ref, 'refs/tags/v'))
+  live-update:
+    name: Test updates and failures under load
     runs-on: ubuntu-latest
-    # Builds take minutes; a hung build fails here instead of holding the branch's
-    # CI slot for GitHub's six-hour limit.
-    timeout-minutes: 30
+    # The test itself takes about half an hour and gives up on everything it waits for.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Make room for images and virtual machines
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - name: Update and break an installation while agents work
+        # Real installer, images, runner, virtual machines (/dev/kvm) and agent programs;
+        # the model is a stand-in. The number of the run repeats what chance picked.
+        working-directory: scripts
+        run: >-
+          sudo python3 -m live_update --throwaway
+          --seed ${{ github.run_id }} --logs "${RUNNER_TEMP}/live-update"
+      - name: Keep the logs of every part
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: live-update-logs
+          path: ${{ runner.temp }}/live-update
+          retention-days: 7
+
+  version:
+    name: Claim the version
+    # Also for a run somebody starts by hand: it may take the place of a waiting push.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Only this environment has the signing key, and only main and dev may use it.
+    environment: release
     needs:
       [
         security-audit,
@@ -415,62 +493,153 @@ jobs:
         test-mobile,
         test-mobile-android,
         test-installer,
+        mixed-versions,
+        live-update,
       ]
+    permissions:
+      # A draft release, which nobody else sees, holds the number.
+      contents: write
+    outputs:
+      # Empty: this commit becomes no release.
+      version: ${{ steps.claim.outputs.version }}
+      # What the images call themselves.
+      build: ${{ steps.claim.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Claim the version
+        id: claim
+        working-directory: scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY != '' }}
+        run: python3 -m release claim
+
+  build-images:
+    name: Build ${{ matrix.name }} image
+    needs: version
+    runs-on: ubuntu-latest
+    # Builds take minutes; a hung build fails here instead of holding the branch's
+    # CI slot for GitHub's six-hour limit.
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     strategy:
       fail-fast: false
       matrix:
+        # The images of a release (IMAGES in scripts/release/registry.py).
         include:
           - name: backend
-            image: ghcr.io/opencuria/backend
             context: ./backend
             dockerfile: ./backend/Dockerfile
+            version-argument: OPENCURIA_VERSION
           - name: webapp
-            image: ghcr.io/opencuria/webapp
             context: .
             dockerfile: ./webapp/Dockerfile
+            version-argument: VITE_OPENCURIA_VERSION
           - name: push-proxy
-            image: ghcr.io/opencuria/push-proxy
             context: ./push-proxy
             dockerfile: ./push-proxy/Dockerfile
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ matrix.image }}
-          # latest follows main only, never a release tag.
-          flavor: latest=false
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=ref,event=branch
-            type=ref,event=tag
-            type=sha,prefix=
-
-      - name: Build and push image
-        uses: docker/build-push-action@v6
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Build the image and push it by digest, without a tag
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          outputs: >-
+            type=image,name=${{ env.REGISTRY }}/opencuria/${{ matrix.name }},push-by-digest=true,name-canonical=true,push=true
+          build-args: >-
+            ${{ matrix.version-argument
+            && format('{0}={1}', matrix.version-argument, needs.version.outputs.build) || '' }}
+          # The release job publishes only images with the labels of its version.
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.version.outputs.build }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Write down the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          FILE: ${{ runner.temp }}/${{ matrix.name }}
+        run: echo "${DIGEST}" >"${FILE}"
+      - name: Hand the digest to the release job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: digest-${{ matrix.name }}
+          path: ${{ runner.temp }}/${{ matrix.name }}
+          if-no-files-found: error
+          # A repeated job of the same run replaces what the first attempt left.
+          overwrite: true
+
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    # Every other job, so that nothing is published unless all of them are green.
+    needs:
+      [
+        security-audit,
+        lint-python,
+        lint-typescript,
+        repository-rules,
+        contracts,
+        test-backend,
+        test-runner,
+        test-push-proxy,
+        test-packages,
+        test-webapp,
+        test-mobile,
+        test-mobile-android,
+        test-installer,
+        mixed-versions,
+        live-update,
+        version,
+        build-images,
+      ]
+    # Never two at once. GitHub drops a waiting job for a newer one, but only main and
+    # dev get here, with one run each: at most one of them waits.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Collect the digests of the images
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+      - name: Publish the release, or only the images while there is no key
+        working-directory: scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          VERSION: ${{ needs.version.outputs.version }}
+          DIGESTS: ${{ runner.temp }}/digests
+        run: python3 -m release publish --version "${VERSION}" --digests "${DIGESTS}"

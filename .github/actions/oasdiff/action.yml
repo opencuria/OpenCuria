@@ -1,0 +1,22 @@
+# oasdiff compares the REST contract with the last release (scripts/contracts). Its
+# version is pinned here; the checksum is the one of the release's checksums.txt.
+
+name: oasdiff
+description: Put the pinned oasdiff on the PATH.
+runs:
+  using: composite
+  steps:
+    - name: Install oasdiff
+      shell: bash
+      env:
+        VERSION: 1.46.0
+        SHA256: f426537c8798109d096d2b72e63b02bfcc1de03f3b732c215032b872f76b39c9
+      run: |
+        archive="${RUNNER_TEMP}/oasdiff.tar.gz"
+        directory="${RUNNER_TEMP}/oasdiff"
+        curl -fsSL --retry 5 --retry-all-errors -o "${archive}" \
+          "https://github.com/oasdiff/oasdiff/releases/download/v${VERSION}/oasdiff_${VERSION}_linux_amd64.tar.gz"
+        echo "${SHA256}  ${archive}" | sha256sum --check --quiet
+        mkdir -p "${directory}"
+        tar -xzf "${archive}" -C "${directory}" oasdiff
+        echo "${directory}" >>"${GITHUB_PATH}"

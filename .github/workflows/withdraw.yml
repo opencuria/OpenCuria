@@ -1,0 +1,49 @@
+# Withdraws a release: no installation gets it any more, the image tags go back to the
+# release before it, and its files stay. Running it again for the same version finishes
+# an interrupted run. The logic is scripts/release/withdraw.py.
+
+name: Withdraw a release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to withdraw, such as 1.43 or 1.44-dev.17
+        required: true
+        type: string
+      reason:
+        description: What is wrong with it (its release notes will say so)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# No concurrency group: GitHub would drop a waiting withdrawal for a newer one, and
+# changes of a pointer beside another job are safe (scripts/release/pointers.py).
+
+jobs:
+  withdraw:
+    name: Withdraw ${{ inputs.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Withdraw the release
+        working-directory: scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          REASON: ${{ inputs.reason }}
+        run: python3 -m release withdraw --version "${VERSION}" --reason "${REASON}"
