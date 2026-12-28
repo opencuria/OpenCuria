@@ -68,7 +68,10 @@ def _refuse(monkeypatch: pytest.MonkeyPatch, refused: str) -> None:
 async def _lose_worker(turn: MovingTurn, model: ScriptedModel) -> None:
     """Kill the worker of a turn and its Codex while a command runs."""
     model.rounds = [["I begin.", CUT_OFF]]
-    await turn.lose_worker(lambda: turn.effects == ["half"], prompt="Do the work.")
+    await turn.lose_worker(
+        lambda: turn.effects == ["half"] and "echo half" in turn.recorded,
+        prompt="Do the work.",
+    )
     assert turn.binding.open
 
 
@@ -109,6 +112,24 @@ async def test_the_next_message_after_a_crash_goes_on_in_the_thread(
     assert BROKE_OFF not in _said(model.requests[-1]), "that turn ended in order"
     assert "Go on." in json.dumps(model.requests[-1]["input"][:-1])
     assert turn.effects == ["half"], "the command ended with its worker"
+
+
+async def test_a_message_the_thread_never_got_is_told_again(tmp_path):
+    """Codex may be killed before it writes down what the user said."""
+    model = ScriptedModel([])
+    async with MovingTurn(tmp_path, model) as turn:
+        await turn.work(prompt="Hello.")
+        thread, known = turn.binding, turn.record.read_text()
+        await _lose_worker(turn, model)
+        turn.record.write_text(known)
+        work = await turn.work(prompt="Go on.", history=CHAT)
+        assert work.result.output == "Done."
+        assert turn.binding == thread
+    recorded = json.dumps(model.requests[-1]["input"][:-1])
+    assert "Hello." in recorded
+    assert "echo half" not in recorded
+    told = ["Do the work.", BROKE_OFF, UNANSWERED, "Go on."]
+    assert all(text in _said(model.requests[-1]) for text in told)
 
 
 @pytest.mark.parametrize("failure", ["launch", "refusal"])
@@ -157,8 +178,12 @@ async def test_a_thread_codex_refuses_blocks_the_chat_only_once(tmp_path, monkey
     assert "Do the work." in said, "the new thread is told of the chat"
 
 
-async def test_a_chat_goes_on_after_its_workspace_was_reset(tmp_path):
-    """Codex refuses a message of more than a million characters."""
+@pytest.mark.parametrize("lost_with", ["reset", "crash"])
+async def test_a_chat_goes_on_without_what_its_thread_knew(tmp_path, lost_with):
+    """A reset removes the record; a crash may come before Codex wrote it.
+
+    Codex refuses a message of more than a million characters.
+    """
     model = ScriptedModel([])
     read = LLMMessage(
         role="assistant",
@@ -168,7 +193,12 @@ async def test_a_chat_goes_on_after_its_workspace_was_reset(tmp_path):
     async with MovingTurn(tmp_path, model) as turn:
         await _lose_worker(turn, model)
         lost = turn.binding.id
-        shutil.rmtree(turn.folder)
+        if lost_with == "reset":
+            shutil.rmtree(turn.folder)
+        else:
+            begun = turn.record.read_text().splitlines(keepends=True)
+            assert '"session_meta"' in begun[0]
+            turn.record.write_text(begun[0])
         chat = [CHAT[0], *[read, result] * 30, *CHAT[1:]]
         work = await turn.work(prompt="Go on.", history=chat)
         assert work.result.output == "Done."

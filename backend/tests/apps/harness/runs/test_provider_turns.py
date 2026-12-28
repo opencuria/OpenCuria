@@ -25,6 +25,7 @@ from apps.harness.runs.provider_turns import (
 )
 from apps.harness.runs.state import RunRegistry
 from common.database_outages import outlast_outage
+from tests.apps.harness.support.helpers import poll_until
 
 TURN = str(uuid.UUID(int=1))
 OTHER_TURN = str(uuid.UUID(int=2))
@@ -435,9 +436,8 @@ async def test_a_database_that_restarts_ends_no_run(monkeypatch, unregistered) -
     state = turns.add(holders=["run-1"])
 
     monitor = asyncio.create_task(_monitor(harness, root, context, set()))
-    await asyncio.sleep(0.05)
+    await poll_until(lambda: turns.failures >= 4)
     assert not monitor.done()
-    assert turns.failures >= 4
     await harness.lifecycle.finish_turn(context)
     state.active = False
     await monitor

@@ -414,6 +414,12 @@ class MovingTurn:
         return found
 
     @property
+    def recorded(self) -> str:
+        """Return what Codex wrote down so far, which it does with a delay."""
+        records = self.folder.glob("config/sessions/*/*/*/*.jsonl")
+        return "".join(record.read_text(errors="replace") for record in records)
+
+    @property
     def effects(self) -> list[str]:
         """Return what the calls did, in order."""
         written = self.accessor.root / "effects"

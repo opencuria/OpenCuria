@@ -175,6 +175,19 @@ class MovingTurn:
         return found
 
     @property
+    def recorded(self) -> str:
+        """Return what the CLI wrote down of its messages, which it does with a delay.
+
+        It notes before that a call starts; a session does not go on from that alone.
+        """
+        lines = [
+            line
+            for record in self.folder.glob("config/projects/*/*.jsonl")
+            for line in record.read_text(errors="replace").splitlines()
+        ]
+        return "\n".join(line for line in lines if '"parentUuid":' in line)
+
+    @property
     def effects(self) -> list[str]:
         """Return what the calls did, in order."""
         written = self.tmp_path / "workspace" / "effects"

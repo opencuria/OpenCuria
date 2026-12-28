@@ -46,7 +46,10 @@ def _turn(tmp_path: Path, *messages: list[Call]) -> MovingTurn:
 async def _lose_worker(turn: MovingTurn) -> None:
     """Kill the worker of a turn and its CLI while a command runs."""
     turn.model = ScriptedModel([[CUT_OFF]], name="lost")
-    await turn.lose_worker(lambda: turn.effects == ["half"], prompt="Do the work.")
+    await turn.lose_worker(
+        lambda: turn.effects == ["half"] and "echo half" in turn.recorded,
+        prompt="Do the work.",
+    )
     assert turn.binding.open
     turn.model = ScriptedModel([])
 
@@ -89,6 +92,21 @@ async def test_the_next_message_after_a_crash_goes_on_in_the_session(
     assert BROKE_OFF not in said(asked), "that turn ended in order"
     assert "Go on." in json.dumps(asked["messages"])
     assert turn.effects == ["half"], "nothing is carried out again"
+
+
+async def test_a_message_the_session_never_got_is_told_again(tmp_path):
+    """The CLI may be killed before it writes down what the user said."""
+    turn = _turn(tmp_path)
+    await turn.work(prompt="Hello.")
+    session, known = turn.binding, turn.transcript.read_text()
+    await _lose_worker(turn)
+    turn.transcript.write_text(known)
+    asked = await _request(turn, prompt="Go on.", history=CHAT)
+    assert turn.binding == session
+    assert "Hello." in json.dumps(asked["messages"])
+    assert "echo half" not in json.dumps(asked["messages"])
+    told = ["Do the work.", BROKE_OFF, UNANSWERED, "Go on."]
+    assert all(part in said(asked) for part in told)
 
 
 async def test_a_message_that_begins_nothing_keeps_what_the_model_must_know(
@@ -142,11 +160,18 @@ async def test_a_session_the_cli_refuses_blocks_the_chat_only_once(tmp_path):
     assert "Do the work." in text, "the new session is told of the chat"
 
 
-async def test_a_chat_goes_on_after_its_workspace_was_reset(tmp_path):
+@pytest.mark.parametrize("lost_with", ["reset", "crash"])
+async def test_a_chat_goes_on_without_what_its_session_knew(tmp_path, lost_with):
+    """A reset removes the transcript; a crash may come before the CLI wrote one."""
     turn = _turn(tmp_path)
     await _lose_worker(turn)
     lost = turn.binding.id
-    shutil.rmtree(turn.folder)
+    if lost_with == "reset":
+        shutil.rmtree(turn.folder)
+    else:
+        lines = turn.transcript.read_text().splitlines(keepends=True)
+        said_at = next(at for at, line in enumerate(lines) if "Do the work." in line)
+        turn.transcript.write_text("".join(lines[:said_at]))
     text = said(await _request(turn, prompt="Go on.", history=CHAT))
     assert turn.binding.id not in {"", lost}
     assert all(part in text for part in ("Do the work.", "echo half", BROKE_OFF))
