@@ -17,7 +17,7 @@ const router = useRouter()
  *  only once. Reset as soon as the query is gone, so that a later navigation with
  *  the same value is handled again. */
 let lastHandled: string | null = null
-/** True while the query is being removed (replace): the watcher ignores that change. */
+/** True while the query is being removed (replace): the sheet is not opened again. */
 let stripping = false
 
 function stringQuery(name: string): string | undefined {

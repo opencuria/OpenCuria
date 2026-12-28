@@ -162,9 +162,9 @@ async def test_runner_run_with_fake_mcp_tool_round_trip():
 
 
 async def test_mcp_tool_error_becomes_tool_error_message():
-    connection = FakeMcpConnection(fail="kaput")
+    connection = FakeMcpConnection(fail="broken")
     fake_tool = fake_mcp_tool(connection)
-    with pytest.raises(ToolError, match="kaput"):
+    with pytest.raises(ToolError, match="broken"):
         await fake_tool.execute({"text": "x"}, _ctx("o", "w"))
     assert connection.calls == [("echo", {"text": "x"})]
 
