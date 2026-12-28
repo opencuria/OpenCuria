@@ -236,3 +236,41 @@ async def test_stream_ssh_process_keeps_nonzero_runtime_error() -> None:
 
     ssh.create_process.assert_awaited_once()
     process.close.assert_called_once_with()
+
+
+def _runtime_that_kills(kill: AsyncMock) -> QemuRuntime:
+    """A runtime of a Linux guest that opens the process *kill* returns."""
+    runtime = _runtime_with_ssh(SimpleNamespace(create_process=kill))
+    runtime._guest_command = AsyncMock(side_effect=lambda _instance, command: command)
+    return runtime
+
+
+async def test_closing_a_stream_kills_what_the_lost_link_left_behind() -> None:
+    lost = asyncssh.ConnectionLost("link lost")
+    process = _guest_process(lost, wait_closed=AsyncMock(side_effect=lost))
+    killer = SimpleNamespace(wait_closed=AsyncMock(), close=MagicMock())
+    kill = AsyncMock(return_value=killer)
+    handle = ProcessHandle("vm", process, metadata={"pidfile": "/run/stream.pid"})
+
+    runtime = _runtime_that_kills(kill)
+
+    await runtime.process_close(handle)
+
+    kill.assert_awaited_once_with(runtime._build_stream_kill_command("/run/stream.pid"))
+    killer.wait_closed.assert_awaited_once_with()
+    killer.close.assert_called_once_with()
+    process.close.assert_called_once_with()
+
+
+async def test_a_kill_that_fails_does_not_keep_a_stream_open() -> None:
+    process = _guest_process(0, wait_closed=AsyncMock())
+    kill = AsyncMock(side_effect=asyncssh.ConnectionLost("link lost"))
+    handle = ProcessHandle("vm", process, metadata={"pidfile": "/run/stream.pid"})
+    runtime = _runtime_that_kills(kill)
+
+    await runtime.process_close(handle)
+    await runtime.process_close(handle)
+
+    # Closed once, whatever became of its processes.
+    kill.assert_awaited_once()
+    process.close.assert_called_once_with()
