@@ -367,6 +367,12 @@ start_over() {
   exec bash "${RELEASE_DIR}/install.sh" resume --guard --dir "${INSTALL_DIR}" --release "${RELEASE_DIR}"
 }
 
+check_server() { # after a crash behind the switch: all of the new release serves
+  with_server || return 0
+  run_child serve_again
+  [[ "${STEP_STATUS}" -eq 0 ]] || SERVER_DOWN="$(failure_reason)"
+}
+
 resume_update() {
   local step index checked=0
   [[ "${GUARD}" -eq 1 ]] || take_lock resume
@@ -411,14 +417,13 @@ resume_update() {
   plan_steps
   for step in "${PLAN[@]}"; do
     ((${STEP_INDEX[${step}]} >= index)) || continue
-    if with_server && ((checked == 0 && ${STEP_INDEX[${step}]} > ${STEP_INDEX[infra]})); then
-      # Docker may have lost a container of the new release, which no step makes any more.
+    if [[ "${step}" == retire || "${step}" == infra ]]; then
+      # The renewal of the gateway needs the API. What fails here, the check below tells.
+      run_child replace_lost_containers
+    elif ((checked == 0 && ${STEP_INDEX[${step}]} > ${STEP_INDEX[infra]})); then
       checked=1
-      run_child serve_again
-      if [[ "${STEP_STATUS}" -ne 0 ]]; then
-        SERVER_DOWN="$(failure_reason)"
-        break
-      fi
+      check_server
+      [[ -z "${SERVER_DOWN}" ]] || break
     fi
     if [[ "${step}" == runner && "${SERVER_READY}" -eq 0 ]] && with_server; then
       note_failure "admin account"
@@ -441,6 +446,7 @@ resume_update() {
     [[ "${STEP_STATUS}" -eq 0 ]] || note_failure "${step}"
     [[ -z "${SERVER_DOWN}" ]] || break
   done
+  ((index <= STEP_INDEX[cleanup])) || check_server # the crash came behind the last step
   finish_update
   [[ "${UPDATE_STATUS}" -ne 0 ]] || info "The interrupted update to $(release_label "${JOURNAL[to]}") is complete"
 }

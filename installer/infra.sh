@@ -138,6 +138,17 @@ serve_again() {
   release_serves "${to}" || die "The API, the web app or the worker does not answer."
 }
 
+# replace_lost_containers: those of the new release that Docker lost in a crash behind the
+# switch, which no step makes any more.
+replace_lost_containers() {
+  local to="${JOURNAL[to]}" service lost=()
+  for service in "${RELEASE_SERVICES[@]}"; do
+    [[ -n "$(release_container "${to}" "${service}")" ]] || lost+=("${service}")
+  done
+  [[ "${#lost[@]}" -gt 0 ]] || return 0
+  serve_again
+}
+
 release_serves() { # release_serves ID: until all of it answers, with a pause ended
   local backend
   backend="$(release_container "$1" backend)"

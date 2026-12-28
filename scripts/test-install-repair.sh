@@ -591,25 +591,29 @@ test_output_that_nobody_reads_is_no_failure() {
   expect_serving 1.44
 }
 
-# Docker writes a container down some time after it made it: a power failure right after
-# the switch may take one of the new release along, which the steps behind it do not make.
+# Docker writes a container down some time after it made it: a power failure behind the
+# switch may take one of the new release along, which the steps behind it do not make.
 test_container_lost_after_the_switch_comes_back() {
-  local service
-  for service in execution backend; do
+  local case version step service
+  # 1.50 brings a new gateway, whose renewal needs the API, and 1.51 a new Redis.
+  for case in "1.44 switch execution" "1.44 switch backend" "1.50 switch backend" \
+    "1.51 switch backend" "1.44 cleanup backend"; do
+    read -r version step service <<<"${case}"
     reset_host
     install_server
-    pointer main 1.44
-    echo "POWER switch done after" >"${FAKE}/kill_journal"
+    pointer main "${version}"
+    echo "POWER ${step} done after" >"${FAKE}/kill_journal"
     run update
     expect_no_path "${FAKE}/kill_journal"
     start_fake_docker
-    fake_docker lose "opencuria-1-44-${service}-1"
+    fake_docker lose "opencuria-${version/./-}-${service}-1"
     boot
     wait_for_installers
-    expect_serving 1.44
-    expect_active_worker 1.44
-    expect_container "opencuria-1-44-${service}-1"
-    updates_to 1.44
+    expect_serving "${version}"
+    expect_active_worker "${version}"
+    expect_container "opencuria-${version/./-}-${service}-1"
+    [[ "$(update_state result)" == "done" ]] || fail "${case}: last.json says $(update_state result)"
+    updates_to "${version}"
   done
 }
 
