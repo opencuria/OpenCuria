@@ -17,7 +17,11 @@ from apps.harness.agents.definitions import AgentDefinition, get_agent
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.contracts.engine import RunOptions, RunResult
 from apps.harness.contracts.handover import HANDOVER_FINISH
-from apps.harness.engines.shared.tasks import cancel_current_task, finish_shielded
+from apps.harness.engines.shared.tasks import (
+    cancel_current_task,
+    finish_shielded,
+    insist,
+)
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.providers.base import LLMMessage
 
@@ -468,8 +472,9 @@ class CodexEngine(CodexHandover):
         process.callback_error = await self._owner_phase(lease, "closing")
         transport_error = await process.server.close()
         # Runner release confirms all tree members dead even if EOF or
-        # stream close itself failed. No snapshot precedes this fence.
-        await asyncio.wait_for(lease.aclose(), 20)
+        # stream close itself failed. No snapshot precedes this fence, and a
+        # runner that is slow or away for a moment must not cost the turn.
+        await insist(lease.aclose)
         released = await self._owner_phase(lease, "released")
         process.callback_error = process.callback_error or released
         await asyncio.wait_for(self.invoker.finish_abandoned(), 3)

@@ -9,11 +9,10 @@ from typing import Any, cast
 import pytest
 
 from apps.harness.engines.codex import departure
-from apps.harness.engines.codex.departure import TurnDeparture, insist
+from apps.harness.engines.codex.departure import TurnDeparture
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
 from apps.harness.engines.codex.safe_point import SafePoint
 from apps.harness.engines.codex.session_store import OpenCalls
-from common.exceptions import ConflictError
 
 FOUND = OpenCalls(calls={}, scripts=0, carried_out=[], fits=True)
 TURN = {"threadId": "thread", "turnId": "turn"}
@@ -125,44 +124,3 @@ async def test_a_protocol_that_ends_before_is_left_to_the_turn():
     point, leaving = _leave(_Rpc(), prepare)
     point.reached.set_exception(CodexProtocolError("gone"))
     await leaving.finish()
-
-
-async def test_a_step_is_repeated_until_it_works(monkeypatch):
-    monkeypatch.setattr(departure, "RETRY_SECONDS", 0.01)
-    failures = [ConnectionError("away"), ConnectionError("away")]
-
-    async def step() -> None:
-        if failures:
-            raise failures.pop()
-
-    await insist(step)
-    assert failures == []
-
-
-async def test_a_step_that_never_works_fails_with_its_own_reason(monkeypatch):
-    monkeypatch.setattr(departure, "RETRY_SECONDS", 0.01)
-    monkeypatch.setattr(departure, "PATIENCE_SECONDS", 0.05)
-    calls = 0
-
-    async def step() -> None:
-        nonlocal calls
-        calls += 1
-        raise ConnectionError("away")
-
-    with pytest.raises(ConnectionError):
-        await insist(step)
-    assert calls > 1
-
-
-async def test_a_refusal_is_final():
-    """Another owner or a removed account does not go away by waiting."""
-    calls = 0
-
-    async def step() -> None:
-        nonlocal calls
-        calls += 1
-        raise ConflictError("superseded")
-
-    with pytest.raises(ConflictError):
-        await asyncio.wait_for(insist(step), 1)
-    assert calls == 1

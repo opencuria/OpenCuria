@@ -6,20 +6,10 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
 
-import structlog
-
-from common.exceptions import ConflictError
-
 from .protocol import CodexProtocol, CodexProtocolError, Message
 from .safe_point import SafePoint
 from .session_store import OpenCalls
 
-log = structlog.get_logger(__name__)
-
-#: Seconds the last steps of a departure are repeated while the workspace or the
-#: database does not answer.
-PATIENCE_SECONDS = 60.0
-RETRY_SECONDS = 2.0
 #: Seconds until an interrupted turn has to end.
 _END_SECONDS = 15.0
 #: Seconds a turn that stays waits for what its hold still has to do.
@@ -78,25 +68,3 @@ class TurnDeparture:
             await asyncio.wait_for(self._followed.wait(), _END_SECONDS)
         except TimeoutError:
             self._rpc.fail(CodexProtocolError("Codex did not end its turn"))
-
-
-async def insist(step: Callable[[], Awaitable[None]]) -> None:
-    """Repeat *step* while the workspace or the database is away for a moment.
-
-    Raises:
-        Exception: What *step* failed with in the end.
-    """
-    clock = asyncio.get_running_loop().time
-    deadline = clock() + PATIENCE_SECONDS
-    while True:
-        try:
-            await step()
-        except ConflictError:
-            raise  # The run or its account is no longer this worker's to use.
-        except Exception:
-            if clock() >= deadline:
-                raise
-            log.warning("codex_departure_repeated", exc_info=True, secret_safe=True)
-            await asyncio.sleep(RETRY_SECONDS)
-        else:
-            return

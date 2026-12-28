@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import math
 import shutil
 import uuid
 from dataclasses import dataclass
@@ -20,6 +21,7 @@ from apps.harness import tools as harness_tools
 from apps.harness.contracts.runs import NewSession
 from apps.harness.engines.codex.errors import BROKEN_OFF, NOT_BEGUN
 from apps.harness.engines.codex.session_store import CodexSessionStore, home_for
+from apps.harness.engines.shared import tasks
 from apps.harness.models.engine_runs import HarnessTranscriptBatch
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
@@ -222,8 +224,9 @@ def _fail_clean_binding(_data, _assistant, monkeypatch) -> None:
     )
 
 
-def _leave_release_unconfirmed(data, _assistant, _monkeypatch) -> None:
-    data.accessor.uncertain_release = True
+def _leave_release_unconfirmed(data, _assistant, monkeypatch) -> None:
+    monkeypatch.setattr(tasks, "PATIENCE_SECONDS", 0)
+    data.accessor.uncertain_releases = math.inf
 
 
 def _supersede_owner(_data, assistant, _monkeypatch) -> None:
@@ -270,10 +273,25 @@ async def _assert_cold_followup_resumes(data, session, assistant) -> None:
     assert len(data.accessor.opened) == 2
 
 
-async def test_unconfirmed_runner_release_stays_closing_and_busy(runtime):
+async def test_a_release_confirmed_late_does_not_fail_a_finished_turn(
+    runtime, monkeypatch
+):
+    monkeypatch.setattr(tasks, "RETRY_SECONDS", 0.01)
+    data = runtime
+    data.provider.script = [Responses.text("Done.")]
+    data.accessor.uncertain_releases = 2
+    session = new_session(data)
+    assistant = await finish(data, session)
+    assert_settled(data, session, assistant)
+    assert (assistant.content, assistant.finish) == ("Done.", "stop")
+    assert data.accessor.actions.count("release") == 3
+
+
+async def test_unconfirmed_runner_release_stays_closing_and_busy(runtime, monkeypatch):
+    monkeypatch.setattr(tasks, "PATIENCE_SECONDS", 0)
     data = runtime
     data.provider.script = [Responses.text()]
-    data.accessor.uncertain_release = True
+    data.accessor.uncertain_releases = math.inf
     session = new_session(data)
     assistant = await finish(data, session)
     run = HarnessRunRepository.model.objects.get(assistant_message=assistant)

@@ -17,13 +17,14 @@ import structlog
 
 from apps.harness.contracts.engine import RunResult
 from apps.harness.contracts.handover import HANDOVER_FINISH, HandoverFailedError
+from apps.harness.engines.shared.tasks import insist
 from apps.harness.providers.base import Usage
 from common.database_outages import outlast_outage
 
 from .activity import TurnActivity
 from .carry import CodexState, pack_turn
 from .continuation import continuation_note
-from .departure import TurnDeparture, insist
+from .departure import TurnDeparture
 from .engine_base import CodexEngineBase
 from .hold import TurnHold
 from .protocol import CodexProtocol
@@ -117,7 +118,7 @@ class CodexHandover(CodexEngineBase):
         lease = process.lease
         try:
             await process.server.close()
-            await insist(lambda: asyncio.wait_for(lease.aclose(), 20))
+            await insist(lease.aclose)
             await self._owner(lease, "released")
             await insist(partial(self._checkpoint, launch.home))
         except Exception as exc:

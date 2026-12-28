@@ -149,7 +149,8 @@ class ServiceAccessor(LocalAccessor):
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self.owners: dict[str, list[ByteStream]] = {}
-        self.uncertain_release = False
+        #: How many releases the runner does not confirm.
+        self.uncertain_releases: float = 0
         #: A worker was killed: the runner ends what it left before it confirms.
         self.lost_worker = False
         self.protocol_items: list[dict[str, Any]] = []
@@ -190,10 +191,11 @@ class ServiceAccessor(LocalAccessor):
             assert all(s.process.returncode is not None for s in streams), (
                 "runner must not confirm release before its process has exited"
             )
-            return {
-                "ok": True,
-                "lease_state": "closing" if self.uncertain_release else "released",
-            }
+            uncertain, self.uncertain_releases = (
+                self.uncertain_releases > 0,
+                self.uncertain_releases - 1,
+            )
+            return {"ok": True, "lease_state": "closing" if uncertain else "released"}
         return {"ok": True, "epoch": "local-epoch", "lease_state": "reserved"}
 
 

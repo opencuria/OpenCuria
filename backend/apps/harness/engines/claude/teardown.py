@@ -12,6 +12,7 @@ import structlog
 from claude_agent_sdk import ClaudeSDKClient
 
 from apps.harness.computer_use.desktop_leases import DesktopLease
+from apps.harness.engines.shared.tasks import insist
 
 from .engine_base import ClaudeEngineBase
 from .transport import ClaudeWorkspaceTransport
@@ -100,7 +101,7 @@ class ClaudeRunTeardown(ClaudeEngineBase):
     ) -> BaseException | None:
         """Release the agent lease and announce it; return the cleanup error."""
         try:
-            await asyncio.shield(lease.aclose())
+            await asyncio.shield(insist(lease.aclose))
             await asyncio.shield(self._notify_owner(lease, "released"))
         except asyncio.CancelledError:
             retry_error = await self._retry_lease_release(lease)
@@ -123,7 +124,7 @@ class ClaudeRunTeardown(ClaudeEngineBase):
     async def _retry_lease_release(self, lease: DesktopLease) -> BaseException | None:
         """Release the lease once more after a cancellation interrupted it."""
         try:
-            await asyncio.shield(lease.aclose())
+            await asyncio.shield(insist(lease.aclose))
             await asyncio.shield(self._notify_owner(lease, "released"))
         except BaseException as exc:
             log.warning(

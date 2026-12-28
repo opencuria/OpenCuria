@@ -22,6 +22,7 @@ from apps.harness.engines.codex import departure, safe_point
 from apps.harness.engines.codex.carry import open_turn
 from apps.harness.engines.codex.errors import NOT_BEGUN, CodexRecoveryError
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexRPCError
+from apps.harness.engines.shared import tasks
 from common.exceptions import ConflictError
 from tests.apps.harness.engines.codex.handover_fixtures import (
     UNTIL_HELD,
@@ -402,8 +403,8 @@ async def test_a_turn_that_cannot_be_stored_leaves_a_usable_session(
     tmp_path, monkeypatch, moment
 ):
     """It ends with a clear error; the next message begins a new thread."""
-    monkeypatch.setattr(departure, "PATIENCE_SECONDS", 0.2)
-    monkeypatch.setattr(departure, "RETRY_SECONDS", 0.1)
+    monkeypatch.setattr(tasks, "PATIENCE_SECONDS", 0.2)
+    monkeypatch.setattr(tasks, "RETRY_SECONDS", 0.1)
     gate = working()
     model = ScriptedModel(
         [[bash("one", UNTIL_HELD)], [bash("two")]], before=_leave_at(1, gate)
