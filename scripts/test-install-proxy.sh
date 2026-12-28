@@ -328,6 +328,21 @@ test_standalone_proxy_comes_back_behind_the_control_plane() {
   expect_proxy_colocated
 }
 
+# The first try has already written the layout that the second one finds.
+test_standalone_proxy_comes_back_after_a_crash() {
+  make_push_keys
+  run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+  pointer main 1.44
+  breaks push "$(push_image 1.44)"
+  echo "SIGKILL up -d --remove-orphans" >"${FAKE}/kill_at"
+  run server --domain oc.example.com --admin-email admin@example.com -y
+  wait_for_installers
+  expect_no_path "${FAKE}/kill_at"
+  expect_serving 1.44
+  expect_push_proxy 1.43
+  expect_proxy_colocated
+}
+
 test_push_proxy_alone_is_taken_back() {
   make_push_keys
   run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y

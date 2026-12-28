@@ -182,8 +182,9 @@ step_push() {
   values=(PUSH_PROXY_TAG "$(channel_name)" PUSH_PROXY_IMAGE "$(release_value "${JOURNAL[to]}" images/push-proxy)"
     CADDY_IMAGE "$(compose_image "${dir}/compose.yml" gateway)")
   # An installed proxy keeps its layout, including changes made to it, until it
-  # moves behind or away from a control plane's gateway.
-  if [[ "$(env_value "${env_file}" COMPOSE_FILE)" == *compose.colocated.yml* ]]; then behind=1; fi
+  # moves behind or away from a control plane's gateway. A first attempt that crashed
+  # has already written the new one, so the saved file tells.
+  if [[ "$(env_value "${saved}/.env" COMPOSE_FILE)" == *compose.colocated.yml* ]]; then behind=1; fi
   if proxy_behind_server_caddy; then wanted=1; fi
   if [[ "${JOURNAL[proxy]}" == new || "${behind}" -ne "${wanted}" ]]; then
     mapfile -t layout < <(proxy_layout)
