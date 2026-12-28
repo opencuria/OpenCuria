@@ -106,9 +106,11 @@ async def _archive_blocks(
 #: Longest transport command for Windows guests: Win32-OpenSSH truncates exec
 #: commands near 8 KiB (measured), far below the CreateProcess limit.
 _WINDOWS_COMMAND_LIMIT = 7500
+#: Reads as much as it gets: Win32-OpenSSH now and then loses the end of an input
+#: when several sessions start at once.
 _UPLOAD_SCRIPT = (
     'export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n'
-    "umask 077 && cat > {path} && chmod 700 {path}\n"
+    "umask 077 && head -c {size} > {path} && chmod 700 {path}\n"
 )
 
 
@@ -152,12 +154,14 @@ class QemuGuestExec(QemuSSH):
         """Run a command with ``data`` on stdin; return exit code, stdout, stderr.
 
         For secrets that must not appear in a command line or a guest file.
-        Output is bounded like :meth:`exec_command_wait`.
+        Output is bounded like :meth:`exec_command_wait`. As for a script, the end
+        of the input is where it was announced.
         """
         ssh = await self._get_ssh(instance_id)
         mark = OutputMark()
+        shell = self._build_shell_command(command, workdir)
         guest_command = await self._guest_command(
-            instance_id, mark.before(self._build_shell_command(command, workdir))
+            instance_id, mark.before(f"head -c {len(data)} | {{ {shell}; }}")
         )
         process: GuestProcess = await open_channel(
             ssh.create_process(guest_command, encoding=None)
@@ -199,15 +203,17 @@ class QemuGuestExec(QemuSSH):
     async def _guest_script(self, instance_id: str, script: str) -> str:
         """Upload a self-deleting script over stdin; return its single-token path."""
         path = guest_temp_path(f"opencuria-cmd-{uuid.uuid4().hex}.sh")
+        content = f'#!/bin/bash\nrm -f "$0"\n{script}'.encode()
         ssh = await self._get_ssh(instance_id)
-        uploader = base64.b64encode(_UPLOAD_SCRIPT.format(path=path).encode()).decode()
+        upload_script = _UPLOAD_SCRIPT.format(path=path, size=len(content))
+        uploader = base64.b64encode(upload_script.encode()).decode()
         upload: GuestProcess = await open_channel(
             ssh.create_process(
                 f"/bin/bash <(printf %s {uploader}|base64 -d)", encoding=None
             )
         )
         try:
-            upload.stdin.write(f'#!/bin/bash\nrm -f "$0"\n{script}'.encode())
+            upload.stdin.write(content)
             upload.stdin.write_eof()
             await upload.wait_closed()
         finally:

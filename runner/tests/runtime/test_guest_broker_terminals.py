@@ -12,7 +12,7 @@ from unittest import mock
 
 import pytest
 
-from src.runtime import guest_broker, guest_channels
+from src.runtime import guest_broker, guest_channels, guest_launcher
 from src.runtime.managed_process import TerminalSize
 from tests.support.guest import (
     LocalGuest,
@@ -47,6 +47,47 @@ def test_a_terminal_is_a_terminal(guest: LocalGuest) -> None:
     assert size == "30 100"
     assert names == f"xterm-256color {tty}"
     assert modes == "iutf8"
+    assert frames[-1].header["code"] == 3
+
+
+def test_a_terminal_of_windows_stays_with_the_process_that_opened_it(
+    guest: LocalGuest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """MSYS2 runs native programs in it by threads of that process."""
+    opened, open_terminal = tmp_path / "opened", os.openpty
+    replace_process = guest_launcher._replace_process
+
+    def openpty() -> tuple[int, int]:
+        opened.write_text(str(os.getpid()))
+        return open_terminal()
+
+    def run_child(
+        program: str, command: list[str], environment: dict[str, str]
+    ) -> None:
+        assert guest_launcher._LOAD not in command
+        replace_process(program, command, environment)
+
+    monkeypatch.setattr(guest_launcher, "WINDOWS", True)
+    monkeypatch.setattr(guest_launcher, "import_module", mock.Mock())
+    monkeypatch.setattr(os, "openpty", openpty)
+    monkeypatch.setattr("tests.support.guest._continue_as", run_child)
+    monkeypatch.setenv("NAME", "session")
+
+    child = ["sh", "-c", 'read line; echo "$NAME: $line"; exit 3']
+    control = guest.start(child, kind="terminal")
+
+    broker = pid_of(control)
+    assert opened.read_text() == str(broker)
+    # The process's end of the terminal is that process's alone.
+    open_files = [os.readlink(f) for f in Path(f"/proc/{broker}/fd").iterdir()]
+    assert not [name for name in open_files if name.startswith("/dev/pts/")]
+    with RawClient(control) as client:
+        client.attach()
+        client.send("write", b"hello\n", seq=1)
+        frames = client.receive_until("exit")
+        client.send("ack", exit=True, forget=True)
+        assert client.ended()
+    assert output_of(frames) == b"hello\r\nsession: hello\r\n"
     assert frames[-1].header["code"] == 3
 
 

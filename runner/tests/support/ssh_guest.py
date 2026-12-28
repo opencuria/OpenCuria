@@ -39,6 +39,8 @@ class SshGuest:
         self.profile = ""
         #: Whether clients may connect to Unix sockets, as OpenSSH calls it.
         self.streamlocal = True
+        #: Whether programs never learn that their input ended.
+        self.loses_eof = False
         #: How many clients that ask for a socket lose their transport instead.
         self.cuts_at_socket = 0
         self.commands: list[str] = []
@@ -100,7 +102,9 @@ class SshGuest:
         )
         self.sessions.add(program)
         work = [
-            asyncio.create_task(_feed(process.stdin, program.stdin)),
+            asyncio.create_task(
+                _feed(process.stdin, program.stdin, ends=not self.loses_eof)
+            ),
             asyncio.create_task(self._serve(process, program)),
             asyncio.create_task(process.wait_closed()),
         ]

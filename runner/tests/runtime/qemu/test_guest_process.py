@@ -491,6 +491,23 @@ async def test_what_the_login_shell_prints_is_nobodys_output(
     await runtime.close()
 
 
+@pytest.mark.parametrize("content", [b"in", b"", b"x" * 200_000])
+async def test_input_ends_where_it_was_announced(
+    guest: SshGuest, content: bytes
+) -> None:
+    """Windows' SSH server loses the end of an input now and then."""
+    guest.loses_eof = True
+    runtime = SshRuntime(guest, WINDOWS)
+
+    answer = runtime.exec_with_input("guest", ["wc", "-c"], content, max_output=1024)
+
+    assert await soon(answer) == (0, f"{len(content)}\n", "")
+    # Longer than Windows' SSH server takes: it travels as a script.
+    command = GuestCommand(["printf", "%.3s", "y" * 9000], max_output=1024)
+    assert await soon(runtime._run_command("guest", command)) == (0, "yyy")
+    await runtime.close()
+
+
 async def test_a_login_shell_that_ends_before_the_command_is_an_error(
     guest: SshGuest, runtime: SshRuntime
 ) -> None:

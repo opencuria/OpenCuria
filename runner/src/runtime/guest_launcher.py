@@ -33,6 +33,7 @@ import sys
 import termios
 import time
 from contextlib import suppress
+from importlib import import_module
 
 from .guest_agent_env import (
     ISOLATED_AGENT_PATH,
@@ -255,8 +256,10 @@ class _Streams:
 
     def __init__(self, launch: _Launch) -> None:
         self.terminal = launch.kind == "terminal"
+        self.own: list[int] = []
+        self.kept: dict[str, int] = {}
         if self.terminal:
-            self._open_terminal(launch.number("rows"), launch.number("cols"))
+            self._size = (launch.number("rows"), launch.number("cols"))
             return
         stdin = (
             os.pipe()
@@ -267,15 +270,19 @@ class _Streams:
         self.own = [stdin[0], stdout[1], stderr[1]]
         self.kept = {"stdin": stdin[1], "stdout": stdout[0], "stderr": stderr[0]}
 
-    def _open_terminal(self, rows: int, cols: int) -> None:
+    def open_terminal(self) -> None:
+        """Open the terminal in the broker.
+
+        MSYS2 runs native programs in it by threads of the process that opened it.
+        """
         master, slave = os.openpty()
-        size = [each.to_bytes(2, sys.byteorder) for each in (rows, cols, 0, 0)]
+        size = [each.to_bytes(2, sys.byteorder) for each in (*self._size, 0, 0)]
         fcntl.ioctl(slave, termios.TIOCSWINSZ, b"".join(size))
         modes = termios.tcgetattr(slave)
         modes[0] |= _IUTF8
         termios.tcsetattr(slave, termios.TCSANOW, modes)
         self.own = [slave, slave, slave]
-        self.kept = {"stdin": os.dup(master), "stdout": master, "stderr": -1}
+        self.kept.update(stdin=os.dup(master), stdout=master, stderr=-1)
 
     def install(self) -> None:
         """Make the process's ends the standard streams of this process."""
@@ -291,6 +298,24 @@ def _replace_process(
 ) -> None:
     """Run another program in this process; returns only by raising."""
     os.execvpe(program, command, environment)  # noqa: S606 -- an argv, no shell
+
+
+def _stay_process(command: list[str], environment: dict[str, str]) -> None:
+    """Run the broker's program in this process, with no more than an exec leaves.
+
+    An exec would end the threads that serve a terminal in MSYS2.
+    """
+    for descriptor in map(int, os.listdir("/proc/self/fd")):
+        with suppress(OSError):  # The listing's own one is closed already.
+            if not os.get_inheritable(descriptor):
+                os.close(descriptor)
+    os.environ.clear()
+    os.environ.update(environment)
+    sys.argv = ["-c", *command[command.index(_LOAD) + 1 :]]
+    try:
+        exec(_LOAD, {"__name__": "__main__"})  # noqa: S102 -- a constant
+    finally:
+        os._exit(0)
 
 
 def _spare_from_oom() -> None:
@@ -326,9 +351,22 @@ def _become_child(launch: _Launch, streams: _Streams, go: int) -> None:
         raise RefusedError("spawn", _explain(step, error)) from None
 
 
+def _leave_console() -> None:
+    """Let go of the console that Windows' SSH server gave this session.
+
+    It ends with the session, and a native program without its console cannot
+    start others. MSYS2 gives a new one to a native program that has none.
+    """
+    if WINDOWS:
+        import_module("ctypes").CDLL("kernel32.dll").FreeConsole()
+
+
 def _become_broker(launch: _Launch, streams: _Streams, go: int) -> None:
     """Fork the command and hold it, detached from the SSH session."""
     os.setsid()
+    _leave_console()
+    if streams.terminal:
+        streams.open_terminal()
     child = os.fork()
     if child == 0:
         _become_child(launch, streams, go)
@@ -357,7 +395,11 @@ def _become_broker(launch: _Launch, streams: _Streams, go: int) -> None:
     command = [_broker_name(), "-I", "-S", "-c", _LOAD, launch.directory]
     command += [json.dumps(launch.identity), launch.home]
     command += [f"{name}={value}" for name, value in settings.items()]
-    _replace_process(sys.executable, command, environment)
+    if WINDOWS and streams.terminal:
+        launch.environment.clear()
+        _stay_process(command, environment)
+    else:
+        _replace_process(sys.executable, command, environment)
 
 
 def _broker_name() -> str:

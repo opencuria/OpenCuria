@@ -73,6 +73,28 @@ def test_a_process_starts_only_once(guest: LocalGuest) -> None:
     assert is_running(broker)
 
 
+def test_a_broker_and_its_process_leave_the_console_of_a_windows_session(
+    guest: LocalGuest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """It ends with the SSH session; a native program could start no other then."""
+    left = tmp_path / "left"
+    kernel = mock.Mock()
+    kernel.CDLL("kernel32.dll").FreeConsole = lambda: left.write_text(
+        f"{os.getpid()} {os.getsid(0)}"
+    )
+    monkeypatch.setattr(guest_launcher, "WINDOWS", True)
+    monkeypatch.setattr(guest_launcher, "import_module", {"ctypes": kernel}.get)
+
+    # The process inherits what the broker has: that let go first.
+    control = guest.start(["cat", str(left)])
+
+    broker = pid_of(control)
+    with RawClient(control) as client:
+        client.attach()
+        output = output_of(client.receive_until("exit")).decode()
+    assert output == left.read_text() == f"{broker} {broker}"
+
+
 @pytest.mark.parametrize("name", ["boot_id", "init_starttime"])
 def test_a_start_for_another_boot_of_the_guest_is_refused(
     guest: LocalGuest, name: str
