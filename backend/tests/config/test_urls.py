@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 from django.db import InterfaceError, OperationalError
@@ -13,6 +14,9 @@ from apps.accounts.api_auth import JWTAuth
 from apps.credentials.api.oauth import callback as mcp_oauth_callback
 from common.exceptions import InvalidRequestError, ServiceUnavailableError
 from config.urls import invalid_request, service_unavailable
+from tests.support.database_outage import take_database_away
+
+FORM = "application/x-www-form-urlencoded"
 
 
 def test_health_check_answers_without_authentication(client: Client) -> None:
@@ -109,6 +113,38 @@ def test_a_database_that_is_away_is_no_answer(
 
     assert response.status_code == 503
     assert response.json() == {"detail": "The database is not available. Try again."}
+    assert response["Retry-After"] == "5"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("get", "/api/v1/oauth/authorize", {"client_id": "some-client"}),
+        ("post", "/api/v1/oauth/token", "grant_type=refresh_token&client_id=a"),
+        ("post", "/api/v1/oauth/register", '{"redirect_uris": ["http://localhost/"]}'),
+        ("post", "/api/v1/oauth/revoke", "token=a"),
+    ],
+)
+def test_the_oauth_server_answers_like_the_api_while_the_database_is_away(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    path: str,
+    body: Any,
+) -> None:
+    """Its views are not the API's, but their clients try a 503 again as well."""
+    take_database_away(monkeypatch)
+    kind = "application/json" if path.endswith("register") else FORM
+
+    response = (
+        client.get(path, body)
+        if method == "get"
+        else client.post(path, body, content_type=kind)
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "The database is not available. Try again."}
+    assert response["Retry-After"] == "5"
 
 
 def test_invalid_request_is_a_client_error() -> None:

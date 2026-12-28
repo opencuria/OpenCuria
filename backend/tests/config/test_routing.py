@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -15,9 +17,18 @@ from asgiref.typing import (
     HTTPScope,
     LifespanScope,
 )
+from django.core import signing
+from django.db import InterfaceError, OperationalError
 
+from apps.accounts.services.sessions import session_ref
+from apps.mobile_apps.gateway_protocol import SESSION_HEADER
+from apps.mobile_apps.services.backends import SESSION_SALT
 from apps.runners.services import reply_routing
+from apps.workspace_files.realtime.file_links import PREFIX as FILES_PREFIX
+from apps.workspace_files.services import tokens
+from common.tickets import DESKTOP_TICKETS, EntryGrant
 from config import routing
+from tests.support.database_outage import take_database_away
 
 Recorded = list[tuple[str, str]]
 
@@ -105,9 +116,7 @@ async def test_paths_go_to_the_app_of_their_prefix(
 
 async def test_workspace_file_streams_have_their_own_app(calls: Recorded) -> None:
     """Streamed file transfers bypass Django."""
-    from apps.workspace_files.realtime.file_links import PREFIX
-
-    path = f"{PREFIX}token/download"
+    path = f"{FILES_PREFIX}token/download"
     await routing.application(_http(path), _receive, _send)
 
     assert calls == [("files", path)]
@@ -141,6 +150,131 @@ async def test_preview_hosts_go_to_the_preview_ingress_before_any_path(
     await routing.application(scope, _receive, _send)
 
     assert calls == [(app, "/api/v1/workspaces/")]
+
+
+def _to_preview() -> HTTPScope:
+    scope = _http("/")
+    scope["headers"] = [(b"host", b"abcdefghijk23456.preview.oc.test")]
+    return scope
+
+
+def _to_app_backend() -> HTTPScope:
+    app = str(uuid.uuid4())
+    token = signing.dumps({"a": app, "o": str(uuid.uuid4()), "u": 1}, salt=SESSION_SALT)
+    scope = _http(f"/ws/app-backends/{app}/api/80/")
+    scope["headers"] = [(SESSION_HEADER.encode(), token.encode())]
+    return scope
+
+
+def _to_desktop() -> HTTPScope:
+    workspace = str(uuid.uuid4())
+    grant = EntryGrant(1, session_ref(uuid.uuid4()))
+    cookie = DESKTOP_TICKETS.issue_cookie(workspace, grant)
+    scope = _http(f"/ws/desktop/{workspace}/vnc.html")
+    scope["headers"] = [(b"cookie", f"desktop_auth={cookie}".encode())]
+    return scope
+
+
+def _to_mcp() -> HTTPScope:
+    scope = _http("/api/v1/mcp")
+    scope["headers"] = [(b"host", b"oc.test"), (b"x-api-key", b"some-key")]
+    return scope
+
+
+def _to_file() -> HTTPScope:
+    link = tokens.LinkScope(1, str(uuid.uuid4()), str(uuid.uuid4()))
+    token = tokens.issue_read_token(
+        link, path="/workspace/a.png", expires_at=tokens.read_link_expiry()
+    )
+    return _http(f"{FILES_PREFIX}content/{token}/a.png")
+
+
+@pytest.mark.parametrize(
+    ("scope_of", "code"),
+    [
+        (_to_preview, "database_unavailable"),
+        (_to_app_backend, "database_unavailable"),
+        (_to_desktop, "database_unavailable"),
+        (_to_mcp, "database_unavailable"),
+        (_to_file, "workspace_unavailable"),
+    ],
+)
+async def test_every_app_beside_django_answers_503_while_the_database_is_away(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Any,
+    scope_of: Callable[[], HTTPScope],
+    code: str,
+) -> None:
+    """Clients, browsers and proxies try a 503 again, not a 500."""
+    settings.ALLOWED_HOSTS = ["oc.test"]
+    settings.PUBLIC_URL = "https://oc.test"
+    settings.PREVIEW_DOMAIN = "preview.oc.test"
+    settings.PREVIEW_PORTS = ""
+    take_database_away(monkeypatch)
+    sent: list[Any] = []
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    async with routing.public_mcp.running():
+        await routing.application(scope_of(), _receive, send)
+
+    start, body = sent
+    assert start["status"] == 503
+    assert dict(start["headers"])[b"retry-after"] == b"5"
+    assert json.loads(body["body"]) == {
+        "detail": "The database is not available. Try again.",
+        "code": code,
+    }
+
+
+def _failing_files_app(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, *messages: dict[str, Any]
+) -> None:
+    """Let the app of the file links send *messages*, then fail with *error*."""
+
+    async def app(_scope: Any, _receive: Any, send: Any) -> None:
+        for message in messages:
+            await send(message)
+        raise error
+
+    monkeypatch.setattr(routing, "ROUTES", (((FILES_PREFIX,), app),))
+
+
+async def test_a_websocket_is_closed_for_the_moment_while_the_database_is_away(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """1013: try again later."""
+    _failing_files_app(monkeypatch, InterfaceError("connection already closed"))
+    send = AsyncMock()
+    scope: Any = {**_http(f"{FILES_PREFIX}x"), "type": "websocket", "extensions": {}}
+
+    await routing.application(scope, _receive, send)
+
+    send.assert_awaited_once_with({"type": "websocket.close", "code": 1013})
+
+
+@pytest.mark.parametrize(
+    ("error", "messages"),
+    [
+        (
+            OperationalError("server closed the connection unexpectedly"),
+            [{"type": "http.response.start", "status": 200, "headers": []}],
+        ),
+        (KeyError("a bug"), []),
+    ],
+)
+async def test_a_begun_answer_and_any_other_failure_are_left_to_the_server(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, messages: list[dict[str, Any]]
+) -> None:
+    """The server breaks the connection off, or answers 500."""
+    _failing_files_app(monkeypatch, error, *messages)
+    send = AsyncMock()
+
+    with pytest.raises(type(error)):
+        await routing.application(_http(f"{FILES_PREFIX}x"), _receive, send)
+
+    assert [call.args[0] for call in send.await_args_list] == messages
 
 
 async def _lifespan(messages: list[ASGIReceiveEvent]) -> list[ASGISendEvent]:

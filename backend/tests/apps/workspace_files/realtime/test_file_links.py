@@ -20,6 +20,7 @@ from tests.apps.workspace_files.conftest import (
     png_bytes,
     run_in_guest,
 )
+from tests.support.database_outage import take_database_away
 from tests.support.waiting import wait_until
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -470,6 +471,32 @@ def test_uploads_are_all_or_nothing(file_world):
     assert wait_until(
         lambda: not any(n.startswith(".opencuria-upload") for n in names())
     )
+
+
+def test_transfers_are_tried_again_while_the_database_is_away(file_world, monkeypatch):
+    """Clients repeat an upload refused with this code, not one that failed."""
+    (file_world.root / "photo.png").write_bytes(png_bytes())
+    link = file_world.links("/workspace/photo.png")["/workspace/photo.png"]
+    upload = _upload_url(file_world, size=3).json()["upload_url"]
+
+    with monkeypatch.context() as outage:
+        take_database_away(outage)
+        answers = [
+            call("PUT", api_path(upload), body=b"new"),
+            call("GET", api_path(link["content_url"])),
+            call("GET", api_path(link["thumbnail_url"])),
+        ]
+
+    for status, headers, body in answers:
+        assert status == 503
+        assert headers["retry-after"] == "5"
+        assert headers["access-control-allow-origin"] == "*"
+        assert json.loads(body) == {
+            "detail": "The database is not available. Try again.",
+            "code": "workspace_unavailable",
+        }
+    # The same link works once the database is back.
+    assert call("PUT", api_path(upload), body=b"new")[0] == 201
 
 
 def test_upload_links_validate_names_sizes_and_permissions(file_world):

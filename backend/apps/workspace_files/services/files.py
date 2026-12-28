@@ -57,6 +57,7 @@ from apps.workspace_files.services.transfers import (
     too_large,
     upload_url,
 )
+from common.database_outages import DATABASE_AWAY
 from common.workspace_sharing import WorkspaceAccess
 
 log = structlog.get_logger(__name__)
@@ -120,12 +121,18 @@ class WorkspaceFileService:
         except ValueError as exc:
             raise FileAccessError(404, "link_invalid", "This link is invalid.") from exc
         access = self._runner_service().workspace_access
-        allowed = await sync_to_async(access.has_active_access)(
-            claims.user_id,
-            workspace_id,
-            organization_id=organization_id,
-            access=WorkspaceAccess.USE,
-        )
+        try:
+            allowed = await sync_to_async(access.has_active_access)(
+                claims.user_id,
+                workspace_id,
+                organization_id=organization_id,
+                access=WorkspaceAccess.USE,
+            )
+        except DATABASE_AWAY as exc:
+            log.warning(
+                "workspace_files_database_away", exc_info=True, secret_safe=True
+            )
+            raise map_access_errors(exc) from exc
         if not allowed:
             raise FileAccessError(404, "file_not_found", "The file does not exist.")
 

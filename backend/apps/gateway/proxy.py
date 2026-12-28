@@ -30,6 +30,7 @@ import httpcore
 import structlog
 
 from apps.gateway.http1 import SAFE_METHODS, Exchange, KeptStreamOpener, StreamOpener
+from common.database_outages import AWAY_DETAIL, AWAY_RETRY_AFTER
 
 log = structlog.get_logger(__name__)
 
@@ -240,6 +241,12 @@ class GatewayError:
     message: str
     code: str
     retry_after: int | None = None
+
+
+#: The refusal of every request while the database is away.
+DATABASE_AWAY_ERROR = GatewayError(
+    503, AWAY_DETAIL, "database_unavailable", AWAY_RETRY_AFTER
+)
 
 
 async def send_error(

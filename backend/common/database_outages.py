@@ -1,7 +1,8 @@
-"""Database calls that must not fail because the database restarts.
+"""What happens to calls and requests while the database is away.
 
-A run that ends while the database is away has done its work already: only the
-row that says so is missing. Without it the chat stays busy until recovery.
+A run that ends then has done its work already: only the row that says so is
+missing, and without it the chat stays busy until recovery. Such calls outlast
+the outage. A request is answered with 503 instead, so that its client tries again.
 """
 
 from __future__ import annotations
@@ -20,6 +21,13 @@ log = structlog.get_logger(__name__)
 #: A database that is away for longer leaves the work to recovery.
 OUTAGE_SECONDS = 60.0
 RETRY_SECONDS = 1.0
+
+#: What a database call raises while the database is away or its connection broke.
+DATABASE_AWAY = (OperationalError, InterfaceError)
+#: What a client is told then, with a 503 like that of a gateway without its server,
+#: and after how many seconds it may ask again (``Retry-After``).
+AWAY_DETAIL = "The database is not available. Try again."
+AWAY_RETRY_AFTER = 5
 
 _Result = TypeVar("_Result")
 
@@ -41,7 +49,7 @@ async def outlast_outage(
     while True:
         try:
             return await call()
-        except (OperationalError, InterfaceError):
+        except DATABASE_AWAY:
             if loop.time() >= deadline:
                 raise
             log.warning("database_call_repeated")

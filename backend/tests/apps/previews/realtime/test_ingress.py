@@ -36,6 +36,7 @@ from tests.apps.previews.conftest import (
     build_preview_world,
     share,
 )
+from tests.support.database_outage import take_database_away
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -178,6 +179,21 @@ async def test_unknown_preview_hosts_answer_not_found(world):
     assert status == 404
     assert json.loads(body)["code"] == "preview_not_found"
     assert headers[b"x-robots-tag"] == ENFORCED[b"x-robots-tag"]
+
+
+async def test_a_page_loads_by_itself_once_the_database_is_back(world, monkeypatch):
+    """A browser never repeats a navigation, so the page asks for it."""
+    take_database_away(monkeypatch)
+
+    status, headers, body = answer(await call(world.host, "/todos", headers=NAVIGATE))
+    assert (status, headers[b"retry-after"]) == (503, b"5")
+    assert headers[b"content-type"].startswith(b"text/html")
+    assert b'<meta http-equiv="refresh" content="5">' in body
+    assert b"The database is not available. Try again." in body
+
+    status, headers, body = answer(await call(world.host, "/api/todos"))
+    assert (status, headers[b"retry-after"]) == (503, b"5")
+    assert json.loads(body)["code"] == "database_unavailable"
 
 
 async def test_preview_hosts_never_reach_opencuria_paths(world):

@@ -11,11 +11,19 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
+from typing import cast
 
 import structlog
-from asgiref.typing import ASGIReceiveCallable, ASGISendCallable, Scope
+from asgiref.typing import (
+    ASGIReceiveCallable,
+    ASGISendCallable,
+    ASGISendEvent,
+    Scope,
+    WWWScope,
+)
 from django.core.asgi import get_asgi_application
 
+from apps.gateway.proxy import DATABASE_AWAY_ERROR, ASGISend, send_error
 from apps.mcp_app.http import MCP_PATHS, PublicMcpEndpoint
 from apps.mobile_apps.gateway_protocol import GATEWAY_PREFIX
 from apps.mobile_apps.realtime.gateway import app_backend_gateway
@@ -27,6 +35,7 @@ from apps.runners.services import reply_routing
 from apps.workspace_files.realtime.file_links import PREFIX as FILES_PREFIX
 from apps.workspace_files.realtime.file_links import workspace_files_app
 from common import realtime
+from common.database_outages import DATABASE_AWAY
 from common.server_end import EndingEventStreams, announce_end
 from common.wake_signals import wake_signals
 
@@ -75,22 +84,41 @@ async def _lifespan(receive: ASGIReceiveCallable, send: ASGISendCallable) -> Non
                 return
 
 
+def _app_of(scope: WWWScope) -> ASGIApp:
+    """Return the app that serves a request or connection."""
+    # A preview host is the workspace app's: no OpenCuria path exists there.
+    if is_preview_request(dict(scope)):
+        return preview_asgi
+    path = scope["path"]
+    if path in MCP_PATHS:
+        return public_mcp
+    return next(
+        (app for prefixes, app in ROUTES if path.startswith(prefixes)), django_asgi
+    )
+
+
 async def application(
     scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable
 ) -> None:
-    """Route API traffic; only transport infrastructure shares this lifetime."""
+    """Route API traffic; only transport infrastructure shares this lifetime.
+
+    Without the database every app answers 503, as the REST API does: clients try
+    again. Once an answer has begun, only the server can break it off.
+    """
     if scope["type"] == "lifespan":
         await _lifespan(receive, send)
         return
-    # A preview host is the workspace app's: no OpenCuria path exists there.
-    if is_preview_request(dict(scope)):
-        await preview_asgi(scope, receive, send)
-        return
-    path = scope["path"]
-    if path in MCP_PATHS:
-        await public_mcp(scope, receive, send)
-        return
-    route = next(
-        (app for prefixes, app in ROUTES if path.startswith(prefixes)), django_asgi
-    )
-    await route(scope, receive, send)
+    has_begun = False
+
+    async def answer(message: ASGISendEvent) -> None:
+        nonlocal has_begun
+        has_begun = True
+        await send(message)
+
+    try:
+        await _app_of(scope)(scope, receive, answer)
+    except DATABASE_AWAY:
+        if has_begun:
+            raise
+        log.exception("request_database_away", secret_safe=True)
+        await send_error(dict(scope), cast("ASGISend", send), DATABASE_AWAY_ERROR)

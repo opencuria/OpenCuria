@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
+from django.db import InterfaceError, OperationalError
 
 from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
 from apps.harness.access.process_launch import ProcessStreamLaunch
@@ -190,6 +191,17 @@ def test_access_errors_map_to_http_refusals():
         5,
     )
     assert "socket closed" not in other.message
+
+
+@pytest.mark.parametrize("problem", [OperationalError, InterfaceError])
+def test_a_database_that_is_away_has_a_code_that_installed_apps_repeat(problem):
+    away = map_access_errors(problem("server closed the connection unexpectedly"))
+    assert (away.status, away.code, away.message, away.retry_after) == (
+        503,
+        "workspace_unavailable",
+        "The database is not available. Try again.",
+        5,
+    )
 
 
 def test_conflicts_without_a_code_are_plain_conflicts():

@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-import html
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -41,6 +40,7 @@ from django.conf import settings
 from apps.accounts.services.sessions import grant_lasts
 from apps.gateway.addresses import ProcessAddress
 from apps.gateway.proxy import (
+    DATABASE_AWAY_ERROR,
     ASGIMessage,
     ASGIReceive,
     ASGISend,
@@ -91,9 +91,11 @@ from apps.previews.policy import (
     safe_path,
     strip_cookies,
 )
+from apps.previews.realtime.error_page import error_page
 from apps.previews.services import PreviewService
 from apps.runners.domain.previews import PreviewRef, PreviewSettings, preview_settings
 from apps.runners.services.previews import PreviewTarget
+from common.database_outages import DATABASE_AWAY
 from common.exceptions import ServiceError
 from common.origins import header_value, normalize_origin, origin_allowed
 from common.session_watch import SESSION_ENDED_CLOSE_CODE, closed_when_ended
@@ -158,6 +160,16 @@ def is_preview_request(scope: ASGIMessage) -> bool:
     return bool(host) and preview_settings().match(host or "") is not None
 
 
+def _navigates(scope: ASGIMessage) -> bool:
+    if scope["type"] == "websocket" or scope.get("method") != "GET":
+        return False
+    headers: Headers = scope.get("headers", [])
+    mode = header_value(headers, b"sec-fetch-mode")
+    if mode is not None:
+        return mode == "navigate"
+    return "text/html" in (header_value(headers, b"accept") or "")
+
+
 @dataclass(frozen=True)
 class _Request:
     """One preview request and what the ingress knows about it."""
@@ -205,12 +217,7 @@ class _Request:
     @property
     def navigates(self) -> bool:
         """Whether a browser loads a page (a link, the address bar, an iframe)."""
-        if self.websocket or self.scope.get("method") != "GET":
-            return False
-        mode = header_value(self.headers, b"sec-fetch-mode")
-        if mode is not None:
-            return mode == "navigate"
-        return "text/html" in (header_value(self.headers, b"accept") or "")
+        return _navigates(self.scope)
 
     @property
     def document(self) -> bool:
@@ -242,7 +249,12 @@ async def preview_ingress(
     ref = config.match(header_value(headers, b"host") or "")
     service = PreviewService()
     cookies = tuple(value for name, value in headers if name == b"cookie")
-    visit = None if ref is None else await _VISITS((ref, cookies))
+    try:
+        visit = None if ref is None else await _VISITS((ref, cookies))
+    except DATABASE_AWAY:
+        log.warning("preview_database_away", exc_info=True, secret_safe=True)
+        await _refuse(scope, send, DATABASE_AWAY_ERROR)
+        return
     if visit is None:
         await _refuse(
             scope,
@@ -757,40 +769,18 @@ def _refusal(exc: BackendError | ServiceError, target: PreviewTarget) -> Gateway
 
 
 async def _refuse(scope: ASGIMessage, send: ASGISend, error: GatewayError) -> None:
-    """Refuse a request of an unknown preview host."""
-    await send_error(scope, send, error, extra_headers=list(ENFORCED))
+    """Refuse a request whose preview is not known: a page for navigations."""
+    document = error_page(error) if _navigates(scope) else None
+    await send_error(
+        scope, send, error, extra_headers=list(ENFORCED), document=document
+    )
 
 
 async def _refuse_request(
     request: _Request, send: ASGISend, error: GatewayError, *, retry_url: str = ""
 ) -> None:
     """Refuse a preview request: an HTML page for navigations, JSON otherwise."""
-    document = _error_page(error, retry_url) if request.navigates or retry_url else None
+    document = error_page(error, retry_url) if request.navigates or retry_url else None
     await send_error(
         request.scope, send, error, extra_headers=request.enforced(), document=document
     )
-
-
-def _error_page(error: GatewayError, retry_url: str) -> bytes:
-    """Return a small page that says what is wrong and retries later."""
-    refresh = (
-        f'<meta http-equiv="refresh" content="{error.retry_after}">'
-        if error.retry_after
-        else ""
-    )
-    link = (
-        f'<p><a href="{html.escape(retry_url)}">Open the preview again</a></p>'
-        if retry_url
-        else ""
-    )
-    return (
-        '<!doctype html><html><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"{refresh}<title>Preview</title><style>"
-        "body{font:15px system-ui,sans-serif;margin:0;display:grid;"
-        "place-items:center;min-height:100vh;color:#334155;background:#f8fafc}"
-        "main{max-width:32rem;padding:2rem;text-align:center}"
-        "</style></head><body><main>"
-        f"<p>{html.escape(error.message)}</p>{link}"
-        "</main></body></html>"
-    ).encode()

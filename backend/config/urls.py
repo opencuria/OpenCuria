@@ -59,6 +59,7 @@ from apps.runners.api.workspace_plugins import workspace_plugin_router
 from apps.runners.api.workspaces import workspace_router
 from apps.scheduled_tasks.api import scheduled_task_router
 from apps.workspace_files.api import workspace_file_router
+from common.database_outages import AWAY_DETAIL, AWAY_RETRY_AFTER, DATABASE_AWAY
 from common.exceptions import InvalidRequestError, ServiceUnavailableError
 from common.schemas import HealthOut, VersionOut
 from common.versions import installed_version
@@ -92,12 +93,29 @@ def database_away(request: HttpRequest, exc: Exception) -> HttpResponse:
     """Answer like a gateway whose server is away.
 
     The connection broke or the database is down: what the request did is as
-    uncertain as without an answer. Clients repeat what may arrive twice.
+    uncertain as without an answer. Clients repeat what may arrive twice. A code
+    would mark a refusal of the server, after which they do not repeat reads.
     """
     log.error("api_database_away", exc_info=exc, secret_safe=True)
-    return api.create_response(
-        request, {"detail": "The database is not available. Try again."}, status=503
-    )
+    response = api.create_response(request, {"detail": AWAY_DETAIL}, status=503)
+    response["Retry-After"] = str(AWAY_RETRY_AFTER)
+    return response
+
+
+_View = Callable[[HttpRequest], HttpResponse]
+
+
+def _or_database_away(view: _View) -> _View:
+    """Return a view outside the API that answers an outage as the API does."""
+
+    @functools.wraps(view)
+    def answered(request: HttpRequest) -> HttpResponse:
+        try:
+            return view(request)
+        except DATABASE_AWAY as exc:
+            return database_away(request, exc)
+
+    return answered
 
 
 @api.exception_handler(InvalidRequestError)
@@ -201,10 +219,14 @@ oauth_patterns = [
         _route(oauth_endpoints.PROTECTED_RESOURCE_PATH + oauth_endpoints.MCP_PATH),
         oauth_views.protected_resource_metadata,
     ),
-    path(_route(oauth_endpoints.AUTHORIZE_PATH), oauth_views.authorize),
-    path(_route(oauth_endpoints.EXCHANGE_PATH), oauth_views.token),
-    path(_route(oauth_endpoints.REGISTER_PATH), oauth_views.register),
-    path(_route(oauth_endpoints.REVOKE_PATH), oauth_views.revoke),
+    path(
+        _route(oauth_endpoints.AUTHORIZE_PATH), _or_database_away(oauth_views.authorize)
+    ),
+    path(_route(oauth_endpoints.EXCHANGE_PATH), _or_database_away(oauth_views.token)),
+    path(
+        _route(oauth_endpoints.REGISTER_PATH), _or_database_away(oauth_views.register)
+    ),
+    path(_route(oauth_endpoints.REVOKE_PATH), _or_database_away(oauth_views.revoke)),
 ]
 
 urlpatterns = [
