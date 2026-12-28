@@ -26,7 +26,10 @@ export function makeSocket(): MockSocket {
       handlers.get(event)?.delete(handler)
       return mock
     }),
-    emit: vi.fn(),
+    // The server answers an event that asks for it once it is done with it.
+    emit: vi.fn((_event: string, _payload: unknown, answered?: () => void) => {
+      answered?.()
+    }),
     connect: vi.fn(() => {
       mock.connected = true
       mock.trigger('connect')

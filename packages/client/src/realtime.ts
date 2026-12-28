@@ -71,6 +71,8 @@ const RECONNECT_DELAY_MAX_MS = 10_000;
  */
 const RESTART_PAUSE_MS = 200;
 const RESTART_SPREAD_MS = 1_300;
+/** How long the listeners of a reconnect wait for the workspace rooms at most. */
+const ROOMS_PATIENCE_MS = 5_000;
 
 type AnyCallback = (data: unknown) => void;
 
@@ -130,6 +132,8 @@ export class RealtimeClient {
   /** Whether the last refused handshake was followed by a new token. */
   private hasNewToken = false;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Catches up without the workspace rooms when the server is slow to answer. */
+  private roomsTimer: ReturnType<typeof setTimeout> | undefined;
   private contextKey: string;
   constructor(private readonly options: RealtimeOptions) {
     this.contextKey = options.getContextKey();
@@ -258,7 +262,10 @@ export class RealtimeClient {
     };
   }
 
-  /** Connected after a time without: whatever is shown may be out of date. */
+  /**
+   * Connected after a time without: whatever is shown may be out of date. The
+   * workspace rooms are joined by then, so what happens after a load is an event.
+   */
   onReconnect(callback: () => void): () => void {
     this.assertNotDisposed();
     this.reconnectListeners.add(callback);
@@ -327,11 +334,9 @@ export class RealtimeClient {
       this.refusals = 0;
       this.hasNewToken = false;
       this.clearRetry();
-      for (const workspaceId of this.workspaceOwners.keys())
-        this.emitRoom("frontend:subscribe_workspace", workspaceId);
+      const rooms = this.joinRooms();
       for (const callback of [...this.connectHooks]) callback();
-      if (reconnect)
-        for (const callback of [...this.reconnectListeners]) callback();
+      if (reconnect) this.catchUpAfter(rooms);
     });
     // A changed share may grant a held workspace's events: ask again (the
     // server checks the access; members who lost it were already removed).
@@ -497,15 +502,45 @@ export class RealtimeClient {
     };
   }
 
+  /** Join the rooms of the held workspaces; ends once the server did it. */
+  private joinRooms(): Promise<unknown> {
+    const joining = [...this.workspaceOwners.keys()].map(
+      (workspaceId) =>
+        new Promise<void>((joined) => {
+          this.emitRoom("frontend:subscribe_workspace", workspaceId, joined);
+        }),
+    );
+    return Promise.all(joining);
+  }
+
+  /** Tell the listeners of a reconnect once its `rooms` are joined. */
+  private catchUpAfter(rooms: Promise<unknown>): void {
+    const socket = this.socket;
+    const catchUp = () => {
+      clearTimeout(this.roomsTimer);
+      if (socket !== this.socket || !this.isConnected) return;
+      for (const callback of [...this.reconnectListeners]) callback();
+    };
+    // A server that is slow, as while its database is away, does not hold them up.
+    // They hear of its rooms all the same: until then events were missing.
+    clearTimeout(this.roomsTimer);
+    this.roomsTimer = setTimeout(catchUp, ROOMS_PATIENCE_MS);
+    void rooms.then(catchUp);
+  }
+
   private emitRoom(
     event: "frontend:subscribe_workspace" | "frontend:unsubscribe_workspace",
     workspaceId: string,
+    answered?: () => void,
   ): void {
-    if (this.socket?.connected)
-      this.socket.emit(event, { workspace_id: workspaceId });
+    const payload = { workspace_id: workspaceId };
+    if (!this.socket?.connected) return;
+    if (answered) this.socket.emit(event, payload, answered);
+    else this.socket.emit(event, payload);
   }
 
   private interrupt(error: FileTransferError): void {
+    clearTimeout(this.roomsTimer);
     for (const callback of [...this.interruptHooks]) callback(error);
   }
 

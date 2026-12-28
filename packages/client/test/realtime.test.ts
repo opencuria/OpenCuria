@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileTransferError } from "../src/files";
 import type { SocketFactory } from "../src/realtime";
 import {
@@ -9,6 +9,7 @@ import {
   MockSocket,
   mockSocketFactory,
   recordingSocketFactory,
+  settled,
   socketAt,
 } from "./testUtils";
 
@@ -356,7 +357,7 @@ describe("realtime and file transfers", () => {
     ["after the server was away", ["xhr poll error", "timeout"], 1],
   ])(
     "asks a client that connected %s to catch up only if it was late",
-    (_when, failures, catchUps) => {
+    async (_when, failures, catchUps) => {
       const sockets: MockSocket[] = [];
       const client = clientOptions().create(fetchStub(), {
         socketFactory: mockSocketFactory(sockets),
@@ -368,12 +369,83 @@ describe("realtime and file transfers", () => {
       for (const failure of failures)
         socket.trigger("connect_error", new Error(failure));
       socket.connect();
+      await settled();
       expect(caughtUp).toHaveBeenCalledTimes(catchUps);
       client.realtime.dispose();
     },
   );
 
-  it("retains logical event and room subscriptions across ordinary reconnects", () => {
+  describe("a reconnect of a client that follows a workspace", () => {
+    function reconnected() {
+      const sockets: MockSocket[] = [];
+      const client = clientOptions().create(fetchStub(), {
+        socketFactory: mockSocketFactory(sockets),
+      });
+      const caughtUp = vi.fn();
+      client.realtime.onReconnect(caughtUp);
+      client.realtime.subscribeWorkspace("ws-1");
+      client.realtime.subscribeWorkspace("ws-2");
+      client.realtime.connect();
+      const socket = socketAt(sockets, 0);
+      socket.connect();
+      socket.disconnect();
+      const answers: (() => void)[] = (socket.unanswered = []);
+      socket.connect();
+      return { client, socket, caughtUp, answers };
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("catches up once the server has joined it to every room", async () => {
+      const { client, caughtUp, answers } = reconnected();
+      expect(answers).toHaveLength(2);
+      answers[0]?.();
+      await settled();
+      // What ends now is neither in an earlier load nor an event it gets.
+      expect(caughtUp).not.toHaveBeenCalled();
+      answers[1]?.();
+      await settled();
+      expect(caughtUp).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(60_000);
+      expect(caughtUp).toHaveBeenCalledOnce();
+      client.realtime.dispose();
+    });
+
+    it("does not wait for a slow server, and catches up again with its rooms", async () => {
+      const { client, caughtUp, answers } = reconnected();
+      vi.advanceTimersByTime(4_999);
+      expect(caughtUp).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(caughtUp).toHaveBeenCalledOnce();
+      for (const answer of answers) answer();
+      await settled();
+      expect(caughtUp).toHaveBeenCalledTimes(2);
+      client.realtime.dispose();
+    });
+
+    it("catches up with nothing when the connection is gone again", async () => {
+      const { client, socket, caughtUp, answers } = reconnected();
+      socket.disconnect();
+      for (const answer of answers) answer();
+      await settled();
+      vi.advanceTimersByTime(60_000);
+      expect(caughtUp).not.toHaveBeenCalled();
+      socket.unanswered = undefined;
+      socket.connect();
+      await settled();
+      expect(caughtUp).toHaveBeenCalledOnce();
+      client.realtime.dispose();
+      vi.advanceTimersByTime(60_000);
+      expect(caughtUp).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("retains logical event and room subscriptions across ordinary reconnects", async () => {
     const sockets: MockSocket[] = [];
     const seenOptions: Parameters<SocketFactory>[1][] = [];
     const client = clientOptions().create(fetchStub(), {
@@ -397,6 +469,7 @@ describe("realtime and file transfers", () => {
     socket.connect();
     socket.trigger("harness.part_updated", { workspace_id: "ws-1" });
     expect(eventCount).toBe(2);
+    await settled();
     expect(reconnectCount).toBe(1);
     expect(
       socket.emitted.filter(
