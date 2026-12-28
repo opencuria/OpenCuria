@@ -29,6 +29,7 @@ from apps.harness.engines.codex.session_store import home_for
 from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.json_types import JsonObject
 from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.providers.base import LLMMessage
 from apps.harness.tools.base import ToolRegistry
 from tests.apps.harness.engines.codex.codex_fixtures import (
     CODE_MODE_MODEL,
@@ -37,6 +38,7 @@ from tests.apps.harness.engines.codex.codex_fixtures import (
     codex_engine,
     extension_registry,
 )
+from tests.apps.harness.support.helpers import poll_until
 
 Call = tuple[str, dict[str, Any]]
 
@@ -263,6 +265,8 @@ class WorkOptions(TypedDict, total=False):
 
     #: Begins a new turn instead of going on with the last one.
     prompt: str
+    #: What the chat holds before the prompt.
+    history: list[LLMMessage]
     pause: PauseGate
     resume: JsonObject
     mode: str
@@ -358,6 +362,7 @@ class MovingTurn:
             resume = json.loads(json.dumps(self.works[-1].result.handover))
         run = RunOptions(
             session_id=self.session,
+            history=options.get("history", []),
             on_permission=permission,
             on_question=answer,
             steering=options.get("steering"),
@@ -379,6 +384,21 @@ class MovingTurn:
         work = Work(result, engine, events, permissions, questions)
         self.works.append(work)
         return work
+
+    async def lose_worker(
+        self, when: Callable[[], object], **options: Unpack[WorkOptions]
+    ) -> None:
+        """Begin a turn whose worker is killed as soon as *when()* holds.
+
+        Nothing the worker does afterwards counts: its writes are fenced. Its
+        Codex ends with the lease, which the recovery of the run releases.
+        """
+        lost = asyncio.create_task(self.work(**options))
+        await poll_until(when, within=30)
+        thread, state, stored = self.thread, self.state, self.store.entry
+        await self.accessor.streams[-1].aclose()
+        await asyncio.gather(lost, return_exceptions=True)
+        self.thread, self.state, self.store.entry = thread, state, stored
 
     @property
     def effects(self) -> list[str]:

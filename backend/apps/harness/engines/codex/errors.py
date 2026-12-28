@@ -8,9 +8,8 @@ class CodexRecoveryError(RuntimeError):
 
 
 #: Ends the message of a turn that broke off in the middle.
-NOT_CHECKPOINTED = (
-    "execution was not checkpointed. "
-    "Workspace effects may remain; fork or start a new conversation."
+BROKEN_OFF = (
+    "what the turn did in the workspace remains. Send another message to go on."
 )
 #: The message of a turn that broke off before Codex began it.
 NOT_BEGUN = (

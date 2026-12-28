@@ -172,8 +172,6 @@ class CodexSessionStore:
         uuid.UUID(generation)
         validate_snapshot(snapshot, home_for(str(self.session_id)))
         snapshot = strip_snapshot_media(snapshot)
-        if self.external_session_id and self.external_session_id != external_id:
-            raise ValueError("Codex checkpoint thread mismatch")
         if not self.run_id or not self.owner_token:
             raise RuntimeError("Codex checkpoint requires durable run ownership")
 

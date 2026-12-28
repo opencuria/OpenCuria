@@ -13,7 +13,7 @@ contracts. Setup and tests: [backend README](../../../../README.md#tests).
 | `engine.py`, `engine_base.py` | Thread/turn loop, owner lifecycle, streaming, cancellation, checkpoints. |
 | `steers.py` | Delivers messages sent during a turn and knows which ones the model has read. |
 | `safe_point.py`, `hold.py`, `activity.py` | Bring a turn to rest: what runs in it, and hooks in front of its next step. |
-| `handover.py`, `departure.py`, `carry.py`, `continuation.py` | Take a turn that rests out of its worker, what travels with it, and the note to the model of the next worker. |
+| `handover.py`, `departure.py`, `carry.py`, `continuation.py` | Take a turn that rests out of its worker, what travels with it, and what the model is told when work goes on. |
 | `tools.py` | OpenCuria extension tools, dispatched through shared permissions. |
 | `events.py` | Native tool projection, attachments and child timelines. |
 | `media.py` | Image hydration and isolated, bounded PDF text extraction (`pypdf`). |
@@ -32,10 +32,16 @@ and transports; it makes no model, prompt, tool or permission decisions.
 - No refresh token reaches the workspace. ChatGPT tokens are refreshed centrally
   (`provider_accounts/chatgpt_credentials.py`) and passed over stdio; the OpenRouter key goes
   only into the runner's private stdin environment preamble.
-- Checkpoint writes require the exact session, run, owner token and thread. Dirty,
-  missing or mismatched state never falls back to an older checkpoint.
-- Clear `codex_dirty` only after terminal state, confirmed process-tree closure and
-  a persisted checkpoint, or when Codex refused to begin the turn.
+- Checkpoint writes require the exact session, run, owner token and thread. Missing
+  or mismatched state never falls back to an older checkpoint.
+- `codex_dirty` says that nobody saw how the last turn ended: its worker was killed or
+  Codex failed. The next message leaves that thread and begins a new one with the
+  chat's history, which tells the model that the turn broke off. Clear it only after
+  terminal state, confirmed process-tree closure and a persisted checkpoint, or when
+  Codex refused to begin the turn.
+- Two app-servers never work in one chat. A run stores its lease before it touches the
+  managed home, and the next run is admitted only after the runner confirmed that
+  everything in the last one's lease has ended (`engines/runs.py`).
 - A turn leaves its worker only while nothing runs. `turn/interrupt` does not wait for
   a command that is about to begin and never reports the one it cuts off, so a hold
   (Codex's own `PreModelRequest` and `PreToolUse` hooks, installed only for this)

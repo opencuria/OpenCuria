@@ -18,7 +18,7 @@ import pytest
 
 from apps.harness import tools as harness_tools
 from apps.harness.contracts.runs import NewSession
-from apps.harness.engines.codex.errors import NOT_BEGUN
+from apps.harness.engines.codex.errors import BROKEN_OFF, NOT_BEGUN
 from apps.harness.engines.codex.session_store import CodexSessionStore, home_for
 from apps.harness.models.engine_runs import HarnessTranscriptBatch
 from apps.harness.models.provider_turns import ProviderTurn
@@ -290,21 +290,23 @@ async def test_unconfirmed_runner_release_stays_closing_and_busy(runtime):
     assert len(data.accessor.opened) == 1
 
 
-async def test_provider_failure_dirty_recovery_finalizes_cleanup(runtime):
+async def test_a_chat_goes_on_after_a_turn_the_provider_failed(runtime):
     data = runtime
-    data.provider.script = ["fail"]
+    data.provider.script = ["fail", Responses.text("Here again.")]
     session = new_session(data)
     assistant = await finish(data, session)
     assert_settled(data, session, assistant, "error")
     assert assistant.finish == "error"
-    assert "fork or start a new conversation" in assistant.error
+    assert assistant.error == "Codex turn failed; " + BROKEN_OFF
     assert session.engine_state["codex_dirty"]
     assert HarnessTranscriptBatch.objects.filter(session=session).count() == 0
-    assistant = await finish(data, session, "Retry dirty")
-    assert_settled(data, session, assistant, "error", launched=False)
-    assert "fork or start a new conversation" in assistant.error
-    assert len(data.accessor.opened) == 1
-    assert len(data.provider.requests) == 1
+    failed = session.external_session_id
+    assistant = await finish(data, session, "Go on.")
+    assert_settled(data, session, assistant)
+    assert (assistant.content, assistant.error) == ("Here again.", "")
+    assert session.external_session_id != failed
+    assert not session.engine_state["codex_dirty"]
+    assert HarnessTranscriptBatch.objects.filter(session=session).count() == 1
     assert "local-secret-key" not in json.dumps(data.events)
 
 
@@ -489,7 +491,7 @@ async def test_failed_process_protocol_retains_dirty_and_public_recovery(
     session = new_session(data)
     assistant = await finish(data, session)
     assert_settled(data, session, assistant, "error")
-    assert "fork or start a new conversation" in assistant.error
+    assert assistant.error.endswith(BROKEN_OFF)
     assert "protocol failed" in assistant.error
     assert ("event buffer limit exceeded" in assistant.error) is (
         failure != "malformed"

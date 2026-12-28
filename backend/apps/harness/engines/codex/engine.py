@@ -6,6 +6,7 @@ import asyncio
 import base64
 import contextlib
 import uuid
+from dataclasses import replace
 from typing import Any
 
 import structlog
@@ -24,9 +25,10 @@ from .app_server import CodexAppServer
 from .carry import open_turn
 from .catalog import CODEX_VERSION, codex_provider
 from .configuration import config_file, runtime_argv, runtime_settings
-from .continuation import NOTE_NAME
+from .continuation import NOTE_NAME, told
 from .departure import TurnDeparture
-from .errors import NOT_BEGUN, NOT_CHECKPOINTED, CodexRecoveryError
+from .engine_base import FORGOTTEN
+from .errors import BROKEN_OFF, NOT_BEGUN, CodexRecoveryError
 from .handover import CodexHandover
 from .media import user_input
 from .protocol import (
@@ -107,18 +109,25 @@ class CodexEngine(CodexHandover):
         provider = codex_provider(model, self.engine_state)
         if provider != self.auth.provider_id:
             raise ValueError("Codex account and model provider mismatch")
-        if self.engine_state.get("codex_dirty"):
-            raise CodexRecoveryError("Codex previous " + NOT_CHECKPOINTED)
+        if self._broke_off():
+            # Nobody knows how far its thread came: the chat begins a new one.
+            self.external_session_id = self.thread_id = ""
+            self.engine_state.update(FORGOTTEN)
         self._resumed = resumed = (
             open_turn(opts.resume, self.external_session_id) if opts.resume else None
         )
         opts.once_approved = set(resumed.once_approved) if resumed else set()
         self.terminal = asyncio.Event()
+        self._begun = False
         self.turn_id = ""
         self.status = None
         self._stopping = False
         self.invoker.begin_turn(resumed.put_off if resumed else ())
         return provider
+
+    def _broke_off(self) -> bool:
+        """Return whether the last turn of the session ended without a checkpoint."""
+        return bool(self.engine_state.get("codex_dirty"))
 
     def _plan_tools(self) -> CodexToolPlan:
         """Plan the turn's dynamic and relayed tools and remember who owns calls."""
@@ -193,6 +202,10 @@ class CodexEngine(CodexHandover):
     async def _turn_input(self, prompt: str) -> list[dict[str, Any]]:
         """Return the prompt, or what the model did not read of an adopted turn."""
         opts, resumed = self.opts, self._resumed
+        if not self.external_session_id:
+            opts = replace(
+                opts, history=told(opts.history, broke_off=self._broke_off())
+            )
         self._image_history = list(opts.history)
         if resumed is not None:
             messages = [await self._message_input(entry) for entry in resumed.unread]
@@ -268,6 +281,10 @@ class CodexEngine(CodexHandover):
             params["additionalContext"] = {
                 NOTE_NAME: {"value": self._resumed.note, "kind": "application"}
             }
+        broke_off = self._broke_off()
+        if broke_off:
+            # A session never exchanges one thread for another.
+            await self._forget_thread(broke_off=True)
         # From here on the thread is ahead of its checkpoint.
         await self._bind(
             provider_id=launch.provider,
@@ -275,14 +292,16 @@ class CodexEngine(CodexHandover):
             codex_tools=launch.plan.fingerprint,
             codex_dynamic_tools=launch.plan.thread_dynamic,
         )
+        self._begun = True
         try:
             response = await rpc.request("turn/start", params)
         except CodexRPCError:
             # Codex carried nothing out.
+            self._begun = False
             if self.external_session_id:
                 await self._bind(codex_dirty=False)
             else:
-                await self._forget_thread()
+                await self._forget_thread(broke_off=broke_off)
             raise
         self.turn_id = response["turn"]["id"]
 
@@ -376,7 +395,7 @@ class CodexEngine(CodexHandover):
         if cancelled and rpc and self.turn_id and not self.terminal.is_set():
             await finish_shielded(self._interrupt(rpc))
         if isinstance(exc, CodexProtocolError):
-            if not self.engine_state.get("codex_dirty"):
+            if not self._begun:
                 raise CodexRecoveryError(NOT_BEGUN) from None
             detail = (
                 " (event buffer limit exceeded)"
@@ -384,7 +403,7 @@ class CodexEngine(CodexHandover):
                 else ""
             )
             raise CodexRecoveryError(
-                f"Codex protocol failed{detail}; " + NOT_CHECKPOINTED
+                f"Codex protocol failed{detail}; " + BROKEN_OFF
             ) from None
 
     async def _interrupt(self, rpc: CodexProtocol) -> None:

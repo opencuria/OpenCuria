@@ -10,19 +10,14 @@ from typing import Any
 import pytest
 from asgiref.sync import async_to_sync
 
-from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
 from apps.harness.engines.codex.session_store import (
     CodexSessionStore,
     home_for,
     validate_snapshot,
 )
-from apps.harness.engines.codex.turn import CodexSession
-from apps.harness.tools.base import ToolRegistry
 from tests.apps.harness.engines.codex.codex_fixtures import (
     QueueStream,
-    auth,
-    codex_engine,
     snapshot,
 )
 
@@ -61,24 +56,6 @@ async def test_rpc_cancellation_fails_other_requests_and_drains_tasks():
     assert rpc.reader.done()
     assert not rpc.pending
     assert not rpc.handlers
-
-
-async def test_dirty_checkpoint_never_launches_or_restores():
-    engine = codex_engine(
-        ToolRegistry(),
-        session=CodexSession(
-            auth=auth("openrouter"),
-            engine_state={"provider_id": "openrouter", "codex_dirty": True},
-        ),
-    )
-    with pytest.raises(RuntimeError, match="fork or start"):
-        await engine.run(
-            "Continue",
-            "build",
-            "openrouter/test/model",
-            "build",
-            RunOptions(session_id=str(uuid.uuid4())),
-        )
 
 
 @pytest.mark.parametrize(

@@ -26,7 +26,7 @@ from apps.harness.tools.base import ToolRegistry
 from .auth import refresh_codex_auth
 from .carry import CodexState
 from .catalog import CODEX_VERSION
-from .errors import NOT_CHECKPOINTED, CodexRecoveryError
+from .errors import BROKEN_OFF, CodexRecoveryError
 from .events import CodexEventProjector
 from .mcp_bridge import ManagedMcpCalls
 from .media import image_attachments, user_input
@@ -35,6 +35,9 @@ from .session_store import capture
 from .tools import ManagedToolInvoker, NativeRelayTool, ToolCallScope
 from .turn import CodexSession
 from .turn_stream import CodexTurnStream, token_usage
+
+#: What is known of a thread that is not used again.
+FORGOTTEN: dict[str, object] = {"codex_generation": "", "codex_usage_total": {}}
 
 
 def _accepts(
@@ -81,6 +84,8 @@ class CodexEngineBase:
         )
         self._running = False
         self._stopping = False
+        #: Whether Codex may have carried out anything of this turn.
+        self._begun = False
         self.turn_id = ""
         self.status: str | None = None
         self.thread_id = self.external_session_id
@@ -170,15 +175,13 @@ class CodexEngineBase:
         """Publish what is known of the thread through the execution owner fence."""
         await self._publish_binding(self.thread_id, state)
 
-    async def _forget_thread(self) -> None:
+    async def _forget_thread(self, *, broke_off: bool = False) -> None:
         """Let the next message begin a new thread, unless a checkpoint binds this one.
 
-        The conversation goes on from the chat then, whatever happened here.
+        The conversation goes on from the chat then, whatever happened here. After a
+        turn that *broke_off* the model is told so.
         """
-        await self._publish_binding(
-            "",
-            {"codex_dirty": False, "codex_generation": "", "codex_usage_total": {}},
-        )
+        await self._publish_binding("", {**FORGOTTEN, "codex_dirty": broke_off})
 
     async def _publish_binding(self, thread: str, state: dict[str, object]) -> None:
         metadata = {**self.engine_state, **state}
@@ -328,7 +331,7 @@ class CodexEngineBase:
         self.status = turn.get("status")
         self.terminal.set()
         if self.status not in {"completed", "interrupted"}:
-            raise CodexRecoveryError("Codex turn failed; " + NOT_CHECKPOINTED)
+            raise CodexRecoveryError("Codex turn failed; " + BROKEN_OFF)
 
     def _result(self) -> RunResult:
         """Return the finished turn's redacted result."""

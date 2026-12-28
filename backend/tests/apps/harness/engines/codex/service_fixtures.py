@@ -150,6 +150,8 @@ class ServiceAccessor(LocalAccessor):
         super().__init__(root)
         self.owners: dict[str, list[ByteStream]] = {}
         self.uncertain_release = False
+        #: A worker was killed: the runner ends what it left before it confirms.
+        self.lost_worker = False
         self.protocol_items: list[dict[str, Any]] = []
 
     @override
@@ -182,10 +184,12 @@ class ServiceAccessor(LocalAccessor):
             }
         if action == "release":
             assert args is not None
-            assert all(
-                s.process.returncode is not None
-                for s in self.owners.get(args["lease_id"], [])
-            ), "runner must not confirm release before its process has exited"
+            streams = self.owners.get(args["lease_id"], [])
+            if self.lost_worker:
+                await asyncio.gather(*(stream.aclose() for stream in streams))
+            assert all(s.process.returncode is not None for s in streams), (
+                "runner must not confirm release before its process has exited"
+            )
             return {
                 "ok": True,
                 "lease_state": "closing" if self.uncertain_release else "released",
