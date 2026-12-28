@@ -318,7 +318,11 @@ class HarnessPartRepository:
         *,
         exclude_message_ids: set[uuid.UUID],
     ) -> HarnessPart | None:
-        """Read the last checkpoint without loading unrelated history payloads."""
+        """Read the last checkpoint without loading unrelated history payloads.
+
+        A compaction without a summary is an engine's own (Codex): it replaces
+        no message.
+        """
         return (
             HarnessPart.objects.filter(
                 message__session_id=session_id,
@@ -327,6 +331,7 @@ class HarnessPartRepository:
                 state="completed",
             )
             .exclude(message_id__in=exclude_message_ids)
+            .exclude(output="")
             .annotate(message_position=F("message__position"))
             .only("message_id", "output", "meta")
             .order_by(

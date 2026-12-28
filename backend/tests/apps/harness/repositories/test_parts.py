@@ -239,9 +239,12 @@ def test_latest_completed_compaction_of_assistant_messages(harness_session) -> N
     expected = Parts.create(
         message_id=newer.id, type="compaction", state="completed", output="b"
     )
+    Parts.create(message_id=newer.id, type="compaction", state="completed")
     Parts.create(message_id=newer.id, type="compaction", state="running", output="c")
-    Parts.create(message_id=excluded.id, type="compaction", state="completed")
-    Parts.create(message_id=user.id, type="compaction", state="completed")
+    Parts.create(
+        message_id=excluded.id, type="compaction", state="completed", output="d"
+    )
+    Parts.create(message_id=user.id, type="compaction", state="completed", output="e")
 
     found = Parts.get_latest_completed_compaction(
         harness_session.id, exclude_message_ids={excluded.id}

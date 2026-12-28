@@ -100,6 +100,24 @@ def test_history_selects_last_completed_checkpoint_in_timeline_order(
     assert [row.content for row in history] == expected
 
 
+def test_history_keeps_what_an_engine_compacted_for_itself(
+    harness_workspace: Any,
+) -> None:
+    """A compaction without a summary (Codex) replaces no message."""
+    session = _session(harness_workspace)
+    _message(session, 0, role="user", content="the code word is heron")
+    answer = _message(session, 1, role="assistant", content="noted")
+    _part(answer, 0, type="text", output="noted")
+    _part(answer, 1, type="compaction", state="completed")
+    _message(session, 2, role="user", content="and now?")
+    history = async_to_sync(ProviderHistoryService().build)(session)
+    assert [row.content for row in history] == [
+        "the code word is heron",
+        "noted",
+        "and now?",
+    ]
+
+
 @pytest.mark.parametrize(
     "exclude_keyword",
     ["exclude_message_id", "exclude_user_message_id", "exclude_message_ids"],
