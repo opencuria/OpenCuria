@@ -83,8 +83,22 @@
     "typed-rest-client": {
       "qs": "6.17.2"
     },
-    "glob@>=9 <14": "14.0.9",
-    "minimatch@>=7 <11": "11.0.28"
+    "editorconfig": {
+      "minimatch": "11.0.28"
+    },
+    "@stryker-mutator/core": {
+      "minimatch": "11.0.28"
+    },
+    "@expo/fingerprint": {
+      "minimatch": "11.0.28"
+    },
+    "test-exclude@7": {
+      "minimatch": "11.0.28",
+      "glob": "14.0.9"
+    },
+    "js-beautify": {
+      "glob": "14.0.9"
+    }
   },
   "engines": {
     "node": ">=22.13.0"

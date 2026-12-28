@@ -7,7 +7,10 @@ it("decodes links with the router's CommonJS adapter and the ESM decoder", () =>
   const router = createRequire(local.resolve("expo-router"));
   const query = router("query-string") as {
     parse: (text: string) => Record<string, string>;
-    parseUrl: (text: string, options: { parseFragmentIdentifier: boolean }) => {
+    parseUrl: (
+      text: string,
+      options: { parseFragmentIdentifier: boolean },
+    ) => {
       fragmentIdentifier: string;
     };
   };

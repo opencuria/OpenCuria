@@ -76,3 +76,13 @@ def test_incomplete_audits_block_but_do_not_hide_later_reports(
     monkeypatch.setattr(sys, "argv", args)
     assert policy.main() == 1
     assert (tmp_path / "clean.txt.json").is_file()
+
+
+def test_hashed_locks_include_build_tools_without_pip_resolution(tmp_path, monkeypatch):
+    def answer(argv, *args, **kwargs):
+        assert {"--disable-pip", "--require-hashes"}.issubset(argv)
+        pkg = {"name": "setuptools", "version": "84.2.1", "vulns": []}
+        return _output({"dependencies": [pkg]})
+
+    monkeypatch.setattr(policy, "run_program", answer)
+    assert policy.audit(Path("runner/requirements-build.lock"), tmp_path)

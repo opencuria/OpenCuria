@@ -38,20 +38,25 @@ def severity(advisory: str) -> str:
 
 def classify(issue: dict[str, Any]) -> str:
     """Return a known severity or require review if GitHub has no classification."""
-    identifiers = [issue["id"], *(issue.get("aliases") or [])]
+    aliases: list[object] = issue.get("aliases") or []
+    identifiers: list[object] = [issue["id"], *aliases]
     for key in identifiers:
-        if _GHSA.fullmatch(key):
+        if isinstance(key, str) and _GHSA.fullmatch(key):
             return severity(key)
     return "unknown"
 
 
 def audit(source: Path, reports: Path) -> bool:
     """Keep the resolved inventory, issue IDs, fixes and ratings even on policy failure."""
+    # pip omits its own build tools when it resolves a fresh environment.
+    # Read every exact pin directly from the runner's complete, hashed locks.
+    options = ["--disable-pip", "--require-hashes"] if source.suffix == ".lock" else []
     result = run_program(
         [
             sys.executable,
             "-m",
             "pip_audit",
+            *options,
             "--strict",
             "--progress-spinner",
             "off",

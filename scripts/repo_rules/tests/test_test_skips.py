@@ -42,3 +42,21 @@ def test_only_expected_skips_pass():
 
 def test_the_backend_job_runs_every_test():
     assert len(skip_problems("backend", skips(REPORT))) == 2
+
+
+def test_required_release_suites_must_run_successfully():
+    from repo_rules.test_skips import missing_suites
+
+    report = """
+        <testcase classname="tests.test_handles" name="test_one" />
+        <testcase classname="tests.test_app_limits.Limits" name="test_two" />
+        <testcase classname="tests.test_logs_other" name="test_unrelated" />
+        <testcase classname="tests.test_logs" name="test_error"><error/></testcase>
+        <testcase classname="tests.test_logs" name="test_fail"><failure/></testcase>
+        <testcase classname="tests.test_logs" name="test_skip"><skipped/></testcase>
+    """
+    assert missing_suites("push-proxy", report) == [
+        "push-proxy: no passing test in tests.test_logs"
+    ]
+    report += '<testcase classname="tests.test_logs" name="test_real" />'
+    assert missing_suites("push-proxy", report) == []

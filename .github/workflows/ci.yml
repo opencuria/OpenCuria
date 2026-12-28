@@ -46,15 +46,33 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - name: Review the dependencies of the proposed merge against its base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          reports="$RUNNER_TEMP/audits"
+          mkdir -p "$reports"
+          git diff --stat "$BASE" HEAD -- '*package.json' '*requirements*.txt' \
+            '*constraints.txt' '*requirements*.lock' '*Dockerfile' '.github/' 'patches/' \
+            > "$reports/changed-inputs.txt"
+          # Include transitive changes even when the manifest did not change.
+          for rev in "$BASE" HEAD; do
+            git show "$rev:package-lock.json" |
+              jq -r '.packages | to_entries[] | select(.value.version) |
+                [.key, .value.version, .value.integrity] | @tsv' |
+              LC_ALL=C sort > "$RUNNER_TEMP/$rev.tsv"
+          done
+          LC_ALL=C comm -13 "$RUNNER_TEMP/$BASE.tsv" "$RUNNER_TEMP/HEAD.tsv" > "$reports/added.tsv"
+          LC_ALL=C comm -23 "$RUNNER_TEMP/$BASE.tsv" "$RUNNER_TEMP/HEAD.tsv" > "$reports/removed.tsv"
+          echo "npm entries added or changed: $(wc -l < "$reports/added.tsv")" >> "$GITHUB_STEP_SUMMARY"
+          echo "npm entries removed or replaced: $(wc -l < "$reports/removed.tsv")" >> "$GITHUB_STEP_SUMMARY"
+      # The required check covers the entire merged dependency tree, including
+      # transitive packages, regardless of GitHub dependency graph availability.
       - uses: ./.github/actions/dependency-audit
         with:
           label: ci
-      - name: Review the dependency changes in the pull request
-        if: github.event_name == 'pull_request' && !cancelled()
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: high
-          fail-on-scopes: runtime, development, unknown
 
   lint-python:
     name: Lint Python (${{ matrix.project }})
@@ -233,7 +251,7 @@ jobs:
       - name: Check the coverage floors
         working-directory: scripts
         run: python3 -m repo_rules.coverage_floors backend ../backend/coverage.json
-      - name: Only the expected tests skipped
+      - name: Required release suites ran and only expected tests skipped
         # A skip the job does not expect means its image lost a test dependency.
         working-directory: scripts
         run: python3 -m repo_rules.test_skips backend ../backend/test-results.xml
@@ -299,7 +317,7 @@ jobs:
       - name: Check the coverage floors
         working-directory: scripts
         run: python3 -m repo_rules.coverage_floors runner ../runner/coverage.json
-      - name: Only the expected tests skipped
+      - name: Required release suites ran and only expected tests skipped
         # A skip the job does not expect means its image lost a test dependency.
         working-directory: scripts
         run: python3 -m repo_rules.test_skips runner ../runner/test-results.xml
@@ -326,7 +344,7 @@ jobs:
       - name: Check the coverage floors
         working-directory: scripts
         run: python3 -m repo_rules.coverage_floors push-proxy ../push-proxy/coverage.json
-      - name: Only the expected tests skipped
+      - name: Required release suites ran and only expected tests skipped
         # A skip the job does not expect means its image lost a test dependency.
         working-directory: scripts
         run: python3 -m repo_rules.test_skips push-proxy ../push-proxy/test-results.xml
