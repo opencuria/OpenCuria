@@ -45,7 +45,6 @@ _SECRET_OPTION = re.compile(
 _URL_CREDENTIALS = re.compile(r"(?i)(https?://)[^/@\s][^/@\s:]*+:[^/@\s]++@")
 _VALUE_END = re.compile(r"[\s,;&|]")
 _HEADER_PLACEHOLDER = re.compile(r"CLAUDEAUTHPLACEHOLDER([0-9]+)END")
-_BEARER_PREFIX_END = re.compile(r"(?i)\bauthorization\s*:\s*bearer\s*$")
 _OPEN_BEARER_HEADER = re.compile(r"(?i)authorization:\s*bearer\s+\S*$")
 #: Credential-key fragments that must stay buffered before their separator.
 _CREDENTIAL_MARKERS = (
@@ -283,8 +282,6 @@ def _assignment_cutoff(pending: str) -> int:
     """
     value_end = 0
     for match in _SECRET_ASSIGNMENT_PREFIX.finditer(pending):
-        if _BEARER_PREFIX_END.search(match.group(0)):
-            continue
         start = match.end()
         quote = pending[start : start + 1]
         if quote and quote in "'\"":

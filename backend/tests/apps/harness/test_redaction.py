@@ -85,6 +85,28 @@ def test_streaming_assignment_redaction_handles_single_character_chunks() -> Non
     assert output == "prefix CLAUDE_CODE_OAUTH_TOKEN=[redacted] suffix"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        'token="two words, one value" and more',
+        "password='it is; long' then secret=\"another one\" end",
+        "token=secret=nested,value rest",
+        "Authorization: Bearer abc.def and token=xyz; done",
+    ],
+)
+def test_streaming_hides_what_the_whole_text_hides_at_every_split(text: str) -> None:
+    """A quoted value ends at its quote, and a joined one with the outer value."""
+    for split in range(len(text) + 1):
+        redactor = StreamingRedactor()
+        shown = redactor.push(text[:split]) + redactor.push(text[split:], final=True)
+        assert shown == redact_text(text), split
+        assert redactor.pending_text == ""
+
+    redactor = StreamingRedactor()
+    shown = "".join(redactor.push(character) for character in text)
+    assert shown + redactor.finish() == redact_text(text)
+
+
 def test_streaming_redactor_is_fresh_per_content_block() -> None:
     first = StreamingRedactor(["sk-ant-reset-fixture-value"])
     first_output = first.push("safe prefix") + first.finish()

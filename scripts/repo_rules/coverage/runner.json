@@ -23,7 +23,7 @@
     "src/services/*": 97,
     "src/services/git": 89,
     "src/services/sessions": 91,
-    "src/services/sessions/background": 94,
+    "src/services/sessions/background": 95,
     "src/services/sessions/desktop": 84,
     "src/services/sessions/streams": 98,
     "src/services/sessions/terminals": 99,
