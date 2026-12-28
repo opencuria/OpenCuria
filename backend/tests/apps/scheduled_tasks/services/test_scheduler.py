@@ -89,7 +89,6 @@ class World:
         self.events: list[str] = []
         self.leases = LeaseTable(self.events)
         self.fail_recovery = False
-        self.store = Store()
         self.launcher = Launcher(self)
         self.messages = Messages(self.launcher)
         monkeypatch.setattr(
@@ -115,23 +114,11 @@ class World:
         await poll_until(lambda: tuple(self.events[-len(expected) :]) == expected)
 
 
-class Store(StoreStub):
-    """A store that records how claimed occurrences ended."""
-
-    def __init__(self) -> None:
-        self.updates: list[dict[str, object]] = []
-
-    @override
-    def update_run(self, run: ScheduledTaskRun, **fields: object) -> ScheduledTaskRun:
-        self.updates.append(fields)
-        return run
-
-
 class Launcher(ScheduledRunLauncher):
     """A launcher with a script of due occurrences and a gate on launches."""
 
     def __init__(self, world: World) -> None:
-        super().__init__(repository=world.store)
+        super().__init__(repository=StoreStub())
         self.world = world
         self.due = 0
         self.gate = asyncio.Event()
@@ -148,10 +135,12 @@ class Launcher(ScheduledRunLauncher):
         *,
         now: datetime | None = None,
         on_claim: Any = None,
+        limit: int | None = None,
     ) -> None:
         self.world.events.append("dispatch")
-        due, self.due = self.due, 0
-        for _ in range(due):
+        claims = min(self.due, limit if limit is not None else self.due)
+        self.due -= claims
+        for _ in range(claims):
             task = make_task(next_run_at=DUE)
             on_claim(task, DUE, ScheduledTaskRun(scheduled_task=task))
 
@@ -386,11 +375,11 @@ async def test_a_failing_iteration_does_not_end_the_scheduler(world):
     assert "scheduled_task_scheduler_iteration_failed" in [log["event"] for log in logs]
 
 
-async def test_launches_beyond_the_capacity_are_skipped(world):
+async def test_launches_beyond_the_capacity_wait_for_their_turn(world):
+    """Much is due at once after the work was paused for an update."""
     world.launcher.due = MAX_LAUNCHES + 1
     await world.scheduler.start()
-    await poll_until(lambda: world.store.updates)
-    assert world.launcher.launched == MAX_LAUNCHES
-    assert [update["reason"] for update in world.store.updates] == [
-        "scheduler_at_capacity"
-    ]
+    await poll_until(lambda: world.events.count("dispatch") >= 3)
+    assert (world.launcher.launched, world.launcher.due) == (MAX_LAUNCHES, 1)
+    world.launcher.gate.set()
+    await poll_until(lambda: world.launcher.launched == MAX_LAUNCHES + 1)

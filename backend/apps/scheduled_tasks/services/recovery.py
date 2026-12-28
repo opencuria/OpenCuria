@@ -17,7 +17,7 @@ MANUAL_LAUNCH_SECONDS = 15 * 60
 
 
 class ScheduledTaskRecoveryService:
-    """Link a lost launch to the turn it started, or end it."""
+    """Link a lost launch to the turn it started, or repeat or end it."""
 
     def __init__(
         self,
@@ -49,6 +49,9 @@ class ScheduledTaskRecoveryService:
                 }
             elif self.harness.awaits_admission(run.session_id):
                 continue  # Its start was requested and is still to come.
+            elif self.repository.give_back(run):
+                settled += 1
+                continue
             else:
                 fields = {
                     "status": ScheduledTaskRun.Status.INTERRUPTED,

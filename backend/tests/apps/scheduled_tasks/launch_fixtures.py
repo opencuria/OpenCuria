@@ -187,6 +187,9 @@ class StoreStub:
     def lost_launches(self, *, manual_before: datetime) -> list[ScheduledTaskRun]:
         raise _unexpected("lost_launches")
 
+    def give_back(self, run: ScheduledTaskRun) -> bool:
+        raise _unexpected("give_back")
+
     def settle_lost(self, run: ScheduledTaskRun, **fields: object) -> bool:
         raise _unexpected("settle_lost")
 

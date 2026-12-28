@@ -15,7 +15,6 @@ from typing import Protocol
 
 import structlog
 from asgiref.sync import sync_to_async
-from django.utils import timezone
 
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
@@ -28,7 +27,7 @@ from common.task_stops import end_task
 
 log = structlog.get_logger(__name__)
 
-#: Launches under way at once; further occurrences are skipped.
+#: Launches under way at once; further occurrences stay due until one has ended.
 MAX_LAUNCHES = 10
 
 
@@ -182,18 +181,6 @@ class ScheduledTaskScheduler:
     def _launch_occurrence(
         self, task: ScheduledTask, scheduled_for: datetime, ledger: ScheduledTaskRun
     ) -> None:
-        if len(self._launches) >= MAX_LAUNCHES:
-            self._launch(
-                sync_to_async(self.launcher.repository.update_run)(
-                    ledger,
-                    status=ScheduledTaskRun.Status.SKIPPED,
-                    reason="scheduler_at_capacity",
-                    finished_at=timezone.now(),
-                    error="Too many scheduled launches are already in progress",
-                ),
-                f"scheduled-task-capacity-skip-{task.id}",
-            )
-            return
         self._launch(
             self.launcher.dispatch_claimed(task, scheduled_for, ledger=ledger),
             f"scheduled-task-launch-{task.id}",
@@ -210,7 +197,10 @@ class ScheduledTaskScheduler:
             try:
                 await sync_to_async(self.lost_launches.recover_lost_launches)()
                 await self.launcher.reconcile_runs()
-                await self.launcher.dispatch_due(on_claim=self._launch_occurrence)
+                await self.launcher.dispatch_due(
+                    on_claim=self._launch_occurrence,
+                    limit=max(0, MAX_LAUNCHES - len(self._launches)),
+                )
             except Exception:
                 log.exception(
                     "scheduled_task_scheduler_iteration_failed", secret_safe=True

@@ -57,6 +57,9 @@ def claimed_run(
 
 
 class FakeRepository(StoreStub):
+    #: Whether the task takes a claimed occurrence back.
+    takes_back = False
+
     def __init__(self) -> None:
         self.rows: list[ScheduledTask] = []
         self.advanced: list[datetime | None] = []
@@ -100,6 +103,10 @@ class FakeRepository(StoreStub):
     @override
     def release_unstarted_claim(self, run_id, session_id, *, task_id):
         return True
+
+    @override
+    def give_back(self, run):
+        return self.takes_back
 
     @override
     def create_run(self, task, scheduled_for, *, worker_id=None):
@@ -323,8 +330,10 @@ async def test_resume_waits_when_status_is_resuming(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cancelled_launch_is_interrupted_not_left_claimed():
+@pytest.mark.parametrize("due_again", [False, True])
+async def test_cancelled_launch_is_interrupted_unless_it_is_due_again(due_again):
     repo = FakeRepository()
+    repo.takes_back = due_again
     task = make_task()
     run = repo.create_run(task, datetime.now(UTC))
     started = asyncio.Event()
@@ -344,8 +353,9 @@ async def test_cancelled_launch_is_interrupted_not_left_claimed():
     dispatch.cancel()
     with pytest.raises(asyncio.CancelledError):
         await dispatch
-    assert run.status == ScheduledTaskRun.Status.INTERRUPTED
-    assert run.reason == "scheduler_stopped"
+    assert (run.status, run.reason) == (
+        ("claimed", "") if due_again else ("interrupted", "scheduler_stopped")
+    )
 
 
 @pytest.mark.asyncio

@@ -150,6 +150,10 @@ class TaskStore(Protocol):
         """Return the active runs whose launching process is gone."""
         ...
 
+    def give_back(self, run: ScheduledTaskRun) -> bool:
+        """Make a claimed occurrence due again if its launch began nothing."""
+        ...
+
     def settle_lost(self, run: ScheduledTaskRun, **fields: object) -> bool:
         """Change a lost run, unless someone else did meanwhile."""
         ...

@@ -421,6 +421,40 @@ class ScheduledTaskRepository:
         )
 
     @staticmethod
+    def give_back(run: ScheduledTaskRun) -> bool:
+        """Make a claimed occurrence due again whose launch was cut off.
+
+        False when it is not known that nothing began, or when its task was changed,
+        switched off or deleted since.
+        """
+        if run.trigger != "scheduled":
+            return False
+        with transaction.atomic():
+            task = (
+                ScheduledTask.objects.select_for_update()
+                .filter(id=run.scheduled_task_id, is_deleted=False)
+                .first()
+            )
+            if task is None:
+                return False
+            # What the claim made of the task: see _advance_fields.
+            if task.recurrence == ScheduledTask.Recurrence.ONCE.value:
+                waits = not task.enabled and task.next_run_at == run.scheduled_for
+            else:
+                waits = task.enabled and task.next_run_at > run.scheduled_for
+            if not waits:
+                return False
+            # A launch makes the chat before anything begins in it.
+            deleted, _ = ScheduledTaskRun.objects.filter(
+                id=run.id, status=ScheduledTaskRun.Status.CLAIMED, session__isnull=True
+            ).delete()
+            if not deleted:
+                return False
+            task.enabled, task.next_run_at = True, run.scheduled_for
+            task.save(update_fields=["enabled", "next_run_at", "updated_at"])
+            return True
+
+    @staticmethod
     def settle_lost(run: ScheduledTaskRun, **fields: object) -> bool:
         """Change a lost run, unless its launch went on meanwhile."""
         return bool(

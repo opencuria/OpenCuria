@@ -17,6 +17,7 @@ from typing_extensions import TypedDict
 from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.execution.service import get_harness_service
 from apps.harness.models.sessions import HarnessSession
+from apps.harness.runs.final_writes import commit_durably
 from apps.harness.sessions.conversations import ConversationService
 from apps.runners.services.composition import get_runner_service
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
@@ -153,13 +154,16 @@ class ScheduledRunLauncher:
         *,
         now: datetime | None = None,
         on_claim: ClaimHandler | None = None,
+        limit: int | None = None,
     ) -> None:
         """Dispatch due occurrences and skip those that were missed.
 
-        One late run stands for all occurrences it came too late for.
+        One late run stands for all occurrences it came too late for. No more than
+        *limit* are claimed; the others stay due.
         """
         current = now or timezone.now()
         due = await sync_to_async(self.repository.due)(current)
+        claims = 0
         for task in due:
             scheduled_for = task.next_run_at
             following = self._next_for(task, after=current)
@@ -168,20 +172,45 @@ class ScheduledRunLauncher:
                     task, scheduled_for=scheduled_for, next_run_at=following
                 )
                 continue
-            claim = await sync_to_async(self.repository.claim)(
+            if limit is not None and claims >= limit:
+                continue
+            claim = await self._claim(task, following, on_claim)
+            if claim is None:
+                continue
+            claims += 1
+            if on_claim is None:
+                await self.dispatch_claimed(task, scheduled_for, ledger=claim)
+
+    async def _claim(
+        self,
+        task: ScheduledTask,
+        following: datetime | None,
+        on_claim: ClaimHandler | None,
+    ) -> ScheduledTaskRun | None:
+        """Claim what is due of *task* and hand it over; None if nothing is to do.
+
+        Only this worker launches what it claimed: a stop that comes meanwhile
+        must not lose the claim between the database and *on_claim*.
+        """
+        scheduled_for = task.next_run_at
+
+        def hand_over(claim: ScheduledTaskRun | None) -> None:
+            if claim is not None and claim.status == ScheduledTaskRun.Status.CLAIMED:
+                claimed.append(claim)
+                if on_claim is not None:
+                    on_claim(task, scheduled_for, claim)
+
+        claimed: list[ScheduledTaskRun] = []
+        await commit_durably(
+            sync_to_async(self.repository.claim)(
                 task,
                 scheduled_for=scheduled_for,
                 next_run_at=following,
                 worker_id=self.worker_id,
-            )
-            if claim is None:
-                continue
-            if claim.status == ScheduledTaskRun.Status.SKIPPED.value:
-                continue
-            if on_claim is not None:
-                on_claim(task, scheduled_for, claim)
-                continue
-            await self.dispatch_claimed(task, scheduled_for, ledger=claim)
+            ),
+            hand_over,
+        )
+        return claimed[0] if claimed else None
 
     async def dispatch_claimed(
         self,
@@ -201,7 +230,7 @@ class ScheduledRunLauncher:
         try:
             await self._launch(task, scheduled_for=scheduled_for, ledger=claim)
         except asyncio.CancelledError:
-            await self._interrupt_if_claimed(claim)
+            await asyncio.shield(self._settle_cut_off(claim))
             raise
         except ConflictError as exc:
             await self._skip_admission_conflict(task, claim, exc)
@@ -243,6 +272,15 @@ class ScheduledRunLauncher:
                 run_id=str(run.id),
                 secret_safe=True,
             )
+
+    async def _settle_cut_off(self, run: ScheduledTaskRun) -> None:
+        """Leave a launch that began nothing to the next worker; close any other."""
+        if run.status != ScheduledTaskRun.Status.CLAIMED.value:
+            return
+        if await sync_to_async(self.repository.give_back)(run):
+            log.info("scheduled_task_launch_given_back", run_id=str(run.id))
+            return
+        await self._interrupt_if_claimed(run)
 
     async def _interrupt_if_claimed(self, run: ScheduledTaskRun | None) -> None:
         """Close a cancelled launch claim without making it eligible for retry."""

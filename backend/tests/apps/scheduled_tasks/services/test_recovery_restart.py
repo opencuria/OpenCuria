@@ -14,6 +14,7 @@ from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
+from apps.scheduled_tasks.repositories.tasks import ScheduledTaskRepository
 from apps.scheduled_tasks.services.recovery import (
     MANUAL_LAUNCH_SECONDS,
     ScheduledTaskRecoveryService,
@@ -121,6 +122,24 @@ def test_only_launches_of_workers_that_are_gone_are_lost(schedule):
     lost.refresh_from_db()
     assert (kept.status, lost.status) == ("claimed", "interrupted")
     assert recover() == 0
+
+
+def test_a_lost_launch_that_began_nothing_is_due_again(schedule):
+    """Its worker was killed while the workspace still started."""
+    due = schedule.next_run_at
+    run = ScheduledTaskRepository.claim(
+        schedule,
+        scheduled_for=due,
+        next_run_at=due + timedelta(days=1),
+        worker_id=uuid.uuid4(),
+    )
+    assert run is not None
+
+    assert recover() == 1
+
+    schedule.refresh_from_db()
+    assert schedule.next_run_at == due
+    assert not schedule.runs.exists()
 
 
 def test_a_launch_whose_turn_was_started_goes_on_with_it(schedule):

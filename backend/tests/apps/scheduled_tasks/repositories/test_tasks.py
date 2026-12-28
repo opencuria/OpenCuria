@@ -1,8 +1,9 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from apps.harness.models.sessions import HarnessSession
 from apps.organizations.models import Organization
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner
@@ -156,3 +157,84 @@ def test_one_time_task_disables_itself_after_its_occurrence(outcome):
     if outcome == "claim":
         assert run.configuration_snapshot["run_date"] == "2025-01-01"
     assert ScheduledTaskRepository.due(datetime.now(UTC)) == []
+
+
+@pytest.fixture
+def claimed(scheduled_run_setup, request):
+    """Return a task of the kind ``request.param`` and its claimed occurrence."""
+    *_, task = scheduled_run_setup
+    due = datetime(2025, 1, 1, 9, tzinfo=UTC)
+    task.recurrence, task.next_run_at = request.param, due
+    task.save()
+    run = ScheduledTaskRepository.claim(
+        task,
+        scheduled_for=due,
+        next_run_at=None if request.param == "once" else due + timedelta(days=1),
+    )
+    task.refresh_from_db()
+    return task, run
+
+
+@pytest.mark.parametrize("claimed", ["once", "daily"], indirect=True)
+def test_a_claim_that_is_given_back_can_be_claimed_again(claimed):
+    task, run = claimed
+
+    assert ScheduledTaskRepository.give_back(run)
+
+    task.refresh_from_db()
+    assert (task.enabled, task.next_run_at) == (True, run.scheduled_for)
+    assert not task.runs.exists()
+    # Somebody who gives it back later changes nothing.
+    assert not ScheduledTaskRepository.give_back(run)
+    again = ScheduledTaskRepository.claim(
+        task, scheduled_for=run.scheduled_for, next_run_at=None
+    )
+    assert again is not None
+    assert again.status == ScheduledTaskRun.Status.CLAIMED
+
+
+@pytest.mark.parametrize("claimed", ["once", "daily"], indirect=True)
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"is_deleted": True},
+        {"next_run_at": datetime(2024, 1, 1, tzinfo=UTC)},
+    ],
+)
+def test_a_task_that_was_changed_takes_no_claim_back(claimed, change):
+    task, run = claimed
+    ScheduledTask.objects.filter(id=task.id).update(**change)
+    task.refresh_from_db()
+    before = (task.enabled, task.next_run_at)
+
+    assert not ScheduledTaskRepository.give_back(run)
+
+    task.refresh_from_db()
+    assert (task.enabled, task.next_run_at) == before
+    assert task.runs.get().status == ScheduledTaskRun.Status.CLAIMED
+
+
+@pytest.mark.parametrize("claimed", ["daily"], indirect=True)
+def test_a_task_that_was_switched_off_takes_no_claim_back(claimed):
+    task, run = claimed
+    ScheduledTask.objects.filter(id=task.id).update(enabled=False)
+    assert not ScheduledTaskRepository.give_back(run)
+    task.refresh_from_db()
+    assert not task.enabled
+
+
+@pytest.mark.parametrize("claimed", ["daily"], indirect=True)
+@pytest.mark.parametrize("begun", ["chat", "end", "manual"])
+def test_only_a_launch_that_began_nothing_is_given_back(claimed, begun):
+    task, run = claimed
+    if begun == "chat":
+        run.session = HarnessSession.objects.create(
+            workspace_id=task.workspace_id, organization_id=task.organization_id
+        )
+    elif begun == "end":
+        run.status = ScheduledTaskRun.Status.ERROR
+    else:
+        run.trigger = "manual"
+    run.save()
+    assert not ScheduledTaskRepository.give_back(run)
+    assert task.runs.count() == 1
