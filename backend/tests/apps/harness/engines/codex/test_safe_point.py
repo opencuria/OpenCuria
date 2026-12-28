@@ -14,9 +14,9 @@ from apps.harness.contracts.handover import PauseGate, PauseLevel
 from apps.harness.engines.codex import safe_point
 from apps.harness.engines.codex.activity import TurnActivity
 from apps.harness.engines.codex.hold import CALL, EVERYTHING, NOTHING, REQUEST, REQUESTS
+from apps.harness.engines.codex.home import OpenCalls
 from apps.harness.engines.codex.protocol import CodexProtocolError
 from apps.harness.engines.codex.safe_point import SafePoint
-from apps.harness.engines.codex.session_store import OpenCalls
 from tests.apps.harness.engines.codex.handover_fixtures import HeldHome
 
 
@@ -29,7 +29,7 @@ class _Turn:
         self.home = HeldHome(root)
         self.hold = self.home.hold
         self.received = 0
-        self.found = OpenCalls(calls={}, scripts=0, carried_out=[], fits=True)
+        self.found = OpenCalls(calls={}, scripts=0, carried_out=[])
         self.looks = 0
         #: Runs during every look, as whatever happens meanwhile.
         self.meanwhile: Callable[[], None] = lambda: None
@@ -150,7 +150,6 @@ async def test_a_turn_that_waits_for_its_user_leaves_when_all_is_reported(
         calls={"question": "question", "late": "exec_command"},
         scripts=0,
         carried_out=[],
-        fits=True,
     )
     async with _asking(turn.gate):
         turn.gate.request(PauseLevel.WAITING)
@@ -168,7 +167,6 @@ async def test_calls_that_are_accounted_for_need_no_settling(turn, monkeypatch):
         calls={"question": "question", "held": "exec_command", "s": "wait"},
         scripts=0,
         carried_out=[],
-        fits=True,
     )
     async with _asking(turn.gate):
         turn.gate.request(PauseLevel.WAITING)
@@ -194,12 +192,12 @@ async def test_a_script_is_not_cut_off_between_two_requests(turn):
     """What it would still do is lost with the process, so the round goes on."""
     turn.gate.request(PauseLevel.SAFE_POINT)
     await turn.placed(REQUESTS)
-    turn.found = OpenCalls(calls={}, scripts=1, carried_out=[], fits=True)
+    turn.found = OpenCalls(calls={}, scripts=1, carried_out=[])
     turn.end_round()
     turn.wait_at(REQUEST)
     await turn.placed(NOTHING)
     assert not turn.gate.leaving
-    turn.found = OpenCalls(calls={}, scripts=0, carried_out=[], fits=True)
+    turn.found = OpenCalls(calls={}, scripts=0, carried_out=[])
     turn.end_round()
     await turn.placed(REQUESTS)
     turn.wait_at(REQUEST)
@@ -240,17 +238,6 @@ async def test_background_work_keeps_the_turn_without_a_hold(turn):
     turn.agents["child"]["finished"] = True
     turn.end_round()
     await turn.placed(REQUESTS)
-
-
-async def test_a_conversation_too_large_to_store_stays(turn):
-    turn.gate.request(PauseLevel.ALWAYS)
-    await turn.placed(REQUESTS)
-    turn.found = OpenCalls(calls={}, scripts=0, carried_out=[], fits=False)
-    turn.wait_at(REQUEST)
-    await turn.placed(NOTHING)
-    turn.end_round()
-    await _moment()
-    assert (turn.hold.placed, turn.gate.leaving, turn.looks) == (NOTHING, False, 1)
 
 
 async def test_a_guest_without_hooks_keeps_the_turn(turn):

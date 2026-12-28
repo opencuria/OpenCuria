@@ -13,7 +13,7 @@ from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
-from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+from apps.harness.repositories.engine_turns import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.run_recovery import RunRecoveryRepository as Repo
 from tests.apps.harness.execution.commands_fixtures import claim, present

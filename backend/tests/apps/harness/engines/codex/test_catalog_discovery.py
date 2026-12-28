@@ -20,10 +20,7 @@ from apps.harness.engines.codex.catalog import (
 from apps.harness.engines.runs import HarnessRunService
 from apps.harness.engines.service import EngineCatalogService
 from apps.harness.models.sessions import HarnessSession
-from apps.harness.repositories.engine_transcripts import (
-    ExternalBinding,
-    HarnessEngineRepository,
-)
+from apps.harness.repositories.engine_turns import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
@@ -224,14 +221,11 @@ def test_children_use_parent_owner_provider_and_captured_account(codex_setup):
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_fork_and_binding_preserve_provider_and_nonsecret_state(codex_setup):
+async def test_a_fork_and_the_engine_state_keep_the_provider(codex_setup):
     data = codex_setup
     root = await sync_to_async(create_codex_session)(data)
-    root.engine_state["protocol_version"] = "test"
-    await sync_to_async(root.save)()
     fork = await ConversationService().fork_session(root.id)
     assert fork.harness_id == "codex"
-    assert fork.external_session_id == ""
     assert fork.engine_state == {"provider_id": "chatgpt"}
     assistant = await sync_to_async(HarnessMessageRepository.create)(
         session_id=root.id, role="assistant", harness_id="codex"
@@ -242,25 +236,22 @@ async def test_fork_and_binding_preserve_provider_and_nonsecret_state(codex_setu
         user_id=data.owner.id,
         harness_id="codex",
     )
-    assert await sync_to_async(HarnessEngineRepository.bind_external_session_if_owner)(
+    store = sync_to_async(HarnessEngineRepository.store_engine_state_if_owner)
+    assert await store(
         owner.run_id,
         owner.owner_token,
         root.id,
-        ExternalBinding("thread-test", {"cwd": "/workspace"}),
+        {"codex_tools": "a"},
         codex_provider=codex_provider,
     )
     await sync_to_async(root.refresh_from_db)()
-    assert root.engine_state == {
-        "provider_id": "chatgpt",
-        "protocol_version": "test",
-        "cwd": "/workspace",
-    }
+    assert root.engine_state == {"provider_id": "chatgpt", "codex_tools": "a"}
     with pytest.raises(ValueError, match="provider cannot be changed"):
-        await sync_to_async(HarnessEngineRepository.bind_external_session_if_owner)(
+        await store(
             owner.run_id,
             owner.owner_token,
             root.id,
-            ExternalBinding("thread-test", {"provider_id": "openrouter"}),
+            {"provider_id": "openrouter"},
             codex_provider=codex_provider,
         )
 

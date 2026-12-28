@@ -185,7 +185,7 @@ async def test_local_sse_real_cli_receives_workspace_image_without_provider_netw
         _questions,
         requests,
         _permissions,
-        _store,
+        _states,
         _accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -296,17 +296,15 @@ _VALID_PNG = base64.b64decode(
 )
 
 
-def _managed_root() -> str:
-    return "/workspace/.opencuria/harness/claude/" + ClaudeEngine._bounded_session_dir(
-        "test"
-    )
+#: The folder of a chat, where its engine keeps what it gives to the model.
+_MANAGED_ROOT = f"/workspace/.opencuria/harness/claude/{uuid.UUID(int=1)}"
 
 
 async def test_mcp_image_result_uses_sdk_image_block_and_pdf_stages_privately(
     tmp_path: Path,
 ) -> None:
     accessor = MediaAccessor(tmp_path)
-    root = _managed_root()
+    root = _MANAGED_ROOT
     image_bytes = b"\x89PNG\r\n\x1a\nimage"
     attachments = [
         {
@@ -353,7 +351,7 @@ async def test_mcp_handler_returns_live_image_and_staged_pdf_notice(
     )
     registry.register(pdf_tool)
     engine, bridge, _options, _events = bridge_case(accessor, registry=registry)
-    engine._managed_root = _managed_root()
+    engine._managed_root = _MANAGED_ROOT
     engine._model, engine.cwd = "sonnet", "/workspace"
     arguments = {"label": "pdf"}
     engine.tool_arguments["approved-pdf-call"] = arguments

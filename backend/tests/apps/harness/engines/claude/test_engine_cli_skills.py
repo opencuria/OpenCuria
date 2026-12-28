@@ -11,10 +11,7 @@ from apps.harness.contracts.message_skills import MessageSkills
 from apps.harness.tools import default_tool_registry
 from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.contracts.steering_fixtures import recording_channel
-from tests.apps.harness.engines.claude.claude_fixtures import (
-    FixtureSessionStore,
-    require_pinned_cli,
-)
+from tests.apps.harness.engines.claude.claude_fixtures import require_pinned_cli
 from tests.apps.harness.engines.claude.cli_fixtures import (
     run_local_cli_fixture,
     system_text,
@@ -43,7 +40,6 @@ async def test_real_cli_gets_skills_only_with_the_message_that_selected_them(
     await require_pinned_cli()
     review = MessageSkills(("s1",), (SkillPackage("REVIEW_SKILL: read every file."),))
     brief = MessageSkills(("s2",), (SkillPackage("BRIEF_SKILL: one sentence."),))
-    store = FixtureSessionStore()
     session_id = str(uuid.uuid4())
     channel, delivered = recording_channel()
 
@@ -70,7 +66,6 @@ async def test_real_cli_gets_skills_only_with_the_message_that_selected_them(
         message_skills=review,
         steering=channel,
         question_hook=steer_while_tool_waits,
-        store=store,
         session_id=session_id,
     )
     following = await run_local_cli_fixture(
@@ -79,9 +74,8 @@ async def test_real_cli_gets_skills_only_with_the_message_that_selected_them(
         tool_arguments={},
         tools=default_tool_registry(),
         prompt="SECOND_PROMPT",
-        store=store,
         session_id=session_id,
-        external_session_id=str(first.result.metadata["external_session_id"]),
+        engine_state=first.states[-1],
     )
 
     assert delivered == [["STEERED_TEXT"]]

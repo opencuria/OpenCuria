@@ -1,7 +1,7 @@
 """Session and run state the parts of the Claude engine share.
 
 :class:`~.engine.ClaudeEngine` is composed of parts: SDK message, stream and
-tool projection, the tool surface, prompt input, session files and teardown.
+tool projection, the tool surface, prompt input, installation and teardown.
 Each part reads and updates the state declared here and calls operations that
 another part implements; declaring both makes that contract explicit.
 """
@@ -10,15 +10,15 @@ from __future__ import annotations
 
 import abc
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from claude_agent_sdk import AssistantMessage, ClaudeSDKClient, StreamEvent
-from claude_agent_sdk.types import SessionStore
 
 from apps.harness.agents.definitions import AgentDefinition
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.engines.shared.session import EngineSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage, Usage
 from apps.harness.redaction import StreamingRedactor
@@ -36,8 +36,6 @@ from .sdk_server import DynamicSdkServer
 
 #: Stream block key: (scope, API message id, content index, field name).
 StreamKey = tuple[str, str, int, str]
-#: Persists the engine state of a validated external transcript id.
-BindingCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
 #: Provisions a runtime artifact: (workspace id, artifact, version) -> result.
 ArtifactEnsurer = Callable[..., Awaitable[object]]
 
@@ -48,9 +46,7 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
     # Session ports and configuration.
     tools: ToolRegistry
     auth_env: dict[str, str]
-    external_session_id: str
-    session_store: SessionStore | None
-    on_binding: BindingCallback | None
+    session: EngineSession
     evaluator: PermissionEvaluator
     _artifact_ensurer: ArtifactEnsurer | None
     #: Cumulative CLI cost restored on ``--resume`` (subtracted per run).
@@ -64,7 +60,6 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
     _bridge: PermissionBridge | None
     _mode: str
     _model: str
-    _project_key: str
     #: Managed state directory of the run in the workspace.
     _managed_root: str
     _client: ClaudeSDKClient | None
@@ -93,7 +88,6 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
     #: Calls and subagents that the projector has reached, or a hook waits for.
     _projected_tool_calls: dict[str, asyncio.Event]
     _child_text: dict[str, str]
-    _bound_session_ids: set[str]
 
     # Pausing the turn and going on with it in another worker.
     deferred: DeferredCalls
@@ -109,20 +103,22 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
     _usage_before: Usage
     #: Messages of the model that count against its limit.
     _turns: int
-    #: Transcript entries the CLI process started from.
-    _begun_entries: int
-    #: What another worker would have to restore of the conversation.
-    _transcript_bytes: int
     #: MCP results of calls that ran while their hook was open.
     _hook_answers: dict[str, dict[str, Any]]
     #: Ends the turn at the CLI's next message.
     _failure: Exception | None
     #: The turn settles; what cannot be delivered now is only logged.
     _ending: bool
+    #: The chat is bound to the session, so the CLI may get the message.
+    _bound: asyncio.Event
+    #: The CLI has reported how its turn ended.
+    _over: asyncio.Event
+    #: The CLI does not open the session it was to resume.
+    _refused: bool
 
     @abc.abstractmethod
-    def _transcript_grew(self, size: int) -> None:
-        """Count *size* more bytes that another worker would have to restore."""
+    def _observe_end(self, frame: Mapping[str, Any]) -> None:
+        """Follow whether the CLI is done with its turn, whatever way it ended."""
 
     @abc.abstractmethod
     async def _settle_passed_calls(self, calls: list[DeferredCall]) -> None:

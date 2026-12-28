@@ -134,6 +134,8 @@ class HarnessSession(models.Model):
         related_name="harness_sessions",
         help_text="User who owns this session and its engine authorization.",
     )
+    #: LEGACY(engine-session-copies): releases before 1.0 name the engine's session
+    #: here, later ones in ``engine_state``.
     external_session_id = blank_text(64)
     engine_state: models.JSONField[dict[str, Any], dict[str, Any]] = models.JSONField(
         default=dict,

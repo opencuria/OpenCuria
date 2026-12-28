@@ -68,6 +68,16 @@ async def test_the_prompt_comes_first_then_steers_as_they_arrive() -> None:
     assert [entry.content for entry in channel.pending()] == ["after the run"]
 
 
+async def test_nothing_is_said_before_the_chat_knows_its_session() -> None:
+    engine = _engine()
+    engine._bound.clear()
+    prompt = asyncio.ensure_future(anext(engine._input_stream("Hello", None)))
+    await asyncio.sleep(0.01)
+    assert not prompt.done()
+    engine._bound.set()
+    assert (await prompt)["message"]["content"] == "Hello"
+
+
 async def test_steers_reach_the_cli_while_a_background_task_runs() -> None:
     engine = _engine()
     channel, delivered = recording_channel()
@@ -118,7 +128,7 @@ async def test_new_conversations_replay_history_and_resumed_ones_do_not() -> Non
     fresh = await engine._prompt_with_history("next")
     assert "earlier question" in str(fresh)
     assert [m.content for m in engine._image_history] == ["earlier question", "next"]
-    engine.external_session_id = "resumed"
+    engine.session.id = "resumed"
     resumed = await engine._prompt_with_history("next")
     assert "earlier question" not in str(resumed)
 
@@ -240,6 +250,7 @@ async def test_a_steer_for_a_turn_that_leaves_is_kept_for_the_next_worker() -> N
     assert engine._options is not None
     engine._options = replace(engine._options, steering=channel)
     engine._reset_run_state()
+    engine._bound.set()
     stream = engine._input_stream("Hello", channel)
     await anext(stream)
     pause = engine._options.pause

@@ -434,7 +434,7 @@ exhaustive = true
 layers = [
   "lifecycle",
   "conversations | settings",
-  "access | activity | events | history | metadata",
+  "access | activity | engine_folders | events | history | metadata",
 ]
 
 [[tool.importlinter.contracts]]
@@ -461,11 +461,11 @@ layers = [
   "engine",
   "tool_surface",
   "hooks",
-  "handover | message_projector | prompt_input | session_files | stream_projection | teardown | tool_projection",
+  "handover | installation | message_projector | prompt_input | stream_projection | teardown | tool_projection",
   "engine_base",
-  "mcp_bridge | permissionbridge | sdk_server | session_store",
-  "carry | materializer | policy | ports | sdk_internals | transcript_media",
-  "background_tasks | deferred_calls | errors | events | message_projection | runtime_state | safe_point | servers | transcript | transport",
+  "mcp_bridge | permissionbridge | sdk_server",
+  "carry | materializer | policy | ports | sdk_internals",
+  "background_tasks | deferred_calls | events | message_projection | runtime_state | safe_point | servers | transcript | transport",
 ]
 
 [[tool.importlinter.contracts]]
@@ -481,8 +481,8 @@ layers = [
   "app_server | configuration | continuation | departure",
   "safe_point",
   "activity | auth | hold | steers | tools | turn_stream",
-  "carry | session_store",
-  "catalog | errors | events | mcp_bridge | media | protocol | rollout_media | state_io",
+  "carry",
+  "catalog | errors | events | home | mcp_bridge | media | protocol | skills",
 ]
 
 [[tool.importlinter.contracts]]
@@ -1124,8 +1124,8 @@ strict = [
   "apps/harness/engines/claude/carry.py",
   "apps/harness/engines/claude/deferred_calls.py",
   "apps/harness/engines/claude/engine_base.py",
-  "apps/harness/engines/claude/errors.py",
   "apps/harness/engines/claude/handover.py",
+  "apps/harness/engines/claude/installation.py",
   "apps/harness/engines/claude/materializer.py",
   "apps/harness/engines/claude/message_projection.py",
   "apps/harness/engines/claude/permissionbridge.py",
@@ -1149,9 +1149,10 @@ strict = [
   "apps/harness/engines/codex/errors.py",
   "apps/harness/engines/codex/handover.py",
   "apps/harness/engines/codex/hold.py",
+  "apps/harness/engines/codex/home.py",
   "apps/harness/engines/codex/media.py",
   "apps/harness/engines/codex/safe_point.py",
-  "apps/harness/engines/codex/state_io.py",
+  "apps/harness/engines/codex/skills.py",
   "apps/harness/engines/codex/steers.py",
   "apps/harness/engines/codex/turn.py",
   "apps/harness/engines/connections.py",

@@ -1,4 +1,4 @@
-"""What a Codex turn takes to another execution worker besides its checkpoint.
+"""What a Codex turn takes to another execution worker besides its thread.
 
 The state is what ``contracts/handover/run.schema.json`` describes as
 ``CodexState``. Two releases read it, so it only ever grows by optional fields.
@@ -35,7 +35,7 @@ class PutOffCall:
 
 @dataclass(frozen=True)
 class CodexState:
-    """A turn whose thread, stored on its own, was interrupted between two steps."""
+    """A turn whose thread, in the workspace, was interrupted between two steps."""
 
     #: The thread that is resumed.
     thread: str

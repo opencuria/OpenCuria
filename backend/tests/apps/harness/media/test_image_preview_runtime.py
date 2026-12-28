@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cache
@@ -203,7 +204,7 @@ async def test_image_request_reaches_provider_and_run_completes(
     if harness == "native":
         result, requests = await _native_run(case)
     elif harness == "codex":
-        result, _, accessor, requests, _, state = await fixture_run(
+        result, _, accessor, requests, _, _ = await fixture_run(
             tmp_path,
             tool="",
             prompt=case.prompt,
@@ -211,7 +212,6 @@ async def test_image_request_reaches_provider_and_run_completes(
             fixture_files=case.files,
             evaluator=evaluator,
         )
-        assert state.get("codex_dirty") is False
         assert all(stream.process.returncode is not None for stream in accessor.streams)
         for path, payload in case.files.items():
             assert accessor.path(f"/workspace/{path}").read_bytes() == payload
@@ -250,11 +250,11 @@ def json_text(request: dict[str, Any]) -> str:
 
 
 @pytest.mark.parametrize("name", ["corrupt", "17_images", "large_file"])
-async def test_real_codex_image_checkpoint_cold_resume(
+async def test_real_codex_shows_the_images_again_on_resume(
     tmp_path: Path, name: str
 ) -> None:
     case = _case(name)
-    result, _, accessor, requests, _, state = await fixture_run(
+    result, _, accessor, requests, _, _ = await fixture_run(
         tmp_path,
         tool="",
         prompt=case.prompt,
@@ -262,7 +262,6 @@ async def test_real_codex_image_checkpoint_cold_resume(
         resume=True,
     )
     assert result.output == "Local done."
-    assert state.get("codex_dirty") is False
     assert len(accessor.streams) == 2
     turns = [request for request in requests if request.get("model") == "~test/model"]
     assert len(turns) >= 2
@@ -274,26 +273,30 @@ async def test_real_claude_resume_keeps_total_image_count_bounded(
 ) -> None:
     await require_pinned_cli()
     initial = _case("16_images")
-    result, _, _, _, _, store, _ = await run_local_cli_fixture(
+    chat = str(uuid.uuid4())
+    first = await run_local_cli_fixture(
         tmp_path,
+        session_id=chat,
         tool_name="",
         tool_arguments={},
         tools=default_tool_registry(),
         prompt=initial.prompt,
         fixture_files=initial.files,
     )
-    resumed, _, _, requests, _, _, _ = await run_local_cli_fixture(
+    resumed, _, _, requests, *_ = await run_local_cli_fixture(
         tmp_path,
+        session_id=chat,
+        engine_state=first.states[-1],
         tool_name="",
         tool_arguments={},
         tools=default_tool_registry(),
         prompt="Inspect @file:/workspace/image-16.png",
         fixture_files={"image-16.png": TINY_PNG},
-        store=store,
-        external_session_id=result.metadata["external_session_id"],
         history=[LLMMessage(role="user", content=initial.prompt)],
     )
     assert resumed.output == "fixture answer"
+    bound = first.binding.id
+    assert resumed.metadata["external_session_id"] == bound
     turns = [request for request in requests if request.get("tools")]
     assert turns
     assert len(_wire_images(turns[-1])) <= 16
@@ -324,7 +327,7 @@ async def test_real_codex_steering_image_fallback_does_not_end_run(
             first = False
             await asyncio.wait_for(delivered.wait(), 10)
 
-    result, _, _, requests, _, state = await fixture_run(
+    result, _, _, requests, _, _ = await fixture_run(
         tmp_path,
         tool="",
         steering=channel,
@@ -338,7 +341,6 @@ async def test_real_codex_steering_image_fallback_does_not_end_run(
     # Codex either drops the in-flight sample for the steer or completes it
     # first and answers the steer in a second message; both keep the run alive.
     assert result.output in {"Local done.", "Local done." * 2}
-    assert state.get("codex_dirty") is False
     assert accepted == [case.prompt]
     assert not channel.pending()
     turns = [request for request in requests if request.get("model") == "~test/model"]

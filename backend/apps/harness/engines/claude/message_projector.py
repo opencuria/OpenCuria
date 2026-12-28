@@ -22,16 +22,11 @@ from typing_extensions import override
 
 from apps.harness.agents.definitions import canonical_subagent_type
 from apps.harness.contracts.engine import RunOptions
-from apps.harness.engines.catalog import (
-    CLAUDE_AGENT_SDK_VERSION,
-    CLAUDE_CODE_CLI_VERSION,
-)
 from apps.harness.providers.base import Usage
 from apps.harness.redaction import redact_text
 
 from .engine_base import ClaudeEngineBase
 from .events import ClaudeEventNormalizer, StepState
-from .runtime_state import CLI_TOTAL_COST_KEY
 
 log = structlog.get_logger(__name__)
 
@@ -78,9 +73,7 @@ class ClaudeMessageProjection(ClaudeEngineBase):
     async def _handle_result(
         self, message: ResultMessage
     ) -> tuple[ResultMessage, str, Usage]:
-        """Bind the final transcript id; raise a failed run's redacted error."""
-        if message.session_id:
-            await self.bind_external_session(str(message.session_id))
+        """Return the result with its usage; raise a failed run's redacted error."""
         usage = ClaudeEventNormalizer.result_usage(message)
         if message.is_error and message.subtype != "error_max_turns":
             errors = list(message.errors or [])
@@ -100,10 +93,6 @@ class ClaudeMessageProjection(ClaudeEngineBase):
         elif isinstance(message, TaskNotificationMessage):
             await self.handle_task_notification(message)
         else:
-            if message.subtype in {"init", "session_start", "session_started"}:
-                session_id = str(message.data.get("session_id") or "")
-                if session_id:
-                    await self.bind_external_session(session_id)
             await self.handle_task_updated(message)
 
     def _track_task_gate(self, message: SystemMessage) -> None:
@@ -377,15 +366,7 @@ class ClaudeMessageProjection(ClaudeEngineBase):
         await self.finish_sdk_subtask(task, tool, status, str(message.summary or ""))
 
     async def handle_task_updated(self, message: SystemMessage) -> None:
-        """Project authoritative task updates and mirrored-session failures."""
-        if message.subtype == "mirror_error":
-            log.error(
-                "claude_session_mirror_failed",
-                error=self._safe_error_text(
-                    (message.data or {}).get("error", "session mirror failed"),
-                ),
-            )
-            raise RuntimeError("Claude session transcript mirror failed")
+        """Project authoritative task updates."""
         if message.subtype != "task_updated":
             return
         data = message.data
@@ -560,28 +541,3 @@ class ClaudeMessageProjection(ClaudeEngineBase):
         }
         await self._send(event)
         self._subtask_terminal_status[task] = status
-
-    async def bind_external_session(self, external_id: str) -> None:
-        """Bind each validated external transcript ID to this harness run."""
-        if not self.on_binding:
-            return
-        try:
-            external_id = self._runtime_state.valid_external_session_id(external_id)
-        except ValueError:
-            return
-        if external_id in self._bound_session_ids:
-            return
-        self._bound_session_ids.add(external_id)
-        state: dict[str, Any] = {
-            "harness_id": "claude",
-            "cli_version": CLAUDE_CODE_CLI_VERSION,
-            "sdk_version": CLAUDE_AGENT_SDK_VERSION,
-            "model": self._model,
-            "mode": self._mode,
-        }
-        # Binding replaces the stored engine state; carry the cost baseline over:
-        # what the conversation had cost when the turn began, in any worker.
-        baseline = self._cost_baseline - self._usage_before.cost
-        if baseline > 0:
-            state[CLI_TOTAL_COST_KEY] = baseline
-        await self.on_binding(external_id, state)

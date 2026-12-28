@@ -118,6 +118,7 @@ def bridge_case(
     engine._bridge = bridge
     engine._mode = mode
     engine.managed_skill_names = {"selected-skill"}
+    engine._bound.set()
     return engine, bridge, options, events
 
 
@@ -139,6 +140,7 @@ def continued(engine: ClaudeEngine, **facts: Any) -> ClaudeState:
     engine._options = replace(engine._options, resume=pack_turn(state))
     engine._reset_run_state()
     engine._continue_turn()
+    engine._bound.set()
     return state
 
 

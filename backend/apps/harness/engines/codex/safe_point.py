@@ -18,8 +18,8 @@ from apps.harness.contracts.handover import PauseGate, PauseLevel
 
 from .activity import TurnActivity
 from .hold import EVERYTHING, NOTHING, REQUESTS, TurnHold
+from .home import OpenCalls
 from .protocol import CodexProtocolError, Message
-from .session_store import OpenCalls
 
 log = structlog.get_logger(__name__)
 
@@ -62,7 +62,7 @@ class SafePoint:
         self._source, self._look = source, look
         #: How many notifications were followed, of all since the process began.
         self._handled = 0
-        #: This turn cannot be stored, or its calls cannot be read.
+        #: The calls of this turn cannot be read.
         self._unfit = False
         #: When the first of the looks since the last good one failed.
         self._blind_since: float | None = None
@@ -179,10 +179,6 @@ class SafePoint:
 
     def _consider(self, found: OpenCalls) -> float | None:
         """Let the tree leave if the turn rests, or say when to look again."""
-        if not found.fits:
-            log.warning("codex_state_too_large_to_move")
-            self._unfit = True
-            return 0
         if self._wanted() != self._hold.placed or not self._at_rest():
             return 0  # Something happened during the look.
         if self._hold.placed == REQUESTS:

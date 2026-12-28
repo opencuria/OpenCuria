@@ -9,12 +9,12 @@ from typing import Any
 from typing_extensions import override
 
 from apps.harness.contracts.runs import NewSession
-from apps.harness.engines.claude.errors import ClaudeTranscriptError
 from apps.harness.engines.connections import (
     AuthConfiguration,
     EngineConnectionService,
 )
 from apps.harness.engines.runs import HarnessRunService
+from apps.harness.engines.shared.session import SessionRefusedError
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import Usage
@@ -216,19 +216,11 @@ class FakeClaudeEngine:
     async def run(self, prompt, agent, model, mode, opts):
         await self._preflight(opts)
         lease = {"lease_id": str(uuid.uuid4()), "epoch": "epoch-test"}
-        external_id = self.kwargs.get("external_session_id") or str(uuid.uuid4())
+        external_id = self.kwargs["binding"].id or str(uuid.uuid4())
         try:
             await self.kwargs["on_owner"](lease, "reserved")
-            await self.kwargs["on_binding"](
-                external_id,
-                {
-                    "harness_id": "claude",
-                    "cli_version": "2.1.354",
-                    "sdk_version": "0.2.201",
-                    "model": model,
-                    "mode": mode,
-                },
-            )
+            session = {"id": external_id, "open": True}
+            await self.kwargs["on_binding"]({"session": session})
             self.ready.set()
             if self.behavior == "shell_task":
                 await self._run_shell_task(agent, model, mode, opts)
@@ -275,10 +267,8 @@ class FakeClaudeEngine:
                 assert await opts.steering.next() is not None
             if self.behavior == "error":
                 raise RuntimeError(f"ANTHROPIC_API_KEY={LEAKED_TOKEN}")
-            if self.behavior == "transcript_missing":
-                raise ClaudeTranscriptError("is missing")
-            if self.behavior == "transcript_oversized":
-                raise ClaudeTranscriptError("exceeds the restore limit")
+            if self.behavior == "refused":
+                raise SessionRefusedError("Claude Code")
             if self.behavior == "cancel":
                 await asyncio.Event().wait()
             await self.kwargs["emit"](

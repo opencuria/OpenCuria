@@ -43,10 +43,10 @@ def token_usage(value: object) -> Usage | None:
 class CodexTurnStream:
     """Accumulate one root turn's streamed text, usage and items.
 
-    *usage_total* is the thread's cumulative token snapshot when the turn
-    starts; later snapshots are absolute totals, so the turn's own usage is
-    their difference to this baseline. A turn *resumed* from another worker goes
-    on with the usage and the text it had there.
+    Codex reports the tokens of the whole thread: first what a resumed one has
+    used before (:meth:`count_from`), then absolute totals. The turn's own usage is
+    their difference. A turn *resumed* from another worker goes on with the usage
+    and the text it had there.
     """
 
     def __init__(
@@ -55,7 +55,6 @@ class CodexTurnStream:
         send: Callable[[dict[str, Any]], Awaitable[None]],
         projector: CodexEventProjector,
         secret_values: list[str],
-        usage_total: dict[str, Any] | None = None,
         resumed: CodexState | None = None,
     ) -> None:
         self.send = send
@@ -67,7 +66,7 @@ class CodexTurnStream:
         self.total_text_bytes = 0
         self.usage = resumed.usage if resumed else Usage()
         self._counts = True
-        self.count_from(usage_total or {})
+        self.count_from({})
         self.output_before = resumed.output if resumed else ""
         #: Text only shows once it is complete: the turn leaves, and the model
         #: writes again elsewhere what it did not finish here.
@@ -77,7 +76,6 @@ class CodexTurnStream:
     def count_from(self, total: dict[str, Any]) -> None:
         """Count what the turn uses from here on from the thread's *total*."""
         before, used = token_usage(total) or Usage(), self.usage
-        self.usage_total = total
         self.usage_baseline = Usage(
             prompt_tokens=before.prompt_tokens - used.prompt_tokens,
             completion_tokens=before.completion_tokens - used.completion_tokens,
@@ -154,7 +152,6 @@ class CodexTurnStream:
         """Track turn usage against the baseline and stream context occupancy."""
         total = token_usage(snapshot.get("total"))
         if total is not None:
-            self.usage_total = snapshot["total"]
             baseline = self.usage_baseline
             self.usage = Usage(
                 prompt_tokens=max(0, total.prompt_tokens - baseline.prompt_tokens),

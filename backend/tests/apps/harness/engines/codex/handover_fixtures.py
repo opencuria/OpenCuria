@@ -1,7 +1,7 @@
 """Turns of the pinned Codex runtime that move between two workers.
 
 Each run gets an engine and an app-server of its own, like in two workers; the
-workspace, the stored checkpoint and the binding of the session are the same.
+workspace and the engine state of the chat are the same.
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ from apps.harness.engines.codex.continuation import NOTE_NAME
 from apps.harness.engines.codex.engine import CodexEngine
 from apps.harness.engines.codex.hold import TurnHold
 from apps.harness.engines.codex.protocol import CodexRPCError
-from apps.harness.engines.codex.session_store import home_for
 from apps.harness.engines.codex.turn import CodexSession
+from apps.harness.engines.shared.session import SessionBinding, read_binding
 from apps.harness.json_types import JsonObject
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
@@ -34,7 +34,6 @@ from apps.harness.tools.base import ToolRegistry
 from tests.apps.harness.engines.codex.codex_fixtures import (
     CODE_MODE_MODEL,
     LocalAccessor,
-    MemoryStore,
     codex_engine,
     extension_registry,
 )
@@ -296,12 +295,11 @@ class MovingTurn:
         """Keep the workspace below *root*; use the turn as a context."""
         self._server = ModelServer(model, code_mode=code_mode)
         self.accessor = LocalAccessor(root / "workspace")
-        self.store = MemoryStore()
         self.session = str(uuid.uuid4())
-        self.thread = ""
+        #: The engine state of the chat.
         self.state: dict[str, Any] = {}
-        #: What was bound to the session, in order.
-        self.bindings: list[tuple[str, dict[str, Any]]] = []
+        #: The sessions the chat was bound to, in order.
+        self.bindings: list[SessionBinding] = []
         self.works: list[Work] = []
         self.events: list[dict[str, Any]] = []
 
@@ -315,9 +313,14 @@ class MovingTurn:
                 await stream.aclose()
         await self._server.__aexit__()
 
-    async def _bind(self, thread: str, state: dict[str, Any]) -> None:
-        self.thread, self.state = thread, dict(state)
-        self.bindings.append((thread, dict(state)))
+    async def _bind(self, state: dict[str, Any]) -> None:
+        self.state = state
+        self.bindings.append(self.binding)
+
+    @property
+    def binding(self) -> SessionBinding:
+        """Return the thread the chat goes on with."""
+        return read_binding(self.state, "")
 
     async def work(self, **options: Unpack[WorkOptions]) -> Work:
         """Begin a turn, or go on with it where the last worker left it."""
@@ -349,8 +352,7 @@ class MovingTurn:
                     {"api_key": "local-fake-only"},
                     base_url=f"http://127.0.0.1:{self._server.port}/v1",
                 ),
-                session_store=self.store,
-                external_session_id=self.thread,
+                binding=self.binding,
                 engine_state=self.state,
             ),
             emit=emit,
@@ -388,17 +390,28 @@ class MovingTurn:
     async def lose_worker(
         self, when: Callable[[], object], **options: Unpack[WorkOptions]
     ) -> None:
-        """Begin a turn whose worker is killed as soon as *when()* holds.
+        """Begin a turn that is killed with its worker as soon as *when()* holds.
 
-        Nothing the worker does afterwards counts: its writes are fenced. Its
-        Codex ends with the lease, which the recovery of the run releases.
+        Nothing the worker does afterwards counts: its writes are fenced.
         """
         lost = asyncio.create_task(self.work(**options))
         await poll_until(when, within=30)
-        thread, state, stored = self.thread, self.state, self.store.entry
+        state = self.state
+        self.accessor.streams[-1].kill()
         await self.accessor.streams[-1].aclose()
         await asyncio.gather(lost, return_exceptions=True)
-        self.thread, self.state, self.store.entry = thread, state, stored
+        self.state = state
+
+    @property
+    def folder(self) -> Path:
+        """Return what the workspace keeps of the chat."""
+        return self.accessor.root / f".opencuria/harness/codex/{self.session}"
+
+    @property
+    def record(self) -> Path:
+        """Return what Codex wrote down of the thread."""
+        (found,) = self.folder.glob(f"config/sessions/*/*/*/*{self.binding.id}.jsonl")
+        return found
 
     @property
     def effects(self) -> list[str]:
@@ -509,7 +522,7 @@ class HeldHome:
 
     def __init__(self, root: Path) -> None:
         self.accessor = LocalAccessor(root / "workspace")
-        home = home_for(str(uuid.uuid4()))
+        home = f"/workspace/.opencuria/harness/codex/{uuid.uuid4()}/config"
         self.home = self.accessor.path(home)
         self.home.mkdir(parents=True)
         self.server = _HookedAppServer()

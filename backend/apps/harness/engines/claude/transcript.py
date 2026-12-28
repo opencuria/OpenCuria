@@ -1,4 +1,4 @@
-"""Read from a stored transcript which tool call its CLI put off.
+"""The transcript in which the Claude CLI keeps the conversation of a chat.
 
 The CLI marks the call it deferred with an attachment. Resumed with that mark, it
 carries the call out before anything else; the call's result settles it.
@@ -6,98 +6,78 @@ carries the call out before anything else; the call's result settles it.
 
 from __future__ import annotations
 
-import json
-from collections.abc import Mapping, Sequence
-from typing import Any
+from apps.harness.access.base import WorkspaceAccessor
+from apps.harness.engines.shared.guest_programs import run_guest_program
+from apps.harness.engines.shared.session_files import RecordLayout
 
-from apps.harness.json_types import dict_items, is_object
+#: The CLI refuses a transcript without a message of the user.
+#: LEGACY(engine-session-copies): releases before 1.0 resumed each session from a
+#: copy they had put into a folder of its own; the chat goes on where it was last.
+TRANSCRIPTS = RecordLayout(
+    engine="claude",
+    record="projects/*/{id}.jsonl",
+    begun=('"type":"user"',),
+    homes=("config", "config/resume-*"),
+)
 
-_DEFERRED = "hook_deferred_tool"
+# Kept standalone so that exactly this program runs, with python3 -I -c. It reads
+# the transcript line by line: one with many images is far too large to hold.
+_TRANSCRIPT_PROGRAM = r"""
+import json,mmap,os,pathlib,sys
+assert sys.argv[1]=='drop-deferral'
+MARK,RESULT=b'"hook_deferred_tool"',b'"tool_result"'
+def parsed(line):
+    # A crash may have cut a line off; it stays as it is.
+    try: row=json.loads(line)
+    except ValueError: return {}
+    return row if isinstance(row,dict) else {}
+def dicts(value):
+    return [x for x in value if isinstance(x,dict)] if isinstance(value,list) else []
+def marked(path):
+    if not path.stat().st_size: return False
+    with open(path,'rb') as file, mmap.mmap(file.fileno(),0,access=mmap.ACCESS_READ) as text:
+        return text.find(MARK)>=0
+def open_marks(path):
+    marks,answered={},set()
+    with open(path,'rb') as lines:
+        for line in lines:
+            if MARK not in line and RESULT not in line: continue
+            row=parsed(line)
+            uuid,mark,message=map(row.get,('uuid','attachment','message'))
+            if uuid and isinstance(mark,dict) and mark.get('type')=='hook_deferred_tool':
+                marks[uuid]=(mark.get('toolUseID'),row.get('parentUuid'))
+            if isinstance(message,dict):
+                answered.update(x.get('tool_use_id') for x in dicts(message.get('content')))
+    return {uuid:parent for uuid,(call,parent) in marks.items() if call not in answered}
+def without(marks,line):
+    if not any(uuid.encode() in line for uuid in marks): return line
+    row=parsed(line)
+    if row.get('uuid') in marks: return b''
+    parent=row.get('parentUuid')
+    if parent not in marks: return line
+    while parent in marks: parent=marks[parent]
+    row['parentUuid']=parent
+    return json.dumps(row,ensure_ascii=False,separators=(',',':')).encode()+b'\n'
+os.umask(0o077)
+for path in pathlib.Path(sys.argv[2]).glob(sys.argv[3]):
+    marks=open_marks(path) if marked(path) else {}
+    if not marks: continue
+    fresh=path.with_name(path.name+'.tmp')
+    if fresh.exists() or fresh.is_symlink(): fresh.unlink()
+    with open(path,'rb') as lines, open(fresh,'wb') as out:
+        for line in lines: out.write(without(marks,line))
+    os.replace(fresh,path)
+"""
 
-Entry = Mapping[str, Any]
 
+async def drop_deferral(accessor: WorkspaceAccessor, home: str, session: str) -> None:
+    """Make the transcript ready for a turn that begins with a new message.
 
-def json_line(entry: Entry) -> bytes:
-    """Return the line of a restored transcript file that holds *entry*."""
-    return json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
-
-
-def _blocks(entry: Entry, kind: str) -> list[dict[str, Any]]:
-    """Return the message blocks of one *kind*; none for other entries."""
-    message = entry.get("message")
-    content = message.get("content") if is_object(message) else None
-    return [block for block in dict_items(content) if block.get("type") == kind]
-
-
-def _deferred_call(entry: Entry) -> str:
-    """Return the call that *entry* marks as deferred ("" for other entries)."""
-    attachment = entry.get("attachment")
-    if not is_object(attachment) or attachment.get("type") != _DEFERRED:
-        return ""
-    return str(attachment.get("toolUseID") or "")
-
-
-def _answered(entries: Sequence[Entry]) -> set[str]:
-    """Return the calls that have a result."""
-    return {
-        str(block.get("tool_use_id"))
-        for entry in entries
-        for block in _blocks(entry, "tool_result")
-    }
-
-
-def without_deferral(entries: Sequence[Entry]) -> list[Entry]:
-    """Return the *entries* for a turn that begins with a new message.
-
-    Without its mark, a call nobody continues counts as interrupted instead of
-    being carried out before the user's message. What follows the mark is linked
-    to the entry before it.
+    Without its mark, a call that nobody continued counts as interrupted instead of
+    being carried out before the user's message. What follows the mark is linked to
+    the entry before it.
     """
-    answered = _answered(entries)
-    parents: dict[object, object] = {}
-    kept: list[Entry] = []
-    for entry in entries:
-        call = _deferred_call(entry)
-        parent = entry.get("parentUuid")
-        parent = parents.get(parent, parent)
-        if call and call not in answered:
-            parents[entry.get("uuid")] = parent
-        elif parent != entry.get("parentUuid"):
-            kept.append({**entry, "parentUuid": parent})
-        else:
-            kept.append(entry)
-    return kept
-
-
-def is_complete(entries: Sequence[Entry], begun: int, call: str) -> bool:
-    """Return whether all is stored that resuming the deferred *call* needs.
-
-    The entries of this process follow the *begun* ones it started from. The
-    mark of the call is linked to them without a gap, and every other call of
-    its message has a result.
-    """
-    known = {entry.get("uuid") for entry in entries[:begun]}
-    fresh = {entry["uuid"]: entry for entry in entries[begun:] if entry.get("uuid")}
-    marks = [entry for entry in fresh.values() if _deferred_call(entry) == call]
-    if not marks or call in _answered(entries):
-        return False
-    parent = marks[-1].get("parentUuid")
-    seen: set[object] = set()
-    while parent in fresh and parent not in seen:
-        seen.add(parent)
-        parent = fresh[parent].get("parentUuid")
-    if parent is not None and parent not in known:
-        return False
-    return _open_calls(entries, call) == {call}
-
-
-def _open_calls(entries: Sequence[Entry], call: str) -> set[str]:
-    """Return the calls without a result in the message that made *call*."""
-    messages: dict[str, set[str]] = {}
-    for entry in entries:
-        message = entry.get("message")
-        if entry.get("type") == "assistant" and is_object(message):
-            calls = messages.setdefault(str(message.get("id") or ""), set())
-            calls.update(str(use.get("id")) for use in _blocks(entry, "tool_use"))
-    asked = next((calls for calls in messages.values() if call in calls), set[str]())
-    return asked - _answered(entries)
+    record = TRANSCRIPTS.record.format(id=session)
+    await run_guest_program(
+        accessor, _TRANSCRIPT_PROGRAM, "drop-deferral", home, record
+    )

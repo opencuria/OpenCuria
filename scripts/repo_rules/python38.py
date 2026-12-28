@@ -104,7 +104,8 @@ PY38_STDLIB = {
     "io": _names("BytesIO RawIOBase"),
     "json": _names("dump dumps load loads"),
     "marshal": _names("dump"),
-    "math": _names("isfinite"),
+    "math": _names("inf isfinite"),
+    "mmap": _names("ACCESS_READ mmap"),
     "os": _names(
         "O_CREAT O_DIRECTORY O_EXCL O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR O_WRONLY "
         "POSIX_SPAWN_DUP2 WEXITSTATUS WNOHANG WTERMSIG _exit chdir chmod close dup "

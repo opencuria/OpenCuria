@@ -1,4 +1,4 @@
-"""Durable runs of all engines and encrypted transcripts."""
+"""Durable runs of all engines."""
 
 from __future__ import annotations
 
@@ -100,6 +100,7 @@ class HarnessRun(models.Model):
     lease_epoch: models.CharField[str, str] = models.CharField(
         max_length=128, blank=True, default=""
     )
+    #: LEGACY(engine-session-copies): only releases before 1.0 write and read it.
     external_session_id: models.CharField[str, str] = models.CharField(
         max_length=64, blank=True, default=""
     )
@@ -152,7 +153,11 @@ class HarnessRun(models.Model):
 
 
 class HarnessTranscriptBatch(models.Model):
-    """One encrypted, deduplicated engine transcript entry."""
+    """One entry of an engine session that a release before 1.0 copied here.
+
+    LEGACY(engine-session-copies): the session in the workspace is the original, and
+    nothing reads or adds rows any more. A chat's rows go with its next turn.
+    """
 
     id = uuid_primary_key()
     session_id: uuid.UUID

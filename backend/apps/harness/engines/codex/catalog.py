@@ -5,8 +5,8 @@ models.json records unauthenticated model/list capabilities from the official
 native-provider defaults are used: Codex's default and effort support differ.
 OpenCuria starts ChatGPT Codex models at high effort when supported and offers
 only the efforts in ``CODEX_EFFORTS``: ``persistent`` keeps a turn sampling,
-sleeping and continuing on its own for hours, which the engine's run, steering
-and checkpoint lifecycle does not support.
+sleeping and continuing on its own for hours, which the engine's run and steering
+lifecycle does not support.
 Upstream OpenAI Codex (Apache-2.0); see THIRD_PARTY_NOTICES.md.
 """
 

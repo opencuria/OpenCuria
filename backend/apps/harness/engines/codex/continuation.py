@@ -3,25 +3,19 @@
 When another worker goes on with a turn, Codex tells its model that the user
 interrupted the turn and that open calls were aborted. A note says what really
 happened. The chat never shows it.
-
-A new thread is told of the chat so far in its first message. One that is too long
-for that keeps what was said, and its latest calls as far as they fit.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Sequence
-from dataclasses import replace
+from collections.abc import Sequence
 from datetime import datetime
 
-from apps.harness.compaction import TOOL_OUTPUT_MAX_CHARS
-from apps.harness.media.limits import MAX_CLAUDE_TOOL_ARGUMENT_BYTES
-from apps.harness.providers.base import LLMMessage
+from apps.harness.engines.shared.retelling import shorten
 
 from .activity import EndedAction, TurnActivity
 from .carry import PutOffCall
-from .session_store import OpenCalls
+from .home import OpenCalls
 
 #: How the note is named in the model's context.
 NOTE_NAME = "opencuria_continuation"
@@ -72,24 +66,6 @@ they list as carried out, even if this note does not list it."""
 _SCRIPTS = """\
 Scripts you had running were stopped. Of the calls they made, only those listed \
 above as carried out or ended had an effect; do the rest in a new script."""
-
-#: Characters the chat may take. Codex refuses a message of more than a million, and
-#: the context of many models holds even fewer.
-_CHAT = 300_000
-#: How many of them what was said may take.
-_SAID = 200_000
-
-SHORTENED = """\
-This conversation is too long to be repeated in full. Long texts are cut where it \
-says [cut], and earlier tool calls are left out."""
-
-#: Follows a turn that broke off, whose thread is not used again.
-BROKE_OFF = """\
-Your last turn broke off, and the conversation shows only what was recorded of it. \
-Every call whose result is empty or incomplete may have been carried out completely, \
-partly or not at all, and there may have been calls that are missing here. Commands \
-and subagents that still ran were stopped. Look at what the workspace is like now \
-before you repeat any of it or rely on it."""
 
 
 def continuation_note(
@@ -153,113 +129,9 @@ def _section(heading: str, entries: list[tuple[str, str]]) -> str:
     if not entries:
         return ""
     latest = entries[-_MAX_ENTRIES:]
-    names = _shorten([what for what, _ in latest], _NAMES)
-    details = _shorten([more for _, more in latest], _DETAILS)
+    names = shorten([what for what, _ in latest], _NAMES)
+    details = shorten([more for _, more in latest], _DETAILS)
     lines = [f"- {what}\n  {more}" for what, more in zip(names, details, strict=True)]
     if len(latest) < len(entries):
         lines.insert(0, _UNNAMED.format(count=len(entries) - len(latest)))
     return "\n".join([heading, *lines])
-
-
-def _shorten(texts: list[str], total: int) -> list[str]:
-    """Cut the longest of *texts* until all of them share *total* characters."""
-    limit = left = total
-    for position, length in enumerate(sorted(map(len, texts))):
-        limit = left // (len(texts) - position)
-        if length > limit:
-            break
-        left -= length
-    return [_clip(text, limit) for text in texts]
-
-
-def _clip(text: str, limit: int) -> str:
-    """Cut *text* in its middle: what tells calls apart is often at their end."""
-    if len(text) <= limit:
-        return text
-    tail = limit // 3
-    return f"{text[: limit - tail]} [cut] {text[len(text) - tail :]}"
-
-
-def told(history: Sequence[LLMMessage], *, broke_off: bool) -> list[LLMMessage]:
-    """Return *history* as a new thread is told of it, within what Codex takes.
-
-    *broke_off* says that nobody saw how the last turn ended.
-    """
-    messages = list(history)
-    if sum(map(_size, messages)) > _CHAT:
-        messages = [_note(SHORTENED), *_shortened(messages)]
-    return [*messages, _note(BROKE_OFF)] if broke_off else messages
-
-
-def _note(text: str) -> LLMMessage:
-    return LLMMessage(role="system", content=text)
-
-
-def _shortened(history: list[LLMMessage]) -> list[LLMMessage]:
-    """Cut long texts and leave out the earlier calls together with their results."""
-    said = [text for x in history if x.role != "tool" for text in _texts(x)]
-    words = _shorten(said, _SAID)
-    remaining = iter(words)
-    messages = [
-        _with_texts(
-            message,
-            iter(_shorten(_texts(message), TOOL_OUTPUT_MAX_CHARS))
-            if message.role == "tool"
-            else remaining,
-        )
-        for message in history
-    ]
-    first = _first_call_that_fits(messages, _CHAT - sum(map(len, words)))
-    return [
-        message if index >= first else replace(message, tool_calls=[])
-        for index, message in enumerate(messages)
-        if index >= first or (message.role != "tool" and any(_texts(message)))
-    ]
-
-
-def _first_call_that_fits(messages: list[LLMMessage], room: int) -> int:
-    """Return from which message on all calls have *room* with their results."""
-    first = len(messages)
-    for index in reversed(range(len(messages))):
-        message = messages[index]
-        room -= _size(message) if message.role == "tool" else _calls_size(message)
-        if room < 0:
-            break
-        if message.role != "tool":
-            first = index
-    return first
-
-
-def _size(message: LLMMessage) -> int:
-    return sum(map(len, _texts(message))) + _calls_size(message)
-
-
-def _calls_size(message: LLMMessage) -> int:
-    """Return what the calls take; the arguments of each are bounded later."""
-    return sum(
-        min(len(str(call)), MAX_CLAUDE_TOOL_ARGUMENT_BYTES)
-        for call in message.tool_calls or ()
-    )
-
-
-def _texts(message: LLMMessage) -> list[str]:
-    """Return the texts of a message, without what its files hold."""
-    content = message.content
-    if isinstance(content, list):
-        parts = [part["text"] for part in content if part.get("type") == "text"]
-    else:
-        parts = [content or ""]
-    return [message.skill_context, *parts]
-
-
-def _with_texts(message: LLMMessage, texts: Iterator[str]) -> LLMMessage:
-    """Return *message* with the next of *texts* in place of its own."""
-    skill_context, content = next(texts), message.content
-    if isinstance(content, list):
-        content = [
-            {**part, "text": next(texts)} if part.get("type") == "text" else part
-            for part in content
-        ]
-    else:
-        content = next(texts)
-    return replace(message, skill_context=skill_context, content=content)

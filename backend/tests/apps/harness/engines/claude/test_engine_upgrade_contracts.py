@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,6 @@ from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.permissionbridge import PermissionBridge
 from apps.harness.tools import default_tool_registry
 from tests.apps.harness.engines.claude.claude_fixtures import (
-    FixtureSessionStore,
     LocalSseWorkspaceAccessor,
     require_pinned_cli,
 )
@@ -43,7 +43,7 @@ async def test_real_cli_exposes_no_unmanaged_upgrade_tools_and_disables_forks(
         _questions,
         requests,
         _permissions,
-        _store,
+        _states,
         accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -206,7 +206,7 @@ async def test_real_cli_ignores_repository_settings_and_hooks(
         _questions,
         _requests,
         permissions,
-        _store,
+        _states,
         accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -249,7 +249,7 @@ async def test_real_cli_blocks_auto_allowed_tool_when_permission_gate_fails(
         _questions,
         requests,
         permissions,
-        _store,
+        _states,
         _accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -277,11 +277,10 @@ async def test_real_cli_blocks_auto_allowed_tool_when_permission_gate_fails(
 async def test_real_cli_preserves_every_turn_across_consecutive_resumes(
     tmp_path: Path,
 ) -> None:
-    """Eager transcript mirroring keeps earlier prompts/results on repeated resume."""
+    """The CLI goes on in one transcript, however often it is started anew."""
     await require_pinned_cli()
-    store = FixtureSessionStore()
-    session_id = "claude-upgrade-repeated-resume"
-    external_id = ""
+    session_id = str(uuid.uuid4())
+    known: dict[str, Any] = {}
     markers = ["FIRST_UPGRADE_TURN", "SECOND_UPGRADE_TURN", "THIRD_UPGRADE_TURN"]
     for index, marker in enumerate(markers):
         (
@@ -290,7 +289,7 @@ async def test_real_cli_preserves_every_turn_across_consecutive_resumes(
             _questions,
             requests,
             _permissions,
-            _store,
+            states,
             accessor,
         ) = await run_local_cli_fixture(
             tmp_path,
@@ -299,22 +298,17 @@ async def test_real_cli_preserves_every_turn_across_consecutive_resumes(
             tools=default_tool_registry(),
             prompt=f"Remember this turn: {marker}",
             session_id=session_id,
-            external_session_id=external_id,
-            store=store,
+            engine_state=known,
         )
         assert result.output == "fixture answer"
-        returned_id = str(result.metadata["external_session_id"])
-        if external_id:
-            assert returned_id == external_id
-            assert f"--resume={external_id}" in accessor.opened[0]["argv"]
-        external_id = returned_id
+        if known:
+            assert states[-1]["session"] == known["session"]
+            resumed = f"--resume={known['session']['id']}"
+            assert resumed in accessor.opened[0]["argv"]
+        known = states[-1]
         model_requests = [request for request in requests if request.get("tools")]
         assert model_requests
         history = json.dumps(model_requests[-1]["messages"])
         for prior_marker in markers[: index + 1]:
             assert prior_marker in history
         assert history.count("fixture answer") == index
-
-    assert store.load_calls == [("-workspace", external_id, "")] * 2
-    mirrored = json.dumps(list(store.entries.values()))
-    assert all(marker in mirrored for marker in markers)

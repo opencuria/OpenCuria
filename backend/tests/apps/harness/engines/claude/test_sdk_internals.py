@@ -13,7 +13,6 @@ from apps.harness.engines.claude.sdk_internals import (
     build_tool_server,
     cancel_queued_message,
     convert_tool_content,
-    sanitize_project_path,
     set_mcp_servers,
     tool_error_result,
 )
@@ -50,14 +49,6 @@ def test_tool_content_and_errors_map_like_the_sdk_server() -> None:
     error = tool_error_result("boom")
     assert error.isError is True
     assert error.content[0].model_dump()["text"] == "boom"
-
-
-def test_native_paths_get_the_cli_project_key() -> None:
-    assert sanitize_project_path("C:\\workspace") == "C--workspace"
-    assert sanitize_project_path("/workspace/my repo") == "-workspace-my-repo"
-    long = sanitize_project_path("/w/" + "x" * 400)
-    assert len(long) < 260
-    assert long != sanitize_project_path("/w/" + "x" * 399 + "y")
 
 
 class Query:

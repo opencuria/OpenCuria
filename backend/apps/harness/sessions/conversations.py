@@ -246,7 +246,6 @@ class ConversationService:
             fork_kwargs.update(
                 harness_id=session.harness_id,
                 created_by_id=getattr(session, "created_by_id", None),
-                external_session_id="",
                 engine_state=(
                     {"provider_id": codex_provider(session.model, session.engine_state)}
                     if session.harness_id == "codex"

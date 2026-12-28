@@ -18,7 +18,7 @@ from apps.harness.repositories.engine_runs import (
     INTERRUPTED_ERROR,
     HarnessRunRepository,
 )
-from apps.harness.repositories.engine_transcripts import (
+from apps.harness.repositories.engine_turns import (
     AssistantShell,
     HarnessEngineRepository,
     TurnOutcome,

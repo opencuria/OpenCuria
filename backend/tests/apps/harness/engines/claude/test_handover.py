@@ -1,17 +1,11 @@
-"""Turns of the real pinned Claude CLI that move between two workers.
-
-Each run gets an engine, a workspace accessor and a CLI process of its own, like
-in two workers; the workspace and the stored transcript are the same.
-"""
+"""Turns of the real pinned Claude CLI that move between two workers."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any, Unpack
+from typing import Any
 
 import pytest
 
@@ -24,157 +18,23 @@ from apps.harness.contracts.handover import (
     PauseLevel,
 )
 from apps.harness.contracts.steering import SteerEntry, SteeringChannel
-from apps.harness.engines.claude import handover
 from apps.harness.engines.claude.deferred_calls import MAX_DEFERRALS
 from apps.harness.engines.claude.runtime_state import CLI_TOTAL_COST_KEY
+from apps.harness.engines.shared.retelling import BROKE_OFF
 from apps.harness.json_types import JsonObject
 from apps.harness.permissions.evaluator import PermissionEvaluator
-from apps.harness.tools import default_tool_registry
-from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
-from tests.apps.harness.engines.claude.claude_fixtures import (
-    FixtureSessionStore,
-    require_pinned_cli,
-)
 from tests.apps.harness.engines.claude.cli_fixtures import (
-    CliFixtureOptions,
     CliRun,
-    api_calls_message,
-    api_final_message,
-    run_local_cli_fixture,
 )
-from tests.apps.harness.support.fakes import FakeAccessor
+from tests.apps.harness.engines.claude.handover_fixtures import (
+    MovingTurn,
+    ScriptedModel,
+    bash,
+    question,
+    results,
+    said,
+)
 from tests.apps.harness.support.helpers import TERSE
-
-SESSION = "f0f3dbcf-3a0e-4a52-9b1e-6a1bb7ad5e22"
-QUESTION = "mcp__opencuria__question"
-ASK = PermissionEvaluator(global_rules={"bash": {"*": "allow", "* #ask": "ask"}})
-
-Call = tuple[str, dict[str, Any]]
-
-
-def _bash(name: str, more: str = "") -> Call:
-    """Return a call whose one effect is a line in the workspace's effects file."""
-    return "Bash", {"command": f"echo {name} >> effects; echo did {name}{more}"}
-
-
-def _question(text: str) -> Call:
-    options = [{"label": "yes"}, {"label": "no"}]
-    return QUESTION, {"questions": [{"question": text, "options": options}]}
-
-
-def _results(payload: dict[str, Any]) -> dict[str, str]:
-    """Return the text of every tool result in a request of the CLI."""
-    return {
-        str(block["tool_use_id"]): json.dumps(block.get("content"))
-        for message in payload["messages"]
-        if isinstance(message["content"], list)
-        for block in message["content"]
-        if block.get("type") == "tool_result"
-    }
-
-
-@dataclass
-class _Model:
-    """Makes the calls of its messages in turn and answers after the last one.
-
-    Told that a call was put off, it asks for it again under a new id.
-    """
-
-    messages: list[list[Call]]
-    asks_again: bool = True
-    name: str = "call"
-    #: Calls of each message it sent, by id.
-    sent: list[dict[str, Call]] = field(default_factory=list[dict[str, Call]])
-
-    def __call__(self, payload: dict[str, Any], number: int) -> bytes:
-        if not payload.get("tools"):
-            return api_final_message(f"side-{number}")
-        number = len(self.sent) + 1
-        results = _results(payload)
-        last = self.sent[-1] if self.sent else {}
-        assert last.keys() <= results.keys(), "every call has a result"
-        refused = [
-            call for key, call in last.items() if "hook deferred" in results[key]
-        ]
-        if refused and self.asks_again:
-            calls = refused
-        elif self.messages:
-            calls = self.messages.pop(0)
-        else:
-            return api_final_message(f"final-{number}")
-        made = {
-            f"{self.name}-{number}-{index}": call for index, call in enumerate(calls)
-        }
-        self.sent.append(made)
-        return api_calls_message(
-            f"msg-{self.name}-{number}", [(key, *call) for key, call in made.items()]
-        )
-
-
-@dataclass
-class _Turn:
-    """One turn of a session and the runs that work on it, one worker each."""
-
-    tmp_path: Path
-    model: Callable[[dict[str, Any], int], bytes]
-    store: FixtureSessionStore = field(default_factory=FixtureSessionStore)
-    runs: list[CliRun] = field(default_factory=list[CliRun])
-    requests: int = 0
-
-    async def work(self, **options: Unpack[CliFixtureOptions]) -> CliRun:
-        """Begin the turn, or go on with it where the last run left it."""
-        await require_pinned_cli()
-        begun = self.requests
-
-        def respond(payload: dict[str, Any], _number: int) -> bytes:
-            self.requests += 1
-            return self.model(payload, self.requests)
-
-        if self.runs:
-            left = self.runs[-1].result
-            options.setdefault("external_session_id", self.transcript)
-            if "prompt" not in options:
-                state = json.loads(json.dumps(left.handover))
-                options.setdefault("resume", state)
-                options["prompt"] = ""
-        options.setdefault("evaluator", ASK)
-        options.update(store=self.store, session_id=SESSION, responder=respond)
-        run = await run_local_cli_fixture(
-            self.tmp_path,
-            tool_name="",
-            tool_arguments={},
-            tools=default_tool_registry(),
-            **options,
-        )
-        assert self.requests > begun or run.result.finish_reason == HANDOVER_FINISH
-        self.runs.append(run)
-        return run
-
-    @property
-    def transcript(self) -> str:
-        return str(self.runs[-1].result.metadata["external_session_id"])
-
-    @property
-    def effects(self) -> list[str]:
-        written = self.tmp_path / "workspace" / "effects"
-        return written.read_text().split() if written.exists() else []
-
-    def shown(self) -> list[tuple[str, str]]:
-        """Return what the chat learned of the calls, in order."""
-        return [
-            (event["type"].removeprefix("tool_"), event["call_id"])
-            for run in self.runs
-            for event in run.events
-            if event["type"].startswith("tool_") and event["type"] != "tool_output"
-        ]
-
-    def outputs(self) -> dict[str, str]:
-        return {
-            event["call_id"]: event["output"]
-            for run in self.runs
-            for event in run.events
-            if event["type"] == "tool_completed"
-        }
 
 
 def _leaving(level: PauseLevel = PauseLevel.SAFE_POINT) -> PauseGate:
@@ -197,16 +57,16 @@ def _wait_for_user(gate: PauseGate) -> Callable[[], Awaitable[None]]:
     return wait
 
 
-def _drop_mark(turn: _Turn) -> None:
-    """Lose the entry that marks the deferred call from the stored transcript."""
-    for key, entries in turn.store.entries.items():
-        turn.store.entries[key] = [
-            entry for entry in entries if "hook_deferred_tool" not in json.dumps(entry)
-        ]
+def _drop_mark(turn: MovingTurn) -> None:
+    """Lose the entry that marks the deferred call from the transcript."""
+    lines = turn.transcript.read_text().splitlines(keepends=True)
+    kept = [line for line in lines if "hook_deferred_tool" not in line]
+    assert len(kept) < len(lines)
+    turn.transcript.write_text("".join(kept))
 
 
 async def test_a_call_moves_and_runs_once_under_its_id(tmp_path):
-    turn = _Turn(tmp_path, _Model([[_bash("one")], [_bash("two")]]))
+    turn = MovingTurn(tmp_path, ScriptedModel([[bash("one")], [bash("two")]]))
     first = await turn.work(pause=_leaving())
     assert first.result.finish_reason == HANDOVER_FINISH
     assert turn.effects == []
@@ -244,7 +104,7 @@ async def test_a_call_moves_and_runs_once_under_its_id(tmp_path):
 
 
 async def test_what_a_moved_turn_used_is_what_an_unmoved_one_uses(tmp_path):
-    def usage(turn: _Turn) -> tuple[Any, ...]:
+    def usage(turn: MovingTurn) -> tuple[Any, ...]:
         ends = [
             event
             for run in turn.runs
@@ -259,10 +119,10 @@ async def test_what_a_moved_turn_used_is_what_an_unmoved_one_uses(tmp_path):
             [event["tokens"] for event in ends],
         )
 
-    messages = [[_bash("one")], [_bash("two")]]
-    still = _Turn(tmp_path / "still", _Model(list(messages)))
+    messages = [[bash("one")], [bash("two")]]
+    still = MovingTurn(tmp_path / "still", ScriptedModel(list(messages)))
     await still.work()
-    moved = _Turn(tmp_path / "moved", _Model(list(messages)))
+    moved = MovingTurn(tmp_path / "moved", ScriptedModel(list(messages)))
     await moved.work(pause=_leaving())
     await moved.work(pause=_leaving())
     await moved.work()
@@ -275,20 +135,21 @@ async def test_what_a_moved_turn_used_is_what_an_unmoved_one_uses(tmp_path):
 
 async def test_the_next_turn_counts_only_its_own_cost(tmp_path):
     """The CLI counts the whole conversation; a moved turn does not begin anew."""
-    turn = _Turn(tmp_path, _Model([]))
+    turn = MovingTurn(tmp_path, ScriptedModel([]))
     before = (await turn.work()).result.metadata[CLI_TOTAL_COST_KEY]
-    turn.model = _Model([[_bash("one")]])
+    turn.model = ScriptedModel([[bash("one")]])
     known = {CLI_TOTAL_COST_KEY: before}
     await turn.work(prompt="Go on.", pause=_leaving(), engine_state=known)
     after = (await turn.work(engine_state=known)).result
+    assert turn.states[-1][CLI_TOTAL_COST_KEY] == pytest.approx(before)
     assert after.cost == pytest.approx(after.metadata[CLI_TOTAL_COST_KEY] - before)
     assert after.usage.total_tokens == 21, "two answers of the model"
 
 
 async def test_calls_refused_beside_the_first_go_on_under_their_ids(tmp_path):
     """The CLI keeps one call; the model asks for the others under new ids."""
-    calls = [_bash("one"), _bash("two"), _question("really?"), _bash("two")]
-    turn = _Turn(tmp_path, _Model([calls]))
+    calls = [bash("one"), bash("two"), question("really?"), bash("two")]
+    turn = MovingTurn(tmp_path, ScriptedModel([calls]))
     await turn.work(pause=_leaving())
     assert sorted(turn.shown()) == [("queued", f"call-1-{n}") for n in range(4)]
 
@@ -309,7 +170,9 @@ async def test_calls_refused_beside_the_first_go_on_under_their_ids(tmp_path):
 
 
 async def test_a_refused_call_the_model_drops_is_no_failure(tmp_path):
-    turn = _Turn(tmp_path, _Model([[_bash("one"), _bash("two")]], asks_again=False))
+    turn = MovingTurn(
+        tmp_path, ScriptedModel([[bash("one"), bash("two")]], asks_again=False)
+    )
     await turn.work(pause=_leaving())
     await turn.work()
     assert turn.effects == ["one"]
@@ -321,7 +184,7 @@ async def test_a_refused_call_the_model_drops_is_no_failure(tmp_path):
 @pytest.mark.parametrize("answer", ["once", "deny"])
 async def test_a_permission_is_waited_for_in_the_next_worker(tmp_path, mode, answer):
     """The call was asked for once; the answer decides it once."""
-    turn = _Turn(tmp_path, _Model([[("Bash", {"command": "ls . #ask"})]]))
+    turn = MovingTurn(tmp_path, ScriptedModel([[("Bash", {"command": "ls . #ask"})]]))
     gate = _leaving(PauseLevel.WAITING)
     first = await turn.work(pause=gate, permission_hook=_wait_for_user(gate), mode=mode)
     assert first.result.finish_reason == HANDOVER_FINISH
@@ -337,7 +200,7 @@ async def test_a_permission_is_waited_for_in_the_next_worker(tmp_path, mode, ans
 
 async def test_a_permission_outlives_a_rule_that_changed(tmp_path):
     """Whoever was asked decides, although the call would now pass unasked."""
-    turn = _Turn(tmp_path, _Model([[("Bash", {"command": "echo x #ask"})]]))
+    turn = MovingTurn(tmp_path, ScriptedModel([[("Bash", {"command": "echo x #ask"})]]))
     gate = _leaving(PauseLevel.WAITING)
     await turn.work(pause=gate, permission_hook=_wait_for_user(gate))
     second = await turn.work(
@@ -350,7 +213,7 @@ async def test_a_permission_outlives_a_rule_that_changed(tmp_path):
 
 async def test_what_was_approved_once_stays_approved(tmp_path):
     ask = ("Bash", {"command": "echo x #ask"})
-    turn = _Turn(tmp_path, _Model([[ask], [_bash("one")], [ask]]))
+    turn = MovingTurn(tmp_path, ScriptedModel([[ask], [bash("one")], [ask]]))
     gate = PauseGate()
     gate.begin()
 
@@ -366,7 +229,7 @@ async def test_what_was_approved_once_stays_approved(tmp_path):
 
 
 async def test_a_question_is_waited_for_in_the_next_worker(tmp_path):
-    turn = _Turn(tmp_path, _Model([[_question("really?")]]))
+    turn = MovingTurn(tmp_path, ScriptedModel([[question("really?")]]))
     gate = _leaving(PauseLevel.WAITING)
     await turn.work(pause=gate, question_hook=_wait_for_user(gate))
     assert turn.shown() == [("queued", "call-1-0"), ("started", "call-1-0")]
@@ -378,7 +241,7 @@ async def test_a_question_is_waited_for_in_the_next_worker(tmp_path):
 
 
 async def test_a_call_can_be_put_off_again_and_again(tmp_path):
-    turn = _Turn(tmp_path, _Model([[_bash("one"), _bash("two")]]))
+    turn = MovingTurn(tmp_path, ScriptedModel([[bash("one"), bash("two")]]))
     for _ in range(3):
         run = await turn.work(pause=_leaving())
         assert run.result.finish_reason == HANDOVER_FINISH
@@ -391,7 +254,7 @@ async def test_a_call_can_be_put_off_again_and_again(tmp_path):
 
 async def test_a_call_that_never_gets_to_run_ends_the_turn(tmp_path):
     """A run that is only handed around must not live for ever."""
-    turn = _Turn(tmp_path, _Model([[_bash("one")]]))
+    turn = MovingTurn(tmp_path, ScriptedModel([[bash("one")]]))
     await turn.work(pause=_leaving())
     state = json.loads(json.dumps(turn.runs[0].result.handover))
     state["pending"]["deferrals"] = MAX_DEFERRALS
@@ -402,14 +265,14 @@ async def test_a_call_that_never_gets_to_run_ends_the_turn(tmp_path):
 
 @pytest.mark.parametrize(
     "call",
-    [_question("really?"), ("Bash", {"command": "ls . #ask"})],
+    [question("really?"), ("Bash", {"command": "ls . #ask"})],
     ids=["question", "permission"],
 )
 async def test_a_call_that_waits_for_its_user_may_move_any_number_of_times(
     tmp_path, call
 ):
     """Each worker took it up; only the user takes long."""
-    turn = _Turn(tmp_path, _Model([[call]]))
+    turn = MovingTurn(tmp_path, ScriptedModel([[call]]))
 
     async def wait_and_leave(state: JsonObject | None) -> CliRun:
         gate = _leaving(PauseLevel.WAITING)
@@ -450,7 +313,7 @@ async def test_a_message_the_cli_had_not_read_moves_with_the_turn(tmp_path):
         gate.request(PauseLevel.SAFE_POINT)
         await gate.clearance()
 
-    turn = _Turn(tmp_path, _Model([[("Bash", {"command": "echo x #ask"})]]))
+    turn = MovingTurn(tmp_path, ScriptedModel([[("Bash", {"command": "echo x #ask"})]]))
     first = await turn.work(
         pause=gate, permission_hook=steer_while_the_call_waits, steering=steering
     )
@@ -472,7 +335,7 @@ async def test_a_subagent_finishes_before_the_turn_leaves(tmp_path):
         side = child if prompt in json.dumps(payload["messages"][0]) else main
         return side(payload, number)
 
-    main = _Model(
+    main = ScriptedModel(
         [
             [
                 (
@@ -485,11 +348,11 @@ async def test_a_subagent_finishes_before_the_turn_leaves(tmp_path):
                     },
                 )
             ],
-            [_bash("three")],
+            [bash("three")],
         ]
     )
-    child = _Model([[_bash("two")]], name="child")
-    turn = _Turn(tmp_path, model)
+    child = ScriptedModel([[bash("two")]], name="child")
+    turn = MovingTurn(tmp_path, model)
     gate = PauseGate()
     gate.begin()
     child_events: list[tuple[str, dict[str, Any]]] = []
@@ -520,17 +383,17 @@ async def test_a_background_task_ends_before_the_turn_leaves(tmp_path):
     wait = "until grep -q one effects; do sleep 0.1; done; sleep 0.5"
     messages = [
         [("Bash", background)],
-        [_bash("early")],
+        [bash("early")],
         [("Bash", {"command": wait})],
-        [_bash("two")],
+        [bash("two")],
     ]
-    turn = _Turn(tmp_path, _Model(messages))
+    turn = MovingTurn(tmp_path, ScriptedModel(messages))
     gate = PauseGate()
     gate.begin()
     model = turn.model
 
     def leave_with_the_task(payload: dict[str, Any], number: int) -> bytes:
-        if _results(payload):
+        if results(payload):
             gate.request(PauseLevel.ALWAYS)
         return model(payload, number)
 
@@ -543,81 +406,31 @@ async def test_a_background_task_ends_before_the_turn_leaves(tmp_path):
     assert turn.effects == ["early", "one", "two"]
 
 
-async def test_a_turn_the_next_worker_could_not_restore_ends_here(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setattr(handover, "MAX_MOVED_TRANSCRIPT_BYTES", 1000)
-    reported = asyncio.Event()
-
-    class Reporting(FixtureSessionStore):
-        async def append(self, key, entries):
-            await super().append(key, entries)
-            if "really?" in json.dumps(entries):
-                reported.set()
-
-    messages = [[_question("really?")], [_bash("one")]]
-    turn = _Turn(tmp_path, _Model(messages), store=Reporting())
-    gate = PauseGate()
-    gate.begin()
-
-    async def ask_to_leave() -> None:
-        await reported.wait()  # The CLI does so some time after its hook.
-        gate.request(PauseLevel.ALWAYS)
-        await gate.rest(asyncio.sleep(0), for_user=True)
-
-    run = await turn.work(pause=gate, question_hook=ask_to_leave)
-    assert (run.result.output, run.result.finish_reason) == ("fixture answer", "stop")
-    assert turn.effects == ["one"]
-
-
-@pytest.mark.parametrize("kind", ["text", "image"])
-async def test_media_that_is_not_stored_does_not_keep_the_turn(monkeypatch, kind):
-    monkeypatch.setattr(handover, "MAX_MOVED_TRANSCRIPT_BYTES", 1000)
-    engine, _, options, _ = bridge_case(FakeAccessor())
-    engine._reset_run_state()
-    source = {"type": "base64", "media_type": "image/png", "data": "A" * 2000}
-    entry = {"message": {"content": [{"type": kind, "source": source}]}}
-    engine._observe_frame({"type": "transcript_mirror", "entries": [entry]})
-    options.pause.begin()
-    options.pause.request(PauseLevel.ALWAYS)
-    options.pause.end()
-    assert engine.safe_point.leaving is (kind == "image")
-
-
 async def test_a_turn_that_ends_by_itself_ends_here(tmp_path):
-    turn = _Turn(tmp_path, _Model([]))
+    turn = MovingTurn(tmp_path, ScriptedModel([]))
     run = await turn.work(pause=_leaving())
     assert (run.result.output, run.result.handover) == ("fixture answer", None)
     assert run.result.finish_reason == "stop"
 
 
 async def test_a_new_message_does_not_carry_out_a_call_nobody_continues(tmp_path):
-    """The run of that call was given up; its session goes on."""
-    turn = _Turn(tmp_path, _Model([[_bash("one")]]))
+    """The run of that call was given up; its session goes on as after any other."""
+    turn = MovingTurn(tmp_path, ScriptedModel([[bash("one")]]))
     await turn.work(pause=_leaving())
+    left = turn.binding
+    assert not left.open
     second = await turn.work(prompt="Something else.")
     assert second.result.output == "fixture answer"
+    assert turn.binding == left
+    asked = next(item for item in second.requests if item.get("tools"))
+    assert "interrupted" in results(asked)["call-1-0"]
+    assert BROKE_OFF not in said(asked)
     assert turn.effects == []
     assert ("started", "call-1-0") not in turn.shown()
 
 
-async def test_a_turn_does_not_leave_without_its_transcript(tmp_path):
-    """What the CLI wrote last did not reach the store: the next worker is lost."""
-
-    class Forgetful(FixtureSessionStore):
-        async def append(self, key, entries):
-            await super().append(
-                key, [e for e in entries if "hook_deferred_tool" not in json.dumps(e)]
-            )
-
-    turn = _Turn(tmp_path, _Model([[_bash("one")]]), store=Forgetful())
-    with pytest.raises(HandoverFailedError, match="transcript is incomplete"):
-        await turn.work(pause=_leaving())
-    assert turn.effects == []
-
-
 async def test_a_turn_whose_call_is_lost_ends_instead_of_idling(tmp_path):
-    turn = _Turn(tmp_path, _Model([[_bash("one")]]))
+    turn = MovingTurn(tmp_path, ScriptedModel([[bash("one")]]))
     await turn.work(pause=_leaving())
     _drop_mark(turn)
     with pytest.raises(HandoverFailedError, match="lost the call"):
@@ -625,27 +438,22 @@ async def test_a_turn_whose_call_is_lost_ends_instead_of_idling(tmp_path):
     assert turn.effects == []
 
 
+async def test_a_turn_never_goes_on_without_its_session(tmp_path):
+    turn = MovingTurn(tmp_path, ScriptedModel([[bash("one")]]))
+    await turn.work(pause=_leaving())
+    turn.transcript.unlink()
+    opened: list[dict[str, Any]] = []
+    with pytest.raises(HandoverFailedError, match="its session is gone"):
+        await turn.work(opened=opened)
+    assert (opened, turn.effects) == ([], [])
+
+
 async def test_an_unreadable_state_starts_no_cli(tmp_path):
-    turn = _Turn(tmp_path, _Model([[_bash("one")]]))
+    turn = MovingTurn(tmp_path, ScriptedModel([[bash("one")]]))
     await turn.work(pause=_leaving())
     broken: JsonObject = {"step": "many"}
     with pytest.raises(HandoverStateError):
         await turn.work(resume=broken)
-    assert turn.effects == []
-
-
-async def test_a_store_that_fails_while_the_turn_pauses_ends_it(tmp_path):
-    """Nothing ran, so nothing is lost but the pause."""
-
-    class Failing(FixtureSessionStore):
-        async def append(self, key, entries):
-            await super().append(key, entries)
-            if "hook_deferred_tool" in json.dumps(entries):
-                raise ConnectionError("the store is gone")
-
-    turn = _Turn(tmp_path, _Model([[_bash("one")]]), store=Failing())
-    with pytest.raises(RuntimeError, match="transcript mirror failed"):
-        await turn.work(pause=_leaving())
     assert turn.effects == []
 
 
@@ -658,7 +466,7 @@ async def test_a_cancelled_turn_does_not_leave(tmp_path):
         waiting.set()
         await asyncio.Event().wait()
 
-    turn = _Turn(tmp_path, _Model([[("Bash", {"command": "echo x #ask"})]]))
+    turn = MovingTurn(tmp_path, ScriptedModel([[("Bash", {"command": "echo x #ask"})]]))
     running = asyncio.create_task(turn.work(pause=gate, permission_hook=wait_for_user))
     await asyncio.wait_for(waiting.wait(), 30)
     running.cancel()

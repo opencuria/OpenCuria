@@ -10,11 +10,11 @@ import pytest
 
 from apps.harness.engines.codex import departure
 from apps.harness.engines.codex.departure import TurnDeparture
+from apps.harness.engines.codex.home import OpenCalls
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
 from apps.harness.engines.codex.safe_point import SafePoint
-from apps.harness.engines.codex.session_store import OpenCalls
 
-FOUND = OpenCalls(calls={}, scripts=0, carried_out=[], fits=True)
+FOUND = OpenCalls(calls={}, scripts=0, carried_out=[])
 TURN = {"threadId": "thread", "turnId": "turn"}
 
 

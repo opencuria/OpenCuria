@@ -57,7 +57,6 @@ async def test_usage_streams_current_context_without_counting_history_twice(
     for _ in range(2):
         await runtime._notification(notification())
     assert runtime.stream.usage == Usage(200, 100, 300)
-    assert runtime.stream.usage_total["totalTokens"] == 1500
     context = {
         "prompt_tokens": 400,
         "completion_tokens": 100,
@@ -117,10 +116,10 @@ async def test_invalid_usage_does_not_clear_previous_snapshots(
     runtime, events = engine
     await runtime._notification(notification())
     stream = runtime.stream
-    previous = stream.usage, stream.usage_total, stream.context_usage
+    previous = stream.usage, stream.context_usage
     events.clear()
     await runtime._notification(
         notification(tokenUsage={"total": invalid, "last": invalid})
     )
-    assert (stream.usage, stream.usage_total, stream.context_usage) == previous
+    assert (stream.usage, stream.context_usage) == previous
     assert events == []

@@ -120,8 +120,10 @@ def test_list_conversations_service_projects_public_engine(
         workspace=conv_setup["owned"],
         organization_id=conv_setup["org"].id,
         harness_id=harness_id,
-        engine_state={"connection_id": "private-connection"},
-        external_session_id="private-external-session",
+        engine_state={
+            "connection_id": "private-connection",
+            "session": {"id": "private-external-session", "open": False},
+        },
     )
 
     rows = ConversationService().list_conversations(

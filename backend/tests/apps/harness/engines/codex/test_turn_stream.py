@@ -40,10 +40,7 @@ class Recorder:
 
 
 def _stream(
-    recorder: Recorder,
-    usage_total: dict[str, Any] | None = None,
-    *,
-    resumed: CodexState | None = None,
+    recorder: Recorder, *, resumed: CodexState | None = None
 ) -> CodexTurnStream:
     projector = CodexEventProjector(
         emit=recorder.emit,
@@ -55,7 +52,6 @@ def _stream(
         send=recorder.send,
         projector=projector,
         secret_values=[SECRET],
-        usage_total=usage_total,
         resumed=resumed,
     )
 
@@ -220,7 +216,8 @@ async def test_tool_items_reach_the_projector_until_the_item_limit(
 
 async def test_turn_usage_is_the_difference_to_the_thread_baseline() -> None:
     recorder = Recorder()
-    stream = _stream(recorder, usage_total=_snapshot(100, 10, 110))
+    stream = _stream(recorder)
+    stream.count_from(_snapshot(100, 10, 110))
     await stream.notification(
         "thread/tokenUsage/updated",
         {"tokenUsage": {"total": _snapshot(130, 25, 155)}},
@@ -228,7 +225,6 @@ async def test_turn_usage_is_the_difference_to_the_thread_baseline() -> None:
     assert stream.usage == Usage(
         prompt_tokens=30, completion_tokens=15, total_tokens=45
     )
-    assert stream.usage_total == _snapshot(130, 25, 155)
     assert recorder.sent == []
     await stream.notification(
         "thread/tokenUsage/updated", {"tokenUsage": {"total": _snapshot(5, 5, 10)}}
@@ -306,7 +302,8 @@ async def test_only_a_plan_without_steps_clears_the_todo_list() -> None:
 async def test_a_turn_from_another_worker_goes_on_with_its_text_and_usage() -> None:
     recorder = Recorder()
     before = CodexState("thread", "note", Usage(10, 5, 15, 0.0), output="Before. ")
-    stream = _stream(recorder, _snapshot(110, 55, 165), resumed=before)
+    stream = _stream(recorder, resumed=before)
+    stream.count_from(_snapshot(110, 55, 165))
     assert stream.output() == "Before. "
     assert stream.usage == before.usage
     await stream.notification(
@@ -324,10 +321,9 @@ async def test_a_turn_from_another_worker_goes_on_with_its_text_and_usage() -> N
 async def test_the_total_a_thread_was_resumed_with_is_not_used_again() -> None:
     """It lacks what Codex did not report before the interrupt."""
     before = CodexState("thread", "note", Usage(20, 10, 30, 0.0))
-    stream = _stream(Recorder(), _snapshot(110, 55, 165), resumed=before)
+    stream = _stream(Recorder(), resumed=before)
     stream.count_from(_snapshot(100, 50, 150))
     assert stream.usage == before.usage
-    assert stream.usage_total == _snapshot(100, 50, 150)
     await stream.notification(
         "thread/tokenUsage/updated", {"tokenUsage": {"total": _snapshot(110, 55, 165)}}
     )
@@ -343,7 +339,6 @@ async def test_a_response_counts_once_when_the_turn_leaves() -> None:
     late = {"tokenUsage": {"total": _snapshot(31, 16, 47)}}
     await stream.notification("thread/tokenUsage/updated", late)
     assert stream.usage == Usage(31, 16, 47)
-    assert stream.usage_total == _snapshot(10, 5, 15), "the thread tells it again"
 
 
 async def test_a_turn_that_leaves_shows_no_text_it_does_not_finish() -> None:

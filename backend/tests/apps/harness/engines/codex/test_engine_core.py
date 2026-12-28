@@ -12,26 +12,29 @@ import pytest
 from apps.harness.contracts.message_skills import MessageSkills
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
 from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.tools import default_tool_registry
 from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.contracts.steering_fixtures import recording_channel
 from tests.apps.harness.engines.codex.codex_fixtures import (
     RESUME_PROMPT,
     QueueStream,
+    extension_registry,
     fixture_cancelled_run,
     fixture_run,
     no_server_requests,
 )
+from tests.apps.harness.engines.codex.handover_fixtures import MovingTurn, ScriptedModel
 from tests.apps.harness.support.helpers import poll_until
 
 
-async def test_real_codex_managed_tool_checkpoint_cold_resume(tmp_path):
+async def test_real_codex_goes_on_in_its_thread(tmp_path):
     result, events, accessor, requests, permissions, state = await fixture_run(
         tmp_path, resume=True
     )
     assert result.output == "Local done."
     assert result.usage.total_tokens > 0
     assert not permissions
-    assert not state["codex_dirty"]
+    assert not state["session"]["open"]
     assert sum(e["type"] == "tool_completed" for e in events) == 2, events
     deltas = [e["delta"] for e in events if e["type"] == "part_updated"]
     assert sum("text" in delta for delta in deltas) == 2
@@ -238,26 +241,35 @@ async def test_real_codex_code_mode_script_failure_is_returned(tmp_path: Path) -
     assert "local script failure" in json.dumps(requests[-1]["input"])
     assert not any(e["type"] == "tool_started" for e in events)
     assert not accessor.path("/workspace/note.txt").exists()
-    assert not state["codex_dirty"]
+    assert not state["session"]["open"]
 
 
-@pytest.mark.parametrize("fail_checkpoint", [False, True])
-async def test_real_codex_cancel_interrupts_then_releases_process(
-    tmp_path, fail_checkpoint
-):
+async def test_real_codex_cancel_interrupts_then_releases_process(tmp_path):
     _events, accessor, state = await fixture_cancelled_run(
         tmp_path,
         tool="exec_command",
         args={"cmd": "sleep 30", "yield_time_ms": 1000},
-        fail_checkpoint=fail_checkpoint,
     )
     assert "release" in accessor.actions
     assert all(stream.process.returncode is not None for stream in accessor.streams)
-    assert state["codex_dirty"] is fail_checkpoint
+    assert not state["session"]["open"], "Codex told how the turn ended"
+
+
+async def test_real_codex_keeps_the_tools_its_thread_began_with(tmp_path):
+    """Plugins that changed since then never break its next turn."""
+    async with MovingTurn(tmp_path, ScriptedModel([])) as turn:
+        first = await turn.work(prompt="Hello.", registry=default_tool_registry())
+        began_with = turn.state["codex_dynamic_tools"]
+        assert "question" in began_with
+        later = await turn.work(prompt="Go on.", registry=extension_registry())
+        assert later.result.output == "Done."
+        assert turn.state["codex_dynamic_tools"] == began_with
+    assert "mcp_test_write" not in first.engine.allowed | later.engine.allowed
+    assert later.engine.allowed == first.engine.allowed
 
 
 async def test_real_codex_plan_build_plan_same_thread(tmp_path):
-    """Cold resumes retain primary tool signatures while edit policy changes."""
+    """Resumes retain primary tool signatures while edit policy changes."""
     result, events, accessor, _requests, permissions, state = await fixture_run(
         tmp_path,
         agent="plan",
@@ -269,7 +281,7 @@ async def test_real_codex_plan_build_plan_same_thread(tmp_path):
     assert sum(e["type"] == "tool_completed" for e in events) == 1
     assert sum(e["type"] == "tool_error" for e in events) == 2
     assert accessor.path("/workspace/note.txt").read_text() == "codex local test"
-    assert not state["codex_dirty"]
+    assert not state["session"]["open"]
 
 
 async def test_real_codex_general_native_shell_under_plan_parent(tmp_path):

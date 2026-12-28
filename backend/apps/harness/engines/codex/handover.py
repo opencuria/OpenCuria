@@ -1,25 +1,21 @@
 """Pause a Codex turn between two steps and go on with it in another worker.
 
-Codex is interrupted while nothing runs. Its thread is stored as after every
-turn; the next worker resumes it with a new turn that begins with a note to the
-model instead of a message. What the chat shows of open calls goes on, too.
+Codex is interrupted while nothing runs. The next worker resumes its thread with a
+new turn that begins with a note to the model instead of a message. What the chat
+shows of open calls goes on, too.
 """
 
 from __future__ import annotations
 
 import asyncio
-import math
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
-
-import structlog
 
 from apps.harness.contracts.engine import RunResult
 from apps.harness.contracts.handover import HANDOVER_FINISH, HandoverFailedError
 from apps.harness.engines.shared.tasks import insist
 from apps.harness.providers.base import Usage
-from common.database_outages import outlast_outage
 
 from .activity import TurnActivity
 from .carry import CodexState, pack_turn
@@ -27,13 +23,11 @@ from .continuation import continuation_note
 from .departure import TurnDeparture
 from .engine_base import CodexEngineBase
 from .hold import TurnHold
+from .home import OpenCalls, read_open_calls
 from .protocol import CodexProtocol
 from .safe_point import SafePoint
-from .session_store import OpenCalls, read_open_calls
 from .steers import SteerFeed
 from .turn import TurnLaunch, TurnProcess
-
-log = structlog.get_logger(__name__)
 
 #: Seconds until every call of a turn that leaves was put off.
 HAND_IN_SECONDS = 30.0
@@ -44,6 +38,7 @@ class CodexHandover(CodexEngineBase):
 
     def _watch_departure(self, launch: TurnLaunch, rpc: CodexProtocol) -> TurnDeparture:
         """Let the turn leave this worker when that is asked for and possible."""
+        home = self.session.home
         activity = TurnActivity(
             self.thread_id,
             self.turn_id,
@@ -53,10 +48,10 @@ class CodexHandover(CodexEngineBase):
         return TurnDeparture(
             SafePoint(
                 self.opts.pause,
-                TurnHold(rpc, self.accessor, launch.home, launch.native_cwd),
+                TurnHold(rpc, self.accessor, home, launch.native_cwd),
                 activity,
                 rpc,
-                partial(read_open_calls, self.accessor, launch.home, self.thread_id),
+                partial(read_open_calls, self.accessor, home, self.thread_id),
             ),
             rpc,
             {"threadId": self.thread_id, "turnId": self.turn_id},
@@ -67,12 +62,6 @@ class CodexHandover(CodexEngineBase):
         self, activity: TurnActivity, found: OpenCalls
     ) -> None:
         """Write down what the next worker needs before the turn is interrupted."""
-        try:
-            # Until the checkpoint is stored, the chat is all that is left.
-            await outlast_outage(self._forget_thread, seconds=math.inf)
-        except Exception:
-            # The checkpoint binds the thread anyway, or fails the same way.
-            log.warning("codex_thread_not_forgotten", exc_info=True, secret_safe=True)
         async with asyncio.timeout(HAND_IN_SECONDS):
             await self.invoker.hand_in()
         self.stream.leave(
@@ -109,8 +98,10 @@ class CodexHandover(CodexEngineBase):
         )
         return replace(result, finish_reason=HANDOVER_FINISH, handover=pack_turn(state))
 
-    async def _store_departed(self, launch: TurnLaunch, process: TurnProcess) -> None:
-        """Checkpoint the interrupted turn once its process has ended.
+    async def _end_departed(self, process: TurnProcess) -> None:
+        """End the process of an interrupted turn, which goes on elsewhere.
+
+        Should nobody go on with it, its thread is as good as after any other end.
 
         Raises:
             HandoverFailedError: When the turn ends here instead.
@@ -120,7 +111,7 @@ class CodexHandover(CodexEngineBase):
             await process.server.close()
             await insist(lease.aclose)
             await self._owner(lease, "released")
-            await insist(partial(self._checkpoint, launch.home))
         except Exception as exc:
             await self.invoker.finish_abandoned()
-            raise HandoverFailedError("its conversation could not be stored") from exc
+            raise HandoverFailedError("its process could not be ended") from exc
+        await self.session.settle()

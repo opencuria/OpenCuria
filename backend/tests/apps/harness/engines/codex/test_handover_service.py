@@ -15,9 +15,8 @@ from asgiref.sync import sync_to_async
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.agents.definitions import AGENT_DEFINITIONS
 from apps.harness.contracts.runs import NewSession
-from apps.harness.engines.codex.continuation import BROKE_OFF
+from apps.harness.engines.shared.retelling import BROKE_OFF
 from apps.harness.models.commands import HarnessExecutionHeartbeat
-from apps.harness.models.engine_runs import HarnessTranscriptBatch
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.repositories.engine_runs import INTERRUPTED_ERROR
 from tests.apps.harness.engines.codex.codex_fixtures import PINNED, ByteStream
@@ -153,8 +152,7 @@ async def test_a_turn_shows_the_same_wherever_it_goes_on(
     # Codex begins the calls of one step at the same time.
     assert ("tool", '{"answers": [["yes"]]}') in parts[1:3]
     await chat.arefresh_from_db()
-    assert chat.engine_state["codex_dirty"] is False
-    assert await HarnessTranscriptBatch.objects.filter(session=chat).acount() == 1
+    assert chat.engine_state["session"]["open"] is False
 
 
 async def test_a_turn_stopped_between_two_workers_goes_on_with_a_message(
@@ -171,15 +169,15 @@ async def test_a_turn_stopped_between_two_workers_goes_on_with_a_message(
     answer = await answer_of(chat)
     assert (answer.finish, answer.session.status) == ("aborted", "idle")
     await chat.arefresh_from_db()
-    thread = chat.external_session_id
-    assert (bool(thread), chat.engine_state["codex_dirty"]) == (True, False)
+    thread = chat.engine_state["session"]
+    assert (bool(thread["id"]), thread["open"]) == (True, False)
 
     await new.service.start_run(chat, "Go on.", office.options(chat))
     await new.allow(await pending_permission(chat))
     answer = await new.finished(chat)
     assert (answer.finish, answer.error) == ("stop", "")
     await chat.arefresh_from_db()
-    assert chat.external_session_id == thread
+    assert chat.engine_state["session"] == thread
     assert (desk / "effects").read_text().split() == ["one", "three"]
 
 
@@ -190,13 +188,13 @@ async def test_a_chat_goes_on_after_its_worker_was_killed(
     model: ScriptedModel,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The Codex of the dead worker ends before a new one begins a new thread."""
+    """The Codex of the dead worker ends before a new one goes on in its thread."""
     old = await office.open()
     chat = await _begin(office, old)
     await pending_question(chat)
     await chat.arefresh_from_db()
-    lost = chat.external_session_id
-    assert (bool(lost), chat.engine_state["codex_dirty"]) == (True, True)
+    lost = chat.engine_state["session"]
+    assert (bool(lost["id"]), lost["open"]) == (True, True)
     left, open_process = workspace.streams[-1], workspace.open_process
     assert left.process.returncode is None
 
@@ -222,8 +220,6 @@ async def test_a_chat_goes_on_after_its_worker_was_killed(
     )
     assert (desk / "effects").read_text().split() == ["one", "three"]
     await chat.arefresh_from_db()
-    assert chat.external_session_id not in {"", lost}
-    assert chat.engine_state["codex_dirty"] is False
-    assert await HarnessTranscriptBatch.objects.filter(session=chat).acount() == 1
-    told = str(model.requests[1]["input"][-1])
+    assert chat.engine_state["session"] == {"id": lost["id"], "open": False}
+    told = str(model.requests[1]["input"])
     assert all(text in told for text in ("One. ", "echo one", BROKE_OFF))

@@ -1,4 +1,4 @@
-"""Tests for resolving the captured account and state store of external engine runs."""
+"""Tests for resolving the captured account of external engine runs."""
 
 from __future__ import annotations
 
@@ -13,16 +13,14 @@ from apps.harness.access.base import RunnerAccessorError, RuntimeArtifactDamaged
 from apps.harness.contracts.engine import EventNotStoredError
 from apps.harness.contracts.handover import HandoverFailedError, HandoverStateError
 from apps.harness.engines import external_runtime
-from apps.harness.engines.claude.errors import ClaudeTranscriptError
-from apps.harness.engines.claude.session_store import HarnessClaudeSessionStore
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
 from apps.harness.engines.codex.errors import CodexRecoveryError
-from apps.harness.engines.codex.session_store import CodexSessionStore
 from apps.harness.engines.connections import AuthConfiguration
 from apps.harness.engines.external_runtime import (
     ExternalRuntime,
     prepare_external_runtime,
 )
+from apps.harness.engines.shared.session import SessionRefusedError
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts import chatgpt_credentials
 from common.database_outages import outlast_outage
@@ -31,12 +29,6 @@ from common.exceptions import AuthenticationError
 ORG = uuid.UUID(int=7)
 CLAUDE_ACCOUNT = "11111111-1111-1111-1111-111111111111"
 CODEX_CONNECTION = uuid.UUID(int=9)
-EXTERNAL = "22222222-2222-2222-2222-222222222222"
-
-
-class Ownership:
-    run_id = uuid.UUID(int=3)
-    owner_token = uuid.UUID(int=4)
 
 
 class Run:
@@ -70,15 +62,12 @@ class Run:
             session=session,
             organization_id=ORG,
             context=context,
-            ownership=Ownership(),
             ensure_current=self.ensure_current,
         )
 
 
-def _session(model: str = "sonnet", external: str = EXTERNAL) -> HarnessSession:
-    return HarnessSession(
-        id=uuid.uuid4(), model=model, external_session_id=external, engine_state={}
-    )
+def _session(model: str = "sonnet") -> HarnessSession:
+    return HarnessSession(id=uuid.uuid4(), model=model, engine_state={})
 
 
 def _context(**accounts: str) -> dict[str, Any]:
@@ -96,9 +85,8 @@ async def test_unknown_engines_are_refused() -> None:
 
 async def test_claude_runs_use_the_captured_account() -> None:
     run = Run()
-    session = _session(external=f" {EXTERNAL} ")
     runtime = await run.prepare(
-        "claude", session, _context(**{"claude-agent": CLAUDE_ACCOUNT})
+        "claude", _session(), _context(**{"claude-agent": CLAUDE_ACCOUNT})
     )
     assert run.log == [
         ("use", "turn-1", CLAUDE_ACCOUNT),
@@ -108,9 +96,6 @@ async def test_claude_runs_use_the_captured_account() -> None:
     assert runtime.engine_options == {
         "auth_env": {"ANTHROPIC_API_KEY": "claude-secret-token"}
     }
-    store = runtime.session_store
-    assert isinstance(store, HarnessClaudeSessionStore)
-    assert (store.session_id, store.external_session_id) == (session.id, EXTERNAL)
     assert runtime.redact_error("failed with claude-secret-token") == (
         "failed with [redacted]"
     )
@@ -161,13 +146,6 @@ async def test_codex_api_key_runs_resolve_the_snapshot(monkeypatch) -> None:
     runtime = await run.prepare("codex", session, _context(openrouter="acct-r"))
     assert resolved == [(ORG, 5, {"openrouter": "acct-r"}, session.model)]
     assert run.log == [("use", "turn-1", "acct-r"), ("current",)]
-    store = runtime.session_store
-    assert isinstance(store, CodexSessionStore)
-    assert (store.session_id, store.external_session_id) == (session.id, EXTERNAL)
-    assert (store.run_id, store.owner_token) == (
-        Ownership.run_id,
-        Ownership.owner_token,
-    )
     assert runtime.default_model == "chatgpt/gpt-6.3-astra"
     assert runtime.engine_options["auth"] is runtime.auth
     assert callable(runtime.engine_options["refresh_auth"])
@@ -298,7 +276,6 @@ async def test_a_lost_run_never_uses_refreshed_tokens(monkeypatch) -> None:
 def test_diagnostics_are_bounded_and_recovery_errors_public_only() -> None:
     runtime = ExternalRuntime(
         auth=AuthConfiguration(auth_type="api_token", token="t"),
-        session_store=HarnessClaudeSessionStore(session_id=uuid.uuid4()),
         default_model="sonnet",
         engine_options={},
     )
@@ -306,8 +283,8 @@ def test_diagnostics_are_bounded_and_recovery_errors_public_only() -> None:
     assert runtime.recovery_message(CodexRecoveryError("Start a new chat")) == (
         "Start a new chat"
     )
-    transcript = ClaudeTranscriptError("transcript missing")
-    assert runtime.recovery_message(transcript) == str(transcript)
+    refused = SessionRefusedError("Codex")
+    assert runtime.recovery_message(refused) == str(refused)
     damaged = RuntimeArtifactDamagedError("claude-agent")
     assert runtime.recovery_message(damaged) == str(damaged)
     for failure in (
