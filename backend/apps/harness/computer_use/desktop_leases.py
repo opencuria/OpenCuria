@@ -18,6 +18,9 @@ log = structlog.get_logger(__name__)
 #: Seconds between the renewals of a lease, and before one is repeated.
 RENEW_SECONDS = 45.0
 RETRY_SECONDS = 5.0
+#: How long to wait for its status: a runner that restarts is back by then, and it
+#: keeps the lease and the processes that belong to it.
+PROBE_SECONDS = 30.0
 #: How long a runner keeps a lease without a renewal if it does not say so.
 LEASE_TTL = 180.0
 
@@ -166,6 +169,12 @@ class DesktopLease:
         """Fail closed after renewal rejection or closure."""
         if self.closed or not self.healthy or not self.attempted:
             raise RuntimeError("Desktop lease is not healthy")
+
+    async def probe(self) -> dict[str, Any]:
+        """Ask the runner about the lease, also when it restarts for an update."""
+        return await asyncio.wait_for(
+            self.accessor.desktop_action("lease_status", self.claim()), PROBE_SECONDS
+        )
 
     def _ttl(self) -> float:
         """Return how long the runner keeps the lease without a renewal."""

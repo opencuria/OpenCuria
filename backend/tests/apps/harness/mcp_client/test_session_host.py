@@ -13,6 +13,7 @@ import pytest
 
 from apps.harness.access.base import RunnerAccessorError, WorkspaceByteStream
 from apps.harness.access.process_launch import ProcessStreamLaunch
+from apps.harness.computer_use import desktop_leases
 from apps.harness.mcp_client import session_host
 from apps.harness.mcp_client.runtime import McpRuntime, RunScope
 from apps.harness.mcp_client.session_host import (
@@ -623,9 +624,41 @@ async def test_a_run_waits_for_a_runner_that_restarts_and_keeps_the_host(
     assert host_of() is old
 
 
+async def test_a_run_that_ends_while_the_runner_restarts_keeps_the_host(
+    world, monkeypatch
+):
+    """Without the runner nobody can tell the server that the turn is over."""
+    await run(world, plan=lambda r: r.js("x = 1"))
+    old, ask = host_of(), world.accessor.desktop_action
+    runner = SimpleNamespace(back=False)
+    [process] = world.processes
+    end_turn = old.connection.notify_turn_ended
+
+    async def back_after_a_moment(action, *args):
+        if action == "lease_status" and not runner.back:
+            await asyncio.sleep(0.1)
+            runner.back = True
+        return await ask(action, *args)
+
+    async def end_turn_there(*args):
+        old.connection.healthy = old.connection.healthy and runner.back
+        await end_turn(*args)
+
+    async def answer(_run):
+        runner.back = False
+        monkeypatch.setattr(old.connection, "notify_turn_ended", end_turn_there)
+        monkeypatch.setattr(world.accessor, "desktop_action", back_after_a_moment)
+
+    await run(world, turn="turn-2", plan=answer)
+    third = await run(world, turn="turn-3", plan=lambda r: r.js("x"))
+    assert third.value == "1"
+    assert host_of() is old
+    assert ("turn-2", "Stop") in process.turn_events()
+
+
 async def test_a_runner_that_stays_away_does_not_hold_a_run(world, monkeypatch):
     await run(world, plan=lambda r: r.js("x = 1"))
-    monkeypatch.setattr(session_host, "LEASE_PROBE_SECONDS", 0.01)
+    monkeypatch.setattr(desktop_leases, "PROBE_SECONDS", 0.01)
 
     async def silent(*_args):
         await asyncio.Event().wait()

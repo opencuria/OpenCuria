@@ -18,7 +18,7 @@ import asyncio
 import math
 import uuid
 from collections.abc import AsyncGenerator, Mapping
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -738,8 +738,12 @@ class McpServerConnection:
             return
         self._finished = True
         with anyio.CancelScope(shield=True):
-            await self.notify_turn_ended()
             lease = self.desktop_lease
+            if lease is not None and self.policy.on_run_end and self.healthy:
+                # A runner that restarts takes longer than the server may.
+                with suppress(*ACCESSOR_FAILURES):
+                    await lease.probe()
+            await self.notify_turn_ended()
             if not self._recording_path or lease is None:
                 return
             try:
