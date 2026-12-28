@@ -34,7 +34,8 @@ function onSubtaskStarted(
   // Same-workspace refresh must not flash the skeleton over the parent chat:
   // `fetchSessions` only sets `loading` on the true initial load (store-level
   // guard), and the container hides the skeleton while messages exist.
-  void harness.fetchSessions(workspaceId)
+  // Afresh: a list from before the subtask does not have its chat.
+  void harness.fetchSessions(workspaceId, true)
   void harness.fetchParts(data.child_session_id)
 }
 
@@ -106,12 +107,12 @@ export function useHarnessEvents(workspaceId: () => string) {
   function reconcileActiveSession(): void {
     const sessionId = harness.activeSessionId
     if (!sessionId) return
-    void harness.fetchSessions(workspaceId()).then(() => {
+    // Both afresh: a load from before the interruption may end before what was missed.
+    void harness.fetchSessions(workspaceId(), true).then(() => {
       if (harness.activeSessionId !== sessionId) return
       const latest = harness.sessions.find((item) => item.id === sessionId)
       if (!latest) return
       harness.handleSessionStatus(sessionId, latest.status)
-      // A load from before the interruption may end before what was missed.
       void harness.fetchParts(sessionId, true, true)
       void harness.fetchTodos(sessionId)
       // Pending permission/question state is authoritative in parts responses.

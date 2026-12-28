@@ -115,6 +115,8 @@ export abstract class ChatStore {
     HarnessPermissionRequest
   >();
   protected readonly questionsById = new Map<string, HarnessQuestionRequest>();
+  /** Requests of both kinds that are settled; a late response may list them. */
+  protected readonly settledGates = new Set<string>();
   /** Queued steers and scheduled messages per session (server snapshots). */
   protected readonly steersBySession = new Map<string, HarnessSteer[]>();
   protected readonly scheduledBySession = new Map<
@@ -669,6 +671,7 @@ export abstract class ChatStore {
     const scope: GateScope = {
       sessions: new Set(collectDescendantSessionIds(sessionId, this.sessions)),
       knownGates,
+      settledGates: this.settledGates,
       agentOf: (id) => this.sessions.find((item) => item.id === id)?.agent_name,
     };
     syncTimelineGates(this.permissionsById, timeline.permissions, scope);

@@ -15,6 +15,8 @@ export interface GateScope {
   sessions: ReadonlySet<string>;
   /** Gates known when the request began. */
   knownGates: ReadonlySet<string>;
+  /** Gates that are settled for good, however old the response is. */
+  settledGates: ReadonlySet<string>;
   /** Agent of a session, for gates that do not name theirs. */
   agentOf: (sessionId: string) => string | undefined;
 }
@@ -22,7 +24,6 @@ export interface GateScope {
 /**
  * Replaces the pending gates of `scope` that were known when the request began
  * with those of a timeline response, which is authoritative for exactly them.
- * One that was settled since stays settled: the response is older than that.
  */
 export function syncTimelineGates<T extends Gate>(
   gates: Map<string, T>,
@@ -32,6 +33,7 @@ export function syncTimelineGates<T extends Gate>(
   const listed = incoming.filter(
     ({ session_id: sessionId, request_id: id }) =>
       scope.sessions.has(sessionId) &&
+      !scope.settledGates.has(id) &&
       (gates.has(id) || !scope.knownGates.has(id)),
   );
   for (const [id, request] of gates) {

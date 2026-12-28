@@ -80,6 +80,9 @@ function forwardActions(resolve: () => HarnessActions): HarnessActions {
     },
     trackUserTurn: (sessionId, request) => resolve().trackUserTurn(sessionId, request),
     upsertSession: (session) => resolve().upsertSession(session),
+    noteChange: (...args) => {
+      resolve().noteChange(...args)
+    },
     changeSession: (...args) => {
       resolve().changeSession(...args)
     },

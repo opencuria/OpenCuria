@@ -187,7 +187,7 @@ describe('useHarnessEvents', () => {
     expect(harness.fetchSessions).not.toHaveBeenCalled()
     emit('harness.subtask_started', { ...SUBTASK, child_session_id: 'child' })
     expect(harness.handleSubtaskStarted).toHaveBeenCalledTimes(2)
-    expect(harness.fetchSessions).toHaveBeenCalledWith('ws-1')
+    expect(harness.fetchSessions).toHaveBeenCalledWith('ws-1', true)
     expect(harness.fetchParts).toHaveBeenCalledWith('child')
   })
 
@@ -199,6 +199,7 @@ describe('useHarnessEvents', () => {
     await Promise.resolve()
     expect(harness.handleSessionStatus).toHaveBeenCalledWith('s1', 'busy')
     // Afresh: a load from before the interruption is not enough.
+    expect(harness.fetchSessions).toHaveBeenCalledWith('ws-1', true)
     expect(harness.fetchParts).toHaveBeenCalledWith('s1', true, true)
     harness.handleSessionStatus.mockClear()
     harness.fetchSessions.mockImplementationOnce(() => {

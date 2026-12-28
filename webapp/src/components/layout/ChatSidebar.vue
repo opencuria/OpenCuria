@@ -256,7 +256,8 @@ function conversationListeners(): (() => void)[] {
     }),
     onReconnect(() => {
       void workspaceStore.fetchWorkspaces()
-      void conversationStore.fetchConversations()
+      // Afresh: a list from before the interruption is not enough.
+      conversationStore.scheduleAttentionRefresh()
     }),
     onEvent('harness.session_status', (data) => {
       conversationStore.updateSessionStatus(

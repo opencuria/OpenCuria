@@ -90,6 +90,7 @@ export abstract class ChatSync extends ChatStore {
       this.todosBySession,
       this.permissionsById,
       this.questionsById,
+      this.settledGates,
       this.steersBySession,
       this.scheduledBySession,
       this.steerRevisions,

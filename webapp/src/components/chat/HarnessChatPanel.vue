@@ -314,7 +314,7 @@ const { resolving, answeringQuestion } = gates
 function handleOpenSubtask(childSessionId: string): void {
   harness.setActiveSession(childSessionId)
   if (!harness.sessions.some((session) => session.id === childSessionId)) {
-    void harness.fetchSessions(props.workspaceId)
+    void harness.fetchSessions(props.workspaceId, true)
   }
 }
 

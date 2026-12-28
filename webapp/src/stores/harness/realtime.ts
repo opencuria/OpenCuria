@@ -176,6 +176,16 @@ function createSessionStatus(state: HarnessState, harness: HarnessActions, turns
     harness.changeSession(session, change)
   }
 
+  /** The list that brings the chat may be on its way with the status from before. */
+  function noteUnlisted(sessionId: string, status: HarnessSession['status']): void {
+    harness.noteChange(
+      sessionId,
+      status === 'busy'
+        ? { status, summary: '' }
+        : { status, unread: viewingSessionId.value !== sessionId },
+    )
+  }
+
   function startTurn(sessionId: string, session?: HarnessSession, extras?: StatusExtras): void {
     // Already-completed parts are immutable history and remain detail-loadable
     // while the new turn runs; never invalidate their in-flight hydration.
@@ -213,6 +223,7 @@ function createSessionStatus(state: HarnessState, harness: HarnessActions, turns
     if (harness.isDiscardedMessage(sessionId, extras?.message_id)) return
     const session = sessions.value.find((s) => s.id === sessionId)
     if (session) applyToSession(session, status, extras)
+    else noteUnlisted(sessionId, status)
     if (status === 'busy') startTurn(sessionId, session, extras)
     else settleTurn(sessionId, session, extras)
   }
@@ -222,13 +233,14 @@ function createSessionStatus(state: HarnessState, harness: HarnessActions, turns
 
 /** Permission and question gates opened and settled by the server. */
 function createGateEvents(state: HarnessState) {
-  const { pendingPermissions, pendingQuestions } = state
+  const { pendingPermissions, pendingQuestions, settledGates } = state
 
   function handlePermissionRequired(request: HarnessPermissionRequest): void {
     pendingPermissions.value[request.request_id] = { ...request, status: 'pending' }
   }
 
   function handlePermissionResolved(requestId: string, decision: string): void {
+    settledGates.add(requestId)
     const pending = pendingPermissions.value[requestId]
     if (!pending) return
     pending.status = decision === 'reject' ? 'rejected' : 'approved'
@@ -240,6 +252,7 @@ function createGateEvents(state: HarnessState) {
   }
 
   function handleQuestionResolved(requestId: string, status: string): void {
+    settledGates.add(requestId)
     const request = pendingQuestions.value[requestId]
     if (request) {
       const auth = useAuthStore()

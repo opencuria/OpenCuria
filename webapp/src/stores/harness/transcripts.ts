@@ -95,6 +95,7 @@ function clearSessionCaches(state: HarnessState, clearTimeline: () => void): voi
   state.todosBySession.value = {}
   state.pendingPermissions.value = {}
   state.pendingQuestions.value = {}
+  state.settledGates.clear()
   state.queuedSteers.value = {}
   state.steerRevisions.clear()
   state.scheduledMessages.value = {}
@@ -252,24 +253,29 @@ function snapshotBeforeLoad(state: HarnessState, sessionId: string): PartLoadSna
   }
 }
 
-/**
- * The `pending` gates after a response that lists those of the sessions in
- * `scope`. It tells about the gates `known` before its request: newer ones stay
- * open, and one that was settled since stays settled.
- */
+/** What a response tells about gates. */
+interface ListedScope {
+  /** The sessions whose gates it lists. */
+  sessions: ReadonlySet<string>
+  /** Gates known before its request: it tells nothing about newer ones. */
+  known: ReadonlySet<string>
+  /** Gates that are settled for good, however old the response is. */
+  settled: ReadonlySet<string>
+}
+
+/** The `pending` gates after a response that lists those of `scope`. */
 function withListedGates<T extends HarnessPermissionRequest | HarnessQuestionRequest>(
   pending: Readonly<Record<string, T>>,
   listed: readonly T[],
-  known: ReadonlySet<string>,
-  scope: ReadonlySet<string>,
+  { sessions, known, settled }: ListedScope,
 ): Record<string, T> {
   const next = filterRecord<T>(
     pending,
-    (request, id) => !known.has(id) || !scope.has(request.session_id),
+    (request, id) => !known.has(id) || !sessions.has(request.session_id),
   )
   for (const request of listed) {
     const id = request.request_id
-    if (known.has(id) && !(id in pending)) continue
+    if (settled.has(id) || (known.has(id) && !(id in pending))) continue
     next[id] = { ...request, status: 'pending' }
   }
   return next
@@ -282,6 +288,7 @@ function createPartLoads(state: HarnessState, harness: HarnessActions, timeline:
     messagesBySession,
     pendingPermissions,
     pendingQuestions,
+    settledGates,
     steerRevisions,
     scheduledRevisions,
     loadErrors,
@@ -296,21 +303,18 @@ function createPartLoads(state: HarnessState, harness: HarnessActions, timeline:
     response: HarnessTimeline,
     snapshot: PartLoadSnapshot,
   ): void {
-    const scope = new Set(collectDescendantSessionIds(sessionId, sessions.value))
-    const known = snapshot.knownGateIds
+    const scope = {
+      sessions: new Set(collectDescendantSessionIds(sessionId, sessions.value)),
+      known: snapshot.knownGateIds,
+      settled: settledGates,
+    }
     pendingPermissions.value = withListedGates(
       pendingPermissions.value,
       response.permissions,
-      known,
       scope,
     )
-    pendingQuestions.value = withListedGates(
-      pendingQuestions.value,
-      response.questions,
-      known,
-      scope,
-    )
-    for (const scopedSessionId of scope) {
+    pendingQuestions.value = withListedGates(pendingQuestions.value, response.questions, scope)
+    for (const scopedSessionId of scope.sessions) {
       pruneQuestionInputCaches(
         snapshot.identity,
         { workspace_id: response.session.workspace_id, session_id: scopedSessionId },

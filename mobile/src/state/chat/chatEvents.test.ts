@@ -250,6 +250,42 @@ describe("ChatEvents", () => {
     controller.dispose();
   });
 
+  it("leaves gates settled that came and went while the chat was loading", async () => {
+    const root = session("root", { status: "busy" });
+    const loading = deferred<HarnessTimeline>();
+    const { client, realtime } = makeClient([root]);
+    vi.mocked(client.harness.timeline).mockImplementation(
+      () => loading.promise,
+    );
+    const controller: ChatEvents = new ChatController(client);
+    await controller.openWorkspace("workspace-a");
+    const opening = controller.openSession("root");
+    await Promise.resolve();
+    const chat = { session_id: "root", workspace_id: "workspace-a" };
+    const permission = { request_id: "p1", ...chat, tool: "shell" };
+    const question = { request_id: "q1", ...chat, questions: [] };
+    const listed = {
+      ...timeline(root),
+      permissions: [
+        { ...permission, pattern: "ls", title: "ls", status: "pending" },
+      ],
+      questions: [{ ...question, status: "pending" }],
+    };
+    realtime.emit("harness.permission_required", permission);
+    realtime.emit("harness.question_required", listed.questions[0]);
+    const decision = "once";
+    realtime.emit("harness.permission_required", { ...permission, decision });
+    const status = "answered";
+    realtime.emit("harness.question_required", { ...question, status });
+    loading.resolve(listed as HarnessTimeline);
+    await opening;
+    expect(controller.getSnapshot()).toMatchObject({
+      permissions: [],
+      questions: [],
+    });
+    controller.dispose();
+  });
+
   it("waits for an in-flight busy timeline before taking the post-idle snapshot", async () => {
     const root = session("root", { status: "busy" });
     const first = deferred<HarnessTimeline>();

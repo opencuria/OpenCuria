@@ -416,6 +416,7 @@ export abstract class ChatEvents extends ChatSync {
   private onPermissionRequired(event: HarnessPermissionRequiredEvent): void {
     if (!this.eventMayBelongToWorkspace(event) || !event.request_id) return;
     if ("decision" in event) {
+      this.settledGates.add(event.request_id);
       this.permissionsById.delete(event.request_id);
       this.publish();
       return;
@@ -437,6 +438,7 @@ export abstract class ChatEvents extends ChatSync {
   private onQuestionRequired(event: HarnessQuestionRequiredEvent): void {
     if (!this.eventMayBelongToWorkspace(event) || !event.request_id) return;
     if (event.status !== "pending") {
+      this.settledGates.add(event.request_id);
       this.questionsById.delete(event.request_id);
       this.publish();
       return;

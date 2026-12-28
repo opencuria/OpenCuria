@@ -89,10 +89,16 @@ function createSessionRows(state: HarnessState) {
     return true
   }
 
+  /** Change a session in a list that is on its way, unless it was deleted. */
+  function noteChange(sessionId: string, change: Partial<HarnessSession>): void {
+    const noted = sessionChanges.get(sessionId)
+    if (noted !== null) sessionChanges.set(sessionId, { ...noted, ...change })
+  }
+
   /** Change a listed session, also in a list that is on its way. */
   function changeSession(session: HarnessSession, change: Partial<HarnessSession>): void {
     Object.assign(session, change)
-    sessionChanges.set(session.id, { ...sessionChanges.get(session.id), ...change })
+    noteChange(session.id, change)
   }
 
   function sessionTransitioning(sessionId: string): boolean {
@@ -107,7 +113,7 @@ function createSessionRows(state: HarnessState) {
     return isTransitioning
   }
 
-  return { upsertSession, changeSession, sessionTransitioning, handsBack }
+  return { upsertSession, noteChange, changeSession, sessionTransitioning, handsBack }
 }
 
 /** The list the server answered with, brought up to date with what `changes` since. */
@@ -200,9 +206,21 @@ function createSessionList(state: HarnessState, harness: HarnessActions) {
     return flight
   }
 
-  /** Load the workspace's list; false when the server did not answer with one. */
-  async function fetchSessions(workspaceId: string): Promise<boolean> {
+  /**
+   * Load the workspace's list; false when the server did not answer with one. A
+   * request on its way is shared, unless its answer may be older than what the
+   * list is needed for (`refreshAfterExisting`): then the list is loaded after it.
+   */
+  async function fetchSessions(
+    workspaceId: string,
+    refreshAfterExisting = false,
+  ): Promise<boolean> {
     followWorkspace(workspaceId)
+    const existing = sessionFetches.get(workspaceId)
+    if (existing && refreshAfterExisting) {
+      const isListed = await existing
+      return counters.sessionsWorkspace === workspaceId ? fetchSessions(workspaceId) : isListed
+    }
     const flight = listFlight(workspaceId)
     const generation = counters.sessions
     // `loading` gates the chat skeleton: only the very first workspace
@@ -640,7 +658,8 @@ function createSessionEdits(state: HarnessState, harness: HarnessActions) {
 
 /** Answers to permission and question gates, and dismissed run notices. */
 function createGateAnswers(state: HarnessState, harness: HarnessActions) {
-  const { messagesBySession, pendingPermissions, pendingQuestions, activeSessionId } = state
+  const { messagesBySession, pendingPermissions, pendingQuestions, settledGates, activeSessionId } =
+    state
   const { dismissedNoticeIds } = state
 
   /**
@@ -677,6 +696,7 @@ function createGateAnswers(state: HarnessState, harness: HarnessActions) {
       await resolveHarnessQuestion(sessionId, requestId, { answers, reject })
       clearQuestionInputCache(identity, request)
       if (stillPending(request, identity)) {
+        settledGates.add(requestId)
         pendingQuestions.value = omitKeys(pendingQuestions.value, requestId)
       }
     } catch (e: unknown) {

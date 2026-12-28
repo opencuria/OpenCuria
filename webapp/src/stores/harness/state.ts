@@ -61,6 +61,8 @@ export function createHarnessState() {
   const pendingPermissions = ref<Record<string, HarnessPermissionRequest>>({})
   /** Pending question requests keyed by request id. */
   const pendingQuestions = ref<Record<string, HarnessQuestionRequest>>({})
+  /** Requests of both kinds that are settled; a response on its way may still list them. */
+  const settledGates = new Set<string>()
   /** Queued (not yet delivered) steers keyed by session id, FIFO. */
   const queuedSteers = ref<Record<string, HarnessSteer[]>>({})
   /** Messages scheduled for later keyed by session id, as the server lists them. */
@@ -109,6 +111,7 @@ export function createHarnessState() {
     todosBySession,
     pendingPermissions,
     pendingQuestions,
+    settledGates,
     queuedSteers,
     scheduledMessages,
     stoppingSessionIds,
@@ -254,6 +257,7 @@ export interface HarnessActions {
   markViewedSessionRead(): void
   trackUserTurn<T>(sessionId: string, request: () => Promise<T>): Promise<T>
   upsertSession(session: HarnessSession): boolean
+  noteChange(sessionId: string, change: Partial<HarnessSession>): void
   changeSession(session: HarnessSession, change: Partial<HarnessSession>): void
   postTurn(
     sessionId: string,

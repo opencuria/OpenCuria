@@ -464,6 +464,7 @@ export class ChatController extends ChatTurns {
         response,
       );
       if (!this.workspaceIsCurrent(context)) return;
+      this.settledGates.add(requestId);
       this.permissionsById.delete(requestId);
       this.publish();
     } catch (error) {
@@ -488,6 +489,7 @@ export class ChatController extends ChatTurns {
         reject,
       });
       if (!this.workspaceIsCurrent(context)) return;
+      this.settledGates.add(requestId);
       this.questionsById.delete(requestId);
       this.publish();
     } catch (error) {

@@ -21,21 +21,24 @@ function gate(
 
 /**
  * What stays of `known` and `late` gates after a response with `incoming`; the
- * gate `settled` was answered while the request was on its way.
+ * gate `settled` was answered while the request was on its way, or `dropped` by
+ * another response.
  */
 function synced(
   known: HarnessPermissionRequest[],
   late: HarnessPermissionRequest[],
   incoming: HarnessPermissionRequest[],
-  settled = "",
+  { settled = "", dropped = "" } = {},
 ): HarnessPermissionRequest[] {
   const gates = new Map(
     [...known, ...late].map((entry) => [entry.request_id, entry]),
   );
   gates.delete(settled);
+  gates.delete(dropped);
   const scope: GateScope = {
     sessions: new Set(["root", "child"]),
     knownGates: new Set(known.map((entry) => entry.request_id)),
+    settledGates: new Set([settled]),
     agentOf: (sessionId) => (sessionId === "child" ? "explore" : undefined),
   };
   syncTimelineGates(gates, incoming, scope);
@@ -78,10 +81,14 @@ describe("syncTimelineGates", () => {
     ]);
   });
 
-  it("leaves a gate settled that the server listed before its answer", () => {
-    const both = [gate("answered", "child"), gate("open", "root")];
+  const both = [gate("over", "child"), gate("open", "root")];
+  it.each([
+    ["was known", both, [], { settled: "over" }],
+    ["came after the request", [], both, { settled: "over" }],
+    ["another response did not list", both, [], { dropped: "over" }],
+  ])("leaves a gate settled that %s", (_name, known, late, over) => {
     expect(
-      synced(both, [], both, "answered").map((entry) => entry.request_id),
+      synced(known, late, both, over).map((entry) => entry.request_id),
     ).toEqual(["open"]);
   });
 

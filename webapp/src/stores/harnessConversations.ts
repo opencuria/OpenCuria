@@ -197,7 +197,7 @@ function createReadMarks(conversations: Ref<HarnessConversation[]>) {
 
 export const useHarnessConversationStore = defineStore('harnessConversations', () => {
   const feed = createConversationFeed()
-  const { conversations, fetchConversations, scheduleAttentionRefresh } = feed
+  const { conversations, scheduleAttentionRefresh } = feed
 
   const uniqueWorkspaceIds = computed(() => [
     ...new Set(conversations.value.map((conv) => conv.workspace_id)),
@@ -223,7 +223,7 @@ export const useHarnessConversationStore = defineStore('harnessConversations', (
   function setAttention(sessionId: string, kind: 'permission' | 'question'): void {
     const conv = conversations.value.find((row) => row.session_id === sessionId)
     if (!conv) {
-      void fetchConversations()
+      scheduleAttentionRefresh()
       return
     }
     conv.needs_attention = true

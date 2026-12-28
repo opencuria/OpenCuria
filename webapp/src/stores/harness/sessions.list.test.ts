@@ -74,6 +74,15 @@ describe('a session list older than what happened since', () => {
     })
   })
 
+  it('leaves the run of a chat it brings first as it is', async () => {
+    const { store, arrive, row } = await openList()
+    store.handleSessionStatus('s-1', 'idle')
+    store.handleSessionStatus('s-2', 'busy')
+    await arrive(chat(), chat({ id: 's-2', status: 'idle', summary: 'Before' }))
+    expect(row()).toMatchObject({ status: 'idle', unread: true })
+    expect(row('s-2')).toMatchObject({ status: 'busy', summary: '' })
+  })
+
   it('keeps a chat that was created or renamed here', async () => {
     const { store, arrive } = await openList(chat())
     vi.mocked(patchHarnessSession).mockResolvedValueOnce(chat({ title: 'Renamed here' }))
@@ -94,6 +103,7 @@ describe('a session list older than what happened since', () => {
     const { store, arrive } = await openList(chat(), chat({ id: 's-2' }))
     await store.removeSession('s-1')
     expect(deleteHarnessSession).toHaveBeenCalledWith('s-1')
+    store.handleSessionStatus('s-1', 'idle')
     await arrive(chat(), chat({ id: 's-2' }))
     expect(store.sessions.map(({ id }) => id)).toEqual(['s-2'])
   })
@@ -115,6 +125,34 @@ describe('a session list older than what happened since', () => {
     settle()
     await read
     expect(row()?.unread).toBe(unread)
+  })
+})
+
+describe('after an interruption', () => {
+  it('is asked for again, once, although one is on its way', async () => {
+    const { store, arrive, row } = await openList(chat({ status: 'idle' }))
+    store.handleSessionStatus('s-1', 'busy')
+    vi.mocked(listHarnessSessions).mockResolvedValueOnce([
+      chat({ status: 'idle', summary: 'Ended meanwhile' }),
+    ])
+    const refreshes = [store.fetchSessions('ws-1', true), store.fetchSessions('ws-1', true)]
+    await arrive(chat({ status: 'idle' }))
+    await expect(Promise.all(refreshes)).resolves.toEqual([true, true])
+    expect(row()).toMatchObject({ status: 'idle', summary: 'Ended meanwhile' })
+    expect(listHarnessSessions).toHaveBeenCalledTimes(3)
+  })
+
+  it('is not asked for once another workspace is open', async () => {
+    const { store, arrive } = await openList(chat())
+    const refreshed = store.fetchSessions('ws-1', true)
+    vi.mocked(listHarnessSessions).mockResolvedValueOnce([
+      chat({ id: 's-9', workspace_id: 'ws-2' }),
+    ])
+    await store.fetchSessions('ws-2')
+    await arrive(chat())
+    await refreshed
+    expect(store.sessions.map(({ id }) => id)).toEqual(['s-9'])
+    expect(listHarnessSessions).toHaveBeenCalledTimes(3)
   })
 })
 

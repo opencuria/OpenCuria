@@ -23,6 +23,7 @@ const authStore = {
   logout: vi.fn(),
 }
 
+const RECONNECTED = 'reconnected'
 const socketHandlers = new Map<string, (data: unknown) => void>()
 
 const workspaceStore = {
@@ -80,6 +81,7 @@ const conversationStore = {
   conversations: [defaultConversation] as HarnessConversation[],
   uniqueWorkspaceIds: ['ws-1'],
   fetchConversations: vi.fn(),
+  scheduleAttentionRefresh: vi.fn(),
   markAsRead: vi.fn(),
   markAsUnread: vi.fn(),
   updateSessionStatus: vi.fn(),
@@ -145,7 +147,10 @@ vi.mock('@/services/socket', () => ({
     socketHandlers.set(event, handler)
     return () => socketHandlers.delete(event)
   },
-  onReconnect: () => () => undefined,
+  onReconnect: (handler: () => void) => {
+    socketHandlers.set(RECONNECTED, handler)
+    return () => socketHandlers.delete(RECONNECTED)
+  },
 }))
 
 const SidebarTestWrapper = defineComponent({
@@ -278,6 +283,15 @@ describe('ChatSidebar', () => {
     socketHandlers.get('workspace:sharing_changed')?.({ workspace_id: 'ws-9', sharing: 'use' })
     expect(workspaceStore.fetchWorkspaces).toHaveBeenCalledOnce()
     expect(conversationStore.fetchConversations).toHaveBeenCalledOnce()
+  })
+
+  it('asks for its lists afresh after an interruption', () => {
+    mountSidebar()
+    workspaceStore.fetchWorkspaces.mockClear()
+    socketHandlers.get(RECONNECTED)?.({})
+    expect(workspaceStore.fetchWorkspaces).toHaveBeenCalledOnce()
+    // A request from before the interruption may still be on its way.
+    expect(conversationStore.scheduleAttentionRefresh).toHaveBeenCalledOnce()
   })
 
   it('shows action-required chats at the top and in their workspace', () => {
