@@ -196,6 +196,24 @@ static BOOL OCIsLabel(NSString *value)
   _session = nil;
 }
 
+// A redirect keeps the headers of the request before: the token stays with the gateway.
+- (void)URLSession:(NSURLSession *)session
+                          task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+                    newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *))completionHandler
+{
+  NSURL *from = response.URL, *to = request.URL;
+  BOOL samePort = from.port == to.port || [from.port isEqualToNumber:to.port ?: @0];
+  if ([from.scheme isEqualToString:to.scheme] && [from.host isEqualToString:to.host] && samePort) {
+    completionHandler(request);
+    return;
+  }
+  NSMutableURLRequest *foreign = [request mutableCopy];
+  [foreign setValue:nil forHTTPHeaderField:OCSessionHeader];
+  completionHandler(foreign);
+}
+
 - (void)URLSession:(NSURLSession *)session
               dataTask:(NSURLSessionDataTask *)dataTask
     didReceiveResponse:(NSURLResponse *)response
