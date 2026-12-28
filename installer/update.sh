@@ -66,7 +66,7 @@ run_update() {
     [started]="$(now)" [step]="" [state]="" [failed]="")
   if [[ "${PROXY_NEW}" -eq 1 ]]; then JOURNAL[proxy]=new; fi
   # An installer that was killed at its very end leaves the files for its own rollback.
-  rm -rf "${SAVED_DIR}" "${SAVED_DIR}.partial" "${UPDATE_DIR}"/{push,prepared,paused}
+  rm -rf "${SAVED_DIR}" "${SAVED_DIR}.partial" "${UPDATE_DIR}"/{push,prepared,paused,settings}
   if runner_alone; then note_runner_update preparing; fi
   journal_step prepare started
   run_child step_prepare
@@ -368,7 +368,7 @@ start_over() {
 }
 
 resume_update() {
-  local step index
+  local step index checked=0
   [[ "${GUARD}" -eq 1 ]] || take_lock resume
   if ! read_journal; then
     remove_resume_unit
@@ -411,6 +411,15 @@ resume_update() {
   plan_steps
   for step in "${PLAN[@]}"; do
     ((${STEP_INDEX[${step}]} >= index)) || continue
+    if with_server && ((checked == 0 && ${STEP_INDEX[${step}]} > ${STEP_INDEX[infra]})); then
+      # Docker may have lost a container of the new release, which no step makes any more.
+      checked=1
+      run_child serve_again
+      if [[ "${STEP_STATUS}" -ne 0 ]]; then
+        SERVER_DOWN="$(failure_reason)"
+        break
+      fi
+    fi
     if [[ "${step}" == runner && "${SERVER_READY}" -eq 0 ]] && with_server; then
       note_failure "admin account"
       continue

@@ -127,8 +127,11 @@ def cat(container: Container, args: list[str]) -> None:
 
 def pg_dump(_container: Container, _args: list[str]) -> None:
     """Write a backup."""
-    if fails("backup"):
-        raise DockerError("pg_dump: error: connection to server failed")
+    if fails("backup"):  # word for word, with its line breaks and its tab
+        raise DockerError(
+            'pg_dump: error: connection to server on socket "/run/.s.PGSQL.5432" failed: '
+            "No such file or directory\n\tIs the server running locally?"
+        )
     out("dump of the database")
 
 
@@ -141,7 +144,8 @@ def pg_restore(_container: Container, _args: list[str]) -> None:
 def psql(_container: Container, args: list[str]) -> None:
     """Answer the question for the size of the database, in MB."""
     if "pg_database_size" in args[-1]:
-        out("12")
+        size = FAKE / "db_mb"
+        out(size.read_text().strip() if size.exists() else "12")
 
 
 def manage(container: Container, args: list[str]) -> None:

@@ -25,6 +25,7 @@ NEW = "opencuria-execution@src-new.service"
 SYSTEMCTL = """#!/bin/bash
 echo "$*" >>"$STATE/calls"
 [[ -z "$HANG_UP_AT" || "$*" != "$HANG_UP_AT"* ]] || kill -HUP "$PPID"
+[[ -z "$POWER_LOSS_AT" || "$*" != "$POWER_LOSS_AT"* ]] || kill -KILL "$PPID"
 [[ -z "$READER_LEAVES_AT" || "$*" != "$READER_LEAVES_AT"* ]] ||
   until [[ -e "$STATE/reader-left" ]]; do :; done
 units() { local word; for word in "$@"; do [[ "$word" != *.s* ]] || echo "$word"; done; }
@@ -42,6 +43,7 @@ case "$1" in
     [[ -f "$unit" ]] || exit 0
     case "$*" in
       *FragmentPath*) echo "$unit" ;;
+      *StartTimestamp*) date -r "$STATE/active/${@: -1}" +@%s ;;
       *WorkingDirectory*) sed -n 's/^WorkingDirectory=//p' "$unit" ;;
     esac ;;
   start | restart)
@@ -119,6 +121,7 @@ exec /bin/mv "$@"
 MANAGE = """import json, os, sys
 from pathlib import Path
 state = Path(os.environ["STATE"])
+release = Path.cwd().parent.name
 with (state / "calls").open("a") as calls:
     print("manage", *sys.argv[1:3], os.environ.get("PGOPTIONS", ""), file=calls)
 if sys.argv[1:] == ["migrate", "--check"]:
@@ -134,10 +137,10 @@ if sys.argv[1] == "shell":
 # A release that had to give the work back stands by from then on.
 standby = state / "standby"
 if sys.argv[1] == "execution_activate":
-    standby.unlink(missing_ok=True) if sys.argv[2] == "src-new" else standby.touch()
+    standby.unlink(missing_ok=True) if sys.argv[2] == release else standby.touch()
 if sys.argv[1] == "execution_status":
     print(json.dumps({"workers": [
-        {"release": "src-new", "alive": True, "state": "standby" if standby.exists() else "active"},
+        {"release": release, "alive": True, "state": "standby" if standby.exists() else "active"},
         {"release": "src-old", "alive": True, "state": "active"},
         {"release": "src-older", "alive": True, "state": "draining"},
     ]}))
@@ -232,6 +235,7 @@ def update(
             "BROKEN_RECOVERY": "none",
             "SILENT": "none",
             "HANG_UP_AT": "",
+            "POWER_LOSS_AT": "",
             "READER_LEAVES_AT": "",
             **environment,
         },
@@ -439,6 +443,53 @@ def test_after_a_crash_the_way_back_is_the_one_from_before_it(host):
     assert update(host, SILENT="src-new").returncode == 1
     assert serves(host) == "src-old"
     assert not previous.exists()
+
+
+def test_a_version_that_was_cut_off_at_its_end_is_the_one_before_the_next(host):
+    assert update(host, release="src-old").returncode == 0
+    lost = update(host, POWER_LOSS_AT=f"enable {RECOVERY}")
+    assert lost.returncode == -signal.SIGKILL
+    assert (host / "units/.opencuria-previous").exists()
+    assert update(host, release="src-newer", SILENT="src-newer").returncode == 1
+    assert serves(host) == "src-new"
+    assert NEW in active_units(host)
+
+
+def test_a_version_that_was_cut_off_before_it_ran_is_no_way_back(host):
+    assert update(host, release="src-old").returncode == 0
+    lost = update(host, POWER_LOSS_AT=f"restart {API}")
+    assert lost.returncode == -signal.SIGKILL
+    for unit in (API, RECOVERY):  # which still are the processes of the version before
+        os.utime(host / "active" / unit, (0, 0))
+    assert update(host, release="src-newer", SILENT="src-newer").returncode == 1
+    assert serves(host) == "src-old"
+
+
+def test_a_replaced_worker_that_crashes_is_not_started_again(host):
+    assert update(host, release="src-old").returncode == 0
+    assert "Restart=on-failure\n" in (host / "units" / OLD).read_text()
+    assert update(host).returncode == 0
+    assert "Restart=no\n" in (host / "units" / OLD).read_text()
+    assert "Restart=on-failure\n" in (host / "units" / NEW).read_text()
+    assert calls(host)[-2:-1] == ["daemon-reload"]
+
+
+def test_versions_without_git_have_names_of_their_own(host):
+    for directory in ("version-1", "version-2"):
+        run_program(
+            [
+                "/bin/bash",
+                str(checkout(host, directory) / "systemd/install-recovery-service.sh"),
+                "--no-activate",
+                "--env-file",
+                str(host / ".env"),
+                "--output-dir",
+                str(host / "units"),
+            ],
+            check=True,
+        )
+    workers = sorted((host / "units").glob("opencuria-execution@dir-*.service"))
+    assert len(workers) == 2
 
 
 def test_a_first_version_that_does_not_work_does_not_start_again_and_again(host):

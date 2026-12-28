@@ -44,11 +44,11 @@ write_active() {
     replace_file "${ACTIVE_FILE}" 644
 }
 
-# Workers of earlier releases that still finish runs.
+# draining_releases RELEASE: the earlier ones whose workers still finish runs beside it.
 draining_releases() {
   local project
   for project in $(release_projects); do
-    [[ "${project}" != "$(release_project "${JOURNAL[to]}")" ]] || continue
+    [[ "${project}" != "$(release_project "$1")" ]] || continue
     if container_running "$(container_of "${project}" execution)"; then project_release "${project}"; fi
   done
 }

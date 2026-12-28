@@ -590,3 +590,51 @@ test_output_that_nobody_reads_is_no_failure() {
   expect_status 0
   expect_serving 1.44
 }
+
+# Docker writes a container down some time after it made it: a power failure right after
+# the switch may take one of the new release along, which the steps behind it do not make.
+test_container_lost_after_the_switch_comes_back() {
+  local service
+  for service in execution backend; do
+    reset_host
+    install_server
+    pointer main 1.44
+    echo "POWER switch done after" >"${FAKE}/kill_journal"
+    run update
+    expect_no_path "${FAKE}/kill_journal"
+    start_fake_docker
+    fake_docker lose "opencuria-1-44-${service}-1"
+    boot
+    wait_for_installers
+    expect_serving 1.44
+    expect_active_worker 1.44
+    expect_container "opencuria-1-44-${service}-1"
+    updates_to 1.44
+  done
+}
+
+# Whoever finishes the update does not know the options it was started with.
+test_options_survive_a_crash() {
+  local options
+  make_push_keys
+  for options in "--proxy --proxy-domain push.example.com --fcm-key ${FCM_KEY}" \
+    "--preview-domain preview.opencuria.example.com"; do
+    reset_host
+    make_push_keys
+    install_server
+    echo "SIGKILL apply started after" >"${FAKE}/kill_journal"
+    # shellcheck disable=SC2086 # several words
+    run update ${options}
+    wait_for_installers
+    expect_no_path "${FAKE}/kill_journal"
+    expect_settled 1.43
+    if [[ "${options}" == --proxy* ]]; then
+      [[ "$(env_of /opt/opencuria/.env PUSH_PROXY_URL)" == https://push.example.com ]] ||
+        fail "the control plane does not send through its push proxy"
+      expect_proxy_colocated
+    else
+      [[ "$(env_of /opt/opencuria/.env PREVIEW_DOMAIN)" == preview.opencuria.example.com ]] ||
+        fail "the preview domain is lost"
+    fi
+  done
+}

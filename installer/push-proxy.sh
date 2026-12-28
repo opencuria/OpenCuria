@@ -196,6 +196,8 @@ step_push() {
       for file in .env compose.yml compose.colocated.yml Caddyfile; do
         [[ ! -f "${saved}/${file}" ]] || replace_file "${PUSH_DIR}/${file}" <"${saved}/${file}"
       done
+      # Where the gateway of a control plane has the ports now, it goes behind that one.
+      [[ "${#layout[@]}" -eq 0 ]] || set_env_values "${env_file}" "${layout[@]}"
       start_push_proxy || die "The push proxy does not start any more (log above)."
       die "The new push proxy did not become healthy (log above); the previous one runs again."
     fi

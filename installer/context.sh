@@ -161,7 +161,7 @@ bare_domain() { # bare_domain VALUE: VALUE without scheme and trailing slash
 json_escape() {
   local s="${1//\\/\\\\}"
   s="${s//\"/\\\"}"
-  printf '%s' "${s//$'\n'/ }"
+  printf '%s' "${s//[[:cntrl:]]/ }"
 }
 
 detect_ip() {

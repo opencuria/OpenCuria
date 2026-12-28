@@ -15,7 +15,7 @@ make_source() {
     runner/{.env.example,requirements{-build,}.lock,systemd}) | tar -xf - -C "$1"
   # Limits that a test waits for. A worker and running builds need a few looks.
   sed -i -e 's/^WORKER_START_LIMIT=.*/WORKER_START_LIMIT=6/' -e 's/^PAUSE_LIMIT=.*/PAUSE_LIMIT=2/' \
-    -e 's/old_workers_ended 60/old_workers_ended 2/' "$1/installer/worker.sh"
+    -e 's/^OLD_WORKER_LIMIT=.*/OLD_WORKER_LIMIT=2/' -e 's/old_workers_ended 60/old_workers_ended 2/' "$1/installer/worker.sh"
   sed -i -e 's/\${2:-300}/${2:-3}/' "$1/installer/containers.sh"
   sed -i -e 's/\${2:-60}/${2:-2}/' "$1/installer/gateway.sh"
   sed -i -e 's/wait_for_docker \(60\|180\)/wait_for_docker 2/' \
@@ -24,7 +24,7 @@ make_source() {
   sed -i -e 's/^RUNNER_BUILD_WAIT=[0-9]*/RUNNER_BUILD_WAIT=8/' -e 's/^RUNNER_CONNECT_WAIT=[0-9]*/RUNNER_CONNECT_WAIT=2/' \
     -e 's/^RUNNER_\(SETTLE\|SILENCE\|STOP_WAIT\)=[0-9]*/RUNNER_\1=2/' "$1/installer/runner-switch.sh"
   # shellcheck disable=SC2016
-  for limit in RUNNER_{BUILD_WAIT=8,CONNECT_WAIT=2,SETTLE=2,SILENCE=2,STOP_WAIT=2} WORKER_START_LIMIT=6 PAUSE_LIMIT=2 'old_workers_ended 2' '${2:-3}' 'wait_for_databases 3' '${2:-2}' 'wait_for_docker 2'; do
+  for limit in RUNNER_{BUILD_WAIT=8,CONNECT_WAIT=2,SETTLE=2,SILENCE=2,STOP_WAIT=2} WORKER_START_LIMIT=6 PAUSE_LIMIT=2 OLD_WORKER_LIMIT=2 'old_workers_ended 2' '${2:-3}' 'wait_for_databases 3' '${2:-2}' 'wait_for_docker 2'; do
     grep -rqF -- "${limit}" "$1/installer" || { echo "The limit ${limit} has moved." >&2; exit 1; }
   done
 }

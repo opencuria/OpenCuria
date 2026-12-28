@@ -316,6 +316,25 @@ test_source_directory_is_installed_with_a_warning() {
   expect_out "/root is not an OpenCuria source tree (no install.sh)."
 }
 
+# Its worker was told not to start again when the other build replaced it.
+test_build_that_comes_back_starts_with_the_host() {
+  local first="${INSTALL_TEST_WORK}/unsigned" second="${WORK}/second" build
+  cp -a "${first}" "${second}"
+  echo "# another build" >>"${second}/Caddyfile"
+  run "${SERVER_ARGS[@]}" --source "${first}"
+  expect_status 0
+  build="$(fake_docker serving)"
+  run update --source "${second}"
+  expect_status 0
+  [[ "$(fake_docker serving)" != "${build}" ]] || fail "both are the same build"
+  run update --source "${first}"
+  expect_status 0
+  expect_serving "${build}"
+  expect_active_worker "${build}"
+  fake_docker reboot
+  expect_container "opencuria-${build//./-}-execution-1"
+}
+
 # LEGACY(installer-source-handover): what the installer from before releases does with its
 # download of the branch.
 hand_over_by_old_installer() { # hand_over_by_old_installer TREE ARGS...

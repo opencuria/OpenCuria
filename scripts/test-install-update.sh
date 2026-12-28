@@ -118,6 +118,19 @@ test_update_needs_disk_space() {
   then_updates
 }
 
+# The installed version again makes no backup and pulls nothing.
+test_settings_need_no_disk_space_for_a_backup() {
+  install_server
+  echo 20000 >"${FAKE}/db_mb"
+  echo 15000 >"${FAKE}/free_mb"
+  failing_update prepare "Not enough disk space in /"
+  pointer main 1.43
+  echo SMTP_HOST=mail.example.com >>/opt/opencuria/.env
+  run update
+  expect_status 0
+  expect_serving 1.43
+}
+
 test_update_needs_memory_for_two_versions() {
   install_server
   failing_update prepare "Not enough memory" 1.53
@@ -161,13 +174,38 @@ test_major_update_needs_every_runner_on_the_last_version() {
   expect_serving 2.0
 }
 
+# What a new major version drops, a worker from before the last minor one still uses.
+test_major_update_waits_for_the_workers_of_older_releases() {
+  install_server
+  echo '{"schema": 1, "runners": []}' >"${FAKE}/runner_versions"
+  echo "2 stubborn" >"${FAKE}/runs/1.43"
+  pointer main 2.0 '["1.46"]'
+  run update
+  expect_status 1
+  expect_out "The worker of 1.43 still finishes its runs; OpenCuria 2.0 waits for that"
+  expect_out "OpenCuria 2.0 needs every run on 1.46 first, but the worker of 1.43 still finishes some."
+  expect_serving 1.46
+  expect_container opencuria-1-43-execution-1
+  [[ "$(tail -n 1 "${FAKE}/migrations")" == 1.46 ]] || fail "2.0 migrated beside the worker of 1.43"
+  rm "${FAKE}/runs/1.43"
+  run update
+  expect_status 0
+  expect_serving 2.0
+  expect_active_worker 2.0
+}
+
 # -- failures before the switch -------------------------------------------------------------
 
 test_failed_backup_ends_the_update() {
   install_server
   breaks backup
-  failing_update backup "The backup of the database failed: pg_dump: error: connection to server failed"
+  failing_update backup "The backup of the database failed: pg_dump: error: connection to server on socket"
   expect_count /opt/opencuria/backups 0
+  # Its message has several lines and a tab.
+  python3 -m json.tool /opt/opencuria/update/last.json >/dev/null || fail "last.json is no JSON"
+  run status
+  expect_status 0
+  expect_out "failed and taken back: The backup of the database failed: pg_dump:"
   then_updates
 }
 

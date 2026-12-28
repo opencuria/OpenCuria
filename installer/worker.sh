@@ -4,6 +4,7 @@
 
 WORKER_START_LIMIT=300 # seconds until a new worker is active
 PAUSE_LIMIT=600        # seconds the running work gets to reach a point to pause at
+OLD_WORKER_LIMIT=1800  # seconds a new major version waits for the workers of older releases
 
 # worker_states CONTAINER: "RELEASE STATE RUNS" of every live worker, asked in a backend
 # container; fails when the backend does not answer.
@@ -53,6 +54,8 @@ step_worker() {
     [[ -z "${old}" ]] || docker container update --restart no "${old}" >/dev/null
   fi
   start_services "${to}" execution
+  # One of a release that another one replaced meanwhile would not start again.
+  docker container update --restart unless-stopped "$(release_container "${to}" execution)" >/dev/null
   wait_for_worker "${to}" || die "The new worker did not take over the work (log above)."
 }
 
@@ -75,10 +78,11 @@ take_back_worker() {
   if container_running "${new}"; then docker container stop "${new}" >/dev/null || true; fi
 }
 
-# old_workers_ended SECONDS: the workers of earlier releases end when they have no runs.
+# old_workers_ended SECONDS RELEASE: the workers of releases before it end when they have
+# no runs.
 old_workers_ended() {
   local deadline=$(($(uptime_s) + $1))
-  while [[ -n "$(draining_releases)" ]]; do
+  while [[ -n "$(draining_releases "$2")" ]]; do
     (($(uptime_s) < deadline)) || return 1
     sleep 2
   done
@@ -109,7 +113,7 @@ pause_work() {
 # pause their runs move to the new one, which goes on with them afterwards.
 pause_all_work() {
   pause_work "$1" || return 1
-  if old_workers_ended 60; then return 0; fi
+  if old_workers_ended 60 "${JOURNAL[to]}"; then return 0; fi
   resume_work "$1"
   return 1
 }

@@ -9,7 +9,10 @@ check_disk() {
       image_mb="${IMAGE_SPACE_MB}"
     fi
   done < <(infra_images; wanted_images)
-  if [[ -n "${FROM}" ]] && with_server; then files_mb=$((files_mb + $(database_size_mb))); fi
+  # The installed version again makes no backup.
+  if [[ -n "${FROM}" && "${FROM}" != "${TARGET_VERSION}" ]] && with_server; then
+    files_mb=$((files_mb + $(database_size_mb)))
+  fi
   if with_runner; then files_mb=$((files_mb + RUNNER_SPACE_MB)); fi
   # Where images and backups share a file system, both have to fit.
   for dir in "${INSTALL_DIR}" "$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)" /var/lib/containerd; do
@@ -44,9 +47,9 @@ check_memory() {
 }
 
 # check_major INSTALLED TARGET: a new major version drops what the last one still
-# understood, so every runner has to be on the installed version first.
+# understood, so every runner has to be on the installed version first, and every worker.
 check_major() {
-  local out flat i name version behind="" container
+  local out flat i name version behind="" container old
   valid_version "$1" && valid_version "$2" || return 0
   [[ "$(version_major "$1")" -lt "$(version_major "$2")" ]] || return 0
   container="$(serving_container backend)"
@@ -64,6 +67,11 @@ check_major() {
   done
   [[ -z "${behind}" ]] ||
     die "OpenCuria $2 needs every runner on $1 first. Update or delete these runners, then try again: ${behind}. Nothing was changed."
+  old="$(draining_releases "${FROM}")"
+  [[ -n "${old}" ]] || return 0
+  info "The worker of ${old//$'\n'/, } still finishes its runs; OpenCuria $2 waits for that"
+  old_workers_ended "${OLD_WORKER_LIMIT}" "${FROM}" ||
+    die "OpenCuria $2 needs every run on $1 first, but the worker of ${old//$'\n'/, } still finishes some. Try again when '$(installer_command) status' lists it no more. Nothing was changed."
 }
 
 # PostgreSQL reads its files only with the major version that wrote them.

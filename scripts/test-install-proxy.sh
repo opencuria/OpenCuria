@@ -309,6 +309,25 @@ test_new_push_proxy_that_does_not_work_is_taken_back() {
   expect_push_proxy 1.44
 }
 
+# The control plane has the ports by then, so the previous proxy comes back behind it.
+test_standalone_proxy_comes_back_behind_the_control_plane() {
+  make_push_keys
+  run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+  pointer main 1.44
+  breaks push "$(push_image 1.44)"
+  run server --domain oc.example.com --admin-email admin@example.com -y
+  expect_status 4
+  expect_out "the previous one runs again"
+  expect_serving 1.44
+  expect_push_proxy 1.43
+  expect_proxy_colocated
+  rm "${FAKE}/fail/push"
+  run update
+  expect_status 0
+  expect_push_proxy 1.44
+  expect_proxy_colocated
+}
+
 test_push_proxy_alone_is_taken_back() {
   make_push_keys
   run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y

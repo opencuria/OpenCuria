@@ -307,6 +307,13 @@ def ports(_args: list[str]) -> None:
             out("\n".join(container.ports))
 
 
+def lose(args: list[str]) -> None:
+    """For the tests: a power failure right after a container was made."""
+    container = find(args[0])
+    container.remove()
+    container.lose()
+
+
 def reboot(_args: list[str]) -> None:
     """For the tests: the host lost power and Docker starts what ran before."""
     ran = [c for c in containers() if c.running and not c.oneoff and c.restart != "no"]
@@ -333,6 +340,7 @@ def add(args: list[str]) -> None:
 INTERNAL: dict[str, Handler] = {
     "add": add,
     "answers": answers,
+    "lose": lose,
     "ports": ports,
     "reboot": reboot,
     "serving": lambda _: out(serving()),

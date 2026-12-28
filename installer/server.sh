@@ -63,8 +63,9 @@ compose_file_value() {
   printf '%s' "${value}"
 }
 
-# write_settings: what this run changes in .env, in one atomic step.
-write_settings() {
+# note_settings: what this run changes in .env, for write_settings, also after a crash:
+# the installer that goes on then does not know the options of this one.
+note_settings() {
   local values key env_file="${INSTALL_DIR}/.env"
   values=(OPENCURIA_TAG "$(channel_name)" COMPOSE_FILE "$(compose_file_value)")
   for key in PREVIEW_DOMAIN PREVIEW_PORTS; do
@@ -74,7 +75,13 @@ write_settings() {
   for key in "${MIRROR_KEYS[@]}"; do
     [[ -z "${!key:-}" ]] || values+=("${key}" "${!key}")
   done
-  set_env_values "${env_file}" "${values[@]}"
+  printf '%s\n' "${values[@]}" | replace_file "${UPDATE_DIR}/settings" 600
+}
+
+write_settings() { # in one atomic step
+  local values
+  mapfile -t values <"${UPDATE_DIR}/settings"
+  set_env_values "${INSTALL_DIR}/.env" "${values[@]}"
 }
 
 manage() { # manage CONTAINER COMMAND...: manage.py in a running backend container

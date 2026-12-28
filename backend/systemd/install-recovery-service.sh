@@ -50,7 +50,8 @@ Options:
   --recovery-service NAME Recovery systemd unit (opencuria-recover-lifecycle.service).
   --execution-service NAME Execution systemd unit (opencuria-execution.service); each
                           release runs as NAME@<release>.service.
-  --release ID            Name of this version (src-<commit>, or local without git).
+  --release ID            Name of this version (src-<commit>, without git dir-<hash of
+                          its path>).
   --backup-dir PATH       Database backups, the last 3 (/var/backups/opencuria).
   --no-backup             Migrate without a backup.
   --restart-runner NAME   Also restart this local runner to load updated code.
@@ -84,7 +85,11 @@ for unit in "${BACKEND_SERVICE}" "${RECOVERY_SERVICE}" "${EXECUTION_SERVICE}"; d
 done
 if [[ -z "${RELEASE}" ]]; then
   RELEASE="$(git -c "safe.directory=*" -C "${BACKEND_DIR}" rev-parse --short=12 HEAD 2>/dev/null || true)"
-  RELEASE="${RELEASE:+src-}${RELEASE:-local}"
+  if [[ -n "${RELEASE}" ]]; then
+    RELEASE="src-${RELEASE}"
+  else # Every version has a directory of its own.
+    RELEASE="dir-$(realpath "${BACKEND_DIR}" | sha256sum | cut -c 1-12)"
+  fi
 fi
 if [[ ! "${RELEASE}" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
   printf 'Invalid release: %s\n' "${RELEASE}" >&2
@@ -287,14 +292,22 @@ uptime_s() { # for deadlines: SECONDS follows the clock, which may jump
   printf '%s' "${uptime%%.*}"
 }
 
-wait_for_api() { # wait_for_api UNIT HOST PORT
-  local deadline=$(($(uptime_s) + API_WAIT)) host="$2"
+wait_for_api() { # wait_for_api UNIT HOST PORT [SECONDS]
+  local deadline=$(($(uptime_s) + ${4:-${API_WAIT}})) host="$2"
   case "${host}" in 0.0.0.0) host=127.0.0.1 ;; ::) host=::1 ;; esac
   until [[ "$(ask_api "${host}" "$3" /api/v1/health/)" == 200 ]]; do
     (($(uptime_s) < deadline)) || return 1
     sleep 1
   done
   systemctl is-active --quiet "$1"
+}
+
+# wait_for_installed_api [SECONDS]: with the address of the units in place, which the
+# version before may have another one than.
+wait_for_installed_api() {
+  local address
+  address="$(sed -n 's/^ListenStream=//p' "${OUTPUT_DIR}/${API_SOCKET}")"
+  wait_for_api "${BACKEND_SERVICE}" "$(tr -d '[]' <<<"${address%:*}")" "${address##*:}" "$@"
 }
 
 # try_api: this version's API answers on a spare port, beside the one that serves, also a
@@ -364,6 +377,8 @@ save_units() {
   while read -r file; do
     [[ ! -f "${OUTPUT_DIR}/${file}" ]] || put_unit "${OUTPUT_DIR}/${file}" "${PREVIOUS}.new/${file}"
   done < <(switched_files)
+  printf '%s\n' "${RELEASE}" >"${PREVIOUS}.new/release"
+  sync "${PREVIOUS}.new/release"
   mv "${PREVIOUS}.new" "${PREVIOUS}"
 }
 
@@ -373,8 +388,24 @@ forget_units() { # at once: half of them would later count as all there was
   rm -rf "${PREVIOUS}.new"
 }
 
+# settle_cut_off: a run that was cut off right before its end left the units from before
+# it, although its version runs and answers: that one is the version before now.
+settle_cut_off() {
+  local release unit started wants="${OUTPUT_DIR}/${BACKEND_SERVICE}.d/20-lifecycle-recovery.conf"
+  release="$(cat "${PREVIOUS}/release" 2>/dev/null)" || return 0
+  # The last file of a switch, so all are in place; what runs has to be started from them.
+  grep -qsF "${EXECUTION_NAME}@${release}.service" "${wants}" || return 0
+  for unit in "${BACKEND_SERVICE}" "${RECOVERY_SERVICE}"; do
+    systemctl is-active --quiet "${unit}" || return 0
+    started="$(systemctl show --timestamp=unix -p ExecMainStartTimestamp --value "${unit}" 2>/dev/null)"
+    [[ "${started}" =~ ^@[0-9]+$ && "${started#@}" -ge "$(stat -c %Y "${wants}")" ]] || return 0
+  done
+  [[ "${own_api}" -eq 1 ]] || wait_for_installed_api 0 || return 0
+  forget_units
+}
+
 restart_api() {
-  local failed=0 address
+  local failed=0
   if [[ "${own_api}" -eq 1 ]]; then
     # A unit of the administrator's own opens the port itself.
     if is_ours "${OUTPUT_DIR}/${API_SOCKET}"; then
@@ -395,9 +426,7 @@ restart_api() {
       sleep 1
     done
   else
-    # Of the units in place: the version before may have another address.
-    address="$(sed -n 's/^ListenStream=//p' "${OUTPUT_DIR}/${API_SOCKET}")"
-    wait_for_api "${BACKEND_SERVICE}" "$(tr -d '[]' <<<"${address%:*}")" "${address##*:}" || return 1
+    wait_for_installed_api || return 1
   fi
   systemctl is-active --quiet "${RECOVERY_SERVICE}"
 }
@@ -462,6 +491,7 @@ if ! try_api; then
   exit 1
 fi
 
+settle_cut_off
 # Workers of earlier releases, which finish their runs beside the new one.
 old_units=()
 while read -r unit _; do
@@ -513,8 +543,14 @@ fi
 systemctl enable "${RECOVERY_SERVICE}"
 [[ "${own_api}" -eq 1 ]] || systemctl enable "${API_SOCKET}" "${BACKEND_SERVICE}"
 forget_units
-# Nothing starts an earlier worker again: at a reboot this release continues its runs.
+# Nothing starts an earlier worker again, neither a reboot nor its own end: this release
+# continues its runs.
 if [[ "${#old_units[@]}" -gt 0 ]]; then systemctl disable "${old_units[@]}"; fi
+for unit in "${old_units[@]}"; do
+  [[ -f "${OUTPUT_DIR}/${unit}" ]] || continue
+  sed 's/^Restart=.*/Restart=no/' "${OUTPUT_DIR}/${unit}" >"${STAGING}/${unit}"
+  put_unit "${STAGING}/${unit}" "${OUTPUT_DIR}/${unit}"
+done
 if [[ -f "${OUTPUT_DIR}/${EXECUTION_SERVICE}" ]]; then
   systemctl disable "${EXECUTION_SERVICE}" || true
   rm -f "${OUTPUT_DIR}/${EXECUTION_SERVICE}"

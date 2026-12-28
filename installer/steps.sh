@@ -28,6 +28,7 @@ step_prepare() {
   save_files
   if with_server && [[ "${SERVER_ENV}" -eq 0 ]]; then write_server_env; fi
   if [[ "${PROXY_NEW}" -eq 1 ]]; then write_proxy_env; fi
+  if with_server; then note_settings; fi
   printf '%s\n' "${id}" >"${UPDATE_DIR}/prepared"
 }
 

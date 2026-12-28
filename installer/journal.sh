@@ -67,7 +67,7 @@ close_journal() {
     "${JOURNAL[log]}" | replace_file "${RESULT_FILE}" 600
   rm -f "${JOURNAL_FILE}"
   flush "${UPDATE_DIR}"
-  rm -rf "${SAVED_DIR}" "${UPDATE_DIR}"/{push,step,environment}
+  rm -rf "${SAVED_DIR}" "${UPDATE_DIR}"/{push,step,environment,settings}
   remove_resume_unit
   stop_guard
 }

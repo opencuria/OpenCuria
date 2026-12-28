@@ -23,7 +23,7 @@ end_leftover_dump() {
 }
 
 step_backup() {
-  local file status=0
+  local file status=0 cause
   ensure_databases
   [[ -n "${JOURNAL[from]}" ]] || return 0 # a new, empty database
   step "Backing up the database"
@@ -37,7 +37,10 @@ step_backup() {
     timeout "${BACKUP_LIMIT}" pg_dump -U "$(db_user)" -Fc "$(db_name)" >"${file}.partial") || status=$?
   [[ "${status}" -ne 124 ]] ||
     die "The backup of the database did not finish within $((BACKUP_LIMIT / 60)) minutes."
-  [[ "${status}" -eq 0 ]] || die "The backup of the database failed: $(tail -n 1 "${LOG_FILE}")"
+  if [[ "${status}" -ne 0 ]]; then
+    cause="$(grep '^pg_dump: error:' "${LOG_FILE}" | tail -n 1)" || cause="$(tail -n 1 "${LOG_FILE}")"
+    die "The backup of the database failed: ${cause}"
+  fi
   docker container exec -i "$(infra_container db)" pg_restore -l <"${file}.partial" >/dev/null ||
     die "The backup of the database cannot be read."
   flush "${file}.partial"
