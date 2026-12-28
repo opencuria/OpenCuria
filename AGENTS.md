@@ -161,7 +161,9 @@ relevant to your change:
 # at the repository root
 push-proxy/.venv/bin/ruff check scripts && push-proxy/.venv/bin/ruff format --check scripts
 (cd scripts && ../push-proxy/.venv/bin/pyright --pythonpath ../push-proxy/.venv/bin/python)
-push-proxy/.venv/bin/python -m pytest scripts -n 2 -q   # needs oasdiff 1.46.0 (.github/actions/oasdiff)
+report=$(mktemp)  # needs gh and oasdiff 1.46.0 (.github/actions/oasdiff)
+push-proxy/.venv/bin/python -m pytest scripts -n 2 -q --junitxml="$report"
+(cd scripts && python3 -m repo_rules.test_skips scripts "$report")
 (cd scripts && python3 -m repo_rules.compatibility)   # what older versions still need, and until when
 (cd scripts && python3 -m contracts)                  # contracts vs the last release; needs oasdiff
 (cd scripts && python3 -m release.mixed_versions)     # runner and worker of earlier releases with this backend

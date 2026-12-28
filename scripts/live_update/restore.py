@@ -28,12 +28,19 @@ def check_backup(
         result = run_program(restore, stdin=dumps[-1].read_bytes(), seconds=300)
         if result.returncode:
             raise CheckError(f"Could not restore {dumps[-1].name}")
-        # The installer created the admin before the first workspace and runs.
-        sql = (
-            "SELECT EXISTS(SELECT FROM accounts_user WHERE is_superuser) "
-            "AND EXISTS(SELECT FROM django_migrations)"
-        )
+        # A schema and the bootstrap account alone would also pass for a backup
+        # taken before the trial. Exercise the conversations created before update.
+        sql = """
+            SELECT EXISTS(SELECT FROM accounts_user WHERE is_superuser)
+              AND EXISTS(SELECT FROM django_migrations)
+              AND EXISTS(
+                SELECT FROM organizations_organization o
+                JOIN runners_workspace w ON w.organization_id = o.id
+                JOIN harness_session s ON s.workspace_id = w.id AND s.organization_id = o.id
+                JOIN harness_message m ON m.session_id = s.id
+              )
+        """
         check = [*prefix, "psql", *_ROLE, "-d", database, "-AtXc", sql]
-        expect(ask(check) == "t", "the restored admin and migration history")
+        expect(ask(check) == "t", "the restored admin, migrations and workspace chat")
     finally:
         ask([*prefix, "dropdb", *_ROLE, database])

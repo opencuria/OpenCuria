@@ -60,3 +60,12 @@ def test_required_release_suites_must_run_successfully():
     ]
     report += '<testcase classname="tests.test_logs" name="test_real" />'
     assert missing_suites("push-proxy", report) == []
+
+
+def test_scripts_keep_the_package_in_the_report_name():
+    from repo_rules.test_skips import missing_suites
+
+    report = '<testcase classname="release.tests.test_publish" name="test_ok" />'
+    missing = missing_suites("scripts", report)
+    assert "scripts: no passing test in release.tests.test_publish" not in missing
+    assert "scripts: no passing test in release.tests.test_withdraw" in missing

@@ -161,7 +161,12 @@ jobs:
       - uses: ./.github/actions/oasdiff
       - name: Repository rules, and the tests of the scripts behind contracts and releases
         # The rules: sizes, words, suppressions, test layout, floors, compatibility code.
-        run: push-proxy/.venv/bin/python -m pytest scripts -q -n 2
+        run: >-
+          push-proxy/.venv/bin/python -m pytest scripts -q -n 2
+          --junitxml="$RUNNER_TEMP/scripts.xml"
+      - name: Require release signing, publication, withdrawal, restore and audit tests
+        working-directory: scripts
+        run: python3 -m repo_rules.test_skips scripts "$RUNNER_TEMP/scripts.xml"
       - name: Open compatibility code, with its age
         working-directory: scripts
         run: ../push-proxy/.venv/bin/python -m repo_rules.compatibility
