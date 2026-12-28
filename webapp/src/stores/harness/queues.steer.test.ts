@@ -266,6 +266,27 @@ describe('harness store steering: steerSession', () => {
   })
 })
 
+describe('harness store steering: a steer the server refused', () => {
+  it('goes through when it is sent again, although the server keeps its answer', async () => {
+    const store = ready()
+    const refused = new Set<string | null | undefined>()
+    steerMock.mockImplementation((_sessionId, { prompt, client_message_id: id }) => {
+      if (refused.size > 0 && !refused.has(id)) return Promise.resolve(makeSteer('a', prompt))
+      refused.add(id)
+      return Promise.reject(
+        new ApiRequestError(400, 'Skill not found or not accessible', 'validation_error'),
+      )
+    })
+
+    await expect(
+      store.steerSession('session-1', 'Use pnpm', { skillIds: ['deleted'] }),
+    ).resolves.toBe(false)
+    expect(returned()).toBe('Use pnpm')
+    await expect(store.steerSession('session-1', 'Use pnpm')).resolves.toBe(true)
+    expect(store.activeQueuedSteers.map((steer) => steer.content)).toEqual(['Use pnpm'])
+  })
+})
+
 /** The chat as the server shows it from now on. */
 function serverHas(chat: Partial<Awaited<ReturnType<typeof listHarnessParts>>>): void {
   partsMock.mockResolvedValue({

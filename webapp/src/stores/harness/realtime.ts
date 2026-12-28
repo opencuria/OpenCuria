@@ -27,6 +27,7 @@ import { missedLength } from '@opencuria/chat-core/streamedOutput'
 import { nonEmpty } from '@opencuria/chat-core/text'
 import { clearQuestionInputCache } from '@/lib/questionInputCache'
 import { omitKeys } from '@/lib/records'
+import { definedProps } from '@/lib/utils'
 import { useAuthStore } from '../auth'
 import type { HarnessActions, HarnessState } from './state'
 
@@ -161,15 +162,18 @@ function createSessionStatus(state: HarnessState, harness: HarnessActions, turns
     status: HarnessSession['status'],
     extras?: StatusExtras,
   ): void {
-    session.status = status
-    // The summary describes the finished run; the backend clears it too.
-    if (status === 'busy') session.summary = ''
     // Busy sessions remain protected; account for streamed growth once the
     // run settles instead of recalculating its size on every delta.
-    // The event names the run's model: a chat stored without a model ran on
-    // its agent's default and keeps following it.
-    if (extras?.model && session.model) session.model = extras.model
-    if (extras?.reasoning_effort !== undefined) session.reasoning_effort = extras.reasoning_effort
+    const change = definedProps({
+      status,
+      // The summary describes the finished run; the backend clears it too.
+      summary: status === 'busy' ? '' : undefined,
+      // The event names the run's model: a chat stored without a model ran on
+      // its agent's default and keeps following it.
+      model: session.model ? nonEmpty(extras?.model) : undefined,
+      reasoning_effort: extras?.reasoning_effort,
+    })
+    harness.changeSession(session, change)
   }
 
   function startTurn(sessionId: string, session?: HarnessSession, extras?: StatusExtras): void {
@@ -188,7 +192,7 @@ function createSessionStatus(state: HarnessState, harness: HarnessActions, turns
       )
     }
     turns.stampRunModel(sessionId, extras?.message_id, extras)
-    if (session && !session.manual_unread) session.unread = false
+    if (session && !session.manual_unread) harness.changeSession(session, { unread: false })
   }
 
   function settleTurn(sessionId: string, session?: HarnessSession, extras?: StatusExtras): void {
@@ -197,7 +201,7 @@ function createSessionStatus(state: HarnessState, harness: HarnessActions, turns
     // Include sessions first populated only by streamed deltas in the LRU.
     harness.touchTranscript(sessionId, true)
     harness.trimInactiveTranscripts()
-    if (session) session.unread = true
+    if (session) harness.changeSession(session, { unread: true })
     if (viewingSessionId.value === sessionId) harness.markViewedSessionRead()
   }
 
@@ -268,7 +272,7 @@ export function createRealtime(state: HarnessState, harness: HarnessActions) {
   function handleSessionSummary(sessionId: string, summary: string): void {
     const session = sessions.value.find((s) => s.id === sessionId)
     // A newer run already started: its own summary will follow when it settles.
-    if (session?.status === 'idle') session.summary = summary
+    if (session?.status === 'idle') harness.changeSession(session, { summary })
   }
 
   /** `harness.steer_queue`: full snapshot of the queued steers. */

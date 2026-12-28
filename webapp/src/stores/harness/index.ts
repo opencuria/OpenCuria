@@ -80,6 +80,9 @@ function forwardActions(resolve: () => HarnessActions): HarnessActions {
     },
     trackUserTurn: (sessionId, request) => resolve().trackUserTurn(sessionId, request),
     upsertSession: (session) => resolve().upsertSession(session),
+    changeSession: (...args) => {
+      resolve().changeSession(...args)
+    },
     postTurn: (...args) => resolve().postTurn(...args),
     stopRun: (sessionId) => resolve().stopRun(sessionId),
     handlePermissionResolved: (...args) => {

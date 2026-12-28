@@ -73,7 +73,7 @@ function messagesForAnySessionEmpty(state: HarnessState): boolean {
 
 /** Single session rows: replacing one and checking its workspace. */
 function createSessionRows(state: HarnessState) {
-  const { sessions } = state
+  const { sessions, sessionChanges } = state
 
   /**
    * Take over a session the server answered with. An answer may come late: that
@@ -85,7 +85,14 @@ function createSessionRows(state: HarnessState) {
     const idx = sessions.value.findIndex((s) => s.id === session.id)
     if (idx === -1) sessions.value.unshift(session)
     else sessions.value[idx] = session
+    sessionChanges.set(session.id, session)
     return true
+  }
+
+  /** Change a listed session, also in a list that is on its way. */
+  function changeSession(session: HarnessSession, change: Partial<HarnessSession>): void {
+    Object.assign(session, change)
+    sessionChanges.set(session.id, { ...sessionChanges.get(session.id), ...change })
   }
 
   function sessionTransitioning(sessionId: string): boolean {
@@ -100,20 +107,55 @@ function createSessionRows(state: HarnessState) {
     return isTransitioning
   }
 
-  return { upsertSession, sessionTransitioning, handsBack }
+  return { upsertSession, changeSession, sessionTransitioning, handsBack }
+}
+
+/** The list the server answered with, brought up to date with what `changes` since. */
+function withChanges(
+  listed: HarnessSession[],
+  previous: HarnessSession[],
+  changes: HarnessState['sessionChanges'],
+): HarnessSession[] {
+  const listedIds = new Set(listed.map(({ id }) => id))
+  return [
+    // A change with an id is a whole session the server answered with since.
+    ...previous.filter(({ id }) => !listedIds.has(id) && changes.get(id)?.id),
+    ...listed
+      .filter(({ id }) => changes.get(id) !== null)
+      .map((session) => ({ ...session, ...changes.get(session.id) })),
+  ]
+}
+
+/** Take over a listed result; forget sessions that left and a selection that went with them. */
+function applySessionList(
+  { sessions, sessionChanges, activeSessionId }: HarnessState,
+  harness: HarnessActions,
+  listed: HarnessSession[],
+): void {
+  const previous = sessions.value
+  const result = withChanges(listed, previous, sessionChanges)
+  sessions.value = result
+  const sessionIds = new Set(result.map((session) => session.id))
+  for (const session of previous) {
+    if (!sessionIds.has(session.id)) harness.forgetTranscript(session.id)
+  }
+  const active = activeSessionId.value
+  if (active && !sessionIds.has(active) && previous.some((session) => session.id === active)) {
+    harness.setActiveSession(null)
+  }
 }
 
 /** The workspace's session list: one request per workspace, newer generations win. */
 function createSessionList(state: HarnessState, harness: HarnessActions) {
   const {
     sessions,
-    activeSessionId,
     viewingSessionId,
     loading,
     sessionsLoaded,
     sessionsLoadedWorkspace,
     error,
     sessionFetches,
+    sessionChanges,
     counters,
   } = state
 
@@ -135,27 +177,14 @@ function createSessionList(state: HarnessState, harness: HarnessActions) {
     sessionsLoadedWorkspace.value = null
   }
 
-  /** Take over a listed result; forget sessions that left and a selection that went with them. */
-  function applySessionList(result: HarnessSession[]): void {
-    const previous = sessions.value
-    sessions.value = result
-    const sessionIds = new Set(result.map((session) => session.id))
-    for (const session of previous) {
-      if (!sessionIds.has(session.id)) harness.forgetTranscript(session.id)
-    }
-    const active = activeSessionId.value
-    if (active && !sessionIds.has(active) && previous.some((session) => session.id === active)) {
-      harness.setActiveSession(null)
-    }
-  }
-
   function listFlight(workspaceId: string): Promise<boolean> {
     const existing = sessionFetches.get(workspaceId)
     if (existing) return existing
     const generation = ++counters.sessions
+    sessionChanges.clear()
     const flight = listHarnessSessions(workspaceId)
       .then((result) => {
-        if (generation === counters.sessions) applySessionList(result)
+        if (generation === counters.sessions) applySessionList(state, harness, result)
         return true
       })
       .catch((e: unknown) => {
@@ -237,17 +266,15 @@ function createSelection(state: HarnessState, harness: HarnessActions) {
     const conversationStore = useHarnessConversationStore()
     const conv = conversationStore.conversations.find((row) => row.session_id === sessionId)
     const needsPersist = force || hasUnreadMarks(session, conv)
-    const previous = { unread: session?.unread ?? false, manual: session?.manual_unread ?? false }
-    if (session) {
-      session.unread = false
-      session.manual_unread = false
+    const previous = {
+      unread: session?.unread ?? false,
+      manual_unread: session?.manual_unread ?? false,
     }
+    if (session) harness.changeSession(session, { unread: false, manual_unread: false })
     const flight = (async () => {
       const persisted = !needsPersist || (await conversationStore.markAsRead(sessionId, true))
-      if (!persisted && session && sessions.value.includes(session)) {
-        session.unread = previous.unread
-        session.manual_unread = previous.manual
-      }
+      const current = sessions.value.find((row) => row.id === sessionId)
+      if (!persisted && session && current) harness.changeSession(current, previous)
       return persisted
     })().finally(() => {
       if (readFlights.get(sessionId) === flight) readFlights.delete(sessionId)
@@ -535,7 +562,7 @@ function createRewrites(state: HarnessState, harness: HarnessActions) {
 
 /** Session settings and lifecycle: title, mode, deletion and stopping the run. */
 function createSessionEdits(state: HarnessState, harness: HarnessActions) {
-  const { sessions, queuedSteers, stoppingSessionIds, activeSessionId } = state
+  const { sessions, sessionChanges, queuedSteers, stoppingSessionIds, activeSessionId } = state
 
   /** Apply a session update unless the workspace is transitioning; failures become toasts. */
   async function updateSession(
@@ -568,6 +595,7 @@ function createSessionEdits(state: HarnessState, harness: HarnessActions) {
       harness.invalidatePartDetails(sessionId, true)
       harness.forgetTranscript(sessionId)
       sessions.value = sessions.value.filter((session) => session.id !== sessionId)
+      sessionChanges.set(sessionId, null)
       if (activeSessionId.value === sessionId) harness.setActiveSession(null)
     } catch (e: unknown) {
       notifications.error('Delete failed', errorMessage(e))

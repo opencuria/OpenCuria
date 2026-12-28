@@ -252,6 +252,29 @@ function snapshotBeforeLoad(state: HarnessState, sessionId: string): PartLoadSna
   }
 }
 
+/**
+ * The `pending` gates after a response that lists those of the sessions in
+ * `scope`. It tells about the gates `known` before its request: newer ones stay
+ * open, and one that was settled since stays settled.
+ */
+function withListedGates<T extends HarnessPermissionRequest | HarnessQuestionRequest>(
+  pending: Readonly<Record<string, T>>,
+  listed: readonly T[],
+  known: ReadonlySet<string>,
+  scope: ReadonlySet<string>,
+): Record<string, T> {
+  const next = filterRecord<T>(
+    pending,
+    (request, id) => !known.has(id) || !scope.has(request.session_id),
+  )
+  for (const request of listed) {
+    const id = request.request_id
+    if (known.has(id) && !(id in pending)) continue
+    next[id] = { ...request, status: 'pending' }
+  }
+  return next
+}
+
 /** Transcript loads and the gate and queue snapshots their responses carry. */
 function createPartLoads(state: HarnessState, harness: HarnessActions, timeline: Timeline) {
   const {
@@ -274,23 +297,24 @@ function createPartLoads(state: HarnessState, harness: HarnessActions, timeline:
     snapshot: PartLoadSnapshot,
   ): void {
     const scope = new Set(collectDescendantSessionIds(sessionId, sessions.value))
-    const open = (request: { session_id: string }, id: string) =>
-      !snapshot.knownGateIds.has(id) || !scope.has(request.session_id)
-    const nextPermissions = filterRecord<HarnessPermissionRequest>(pendingPermissions.value, open)
-    for (const request of response.permissions) {
-      nextPermissions[request.request_id] = { ...request, status: 'pending' }
-    }
-    pendingPermissions.value = nextPermissions
-    const nextQuestions = filterRecord<HarnessQuestionRequest>(pendingQuestions.value, open)
-    for (const request of response.questions) {
-      nextQuestions[request.request_id] = { ...request, status: 'pending' }
-    }
-    pendingQuestions.value = nextQuestions
+    const known = snapshot.knownGateIds
+    pendingPermissions.value = withListedGates(
+      pendingPermissions.value,
+      response.permissions,
+      known,
+      scope,
+    )
+    pendingQuestions.value = withListedGates(
+      pendingQuestions.value,
+      response.questions,
+      known,
+      scope,
+    )
     for (const scopedSessionId of scope) {
       pruneQuestionInputCaches(
         snapshot.identity,
         { workspace_id: response.session.workspace_id, session_id: scopedSessionId },
-        Object.keys(nextQuestions),
+        Object.keys(pendingQuestions.value),
       )
     }
   }

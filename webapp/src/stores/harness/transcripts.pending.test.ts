@@ -131,6 +131,32 @@ describe('harness store pending gate hydration', () => {
     expect(store.pendingPermissions['other-perm']?.session_id).toBe('session-2')
   })
 
+  it('leaves gates settled that the server listed before their answer', async () => {
+    const store = useHarnessStore()
+    store.sessions = [makeSession()]
+    store.setActiveSession('session-1')
+    store.handlePermissionRequired(makePermission({ title: 'Before' }))
+    store.handleQuestionRequired(makeQuestion())
+    store.handlePermissionRequired(makePermission({ request_id: 'open-perm', title: 'Before' }))
+    listPartsMock.mockImplementationOnce(() => {
+      const listed = {
+        ...{ ...emptyTimeline, session: makeSession(), messages: [] },
+        permissions: [makePermission(), makePermission({ request_id: 'open-perm' })],
+        questions: [makeQuestion(), makeQuestion({ request_id: 'new-q' })],
+      }
+      store.handlePermissionResolved('perm-1', 'once')
+      store.handleQuestionResolved('q-1', 'answered')
+      return Promise.resolve(listed)
+    })
+
+    await store.fetchParts('session-1', false)
+
+    expect(store.activePermissionRequests).toMatchObject([
+      { request_id: 'open-perm', title: '$ reboot', status: 'pending' },
+    ])
+    expect(store.activeQuestionRequests.map((row) => row.request_id)).toEqual(['new-q'])
+  })
+
   it('settles descendant gates the parent timeline no longer lists', async () => {
     const auth = useAuthStore()
     auth.user = user

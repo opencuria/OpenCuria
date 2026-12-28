@@ -19,15 +19,20 @@ function gate(
   };
 }
 
-/** What stays of `known` and `late` gates after a response with `incoming`. */
+/**
+ * What stays of `known` and `late` gates after a response with `incoming`; the
+ * gate `settled` was answered while the request was on its way.
+ */
 function synced(
   known: HarnessPermissionRequest[],
   late: HarnessPermissionRequest[],
   incoming: HarnessPermissionRequest[],
+  settled = "",
 ): HarnessPermissionRequest[] {
   const gates = new Map(
     [...known, ...late].map((entry) => [entry.request_id, entry]),
   );
+  gates.delete(settled);
   const scope: GateScope = {
     sessions: new Set(["root", "child"]),
     knownGates: new Set(known.map((entry) => entry.request_id)),
@@ -71,6 +76,13 @@ describe("syncTimelineGates", () => {
     expect(synced([gate("g1", "root")], [], [refreshed])).toEqual([
       { ...refreshed, status: "pending", agent_name: undefined },
     ]);
+  });
+
+  it("leaves a gate settled that the server listed before its answer", () => {
+    const both = [gate("answered", "child"), gate("open", "root")];
+    expect(
+      synced(both, [], both, "answered").map((entry) => entry.request_id),
+    ).toEqual(["open"]);
   });
 
   it("ignores listed gates of other chats", () => {

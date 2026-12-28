@@ -34,6 +34,23 @@ interface SelectionCounters {
   sessionsWorkspace: string | null
 }
 
+/** Requests of the session list and what keeps their answers from undoing newer state. */
+function createListRequests() {
+  const sessionFetches = new Map<string, Promise<boolean>>()
+  /**
+   * What changed in the session list since its newest request began, which the
+   * answer may not know yet; null for a deleted session.
+   */
+  const sessionChanges = new Map<string, Partial<HarnessSession> | null>()
+  /** Generations that fence stale session-list and selection responses. */
+  const counters: SelectionCounters = {
+    activeSelection: 0,
+    sessions: 0,
+    sessionsWorkspace: null,
+  }
+  return { sessionFetches, sessionChanges, counters }
+}
+
 export function createHarnessState() {
   const sessions = ref<HarnessSession[]>([])
   /** Messages keyed by session id. */
@@ -71,7 +88,6 @@ export function createHarnessState() {
   /** Message ids whose error/abort notice the user dismissed (optimistic local cache; server `notice_dismissed_at` is the source of truth). */
   const dismissedNoticeIds = ref<Record<string, true>>({})
 
-  const sessionFetches = new Map<string, Promise<boolean>>()
   const todoFetches = new Map<string, Promise<void>>()
   /** Why chats without a transcript have none, by session. */
   const loadErrors = ref<Record<string, string>>({})
@@ -86,12 +102,6 @@ export function createHarnessState() {
   const scheduledRevisions = new Map<string, number>()
   /** Sessions with a user-initiated turn request in flight (they fetch themselves). */
   const userTurnRequests = new Map<string, number>()
-  /** Generations that fence stale session-list and selection responses. */
-  const counters: SelectionCounters = {
-    activeSelection: 0,
-    sessions: 0,
-    sessionsWorkspace: null,
-  }
 
   return {
     sessions,
@@ -114,7 +124,7 @@ export function createHarnessState() {
     agentConfigs,
     composerDirty,
     dismissedNoticeIds,
-    sessionFetches,
+    ...createListRequests(),
     todoFetches,
     loadErrors,
     todoGenerations,
@@ -122,7 +132,6 @@ export function createHarnessState() {
     steerRevisions,
     scheduledRevisions,
     userTurnRequests,
-    counters,
   }
 }
 
@@ -245,6 +254,7 @@ export interface HarnessActions {
   markViewedSessionRead(): void
   trackUserTurn<T>(sessionId: string, request: () => Promise<T>): Promise<T>
   upsertSession(session: HarnessSession): boolean
+  changeSession(session: HarnessSession, change: Partial<HarnessSession>): void
   postTurn(
     sessionId: string,
     prompt: string,

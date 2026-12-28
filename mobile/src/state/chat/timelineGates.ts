@@ -22,18 +22,23 @@ export interface GateScope {
 /**
  * Replaces the pending gates of `scope` that were known when the request began
  * with those of a timeline response, which is authoritative for exactly them.
+ * One that was settled since stays settled: the response is older than that.
  */
 export function syncTimelineGates<T extends Gate>(
   gates: Map<string, T>,
   incoming: readonly T[],
   scope: GateScope,
 ): void {
+  const listed = incoming.filter(
+    ({ session_id: sessionId, request_id: id }) =>
+      scope.sessions.has(sessionId) &&
+      (gates.has(id) || !scope.knownGates.has(id)),
+  );
   for (const [id, request] of gates) {
     if (scope.sessions.has(request.session_id) && scope.knownGates.has(id))
       gates.delete(id);
   }
-  for (const request of incoming) {
-    if (!scope.sessions.has(request.session_id)) continue;
+  for (const request of listed) {
     gates.set(request.request_id, {
       ...request,
       agent_name:
