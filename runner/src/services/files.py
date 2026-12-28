@@ -32,6 +32,7 @@ from src.runtime.json_values import JsonObject
 
 from .capture_fence import CaptureFence
 from .editor_protocol import EDITOR_FILE_SCRIPT, EDITOR_MAX_BYTES, editor_command
+from .workspace_helpers import KeyedLockMap, KeyedSlots
 from .workspace_helpers import sanitize_path as _sanitize_path
 from .workspace_targets import WorkspaceTargets
 
@@ -181,8 +182,8 @@ class FileManager:
         # exhausting the SSH server's MaxSessions limit (default: 10).
         # Each read_file call opens at most 1 SSH channel, so a limit of 4
         # keeps peak channel usage well below 10.
-        self._file_read_semaphores: dict[uuid.UUID, asyncio.Semaphore] = {}
-        self._editor_write_lock = asyncio.Lock()
+        self._file_read_slots: KeyedSlots[uuid.UUID] = KeyedSlots(4)
+        self._editor_write_locks: KeyedLockMap[uuid.UUID] = KeyedLockMap()
 
     @live_interaction
     async def read_editor_file(self, workspace_id: uuid.UUID, path: str) -> JsonObject:
@@ -231,7 +232,7 @@ class FileManager:
         ):
             raise ValueError("Invalid expected_revision")
         info, runtime = self._targets.running(workspace_id)
-        async with self._editor_write_lock:
+        async with await self._editor_write_locks.get(workspace_id):
             safe_path = await self._realpath_under_workspace(
                 runtime, info.instance_id, safe_path
             )
@@ -433,12 +434,6 @@ class FileManager:
         safe_path = self.normalize_file_path(path, allow_external=allow_external)
         info, runtime = self._targets.running(workspace_id)
 
-        # One semaphore per workspace; created lazily.
-        sem = self._file_read_semaphores.get(workspace_id)
-        if sem is None:
-            sem = asyncio.Semaphore(4)
-            self._file_read_semaphores[workspace_id] = sem
-
         if max_size is None:
             read_limit = FILE_READ_DEFAULT_MAX_SIZE
         else:
@@ -451,7 +446,7 @@ class FileManager:
                     f"({FILE_READ_ABSOLUTE_MAX_SIZE} bytes)"
                 )
 
-        async with sem:
+        async with self._file_read_slots.of(workspace_id):
             if self.capture_fence is not None:
                 self.capture_fence.check_current(workspace_id)
             safe_path = await self._realpath_under_workspace(

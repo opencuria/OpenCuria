@@ -12,7 +12,11 @@ import asyncssh
 import structlog
 
 from src.config import RunnerSettings
-from src.runtime.base import GuestLifecycleChangedError
+from src.runtime.base import (
+    PROBE_OUTPUT_LIMIT,
+    CommandOutputLimitError,
+    GuestLifecycleChangedError,
+)
 
 from .guest_os import GuestBootstrapError, GuestOS, guest_for
 from .network import QemuNetwork
@@ -21,6 +25,13 @@ from .storage import write_private_file
 logger = structlog.get_logger(__name__)
 
 
+#: SSH processes opened in binary mode (``encoding=None``), as behind every
+#: handle this runtime returns. AsyncSSH cannot infer the stream type from
+#: ``encoding``, so each opened process declares it.
+GuestProcess = asyncssh.SSHClientProcess[bytes]
+
+#: Bytes read per call from a bounded command's stdout or stderr.
+_EXEC_READ_CHUNK = 64 * 1024
 _SSH_KEEPALIVE_INTERVAL = 30
 _SSH_KEEPALIVE_COUNT_MAX = 5
 _SSH_CLOSE_TIMEOUT = 2.0
@@ -99,6 +110,41 @@ class OutputMark:
     def after(self, output: str) -> str:
         """Return what follows the mark in all of a stream's output."""
         return output.partition(self._mark)[2]
+
+
+async def read_bounded(
+    process: GuestProcess, max_output: int, mark: OutputMark | None = None
+) -> tuple[bytes, bytes]:
+    """Drain stdout and stderr, each from *mark* on.
+
+    Raises:
+        CommandOutputLimitError: Together they exceed *max_output*.
+    """
+    remaining = max_output
+
+    async def drain(stream: asyncssh.SSHReader[bytes]) -> bytes:
+        nonlocal remaining
+        if mark is not None:
+            await mark.skip_to(stream)
+        data = bytearray()
+        while chunk := await stream.read(_EXEC_READ_CHUNK):
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise CommandOutputLimitError(max_output)
+            data += chunk
+        return bytes(data)
+
+    readers = [
+        asyncio.ensure_future(drain(process.stdout)),
+        asyncio.ensure_future(drain(process.stderr)),
+    ]
+    try:
+        stdout, stderr = await asyncio.gather(*readers)
+    finally:
+        for reader in readers:
+            reader.cancel()
+        await asyncio.gather(*readers, return_exceptions=True)
+    return stdout, stderr
 
 
 def _transient_transport_failure(exc: RuntimeError) -> bool:
@@ -379,19 +425,25 @@ class QemuSSH(QemuNetwork):
         ssh = await self._get_ssh(instance_id)
         mark = OutputMark()
         command = mark.before(guest.first_boot_probe())
-        result = await self._run_guest(ssh, command, check=False)
-        return result.exit_status, mark.after(str(result.stdout or ""))
+        exit_status, output = await self._run_guest(ssh, command, check=False)
+        return exit_status, mark.after(output)
 
     @staticmethod
     async def _run_guest(
         ssh: asyncssh.SSHClientConnection, command: str, *, check: bool
-    ) -> asyncssh.SSHCompletedProcess:
-        """Run a guest command to completion; a cancelled caller closes it."""
-        process: asyncssh.SSHClientProcess[str] = await open_channel(
-            ssh.create_process(command)
+    ) -> tuple[int | None, str]:
+        """Return a guest command's exit status and stdout.
+
+        Callers set the deadline; a cancelled one closes the command. More
+        output than a probe has fails it.
+        """
+        process: GuestProcess = await open_channel(
+            ssh.create_process(command, encoding=None)
         )
         try:
-            return await process.wait(check=check)
+            stdout, _ = await read_bounded(process, PROBE_OUTPUT_LIMIT)
+            await process.wait(check=check)
+            return process.exit_status, stdout.decode("utf-8", "replace")
         finally:
             process.close()
 

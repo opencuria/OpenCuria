@@ -19,7 +19,11 @@ import structlog
 
 from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
-from src.runtime.base import TEMPORARY_GUEST_PREFIXES, RuntimeBackend
+from src.runtime.base import (
+    OBSERVATION_TIMEOUT,
+    TEMPORARY_GUEST_PREFIXES,
+    RuntimeBackend,
+)
 from src.runtime.diagnostics import WORKSPACE_EXISTS, OperationRejectedError
 from src.runtime.json_values import JsonObject
 
@@ -38,6 +42,10 @@ class DesktopHeartbeatSource(Protocol):
 
     def get_desktop_session(self, workspace_id: uuid.UUID) -> DesktopSession | None:
         """Return the tracked desktop session of a workspace."""
+        ...
+
+    def get_desktop_generation(self, workspace_id: uuid.UUID) -> int:
+        """Return the generation of a workspace's desktop."""
         ...
 
     async def reconcile_heartbeat_session(
@@ -288,12 +296,23 @@ class WorkspaceRegistry:
             return {"desktop_session_tracked": False, "desktop": None}
         # DesktopManager serializes lifecycle probes and owns pruning.
         manager = self.desktop_manager
-        payload, tracked, generation = await manager.reconcile_heartbeat_session(
-            info.workspace_id,
-            manager.get_desktop_session(info.workspace_id),
-            workspace_running=info.status == "running",
-            liveness_probe=self.desktop_live,
-        )
+        try:
+            payload, tracked, generation = await asyncio.wait_for(
+                manager.reconcile_heartbeat_session(
+                    info.workspace_id,
+                    manager.get_desktop_session(info.workspace_id),
+                    workspace_running=info.status == "running",
+                    liveness_probe=self.desktop_live,
+                ),
+                OBSERVATION_TIMEOUT,
+            )
+        except asyncio.TimeoutError:
+            # Unknown, as after a failed probe: the backend keeps what it has.
+            logger.warning(
+                "desktop_heartbeat_unanswered", workspace_id=str(info.workspace_id)
+            )
+            payload, tracked = None, True
+            generation = manager.get_desktop_generation(info.workspace_id)
         return {
             "desktop_epoch": manager.epoch,
             "desktop_generation": generation,
@@ -302,9 +321,13 @@ class WorkspaceRegistry:
         }
 
     async def get_workspace_heartbeat_statuses(self) -> list[JsonObject]:
-        """Return workspace heartbeat payload including live desktop sessions."""
-        payload: list[JsonObject] = []
-        for info in list(self._cache.values()):
+        """Return workspace heartbeat payload including live desktop sessions.
+
+        Workspaces are asked at once and each has a deadline, so a guest that
+        never answers does not keep the states of all others from the backend.
+        """
+
+        async def observe(info: WorkspaceInfo) -> JsonObject:
             item: JsonObject = {
                 "workspace_id": str(info.workspace_id),
                 "status": info.status,
@@ -314,8 +337,9 @@ class WorkspaceRegistry:
             if info.status == "running" and self.process_heartbeat is not None:
                 processes = await self.process_heartbeat(info)
             item["processes"] = processes
-            payload.append(item)
-        return payload
+            return item
+
+        return await asyncio.gather(*map(observe, list(self._cache.values())))
 
     async def get_vm_metrics(self) -> dict[str, dict[str, int]]:
         """Collect host-observed metrics for QEMU workspaces."""

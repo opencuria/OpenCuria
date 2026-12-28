@@ -7,15 +7,15 @@ import base64
 import contextlib
 import shlex
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterable
-from typing import TypeGuard
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable
+from typing import TypeGuard, TypeVar
 
 import asyncssh
 import structlog
 from typing_extensions import override
 
 from src.runtime.base import (
-    CommandOutputLimitError,
+    PROBE_OUTPUT_LIMIT,
     GuestCommand,
     ProcessHandle,
 )
@@ -28,24 +28,28 @@ from src.runtime.stream_wrapper import (
 )
 
 from .guest_os import WINDOWS
-from .ssh import LoginShellError, OutputMark, QemuSSH, open_channel
+from .ssh import (
+    GuestProcess,
+    LoginShellError,
+    OutputMark,
+    QemuSSH,
+    open_channel,
+    read_bounded,
+)
 
 logger = structlog.get_logger(__name__)
 
+_Result = TypeVar("_Result")
 
-#: Bytes read per call from a bounded command's stdout or stderr.
-_EXEC_READ_CHUNK = 64 * 1024
+
 #: Bytes of an in-memory archive handed to the SSH channel at a time.
 _UPLOAD_BLOCK = 1024 * 1024
+#: Longest wait (seconds) for a guest to take the next block of an upload, or to
+#: finish a step of it. A slow upload goes on as long as the guest takes some of it.
+_UPLOAD_STALL_TIMEOUT = 60
 #: Longest wait (seconds) for a stream process to take its input, below the 15 s
 #: the backend waits for the acknowledgement of a write.
 _STDIN_DRAIN_TIMEOUT = 5
-
-
-#: SSH processes opened in binary mode (``encoding=None``), as behind every
-#: handle this runtime returns. AsyncSSH cannot infer the stream type from
-#: ``encoding``, so each opened process declares it.
-GuestProcess = asyncssh.SSHClientProcess[bytes]
 
 
 def _is_guest_process(value: object) -> TypeGuard[GuestProcess]:
@@ -61,34 +65,12 @@ def _guest_process(handle: ProcessHandle) -> GuestProcess:
     return process
 
 
-async def _read_bounded(
-    process: GuestProcess, mark: OutputMark, max_output: int
-) -> tuple[bytes, bytes]:
-    """Drain stdout and stderr; raise once together they exceed *max_output*."""
-    remaining = max_output
-
-    async def drain(stream: asyncssh.SSHReader[bytes]) -> bytes:
-        nonlocal remaining
-        await mark.skip_to(stream)
-        data = bytearray()
-        while chunk := await stream.read(_EXEC_READ_CHUNK):
-            remaining -= len(chunk)
-            if remaining < 0:
-                raise CommandOutputLimitError(max_output)
-            data += chunk
-        return bytes(data)
-
-    readers = [
-        asyncio.ensure_future(drain(process.stdout)),
-        asyncio.ensure_future(drain(process.stderr)),
-    ]
+async def _before_stall(step: Awaitable[_Result]) -> _Result:
+    """Await one step of an upload; a guest that lets it wait fails the upload."""
     try:
-        stdout, stderr = await asyncio.gather(*readers)
-    finally:
-        for reader in readers:
-            reader.cancel()
-        await asyncio.gather(*readers, return_exceptions=True)
-    return stdout, stderr
+        return await asyncio.wait_for(step, _UPLOAD_STALL_TIMEOUT)
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError("The workspace stopped taking the upload") from exc
 
 
 async def _archive_blocks(
@@ -135,7 +117,7 @@ class QemuGuestExec(QemuSSH):
         )
         try:
             process.stdin.write_eof()
-            stdout, stderr = await _read_bounded(process, mark, command.max_output)
+            stdout, stderr = await read_bounded(process, command.max_output, mark)
             await process.wait_closed()
         finally:
             process.close()
@@ -169,7 +151,7 @@ class QemuGuestExec(QemuSSH):
         try:
             process.stdin.write(data)
             process.stdin.write_eof()
-            stdout, stderr = await _read_bounded(process, mark, max_output)
+            stdout, stderr = await read_bounded(process, max_output, mark)
             await process.wait_closed()
         finally:
             process.close()
@@ -527,29 +509,34 @@ class QemuGuestExec(QemuSSH):
     async def put_archive(
         self, instance_id: str, path: str, data: bytes | AsyncIterable[bytes]
     ) -> None:
-        """Upload a tar archive to the VM and extract it at the given path."""
+        """Upload a tar archive to the VM and extract it at the given path.
+
+        A guest that stops taking the archive, never finishes or prints without
+        end fails the upload.
+        """
         ssh = await self._get_ssh(instance_id)
         quoted_path = shlex.quote(path)
         # Ensure target directory exists
-        await self._run_guest(
-            ssh,
-            await self._guest_command(instance_id, f"mkdir -p {quoted_path}"),
-            check=True,
-        )
+        mkdir = await self._guest_command(instance_id, f"mkdir -p {quoted_path}")
+        await _before_stall(self._run_guest(ssh, mkdir, check=True))
         # Upload and extract via stdin pipe
         # encoding=None is required to write raw bytes (binary mode)
         extract = await self._guest_command(instance_id, f"tar xf - -C {quoted_path}")
         process: GuestProcess = await open_channel(
             ssh.create_process(extract, stdin=asyncssh.PIPE, encoding=None)
         )
+        reading = asyncio.ensure_future(read_bounded(process, PROBE_OUTPUT_LIMIT))
         try:
             # A tar that ended early closes the pipe; as for one that failed on
             # the last bytes, callers check what they uploaded.
             with contextlib.suppress(BrokenPipeError):
                 async for block in _archive_blocks(data):
                     process.stdin.write(block)
-                    await process.stdin.drain()
+                    await _before_stall(process.stdin.drain())
                 process.stdin.write_eof()
-            await process.wait()
+            await _before_stall(reading)
+            await _before_stall(process.wait_closed())
         finally:
+            reading.cancel()
+            await asyncio.gather(reading, return_exceptions=True)
             process.close()

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import structlog
 
 from src.models import WorkspaceInfo
-from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
+from src.runtime.base import OBSERVATION_TIMEOUT, PROBE_OUTPUT_LIMIT, RuntimeBackend
 from src.runtime.fencing import live_interaction
 from src.runtime.stream_wrapper import validated_env
 from src.services.workspace_helpers import sanitize_exec_workdir
@@ -252,8 +253,11 @@ class BackgroundProcessManager(BackgroundRecovery):
             if not info.instance_id:
                 raise RuntimeError("runtime unavailable")
             runtime = self._targets.get_runtime(info.workspace_id)
-            return await self._background_statuses(
-                runtime, info.instance_id, tracked, tolerate_errors=True
+            return await asyncio.wait_for(
+                self._background_statuses(
+                    runtime, info.instance_id, tracked, tolerate_errors=True
+                ),
+                OBSERVATION_TIMEOUT,
             )
         except Exception:
             logger.exception(

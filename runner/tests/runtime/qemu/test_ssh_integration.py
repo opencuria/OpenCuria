@@ -27,8 +27,6 @@ from src.runtime.qemu.runtime import QemuRuntime
 from tests.support.ssh_guest import mark_of
 from tests.support.waiting import eventually
 
-guest_exec_read_bounded = qemu_guest_exec._read_bounded
-
 # Preserve the real connector before the fixture patches only the runtime's
 # connect call to route it to the ephemeral server.
 _REAL_ASYNCSSH_CONNECT = asyncssh.connect
@@ -50,6 +48,7 @@ class _ServerControl:
             "stream-alpha": asyncio.Event(),
             "stream-beta": asyncio.Event(),
         }
+        self.tar_floods = False
         # Commands reading stdin wait for this before they take the first byte.
         self.stdin_wanted = asyncio.Event()
         self.stdin_bytes = 0
@@ -252,14 +251,16 @@ class _LocalSSHSession(asyncssh.SSHServerSession[str]):
                         channel.exit(0)
                     return
 
-            if "slow-reader" in self._command or self._command.startswith("tar xf"):
+            extracts = self._command.startswith("tar xf")
+            floods = extracts and self._control.tar_floods
+            if "slow-reader" in self._command or (extracts and not floods):
                 channel.pause_reading()
                 await self._control.stdin_wanted.wait()
                 channel.resume_reading()
                 await self._stdin_ended.wait()
                 channel.exit(0)
                 return
-            if "endless-output" in self._command:
+            if floods or "endless-output" in self._command:
                 datatype = EXTENDED_DATA_STDERR if "stderr" in self._command else None
                 while not self._closed.is_set():
                     channel.write("A" * 65536, datatype)
@@ -590,6 +591,40 @@ async def test_a_large_upload_is_read_only_as_fast_as_the_guest_takes_it(
     assert control.stdin_bytes == read == 16 * _MIB
 
 
+@pytest.mark.parametrize("path", ["endless-output", "endless-output-stderr"])
+async def test_a_guest_that_prints_without_end_fails_the_upload(
+    ssh_harness, path: str
+) -> None:
+    """The guest decides what its own programs print, ``mkdir`` included."""
+    runtime, control = ssh_harness
+    closed = await _warmed_up(runtime, control)
+    with pytest.raises(CommandOutputLimitError):
+        await asyncio.wait_for(runtime.put_archive("vm", path, b"archive"), 5)
+    await control.wait_for(lambda: control.closed_sessions == closed + 1)
+    assert control.active_sessions == 0
+
+
+async def test_a_tar_that_prints_without_end_fails_the_upload(ssh_harness) -> None:
+    runtime, control = ssh_harness
+    control.tar_floods = True
+    with pytest.raises(CommandOutputLimitError):
+        await asyncio.wait_for(runtime.put_archive("vm", "/workspace", b"archive"), 5)
+    await control.wait_for(lambda: control.active_sessions == 0)
+
+
+@pytest.mark.parametrize("size", [1024, 8 * _MIB], ids=["at the end", "midway"])
+async def test_a_guest_that_stops_taking_an_upload_fails_it(
+    ssh_harness, monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    runtime, control = ssh_harness
+    monkeypatch.setattr(qemu_guest_exec, "_UPLOAD_STALL_TIMEOUT", 0.3)
+    with pytest.raises(RuntimeError, match="stopped taking the upload"):
+        await asyncio.wait_for(runtime.put_archive("vm", "/workspace", b"a" * size), 5)
+    # The server notices the closed channel once it reads again.
+    control.stdin_wanted.set()
+    await control.wait_for(lambda: control.active_sessions == 0)
+
+
 async def test_stream_input_waits_for_a_slow_guest_process(ssh_harness) -> None:
     runtime, control = ssh_harness
     handle = await runtime.spawn_process("vm", ProcessLaunch(command=["slow-reader"]))
@@ -657,9 +692,9 @@ async def test_deadline_closes_a_hanging_guest_command(
 
     async def read_bounded(process, *arguments) -> tuple[bytes, bytes]:
         reading.set()
-        return await guest_exec_read_bounded(process, *arguments)
+        return await qemu_ssh.read_bounded(process, *arguments)
 
-    monkeypatch.setattr(qemu_guest_exec, "_read_bounded", read_bounded)
+    monkeypatch.setattr(qemu_guest_exec, "read_bounded", read_bounded)
     caller = _hang(runtime)
     await asyncio.wait_for(reading.wait(), timeout=5)
 

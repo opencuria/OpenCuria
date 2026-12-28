@@ -174,7 +174,7 @@ class GitDiffs(GitExecutor):
     async def _git_untracked_entry(self, repo: GitRepo, rel: str) -> DiffEntry:
         """Render an untracked path as an added-file diff entry."""
         rel_validated = normalize_relative_path(rel)
-        async with self._untracked_diff_slots:
+        async with self._untracked_diff_slots.of(repo.guest.instance_id):
             exit_code, output = await self._git_run(
                 repo,
                 [

@@ -17,6 +17,7 @@ from src.runtime.guest_paths import guest_temp_path
 from src.runtime.qemu.network_filter import GuestNetwork
 from src.runtime.qemu.runtime import QemuRuntime
 from tests.support.qemu import host_tools
+from tests.support.ssh_guest import ended_stream
 
 
 class QemuRuntimeCloudInitTests(unittest.IsolatedAsyncioTestCase):
@@ -332,9 +333,11 @@ class QemuRuntimeArchiveTests(unittest.IsolatedAsyncioTestCase):
         """A guest path with quotes cannot inject shell commands."""
         runtime = object.__new__(QemuRuntime)
         ssh = MagicMock()
-        mkdir, extract = MagicMock(), MagicMock()
+        mkdir, extract = (
+            MagicMock(stdout=ended_stream(), stderr=ended_stream()) for _ in range(2)
+        )
         mkdir.wait = AsyncMock()
-        extract.wait = AsyncMock()
+        extract.wait_closed = AsyncMock()
         extract.stdin.drain = AsyncMock()
         ssh.create_process = AsyncMock(side_effect=[mkdir, extract])
         runtime._get_ssh = AsyncMock(return_value=ssh)
@@ -349,7 +352,7 @@ class QemuRuntimeArchiveTests(unittest.IsolatedAsyncioTestCase):
         ]
         mkdir.wait.assert_awaited_once_with(check=True)
         extract.stdin.write.assert_called_once_with(b"archive")
-        extract.wait.assert_awaited_once()
+        extract.wait_closed.assert_awaited_once_with()
         mkdir.close.assert_called_once_with()
         extract.close.assert_called_once_with()
 

@@ -19,7 +19,7 @@ from src.runtime.diagnostics import OperationRejectedError
 from src.runtime.qemu.network_filter import workspace_bridge_name
 from src.runtime.qemu.runtime import QemuRuntime
 from tests.support.qemu import build, make_runtime, xml_attr
-from tests.support.ssh_guest import mark_of
+from tests.support.ssh_guest import ended_stream, mark_of
 
 
 async def test_parallel_builds_have_distinct_networks_and_inventory_stays_available(
@@ -209,15 +209,16 @@ class _ProbeSSH:
         self.commands: list[str] = []
         self.opened: list[SimpleNamespace] = []
 
-    async def create_process(self, command: str) -> SimpleNamespace:
+    async def create_process(self, command: str, *, encoding: None) -> SimpleNamespace:
         self.commands.append(command)
         outcome = await self._outcome()
-        completed = SimpleNamespace(
-            exit_status=outcome.exit_status,
-            stdout=f"noise of a login shell\n{mark_of(command)}{outcome.stdout}",
-        )
+        output = f"noise of a login shell\n{mark_of(command)}{outcome.stdout}"
         process = SimpleNamespace(
-            wait=AsyncMock(return_value=completed), close=MagicMock()
+            stdout=ended_stream(output.encode()),
+            stderr=ended_stream(),
+            exit_status=outcome.exit_status,
+            wait=AsyncMock(),
+            close=MagicMock(),
         )
         self.opened.append(process)
         return process

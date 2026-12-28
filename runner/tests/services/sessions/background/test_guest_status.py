@@ -16,6 +16,7 @@ from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
 from src.services.sessions.background import guest
+from src.services.sessions.background import manager as background_manager
 from src.services.sessions.background.guest import BackgroundLaunch, BackgroundProcess
 from tests.support.guest import is_running
 from tests.support.local_runtime import LocalShellRuntime
@@ -189,6 +190,26 @@ async def test_heartbeat_isolates_failed_batch_and_exit_read(
         ["unknown"] * 101 + ["running"]
     )
     assert calls == 3
+
+
+async def test_a_guest_that_never_answers_leaves_its_processes_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The heartbeat of every workspace waits for this one's answer."""
+    service, runtime, workspace_id, _entries = _fixture(tmp_path, [1, 2])
+    monkeypatch.setattr(background_manager, "OBSERVATION_TIMEOUT", 0.05)
+
+    async def never(*_arguments: object, **_options: object) -> tuple[int, str]:
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    runtime.exec_command_wait = never
+    heartbeat = await asyncio.wait_for(
+        service.registry.get_workspace_heartbeat_statuses(), 5
+    )
+
+    assert [row["status"] for row in heartbeat[0]["processes"]] == ["unknown"] * 2
+    assert len(service.background._background_processes[workspace_id]) == 2
 
 
 async def test_cancellation_releases_admission_and_preserves_tracking(

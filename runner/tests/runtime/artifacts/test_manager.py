@@ -123,6 +123,38 @@ async def test_checking_a_runtime_may_take_as_long_as_installing_it(
 
 
 @pytest.mark.asyncio
+async def test_a_guest_that_never_answers_keeps_no_other_one_from_its_agent(
+    setup_manager, monkeypatch
+):
+    """All workspaces share the runner's cache, whichever guest is slow to check."""
+    manager, _runtime, _info, _payload, _digest = setup_manager
+    slow, other = uuid.uuid4(), uuid.uuid4()
+    reached = asyncio.Event()
+    check = manager._guest_command
+
+    async def check_unless_slow(target, command, timeout):
+        if target.workspace_id == slow:
+            reached.set()
+            await asyncio.Event().wait()
+        return await check(target, command, timeout)
+
+    monkeypatch.setattr(manager, "_guest_command", check_unless_slow)
+    stuck = asyncio.create_task(
+        manager.ensure_runtime_artifact(slow, "claude-agent", "2.1.354")
+    )
+    try:
+        await asyncio.wait_for(reached.wait(), 5)
+        result = await asyncio.wait_for(
+            manager.ensure_runtime_artifact(other, "claude-agent", "2.1.354"), 5
+        )
+        assert result["ok"]
+        assert not stuck.done()
+    finally:
+        stuck.cancel()
+        await asyncio.gather(stuck, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_an_intact_runtime_of_a_replaced_workspace_is_refused(setup_manager):
     manager, runtime, info, _payload, _digest = setup_manager
     runtime.installed = True
