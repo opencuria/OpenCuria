@@ -17,6 +17,7 @@ import { isRecord } from "@opencuria/chat-core/records";
 import {
   UnsentMessages,
   editOf,
+  isTurnedAway,
   newChatOf,
   type HeldText,
   type ReturnedTexts,
@@ -24,6 +25,7 @@ import {
 import { isNoActiveRun, isUnanswered, unlessSent } from "@opencuria/client/api";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { watchForeground } from "../platform/foreground";
+import { OutgoingRows } from "./outgoingRows";
 
 /** A message that is answered sooner shows in its place at once. */
 export const SHOW_SENDING_AFTER_MS = 1000;
@@ -151,6 +153,13 @@ function textKey(message: OutgoingMessage): string {
   }
 }
 
+/** The chat that shows `message`. */
+function chatOf(message: OutgoingMessage): string {
+  return message.kind === "create"
+    ? newChatOf(message.workspaceId)
+    : message.sessionId;
+}
+
 function sendTurn(
   { harness }: MessageServer,
   message: TurnMessage,
@@ -187,8 +196,6 @@ function sendSteer(
   );
 }
 
-const NONE: readonly HarnessSteer[] = Object.freeze([]);
-
 export class MessageOutbox {
   private readonly unsent: UnsentMessages;
   /** Messages the server did not confirm yet, in the order they were sent. */
@@ -196,8 +203,9 @@ export class MessageOutbox {
   /** Ids of the messages a request is running for; the others wait. */
   private readonly running = new Set<string>();
   private restored = false;
-  /** Shown above the composer, by chat. */
-  private readonly shown = new Map<string, readonly HarnessSteer[]>();
+  /** The rows of all of them, and of those the transcript does not show. */
+  private readonly all = new OutgoingRows();
+  private readonly apart = new OutgoingRows();
   private readonly listeners = new Set<() => void>();
 
   constructor(private readonly storage: OutboxStorage) {
@@ -214,8 +222,8 @@ export class MessageOutbox {
     this.unsent.restore();
     for (const record of this.readOutgoing())
       if (this.unsent.resume(record.chat, record.id)) {
-        this.outgoing.push(record);
-        this.show(record);
+        this.note(record);
+        this.showApart(record);
       }
     this.save();
   }
@@ -230,11 +238,17 @@ export class MessageOutbox {
   };
 
   /**
-   * The messages on their way into `chat` that show nowhere else: steers the
-   * server takes long to answer and what an earlier process left behind.
+   * The messages on their way into `chat` that its transcript does not show:
+   * steers the server takes long to answer and what an earlier process left
+   * behind.
    */
   sending(chat: string): readonly HarnessSteer[] {
-    return this.shown.get(chat) ?? NONE;
+    return this.apart.of(chat);
+  }
+
+  /** All messages on their way into `chat`; a saved transcript has none. */
+  allSending(chat: string): readonly HarnessSteer[] {
+    return this.all.of(chat);
   }
 
   /** What the chat's draft is to take over from its messages, once. */
@@ -277,12 +291,12 @@ export class MessageOutbox {
     const { prompt, skill_ids: skillIds } = message.input;
     const { id, mayBeKnown } = this.unsent.begin(chat, prompt, skillIds);
     const record = { chat, id, message };
-    this.outgoing.push(record);
+    this.note(record);
     this.save();
     const timer =
       message.kind === "steer"
         ? setTimeout(() => {
-            this.show(record);
+            this.showApart(record);
           }, SHOW_SENDING_AFTER_MS)
         : undefined;
     try {
@@ -292,7 +306,7 @@ export class MessageOutbox {
           turn: (turn) => {
             // It has its place in the transcript now.
             clearTimeout(timer);
-            this.hide(record);
+            if (this.apart.remove(record.id)) this.changed();
             return post((known) => sendTurn(server, turn, known));
           },
           steer: (steer) => post((known) => sendSteer(server, steer, known)),
@@ -323,7 +337,7 @@ export class MessageOutbox {
       this.unsent.sent(chat, id);
       return answer;
     } catch (error) {
-      this.unsent.failed(chat, id, isUnanswered(error));
+      this.failed({ chat, id }, error);
       throw error;
     } finally {
       release();
@@ -399,10 +413,10 @@ export class MessageOutbox {
       return answer;
     } catch (error) {
       if (server.isGone()) {
-        this.show(record);
+        this.showApart(record);
         throw new MessageWaits();
       }
-      this.unsent.failed(record.chat, record.id, isUnanswered(error));
+      this.failed(record, error);
       this.finish(record);
       throw error;
     } finally {
@@ -442,40 +456,35 @@ export class MessageOutbox {
     return this.unsent.mayRepeat(chat, id);
   }
 
+  private failed({ chat, id }: NotedText, error: unknown): void {
+    this.unsent.failed(chat, id, isUnanswered(error) || isTurnedAway(error));
+  }
+
   private finish(record: OutgoingRecord): void {
     this.outgoing = this.outgoing.filter((other) => other !== record);
     this.save();
-    this.hide(record);
+    this.all.remove(record.id);
+    this.apart.remove(record.id);
     this.changed();
   }
 
-  private show({ id, message }: OutgoingRecord): void {
-    const chat =
-      message.kind === "create"
-        ? newChatOf(message.workspaceId)
-        : message.sessionId;
-    const others = this.sending(chat).filter((row) => row.id !== id);
-    this.shown.set(chat, [
-      ...others,
-      {
-        id,
-        content: message.input.prompt,
-        skill_ids: message.input.skill_ids ?? [],
-        client_message_ids: [],
-        created_at: new Date().toISOString(),
-      },
-    ]);
-    this.changed();
+  private note(record: OutgoingRecord): void {
+    this.outgoing.push(record);
+    this.show(record, this.all);
   }
 
-  private hide({ id }: OutgoingRecord): void {
-    for (const [chat, rows] of this.shown) {
-      const rest = rows.filter((row) => row.id !== id);
-      if (rest.length === rows.length) continue;
-      if (rest.length > 0) this.shown.set(chat, rest);
-      else this.shown.delete(chat);
-      this.changed();
-    }
+  private showApart(record: OutgoingRecord): void {
+    this.show(record, this.apart);
+  }
+
+  private show({ id, message }: OutgoingRecord, rows: OutgoingRows): void {
+    const { input } = message;
+    rows.add(chatOf(message), {
+      id,
+      text: input.prompt,
+      skillIds: input.skill_ids ?? [],
+    });
+    this.changed();
   }
 
   private changed(): void {

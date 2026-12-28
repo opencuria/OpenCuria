@@ -99,7 +99,7 @@ describe("a message sent while the app runs", () => {
     const changed = vi.fn();
     store.outbox.subscribe(changed);
     next("loses the answer");
-    await expect(send(store, server, "Go on")).rejects.toThrow("Network");
+    await expect(send(store, server, "Go on")).rejects.toThrow(cut());
     expect(changed).toHaveBeenCalled();
     expect(store.outbox.takeBack("s1").text).toBe("Go on");
     expect(store.outbox.takeBack("s1").text).toBe("");
@@ -115,6 +115,28 @@ describe("a message sent while the app runs", () => {
       return delivery.turn(message);
     });
     expect(deliveries).toEqual([true]);
+    expect(runs).toEqual(["Go on"]);
+    expect(new Set(ids(requests)).size).toBe(1);
+  });
+
+  it("is another message after a refusal, which the server would only repeat", async () => {
+    const { store } = await opened();
+    const { server, requests, runs, next } = messageServer();
+    const refusal = new ApiRequestError(409, "Lost.", "execution_interrupted");
+    next(refusal);
+    await expect(send(store, server, "Go on")).rejects.toBe(refusal);
+    await send(store, server, "Go on");
+    expect(runs).toEqual(["Go on"]);
+    expect(new Set(ids(requests)).size).toBe(2);
+  });
+
+  it("stays the same message when the server turned a repeat away unread", async () => {
+    const { store } = await opened();
+    const { server, requests, runs, next } = messageServer();
+    next("loses the answer", new ApiRequestError(401, "Signed out."));
+    await expect(send(store, server, "Go on")).rejects.toThrow(cut());
+    await expect(send(store, server, "Go on")).rejects.toThrow("Signed out.");
+    await send(store, server, "Go on");
     expect(runs).toEqual(["Go on"]);
     expect(new Set(ids(requests)).size).toBe(1);
   });
@@ -153,7 +175,7 @@ describe("a message sent while the app runs", () => {
     const sent = send(store, server, "Go on").catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(16 * MINUTE);
     moveApp("active");
-    await expect(sent).resolves.toBeInstanceOf(TypeError);
+    await expect(sent).resolves.toEqual(cut());
     expect(runs).toEqual([]);
     expect(store.outbox.takeBack("s1").text).toBe("Go on");
   });
@@ -197,6 +219,19 @@ describe("a message sent while the app runs", () => {
     expect(store.outbox.sending("s1")).toEqual([]);
   });
 
+  it("lists every message on its way for a chat without its live transcript", async () => {
+    const { store } = await opened();
+    const { server } = messageServer();
+    const changes = vi.fn();
+    store.outbox.subscribe(changes);
+    const sent = send(store, server, "Go on");
+    expect(changes).toHaveBeenCalled();
+    expect(store.outbox.allSending("s1")).toMatchObject([{ content: "Go on" }]);
+    expect(store.outbox.sending("s1")).toEqual([]);
+    await sent;
+    expect(store.outbox.allSending("s1")).toEqual([]);
+  });
+
   it("takes a steer off the queue once it is sent as a regular message", async () => {
     const { store } = await opened();
     const { server, next, runs } = messageServer();
@@ -229,9 +264,9 @@ describe("a message on its way when the app ends", () => {
 
     const restarted = restart();
     await restarted.ready;
-    expect(restarted.outbox.sending("s1")).toMatchObject([
-      { content: "Go on" },
-    ]);
+    const left = [{ content: "Go on" }];
+    expect(restarted.outbox.sending("s1")).toMatchObject(left);
+    expect(restarted.outbox.allSending("s1")).toMatchObject(left);
     expect(restarted.outbox.takeBack("s1").text).toBe("");
     const failed = vi.fn();
     await restarted.outbox.resume(server, failed);
@@ -434,6 +469,7 @@ describe("a message on its way when the account is left", () => {
     );
     expect(store.outbox.takeBack("s1").text).toBe("");
     expect(store.outbox.sending("s1")).toHaveLength(1);
+    expect(store.outbox.allSending("s1")).toHaveLength(1);
     // Nothing of it reaches the user as a failure while nobody is signed in.
     const failed = vi.fn();
     await store.outbox.resume(first.server, failed);
@@ -515,7 +551,7 @@ describe("with a server before 1.0, which would run a repeated message twice", (
     const sent = send(store, server, "Go on").catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(0);
     moveApp("active");
-    await expect(sent).resolves.toBeInstanceOf(TypeError);
+    await expect(sent).resolves.toEqual(cut());
     expect(ids(requests)).toEqual([undefined]);
     expect(runs).toEqual(["Go on"]);
     expect(store.outbox.takeBack("s1").text).toBe("Go on");

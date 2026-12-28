@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react-native";
 import { ApiRequestError } from "@opencuria/client/api";
+import { ConnectionError } from "@opencuria/client/connection";
 import { mockClient } from "../../settings/testUtils";
 import {
   appRelease,
@@ -26,7 +27,7 @@ const running = (version: string) => ({
   major: Number(version.split(".")[0]),
 });
 const missing = () => new ApiRequestError(404, "Not Found");
-const away = () => new TypeError("Network request failed");
+const away = () => new ConnectionError();
 
 describe("serverVersion", () => {
   it("asks a server once until it is asked again", async () => {
@@ -43,13 +44,62 @@ describe("serverVersion", () => {
   it("keeps the last answer while the server is away, and asks when it had none", async () => {
     const server = instance();
     server.version.mockRejectedValueOnce(away());
-    await expect(serverVersion(server)).rejects.toThrow("Network");
+    await expect(serverVersion(server)).rejects.toThrow(ConnectionError);
     server.version.mockResolvedValueOnce(running("1.4"));
     await expect(serverVersion(server)).resolves.toEqual(running("1.4"));
     server.version.mockRejectedValueOnce(away());
-    await expect(serverVersion(server, true)).rejects.toThrow("Network");
+    await expect(serverVersion(server, true)).rejects.toThrow(ConnectionError);
     await expect(serverVersion(server)).resolves.toEqual(running("1.4"));
     expect(server.version).toHaveBeenCalledTimes(3);
+  });
+
+  it("answers from what it knows while the server is asked again", async () => {
+    const server = instance();
+    server.version.mockResolvedValueOnce(running("1.4"));
+    await serverVersion(server);
+    const answers: ((error: Error) => void)[] = [];
+    server.version.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          answers.push(reject);
+        }),
+    );
+    const checks = [serverVersion(server, true), serverVersion(server, true)];
+    const ended = Promise.allSettled(checks);
+    // A message that leaves meanwhile does not depend on these checks.
+    await expect(knowsMessageIds(server)).resolves.toBe(true);
+    for (const fail of answers) fail(away());
+    await expect(ended).resolves.toMatchObject([
+      { status: "rejected" },
+      { status: "rejected" },
+    ]);
+    await expect(knowsMessageIds(server)).resolves.toBe(true);
+    expect(server.version).toHaveBeenCalledTimes(3);
+  });
+
+  it("asks a server that is not known once for everyone who waits", async () => {
+    const server = instance();
+    server.version.mockResolvedValueOnce(running("1.4"));
+    await expect(
+      Promise.all([knowsMessageIds(server), keepsTerminals(server)]),
+    ).resolves.toEqual([true, true]);
+    expect(server.version).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the answer to its last question", async () => {
+    const server = instance();
+    const answers: ((version: ReturnType<typeof running>) => void)[] = [];
+    server.version.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push(resolve);
+        }),
+    );
+    const checks = [serverVersion(server, true), serverVersion(server, true)];
+    answers[1]?.(running("1.5"));
+    answers[0]?.(running("1.4"));
+    await Promise.all(checks);
+    await expect(serverVersion(server)).resolves.toEqual(running("1.5"));
   });
 
   it("knows a server before 1.0 by its missing endpoint", async () => {

@@ -23,7 +23,13 @@ export function appRelease(): string {
   return extra?.opencuriaVersion ?? DEVELOPMENT_VERSION;
 }
 
-const answers = new WeakMap<InstanceApi, Promise<ServerVersion | null>>();
+/** What a server said last, and the newest question it has not answered. */
+interface KnownServer {
+  version?: ServerVersion | null;
+  asking?: Promise<ServerVersion | null>;
+}
+
+const knownServers = new WeakMap<InstanceApi, KnownServer>();
 
 async function askVersion(
   instance: InstanceApi,
@@ -38,24 +44,28 @@ async function askVersion(
 }
 
 /**
- * What the server runs; null before 1.0. The answer is kept until it is asked
- * for `again`: a server changes its version only by restarting.
+ * What the server runs; null before 1.0. It changes only when the server
+ * restarts, so the last answer holds until the server gives another one, also
+ * while it is asked `again` or away.
  */
-export function serverVersion(
+export async function serverVersion(
   instance: InstanceApi,
   again = false,
 ): Promise<ServerVersion | null> {
-  const known = answers.get(instance);
-  if (known && !again) return known;
-  const answer = askVersion(instance);
-  answers.set(instance, answer);
-  answer.catch(() => {
-    if (answers.get(instance) !== answer) return;
-    // What it ran before is still the best guess while it is away.
-    if (known) answers.set(instance, known);
-    else answers.delete(instance);
-  });
-  return answer;
+  const known: KnownServer = knownServers.get(instance) ?? {};
+  knownServers.set(instance, known);
+  if (!again && known.version !== undefined) return known.version;
+  if (!again && known.asking) return known.asking;
+  const asking = askVersion(instance);
+  known.asking = asking;
+  try {
+    const version = await asking;
+    if (known.asking === asking || known.version === undefined)
+      known.version = version;
+    return version;
+  } finally {
+    if (known.asking === asking) delete known.asking;
+  }
 }
 
 /** Whether the server counts a message that arrives twice once. */

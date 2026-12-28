@@ -12,6 +12,7 @@ import { filterMentionCandidates } from "@opencuria/chat-core/harnessMentions";
 import { buildScheduledTask } from "@opencuria/chat-core/scheduledTasks.fixtures";
 import { ApiRequestError } from "@opencuria/client/api";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
+import { ConnectionError } from "@opencuria/client/connection";
 import {
   EMPTY_CHAT,
   type ChatControllerSnapshot,
@@ -251,9 +252,7 @@ describe("useChatComposer: sending", () => {
   });
 
   it("gives text, files and skills of a failed message back with the reason", async () => {
-    jest
-      .mocked(sendSubmission)
-      .mockRejectedValueOnce(new TypeError("Network request failed"));
+    jest.mocked(sendSubmission).mockRejectedValueOnce(new ConnectionError());
     const { hook, input, state } = composer();
     state.files = [other];
     await act(() =>
@@ -718,6 +717,46 @@ describe("useChatComposer: queue and notice", () => {
     jest.useRealTimers();
   });
 
+  it("shows every message on its way offline, where the transcript lacks it", async () => {
+    const { hook, input, rerender } = composer({ offline: true });
+    const message = {
+      kind: "send" as const,
+      sessionId: "s1",
+      input: harnessMessageIn("Use pnpm", {}),
+    };
+    let fail: (error: Error) => void = () => undefined;
+    let sent: Promise<unknown> | undefined;
+    act(() => {
+      sent = input.outbox
+        .deliver(
+          {
+            harness: {} as MessageServer["harness"],
+            knowsMessageIds: () => Promise.resolve(true),
+            isGone: () => false,
+          },
+          message,
+          () =>
+            new Promise<void>((_, reject) => {
+              fail = reject;
+            }),
+        )
+        .catch(() => undefined);
+    });
+    expect(hook.result.current.outgoing?.sending).toMatchObject([
+      { content: "Use pnpm" },
+    ]);
+    // Online the transcript shows it in its place.
+    rerender({ offline: false });
+    expect(hook.result.current.outgoing?.sending).toEqual([]);
+    rerender({ offline: true });
+    await act(async () => {
+      fail(new ConnectionError());
+      await sent;
+    });
+    expect(hook.result.current.outgoing?.sending).toEqual([]);
+    expect(input.outbox.takeBack("s1").text).toBe("Use pnpm");
+  });
+
   it("follows the run notice and stays as it is while a reply streams", () => {
     const reply = message("a1", "assistant", "On it");
     const chat = open({ messages: [reply] });
@@ -743,9 +782,9 @@ describe("useChatComposer: queue and notice", () => {
     expect(hook.result.current.notice?.notice).toBeNull();
   });
 
-  it("offers no queue or notice offline, before the chat is shown or without a controller", () => {
+  it("offers no notice offline, and nothing before the chat is shown or without a controller", () => {
     expect(
-      composer({ offline: true }).hook.result.current.outgoing,
+      composer({ offline: true }).hook.result.current.notice,
     ).toBeUndefined();
     expect(
       composer({ navigationReady: false }).hook.result.current.notice,

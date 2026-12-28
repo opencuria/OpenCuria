@@ -12,6 +12,7 @@ import {
   collectAncestorSessions,
   collectDescendantSessionIds,
 } from "@opencuria/chat-core/harnessSubtaskActivity";
+import { isOptimisticPrompt } from "@opencuria/chat-core/harnessSnapshots";
 import {
   freezeTree,
   type ChatControllerSnapshot,
@@ -300,7 +301,10 @@ export class SavedChatWriter {
     };
   }
 
-  /** The chat to save: loaded completely, in its own workspace, not empty. */
+  /**
+   * The chat to save: loaded completely, in its own workspace, not empty and
+   * without a message on its way, which the copy would show for good.
+   */
   private savable(): {
     chat: ReturnType<ChatSource["getSnapshot"]>;
     session: HarnessSession;
@@ -311,6 +315,7 @@ export class SavedChatWriter {
     if (chat.loading || chat.partial || !session) return null;
     if (chat.workspaceId !== session.workspace_id || !chat.messages.length)
       return null;
+    if (chat.messages.some(isOptimisticPrompt)) return null;
     return { chat, session };
   }
 

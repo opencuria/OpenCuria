@@ -306,14 +306,17 @@ function useQueueAndNotice(input: ComposerInput): {
 } {
   const { controller, navigationReady, offline, outbox, chat } = input;
   const chatKey = chat.activeSessionId ?? newChatOf(chat.workspaceId ?? "");
+  // Offline the transcript is the saved one.
   const sending = useSyncExternalStore(outbox.subscribe, () =>
-    outbox.sending(chatKey),
+    offline ? outbox.allSending(chatKey) : outbox.sending(chatKey),
   );
   // Failed and stopped runs show above the composer, as in the webapp.
   const notice = useChatPart(input.transcript, noticeOf, sameNotice);
-  if (!controller || !navigationReady || offline) return {};
+  if (!controller || !navigationReady) return {};
+  const outgoing = outgoingQueue(controller, input, sending);
+  if (offline) return { outgoing };
   return {
-    outgoing: outgoingQueue(controller, input, sending),
+    outgoing,
     notice: { notice, onDismiss: (id) => controller.dismissNotice(id) },
   };
 }

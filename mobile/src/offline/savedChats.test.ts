@@ -13,6 +13,7 @@ import {
   groupSavedConversations,
   savedConversations,
 } from "./savedChats";
+import { createOptimisticPrompt } from "@opencuria/chat-core/optimisticPrompts";
 import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 import { nth } from "../platform/expectations.fixtures";
 
@@ -328,6 +329,33 @@ describe("SavedChatWriter", () => {
     expect(nth(saved.saveChat.mock.calls, 3)[0]).toMatchObject({
       session: { id: "s2" },
     });
+  });
+
+  it("waits with a chat until its last message has arrived", () => {
+    const s1 = session("s1");
+    const sent = createOptimisticPrompt({ sessionId: "s1", content: "Go on" });
+    const chat = source({
+      activeSessionId: "s1",
+      activeSession: s1,
+      sessions: [s1],
+      messages: [message("m1")],
+    });
+    const saved = account();
+    const stop = new SavedChatWriter(chat, saved, () => null).start();
+    vi.advanceTimersByTime(SAVE_DELAY_MS);
+    chat.update({ messages: [message("m1"), sent] });
+    vi.advanceTimersByTime(STREAMING_SAVE_DELAY_MS);
+    // Read offline, it would say "Sending…" for good.
+    expect(saved.saveChat).toHaveBeenCalledTimes(1);
+
+    const arrived = { ...sent, id: "m2" };
+    chat.update({ messages: [message("m1"), arrived] });
+    vi.advanceTimersByTime(SAVE_DELAY_MS);
+    expect(saved.saveChat).toHaveBeenCalledTimes(2);
+    expect(nth(saved.saveChat.mock.calls, 1)[0]).toMatchObject({
+      messages: [message("m1"), arrived],
+    });
+    stop();
   });
 
   it("does not save a chat that is still loading or empty, and no row for subtasks", () => {
