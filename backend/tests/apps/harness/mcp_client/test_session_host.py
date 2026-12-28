@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -26,7 +27,7 @@ from apps.harness.mcp_client.session_host import (
     idle_timeout_seconds,
     session_hosts,
 )
-from apps.harness.tools.base import ToolContext, ToolRegistry
+from apps.harness.tools.base import ToolContext, ToolError, ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.bundled.computer_use import PLUGIN_ID, TOOL_POLICY
 from apps.plugins.services.runtime_snapshot import (
@@ -624,36 +625,68 @@ async def test_a_run_waits_for_a_runner_that_restarts_and_keeps_the_host(
     assert host_of() is old
 
 
-async def test_a_run_that_ends_while_the_runner_restarts_keeps_the_host(
-    world, monkeypatch
+async def test_a_start_without_the_runner_outlasts_the_hosts_probe(world, monkeypatch):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    old, ask, clock = host_of(), world.accessor.desktop_action, time.monotonic
+    monkeypatch.setattr(desktop_leases, "PROBE_SECONDS", 0.01)
+    back = clock() + 0.1
+
+    async def once_back(*args):
+        await asyncio.sleep(back - clock())
+        return await ask(*args)
+
+    monkeypatch.setattr(world.accessor, "desktop_action", once_back)
+    assert (await run(world, turn="turn-2", plan=lambda r: r.js("x"))).value == "1"
+    assert host_of() is old
+
+
+def restart_runner(world, monkeypatch) -> None:
+    """Take the runner away; whoever asks about the lease waits until it is back."""
+    session = host_of().connection._session
+    assert session is not None
+    runner = SimpleNamespace(away=True)
+    ask, call = world.accessor.desktop_action, session.call_tool
+
+    async def back_after_a_moment(action, *args):
+        if action == "lease_status" and runner.away:
+            await asyncio.sleep(0.05)
+            runner.away = False
+        return await ask(action, *args)
+
+    async def call_there(*args, **kwargs):
+        if runner.away:
+            raise TimeoutError("the restart takes longer than the server may")
+        return await call(*args, **kwargs)
+
+    monkeypatch.setattr(world.accessor, "desktop_action", back_after_a_moment)
+    monkeypatch.setattr(session, "call_tool", call_there)
+
+
+@pytest.mark.parametrize("ending", ["Stop", "DesktopStop", "Interrupt"])
+async def test_a_turn_that_ends_while_the_runner_restarts_keeps_the_host(
+    world, monkeypatch, ending
 ):
     """Without the runner nobody can tell the server that the turn is over."""
     await run(world, plan=lambda r: r.js("x = 1"))
-    old, ask = host_of(), world.accessor.desktop_action
-    runner = SimpleNamespace(back=False)
-    [process] = world.processes
-    end_turn = old.connection.notify_turn_ended
+    old, [process] = host_of(), world.processes
 
-    async def back_after_a_moment(action, *args):
-        if action == "lease_status" and not runner.back:
-            await asyncio.sleep(0.1)
-            runner.back = True
-        return await ask(action, *args)
+    async def end(result):
+        restart_runner(world, monkeypatch)
+        if ending == "Interrupt":
+            with pytest.raises(ToolError, match="timed out"):
+                await result.js("x")
+            return await result.js("x")
+        if ending == "DesktopStop":
+            assert (await result.desktop("stop"))["own_claim"] is False
+            return await result.js("x")
+        return "1"
 
-    async def end_turn_there(*args):
-        old.connection.healthy = old.connection.healthy and runner.back
-        await end_turn(*args)
-
-    async def answer(_run):
-        runner.back = False
-        monkeypatch.setattr(old.connection, "notify_turn_ended", end_turn_there)
-        monkeypatch.setattr(world.accessor, "desktop_action", back_after_a_moment)
-
-    await run(world, turn="turn-2", plan=answer)
+    second = await run(world, turn="turn-2", plan=end)
     third = await run(world, turn="turn-3", plan=lambda r: r.js("x"))
-    assert third.value == "1"
+    assert (second.value, third.value) == ("1", "1")
     assert host_of() is old
-    assert ("turn-2", "Stop") in process.turn_events()
+    told = [reason for turn, reason in process.turn_events() if turn == "turn-2"]
+    assert told == list(dict.fromkeys([ending, "Stop"]))
 
 
 async def test_a_runner_that_stays_away_does_not_hold_a_run(world, monkeypatch):

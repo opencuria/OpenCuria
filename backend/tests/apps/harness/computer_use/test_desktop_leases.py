@@ -414,3 +414,30 @@ async def test_hold_rejection_signals_owner_without_sdk_teardown():
     conn._stack.aclose.assert_not_awaited()
     conn._session.call_tool.assert_not_awaited()
     await conn.aclose()
+
+
+@pytest.mark.parametrize("ending", [TimeoutError, asyncio.CancelledError])
+async def test_a_hold_nobody_answers_ends_neither_the_lease_nor_the_run(
+    ending: type[BaseException],
+):
+    """The request's own time is up, or the user stops the run that waits."""
+    accessor = Accessor()
+    interrupted = asyncio.Event()
+
+    async def away(name: str, args: dict[str, Any]) -> Reply:
+        accessor.calls.append((name, args))
+        raise ending("the runner restarts for an update")
+
+    lease = DesktopLease(accessor, kind="mcp", on_failure=interrupted.set)
+    await lease.reserve()
+    accessor.handler = away
+    with pytest.raises(ending, match="restarts"):
+        await lease.hold()
+    assert (lease.healthy, lease.held, interrupted.is_set()) == (True, False, False)
+
+    accessor.handler = None
+    await lease.hold()
+    assert lease.held
+    revisions = [a["activation_revision"] for n, a in accessor.calls if n == "hold"]
+    assert revisions == [1, 2]
+    await lease.aclose()

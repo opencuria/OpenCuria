@@ -11,16 +11,23 @@ from typing import Any
 from uuid import uuid4
 
 import anyio
+import structlog
+from django.conf import settings
 
+from apps.harness.access.base import ACCESSOR_FAILURES, WorkspaceAccessor
 from apps.harness.access.guest import guest_of
 from apps.harness.access.shielding import cleanup_rpc
 
 from .desktop_leases import DesktopLease, DesktopRpc
 from .recordings import is_valid_recording_path
 
+log = structlog.get_logger(__name__)
+
 #: Longest wait of one desktop action while a user controls the desktop.
 USER_CONTROL_WAIT_SECONDS = 60.0
 _USER_CONTROL_POLL_SECONDS = 1.0
+#: How long a connected runner may take to name its binding.
+_BINDING_SECONDS = 60.0
 USER_CONTROL_MESSAGE = (
     "The user has control of the desktop. Wait for them to give it back: "
     "call the tool again later, and meanwhile use tools that need no desktop."
@@ -33,6 +40,18 @@ class DesktopBusyError(RuntimeError):
 
 class DesktopUserControlError(DesktopBusyError):
     """A user controls the desktop; agent input waits until they give it back."""
+
+
+async def runner_binding(accessor: WorkspaceAccessor) -> dict[str, Any]:
+    """Return the runner's desktop binding; claims and starts nothing.
+
+    A run starts with it, so it waits as long as a runner may be away.
+    """
+    patience = _BINDING_SECONDS + settings.RUNNER_RECONNECT_GRACE_SECONDS
+    binding = await accessor.desktop_action("binding", {}, patience)
+    if not binding.get("ok"):
+        raise RuntimeError("Runner desktop binding is unavailable")
+    return binding
 
 
 @dataclass
@@ -311,9 +330,18 @@ class AgentDesktop:
                 await self.lease.unhold()
 
     async def finish(self) -> list[str]:
-        """Finalize recording without releasing the display before MCP teardown."""
+        """Finalize recording without releasing the display before MCP teardown.
+
+        A runner that is away must not cost a finished run its answer: the
+        recording stays open for the next call, at the latest the teardown's.
+        """
         async with self._lock:
-            await self._finish_recording()
+            try:
+                await self._finish_recording()
+            except ACCESSOR_FAILURES:
+                log.warning(
+                    "desktop_recording_unfinished", exc_info=True, secret_safe=True
+                )
             return list(self.recording_paths)
 
     def begin_run(self, recording_owner: str) -> None:

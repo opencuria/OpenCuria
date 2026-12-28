@@ -6,10 +6,9 @@ within one harness run. Discovery paginates ``list_tools`` (cursor,
 duplicate guard, caps); tool calls are serialized per server with an
 ``anyio.Lock`` while different servers run in parallel.
 
-A server-level failure never takes down the run: the server is skipped
-and a structured health warning is logged; only missing *required*
-credentials fail the run before any provider call (configured in
-:mod:`apps.plugins.services.runtime`).
+A server-level failure never takes down the run: the server is skipped and a
+structured health warning is logged; only missing *required* credentials fail
+the run before any provider call (:mod:`apps.plugins.services.runtime`).
 """
 
 from __future__ import annotations
@@ -521,6 +520,10 @@ class McpServerConnection:
         elif self._turn_ended:
             return
         self._turn_ended = True
+        if self.desktop_lease is not None:
+            # A runner that restarts takes longer than the server may.
+            with suppress(*ACCESSOR_FAILURES):
+                await self.desktop_lease.probe()
         try:
             result = await asyncio.wait_for(
                 session.call_tool(
@@ -739,10 +742,6 @@ class McpServerConnection:
         self._finished = True
         with anyio.CancelScope(shield=True):
             lease = self.desktop_lease
-            if lease is not None and self.policy.on_run_end and self.healthy:
-                # A runner that restarts takes longer than the server may.
-                with suppress(*ACCESSOR_FAILURES):
-                    await lease.probe()
             await self.notify_turn_ended()
             if not self._recording_path or lease is None:
                 return

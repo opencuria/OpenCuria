@@ -138,13 +138,13 @@ class DesktopLease:
                 self.check_health()
                 self.binding.update(result)
                 self.held = True
-        except BaseException as exc:
+        except (TimeoutError, asyncio.CancelledError):
+            # Nobody answered, as while the runner restarts for an update, or nobody
+            # waited any longer. Only the renewal knows whether the lease ended.
+            raise
+        except BaseException:
             self.healthy = False
-            if (
-                not self.closed
-                and not isinstance(exc, asyncio.CancelledError)
-                and self._on_failure is not None
-            ):
+            if not self.closed and self._on_failure is not None:
                 self._on_failure()
             raise
 

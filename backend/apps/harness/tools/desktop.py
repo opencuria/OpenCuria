@@ -141,15 +141,15 @@ class DesktopTool(Tool[DesktopArgs]):
         The chat shows the request with the reason; the run's question
         timeout (if any) bounds the wait.
         """
+        patience = asyncio.timeout(ctx.question_timeout or None)
         try:
-            async with asyncio.timeout(ctx.question_timeout or None):
+            async with patience:
                 await self.desktop.await_user_turn()
-        except TimeoutError as exc:
-            raise ToolError(
-                "The user did not take over the desktop in time", tool=self.name
-            ) from exc
         except Exception as exc:
-            raise ToolError(str(exc), tool=self.name) from exc
+            # A runner that is away times out too, and says so itself.
+            late = "The user did not take over the desktop in time"
+            text = late if patience.expired() else str(exc)
+            raise ToolError(text, tool=self.name) from exc
         return ToolResult(
             output=_RETURNED,
             metadata={"user_control": "returned", "reason": args.reason},

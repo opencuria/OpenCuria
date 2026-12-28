@@ -140,6 +140,27 @@ async def test_a_request_the_user_never_answers_times_out(world: DesktopWorld) -
         await tool.execute({"action": "request_user_control"}, ctx)
 
 
+async def test_a_runner_that_is_away_is_not_a_user_who_does_not_answer(
+    world: DesktopWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desktop = await world.agent()
+    tool = DesktopTool(desktop)
+    request: dict[str, object] = {"action": "request_user_control"}
+    reachable = world.accessor.desktop_action
+
+    async def away(*_args: object) -> dict[str, object]:
+        raise TimeoutError("the runner restarts for an update")
+
+    monkeypatch.setattr(world.accessor, "desktop_action", away)
+    with pytest.raises(ToolError, match="the runner restarts for an update"):
+        await tool.execute(request, _context(world))
+
+    # The run goes on, and so does its desktop once the runner is back.
+    monkeypatch.setattr(world.accessor, "desktop_action", reachable)
+    started = await tool.execute({"action": "start"}, _context(world))
+    assert started.metadata["own_claim"] is True
+
+
 def test_observations_respect_what_users_did_around_an_action() -> None:
     from apps.harness.computer_use.desktop import InputTurn
     from apps.harness.tools.base import ToolResult

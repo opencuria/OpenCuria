@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
@@ -17,7 +17,7 @@ import structlog
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.access.environment import ExecutionEnvironmentAccessor
 from apps.harness.access.guest import guest_of
-from apps.harness.computer_use.desktop import AgentDesktop
+from apps.harness.computer_use.desktop import AgentDesktop, runner_binding
 from apps.harness.mcp_client.session_host import (
     HostAttachment,
     HostRequest,
@@ -222,9 +222,7 @@ class McpRuntime:
         if self.desktop is None:
             # A viewer may own the display even without any desktop plugin.
             # Binding discovery neither reserves nor activates a desktop.
-            binding = await accessor.desktop_action("binding", {})
-            if not binding.get("ok"):
-                raise RuntimeError("Runner desktop binding is unavailable")
+            binding = await runner_binding(accessor)
             environment = guest_of(accessor).desktop_environment(binding)
         else:
             environment = self.desktop.environment
@@ -273,6 +271,11 @@ class McpRuntime:
             await session_hosts.close_idle(scope.session_id, reason="server_removed")
         if not snapshot.plugins:
             return
+        if self._scope_enabled:
+            # A server that opens while the runner is away is missing all run
+            # long. What the runner refuses shows where it is needed.
+            with suppress(RuntimeError):
+                await runner_binding(accessor)
         owner_id = scope.owner_id or str(uuid4())
         opening = _Opening(
             accessor=accessor,

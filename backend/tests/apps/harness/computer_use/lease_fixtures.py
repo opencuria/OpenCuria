@@ -18,12 +18,12 @@ from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
 from pydantic import TypeAdapter
-from typing_extensions import override
+from typing_extensions import Unpack, override
 
 from apps.harness.access.base import WorkspaceByteStream
-from apps.harness.access.guest import LINUX_GUEST, GuestPlatform
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.access.runner_accessor import (
+    AccessorOptions,
     RunnerWorkspaceAccessor,
     route_harness_result,
 )
@@ -325,9 +325,9 @@ class LedgerAccessor(RunnerWorkspaceAccessor):
     """
 
     def __init__(
-        self, runner: FakeDesktopRunner, *, guest: GuestPlatform = LINUX_GUEST
+        self, runner: FakeDesktopRunner, **options: Unpack[AccessorOptions]
     ) -> None:
-        super().__init__(runner.workspace_id, emit=runner.emit, guest=guest)
+        super().__init__(runner.workspace_id, emit=runner.emit, **options)
         self.runner = runner
         self.opener: ProcessOpener | None = None
 
