@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, Protocol, TypedDict, Unpack
 
 from apps.harness.access.base import RuntimeArtifactDamagedError
@@ -13,7 +14,7 @@ from apps.harness.contracts.handover import HandoverFailedError, HandoverStateEr
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts import chatgpt_credentials
 from apps.harness.redaction import redact_text
-from common.database_outages import outlast_outage_sync
+from common.database_outages import outlast_outage, outlast_outage_sync
 from common.exceptions import AuthenticationError
 
 from .claude.errors import ClaudeTranscriptError
@@ -185,8 +186,13 @@ async def _codex_runtime(request: ExternalRuntimeRequest) -> ExternalRuntime:
     )
     user = _required_user(user_id)
     if provider_id == "chatgpt":
-        credentials = await chatgpt_credentials.get_fresh_workspace_chatgpt_credentials(
-            organization_id, user, auth.connection_id
+        credentials = await outlast_outage(
+            partial(
+                chatgpt_credentials.get_fresh_workspace_chatgpt_credentials,
+                organization_id,
+                user,
+                auth.connection_id,
+            )
         )
         auth = replace(auth, credentials=credentials)
     await request["ensure_current"]()

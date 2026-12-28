@@ -18,6 +18,7 @@ import uuid
 from typing import Any
 
 import pytest
+from django.db import OperationalError
 from typing_extensions import override
 
 from apps.harness.access.base import WorkspaceByteStream
@@ -38,6 +39,8 @@ from apps.plugins.services.skill_documents import (
     SkillPackage,
 )
 from apps.plugins.services.skill_store import SkillStoreService
+from apps.plugins.services.skills import PluginSkillService
+from common.database_outages import outlast_outage
 from tests.apps.harness.support.fakes import FakeAccessor
 
 SCRIPT = b"#!/bin/sh\nmake deploy\n"
@@ -320,6 +323,32 @@ async def test_load_skill_blobs_reads_stored_bytes_by_hash() -> None:
         stored["sha256"]: data,
     }
     assert await load_skill_blobs([]) == {}
+
+
+async def test_a_messages_skill_waits_for_the_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    files = {hashlib.sha256(b"t").hexdigest(): b"t"}
+    answers = [OperationalError("the database is starting up"), files]
+
+    def read(_hashes: object) -> dict[str, bytes]:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(
+        outlast_outage, "__kwdefaults__", {"seconds": 5.0, "interval": 0.001}
+    )
+    monkeypatch.setattr(PluginSkillService, "read_blobs", staticmethod(read))
+    accessor = FolderAccessor()
+    skills = MessageSkills(
+        ("s1",), (SkillPackage(markdown=RELEASE, files=(_ref("t.md", b"t"),)),)
+    )
+    text = await deliver_message_skills(accessor, skills)
+    assert "Use template.md." in text
+    [folder] = accessor.folders.values()
+    assert folder["t.md"] == (b"t", False)
 
 
 @pytest.mark.django_db(transaction=True)

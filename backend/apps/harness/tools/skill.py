@@ -18,7 +18,6 @@ from __future__ import annotations
 from typing import Any
 
 import structlog
-from asgiref.sync import sync_to_async
 from pydantic import BaseModel, Field
 from typing_extensions import override
 
@@ -40,6 +39,7 @@ from apps.harness.contracts.message_skills import (
 from apps.plugins.services.runtime_snapshot import SkillEntry
 from apps.plugins.services.skill_documents import SkillPackage
 from apps.plugins.services.skills import PluginSkillService
+from common.database_outages import outlast_outage_sync
 
 from .base import Tool, ToolContext, ToolError, ToolResult
 
@@ -48,7 +48,7 @@ log = structlog.get_logger(__name__)
 
 async def load_skill_blobs(hashes: list[str]) -> dict[str, bytes]:
     """Load stored skill file bytes by content hash (database)."""
-    return await sync_to_async(PluginSkillService.read_blobs)(hashes)
+    return await outlast_outage_sync(PluginSkillService.read_blobs, hashes)
 
 
 async def write_native_folder(

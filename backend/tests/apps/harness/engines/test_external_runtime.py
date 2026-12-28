@@ -244,6 +244,31 @@ async def test_chatgpt_runs_start_with_fresh_tokens_and_refresh_the_same_account
     )
 
 
+async def test_fresh_tokens_wait_for_the_database(monkeypatch) -> None:
+    outages = [OperationalError("terminating connection")]
+
+    async def fresh(*_account: object) -> dict[str, str]:
+        if outages:
+            raise outages.pop()
+        return {"access": "fresh-access", "refresh": "r", "account_id": "acct"}
+
+    monkeypatch.setattr(
+        outlast_outage, "__kwdefaults__", {"seconds": 5.0, "interval": 0.001}
+    )
+    monkeypatch.setattr(
+        external_runtime,
+        "resolve_codex_auth",
+        lambda *args: _codex_auth("chatgpt", access="stale-access", refresh="r"),
+    )
+    monkeypatch.setattr(
+        chatgpt_credentials, "get_fresh_workspace_chatgpt_credentials", fresh
+    )
+    runtime = await Run().prepare(
+        "codex", _session("chatgpt/gpt-6.1-sol"), _context(chatgpt="acct-c")
+    )
+    assert _access(runtime) == "fresh-access"
+
+
 async def test_a_lost_run_never_uses_refreshed_tokens(monkeypatch) -> None:
     run = Run()
     answers = iter(["preflight", "too-late"])
