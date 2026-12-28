@@ -21,12 +21,15 @@ from asgiref.sync import sync_to_async
 from django.db import transaction
 from django.utils import timezone
 
-from apps.harness.contracts.commands import MESSAGE_ALREADY_SENT_CODE
+from apps.harness.contracts.commands import (
+    INTERRUPTED_CODE,
+    MESSAGE_ALREADY_SENT_CODE,
+)
 from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.contracts.steering import MAX_STEER_CHARS, NO_ACTIVE_RUN_CODE
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.harness.models.sessions import HarnessSession
-from apps.harness.repositories.commands import HarnessCommandRepository
+from apps.harness.repositories.commands import HarnessCommandRepository, MessageState
 from apps.harness.repositories.scheduled_messages import (
     RunOptions,
     ScheduledMessageChanges,
@@ -36,7 +39,12 @@ from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.settings import SessionSettingsService
 from common import realtime
-from common.exceptions import ConflictError, NotFoundError, ServiceError
+from common.exceptions import (
+    ConflictError,
+    NotFoundError,
+    ServiceError,
+    ServiceUnavailableError,
+)
 from common.generated import realtime_frontend as frontend_events
 
 log = structlog.get_logger(__name__)
@@ -224,7 +232,9 @@ class ScheduledMessageService:
             AuthenticationError: Another user's external-engine chat.
             ConflictError: ``scheduled_messages_full`` at the per-chat limit,
                 ``message_already_sent`` when the client's message went out or was
-                withdrawn since.
+                withdrawn since, ``execution_interrupted`` when it was sent but the
+                chat does not show it.
+            ServiceUnavailableError: While the client's message is still being sent.
         """
         self._require_promptable(session, user_id)
         earlier = self._scheduled_before(session.id, draft.client_message_id)
@@ -271,18 +281,32 @@ class ScheduledMessageService:
     def _scheduled_before(
         self, session_id: uuid.UUID, client_message_id: uuid.UUID | None
     ) -> HarnessScheduledMessage | None:
-        """Return the message an earlier request of the same client stored."""
+        """Return the message an earlier request of the same client stored.
+
+        Only a message that arrived counts as sent: the client forgets its text
+        then. It keeps the message's id only while its outcome is open.
+        """
         if client_message_id is None:
             return None
         row = self.repository.get_for_client(session_id, client_message_id)
-        if row is None and self.commands.is_message_taken(
-            session_id, client_message_id
-        ):
-            raise ConflictError(
-                "This message was already sent or withdrawn",
-                code=MESSAGE_ALREADY_SENT_CODE,
-            )
-        return row
+        if row is not None:
+            return row
+        match self.commands.message_state(session_id, client_message_id):
+            case MessageState.FREE:
+                return None
+            case MessageState.ON_ITS_WAY:
+                raise ServiceUnavailableError(
+                    "Your message is still being sent. Check the chat before "
+                    "sending it again.",
+                    code="message_sending",
+                )
+            case MessageState.ARRIVED:
+                raise ConflictError(
+                    "This message was already sent or withdrawn",
+                    code=MESSAGE_ALREADY_SENT_CODE,
+                )
+            case MessageState.CUT_OFF:
+                raise ConflictError(INTERRUPTED_ERROR, code=INTERRUPTED_CODE)
 
     def _with_options(
         self, row: HarnessScheduledMessage, options: RunOptions

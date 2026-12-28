@@ -25,6 +25,7 @@ from apps.harness.contracts.steering import (
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.repositories.commands import SteeringSnapshotRepository
 from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.run_fence import RunOwnershipLostError
 from apps.harness.runs.skill_selection import (
     resolve_message_skills,
     usable_skill_ids,
@@ -92,6 +93,8 @@ class SteeringService:
         Raises:
             ConflictError: ``no_active_run`` when nothing can take the message
                 (idle, stopping, or already settled).
+            RunOwnershipLostError: When the run is another worker's, which has to
+                get the message.
             ValueError: For empty/oversized prompts, unusable skills and
                 subagent sessions.
         """
@@ -120,7 +123,7 @@ class SteeringService:
             skills=skills,
             client_message_ids=tuple(client_message_ids),
         )
-        await self.emit_queue(session)
+        await self._publish_change(session, entry)
         log.info("harness_steer_queued", session_id=str(session.id), steer_id=entry.id)
         return entry
 
@@ -130,8 +133,29 @@ class SteeringService:
         entry = channel.withdraw(steer_id) if channel is not None else None
         if entry is None:
             raise NotFoundError("Steer", steer_id)
-        await self.emit_queue(session)
+        await self._publish_change(session, entry)
         return entry
+
+    async def _publish_change(self, session: HarnessSession, entry: SteerEntry) -> None:
+        """Publish the queue after the run took *entry* or gave it back.
+
+        That stands also when nobody hears of it: told of a failure, the client would
+        send the message again, or miss the text it withdrew.
+
+        Raises:
+            RunOwnershipLostError: When the run is another worker's by now.
+        """
+        try:
+            await self.emit_queue(session)
+        except RunOwnershipLostError:
+            raise
+        except Exception:
+            log.exception(
+                "harness_steer_queue_not_published",
+                session_id=str(session.id),
+                steer_id=entry.id,
+                secret_safe=True,
+            )
 
     async def discard(self, session: HarnessSession) -> None:
         """Drop queued steers (user stop) and publish the empty queue."""

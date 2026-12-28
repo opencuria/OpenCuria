@@ -8,14 +8,16 @@ from typing import Any
 
 import pytest
 from asgiref.sync import sync_to_async
-from django.db import OperationalError
+from django.db import DataError, OperationalError
 
 from apps.accounts.models import APIKey
 from apps.harness.api import conversations as conversations_api
 from apps.harness.api import sessions as sessions_api
 from apps.harness.models.engine_runs import HarnessRun
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.repositories.commands import SteeringSnapshotRepository
 from apps.harness.repositories.engine_runs import HarnessRunRepository
+from apps.harness.runs import steering
 from tests.apps.harness.api.phone_fixtures import Phone
 from tests.apps.harness.engines.claude.service_fixtures import personal_skill
 from tests.support.routes import served_by
@@ -110,6 +112,56 @@ async def test_a_message_that_met_a_database_restart_works_when_repeated(
     assert (await phone.send(chat, "message", message_id)).status_code == 202
     await phone.end_turn(chat)
     assert await phone.prompts(chat) == ["hello", "again"]
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+async def test_a_steer_that_met_a_database_restart_works_when_repeated(
+    phone: Phone, monkeypatch: pytest.MonkeyPatch, stopped: bool
+) -> None:
+    """The worker's database call broke before the turn had the message."""
+    resolve = steering.resolve_message_skills
+    failures = [OperationalError("server closed the connection unexpectedly")]
+
+    def fail_once(*args: Any, **kwargs: Any) -> Any:
+        if failures:
+            raise failures.pop()
+        return resolve(*args, **kwargs)
+
+    chat, message_id = await phone.chat(), uuid.uuid4()
+    await phone.send(chat, "message", uuid.uuid4(), prompt="work")
+    monkeypatch.setattr(steering, "resolve_message_skills", fail_once)
+    assert (await phone.send(chat, "steer", message_id)).status_code == 503
+    if stopped:
+        abort = await phone.post(f"harness/sessions/{chat}/abort")
+        assert abort.status_code == 200
+        repeated = [await phone.send(chat, "message", message_id) for _ in range(2)]
+    else:
+        repeated = [await phone.send(chat, "steer", message_id) for _ in range(2)]
+    assert [answer.status_code for answer in repeated] == [202, 202]
+    await phone.end_turn(chat)
+    parts = HarnessPart.objects.filter(message__session_id=chat, type="steer")
+    assert [part.output async for part in parts] == ([] if stopped else ["again"])
+    assert (await phone.prompts(chat))[2:] == (["again"] if stopped else [])
+
+
+async def test_a_steer_the_turn_has_arrives_once_although_its_queue_is_not_saved(
+    phone: Phone, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save, failures = SteeringSnapshotRepository.set, [DataError("broken")]
+
+    def fail_once(session_id: uuid.UUID, entries: list[dict[str, str]]) -> None:
+        if failures:
+            raise failures.pop()
+        save(session_id, entries)
+
+    chat, message_id = await phone.chat(), uuid.uuid4()
+    await phone.send(chat, "message", uuid.uuid4(), prompt="work")
+    monkeypatch.setattr(SteeringSnapshotRepository, "set", staticmethod(fail_once))
+    answers = [await phone.send(chat, "steer", message_id) for _ in range(2)]
+    assert [answer.status_code for answer in answers] == [202, 202]
+    await phone.end_turn(chat)
+    parts = HarnessPart.objects.filter(message__session_id=chat, type="steer")
+    assert [part.output async for part in parts] == ["again"]
 
 
 async def test_a_repeated_message_is_answered_but_not_sent_twice(phone: Phone) -> None:

@@ -13,10 +13,12 @@ from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.commands import HarnessCommand
 from apps.harness.models.sessions import HarnessMessageRole
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
+from apps.harness.repositories.commands import MessageState
 from apps.harness.repositories.execution_workers import (
     ExecutionWorkerRepository as Workers,
 )
 from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.parts import HarnessPartRepository
 from tests.apps.harness.execution.commands_fixtures import claim, failure_code, present
 from tests.apps.harness.support.helpers import create_session
 from tests.support.row_locks import race_behind_lock
@@ -24,6 +26,13 @@ from tests.support.row_locks import race_behind_lock
 pytestmark = pytest.mark.django_db(transaction=True)
 
 DONE: CommandResult = {"ok": True, "value": "reply"}
+FAILED = failure("execution_failed", "Execution request failed")
+INTERRUPTED = failure("execution_interrupted", "died")
+#: What a worker answers that failed before a run had the steer.
+UNDELIVERED: CommandResult = {
+    "ok": False,
+    "error": {**FAILED["error"], "undelivered": True},
+}
 
 
 class Chat:
@@ -59,6 +68,18 @@ class Chat:
             role=HarnessMessageRole.USER,
             content="hello",
             client_message_ids=[str(one) for one in messages],
+        )
+
+    def store_steer(self, message: uuid.UUID) -> None:
+        turn = HarnessMessageRepository.create(
+            session_id=self.id, role=HarnessMessageRole.ASSISTANT
+        )
+        HarnessPartRepository.create(
+            message_id=turn.id,
+            type="steer",
+            state="completed",
+            output="hello",
+            meta={"client_message_ids": [str(message)]},
         )
 
     def finish(self, command: HarnessCommand, result: CommandResult = DONE) -> None:
@@ -236,6 +257,107 @@ def test_a_steer_whose_worker_died_is_not_sent_again(chat: Chat) -> None:
     Commands.interrupt_claimed()
     assert chat.is_taken()
     assert chat.send("steer").id == steer.id
+
+
+@pytest.mark.parametrize("kind", ["steer", "start"])
+def test_a_steer_that_failed_before_a_run_had_it_can_be_sent_again(
+    chat: Chat, kind: str
+) -> None:
+    failed = chat.send("steer")
+    chat.finish(chat.claimed(failed), UNDELIVERED)
+    assert not chat.is_taken()
+    again = chat.send(kind)
+    assert (again.id != failed.id, again.kind, again.state) == (True, kind, "queued")
+    assert chat.send(kind).id == again.id
+
+
+@pytest.mark.parametrize("code", ["execution_failed", "run_ownership_lost"])
+def test_a_failed_steer_that_a_run_may_have_is_not_sent_again(
+    chat: Chat, code: str
+) -> None:
+    """Workers of earlier releases also failed after the run had taken it."""
+    failed = chat.send("steer")
+    chat.finish(chat.claimed(failed), failure(code, "Failed"))
+    assert chat.is_taken()
+    assert chat.send("steer").id == failed.id
+
+
+@pytest.mark.parametrize("control", ["abort", "delete"])
+@pytest.mark.parametrize(
+    ("kind", "result"), [("start", FAILED), ("edit", FAILED), ("steer", UNDELIVERED)]
+)
+def test_a_stop_after_a_failure_does_not_hold_the_message_back(
+    chat: Chat, kind: str, result: CommandResult, control: str
+) -> None:
+    """It stopped another turn: the one of this message never began."""
+    failed = chat.send(kind)
+    chat.finish(chat.claimed(failed), result)
+    chat.control(control)
+    assert not chat.is_taken()
+    assert chat.send(kind).id != failed.id
+
+
+@pytest.mark.parametrize(
+    ("kind", "result"), [("start", FAILED), ("edit", FAILED), ("steer", UNDELIVERED)]
+)
+def test_a_message_that_failed_after_a_stop_stays_stopped(
+    chat: Chat, kind: str, result: CommandResult
+) -> None:
+    failed = chat.claimed(chat.send(kind))
+    chat.control("abort")
+    chat.finish(failed, result)
+    assert chat.is_taken()
+    assert chat.send(kind).id == failed.id
+
+
+def test_a_stop_after_an_interruption_ends_the_message(chat: Chat) -> None:
+    """When the worker died is unknown: the stop may have been meant for it."""
+    lost = chat.send()
+    chat.finish(chat.claimed(lost), INTERRUPTED)
+    chat.control("abort")
+    assert chat.is_taken()
+    assert chat.send().id == lost.id
+
+
+def test_the_state_of_a_message_follows_its_request(chat: Chat) -> None:
+    def state() -> MessageState:
+        return Commands.message_state(chat.id, chat.message_id)
+
+    assert state() is MessageState.FREE
+    first = chat.send("steer")
+    assert state() is MessageState.ON_ITS_WAY
+    chat.claimed(first)
+    assert state() is MessageState.ON_ITS_WAY
+    chat.finish(first, failure("no_active_run", "Refused"))
+    assert state() is MessageState.FREE
+    chat.finish(chat.claimed(chat.send("start")))
+    assert state() is MessageState.ARRIVED
+
+
+@pytest.mark.parametrize(
+    ("shown", "state"),
+    [
+        ("nothing", MessageState.CUT_OFF),
+        ("another", MessageState.CUT_OFF),
+        ("prompt", MessageState.ARRIVED),
+        ("steer", MessageState.ARRIVED),
+    ],
+)
+def test_an_interrupted_message_arrived_if_the_chat_shows_it(
+    chat: Chat, shown: str, state: MessageState
+) -> None:
+    lost = chat.send("steer")
+    match shown:
+        case "another":
+            chat.store_steer(uuid.uuid4())
+        case "prompt":
+            chat.store_message(chat.message_id)
+        case "steer":
+            chat.store_steer(chat.message_id)
+        case _:
+            pass
+    chat.finish(chat.claimed(lost), INTERRUPTED)
+    assert Commands.message_state(chat.id, chat.message_id) is state
 
 
 @pytest.mark.parametrize("control", ["abort", "delete"])

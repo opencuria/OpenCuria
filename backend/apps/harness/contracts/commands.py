@@ -98,6 +98,8 @@ class CommandError(TypedDict):
     message: str
     resource: NotRequired[str]
     identifier: NotRequired[str | None]
+    #: Of a steer: no run has the message. Workers of earlier releases do not tell.
+    undelivered: NotRequired[bool]
 
 
 class CommandSucceeded(TypedDict):

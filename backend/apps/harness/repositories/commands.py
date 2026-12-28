@@ -6,6 +6,7 @@ import json
 import uuid
 from collections.abc import Collection
 from datetime import timedelta
+from enum import Enum
 from functools import partial
 
 import structlog
@@ -15,7 +16,10 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from apps.harness.contracts.commands import (
+    FAILED_CODE,
     INTERRUPTED_CODE,
+    CommandError,
+    CommandFailed,
     CommandResult,
     failure,
     parse_payload,
@@ -40,7 +44,12 @@ from apps.harness.models.commands import (
     HarnessSteeringSnapshot,
 )
 from apps.harness.models.engine_runs import LIVE_RUN_STATUSES, HarnessRun
-from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.models.sessions import (
+    HarnessMessage,
+    HarnessPart,
+    HarnessPartType,
+    HarnessSession,
+)
 from apps.harness.repositories.execution_workers import ExecutionWorkerRepository
 from common.utils import decrypt_value, encrypt_value
 from common.wake_signals import wake_signals
@@ -87,6 +96,19 @@ def _new_command(
         session_id=session_id or payload_session,
         payload_encrypted=encrypt_value(json.dumps(payload)),
     )
+
+
+class MessageState(Enum):
+    """What became of a message a client sent under an id of its own."""
+
+    #: No request has it: never sent, or refused or failed without effect.
+    FREE = "free"
+    #: Its request has no answer yet.
+    ON_ITS_WAY = "on_its_way"
+    #: The chat has it, or its author withdrew it.
+    ARRIVED = "arrived"
+    #: A stop or the end of a worker cut it off, and the chat does not show it.
+    CUT_OFF = "cut_off"
 
 
 class HarnessCommandRepository:
@@ -136,8 +158,39 @@ class HarnessCommandRepository:
         cls, session_id: uuid.UUID, client_message_id: uuid.UUID
     ) -> bool:
         """Whether a request carries or carried this message of a client."""
+        state = cls.message_state(session_id, client_message_id)
+        return state is not MessageState.FREE
+
+    @classmethod
+    def message_state(
+        cls, session_id: uuid.UUID, client_message_id: uuid.UUID
+    ) -> MessageState:
+        """Tell what became of this message of a client."""
         request = cls._message_request(session_id, client_message_id)
-        return request is not None and not cls._came_to_nothing(request)
+        if request is None or cls._came_to_nothing(request):
+            return MessageState.FREE
+        if request.state != HarnessCommand.State.COMPLETED:
+            return MessageState.ON_ITS_WAY
+        if cls.decode_result(request)["ok"] is True or cls._is_shown(
+            session_id, client_message_id
+        ):
+            return MessageState.ARRIVED
+        return MessageState.CUT_OFF
+
+    @staticmethod
+    def _is_shown(session_id: uuid.UUID, client_message_id: uuid.UUID) -> bool:
+        """Whether the chat has the message, as a prompt or inside of a turn."""
+        chosen = [str(client_message_id)]
+        return (
+            HarnessMessage.objects.filter(
+                session_id=session_id, client_message_ids__contains=chosen
+            ).exists()
+            or HarnessPart.objects.filter(
+                message__session_id=session_id,
+                type=HarnessPartType.STEER,
+                meta__client_message_ids__contains=chosen,
+            ).exists()
+        )
 
     @classmethod
     def release_failed(
@@ -189,8 +242,8 @@ class HarnessCommandRepository:
 
         A message was refused, or its worker failed or died before it stored the
         message. What a later stop ended stays ended, and nobody knows whether a
-        run took a steer whose worker died. Any other request changes what it
-        names once at most.
+        run took a steer unless its worker told so. Any other request changes what
+        it names once at most.
         """
         if command.state != HarnessCommand.State.COMPLETED:
             return False
@@ -199,27 +252,31 @@ class HarnessCommandRepository:
             return False
         if command.kind not in ADMISSION_COMMAND_KINDS | {"steer"}:
             return True
-        code = result["error"]["code"]
-        if code not in _REFUSAL_CODES and cls._was_stopped(command):
+        error = result["error"]
+        if error["code"] not in _REFUSAL_CODES and cls._was_stopped(command, error):
             return False
-        return cls._left_no_message(command, code)
+        return cls._left_no_message(command, error)
 
     @staticmethod
-    def _was_stopped(command: HarnessCommand) -> bool:
+    def _was_stopped(command: HarnessCommand, error: CommandError) -> bool:
         """Whether the user stopped or deleted the chat after this request."""
-        return HarnessCommand.objects.filter(
+        stops = HarnessCommand.objects.filter(
             session_id=command.session_id,
             kind__in={"abort", "delete"},
             created_at__gt=command.created_at,
-        ).exists()
+        )
+        if error["code"] == FAILED_CODE and command.completed_at is not None:
+            # What had failed by then was over: a stop ended something else.
+            stops = stops.filter(created_at__lte=command.completed_at)
+        return stops.exists()
 
     @classmethod
-    def _left_no_message(cls, command: HarnessCommand, code: str) -> bool:
+    def _left_no_message(cls, command: HarnessCommand, error: CommandError) -> bool:
         """Whether the message of a request that failed is not in the chat."""
-        if code in _REFUSAL_CODES:
+        if error["code"] in _REFUSAL_CODES:
             return True
         if command.kind not in ADMISSION_COMMAND_KINDS:
-            return False
+            return error.get("undelivered", False)
         stored = HarnessMessage.objects.filter(session_id=command.session_id)
         chosen = cls._carried_ids(command)
         if chosen:
@@ -495,7 +552,7 @@ class HarnessCommandRepository:
             # A repetition must not touch what the same worker has claimed since.
             if not cls._claimed(command).exists():
                 return False
-            following = cls._following(command, result["error"]["code"])
+            following = cls._following(command, result)
             if following is not None:
                 return cls._replace(command, *following)
         return cls.complete(command.id, command.owner_id, result)
@@ -512,9 +569,10 @@ class HarnessCommandRepository:
 
     @classmethod
     def _following(
-        cls, command: HarnessCommand, code: str
+        cls, command: HarnessCommand, failed: CommandFailed
     ) -> tuple[str, JsonObject] | None:
         """Return the kind and payload with which a left message goes on."""
+        code = failed["error"]["code"]
         try:
             payload = cls.decode_payload(command)
         except (InvalidToken, ValueError):
@@ -529,7 +587,9 @@ class HarnessCommandRepository:
                     code=code,
                 )
             return None
-        if cls._was_stopped(command) or not cls._left_no_message(command, code):
+        if cls._was_stopped(command, failed["error"]) or not cls._left_no_message(
+            command, failed["error"]
+        ):
             return None
         if command.created_at < timezone.now() - LEFT_MESSAGE_KEPT_FOR:
             log.error(

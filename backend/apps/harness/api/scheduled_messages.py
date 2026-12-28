@@ -92,7 +92,9 @@ async def schedule_harness_message(
     At that time it starts a turn like ``/message``, or steers the running turn
     like ``/steer`` while the agent is working. A repeat with the same
     ``client_message_id`` moves the message to its ``send_at``; 409
-    ``message_already_sent`` once it was sent or withdrawn.
+    ``message_already_sent`` once it was sent or withdrawn, 409
+    ``execution_interrupted`` when sending it before was cut off, and 503 while that
+    still goes on.
     """
     if not check_api_key_permission(request, _RUN):
         return api_key_permission_denied(_RUN.value)

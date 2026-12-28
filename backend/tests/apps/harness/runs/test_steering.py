@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from asgiref.sync import sync_to_async
+from django.db import DataError
 
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.contracts.runs import StartRunOptions
@@ -29,7 +30,9 @@ from apps.harness.providers.base import (
     ToolSchema,
     Usage,
 )
+from apps.harness.repositories.commands import SteeringSnapshotRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.run_fence import RunOwnershipLostError
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.skill_selection import resolve_message_skills
 from apps.harness.runs.steering import FRONTEND_EVENT_STEER_QUEUE
@@ -380,6 +383,46 @@ async def test_a_steer_with_an_unusable_skill_is_refused(harness_workspace) -> N
         )
 
     assert run.service.list_pending_steers(run.session.id) == []
+    await run.finish()
+
+
+def _fail_to_save_the_queue_once(monkeypatch, error: Exception) -> None:
+    save, errors = SteeringSnapshotRepository.set, [error]
+
+    def fail_once(session_id: uuid.UUID, entries: list[dict[str, str]]) -> None:
+        if errors:
+            raise errors.pop()
+        save(session_id, entries)
+
+    monkeypatch.setattr(SteeringSnapshotRepository, "set", staticmethod(fail_once))
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_what_became_of_a_steer_stands_although_its_queue_is_not_saved(
+    harness_workspace, monkeypatch
+) -> None:
+    """Told of a failure its sender would send it again, or lose what came back."""
+    run = await _start_held_run(harness_workspace)
+    _fail_to_save_the_queue_once(monkeypatch, DataError("broken"))
+    entry = await run.service.steer_run(run.session, "only once")
+    assert run.service.list_pending_steers(run.session.id) == [entry]
+    other = await run.service.steer_run(run.session, "never mind")
+    _fail_to_save_the_queue_once(monkeypatch, DataError("broken"))
+    assert await run.service.withdraw_steer(run.session, other.id) == other
+    await run.finish()
+    parts = parts_for_session(run.session.id)
+    assert [part.output for part in parts if part.type == "steer"] == ["only once"]
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_steer_into_a_run_that_another_worker_took_over_is_refused(
+    harness_workspace, monkeypatch
+) -> None:
+    """The request then goes on to the run's owner."""
+    run = await _start_held_run(harness_workspace)
+    _fail_to_save_the_queue_once(monkeypatch, RunOwnershipLostError())
+    with pytest.raises(RunOwnershipLostError):
+        await run.service.steer_run(run.session, "go on")
     await run.finish()
 
 

@@ -9,14 +9,19 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from asgiref.sync import sync_to_async
 from django.utils import timezone
 
 from apps.harness.api import common as harness_api
 from apps.harness.api import scheduled_messages as scheduled_messages_api
 from apps.harness.api import sessions as sessions_api
+from apps.harness.contracts.commands import CommandResult, failure
+from apps.harness.json_types import JsonObject
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
+from apps.harness.repositories.commands import HarnessCommandRepository as Commands
 from apps.harness.scheduled_messages.service import ScheduledMessageService
 from tests.apps.harness.api.phone_fixtures import Phone
+from tests.apps.harness.execution.commands_fixtures import claim, present
 from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -53,6 +58,18 @@ class Later:
             client_message_id=str(self.message_id),
             **options,
         )
+
+    async def steered(self, outcome: CommandResult | None) -> None:
+        """Let the client have sent the message into a turn, with this outcome."""
+        await self.phone.worker.stop()
+        payload: JsonObject = {"session_id": str(self.chat), "prompt": "later"}
+        steer = await sync_to_async(Commands.enqueue_message)(
+            "steer", payload, self.chat, self.message_id
+        )
+        if outcome is not None:
+            worker = await sync_to_async(present)()
+            await sync_to_async(claim)(worker)
+            await sync_to_async(Commands.complete)(steer.id, worker, outcome)
 
     async def refused(self) -> None:
         answer = await self.schedule()
@@ -126,6 +143,34 @@ async def test_a_sent_message_is_not_scheduled_again(later: Later) -> None:
     await later.phone.end_turn(later.chat)
     await later.refused()
     assert await later.phone.prompts(later.chat) == ["hello", "later"]
+
+
+async def test_a_message_no_turn_took_is_scheduled(later: Later) -> None:
+    undelivered = failure("execution_failed", "Execution request failed")
+    undelivered["error"]["undelivered"] = True
+    await later.steered(undelivered)
+    assert (await later.schedule()).status_code == 201
+
+
+@pytest.mark.parametrize(
+    ("outcome", "status", "code"),
+    [
+        # Clients give the text back and forget the id of the message.
+        (failure("execution_interrupted", "died"), 409, "execution_interrupted"),
+        (failure("execution_failed", "boom"), 409, "execution_interrupted"),
+        # They give it back and keep the id: this one may still arrive.
+        (None, 503, "message_sending"),
+        # They forget the text as well.
+        ({"ok": True, "value": "steer"}, 409, "message_already_sent"),
+    ],
+)
+async def test_only_a_message_that_arrived_counts_as_sent(
+    later: Later, outcome: CommandResult | None, status: int, code: str
+) -> None:
+    await later.steered(outcome)
+    answer = await later.schedule()
+    assert (answer.status_code, answer.json()["code"]) == (status, code)
+    assert not await HarnessScheduledMessage.objects.aexists()
 
 
 async def test_a_withdrawn_message_is_not_scheduled_again(later: Later) -> None:

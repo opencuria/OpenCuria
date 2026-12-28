@@ -18423,7 +18423,7 @@
     },
     "/api/v1/harness/sessions/{session_id}/scheduled-messages": {
       "post": {
-        "description": "Store a message the server sends at ``send_at``.\n\nAt that time it starts a turn like ``/message``, or steers the running turn\nlike ``/steer`` while the agent is working. A repeat with the same\n``client_message_id`` moves the message to its ``send_at``; 409\n``message_already_sent`` once it was sent or withdrawn.",
+        "description": "Store a message the server sends at ``send_at``.\n\nAt that time it starts a turn like ``/message``, or steers the running turn\nlike ``/steer`` while the agent is working. A repeat with the same\n``client_message_id`` moves the message to its ``send_at``; 409\n``message_already_sent`` once it was sent or withdrawn, 409\n``execution_interrupted`` when sending it before was cut off, and 503 while that\nstill goes on.",
         "operationId": "apps_harness_api_scheduled_messages_schedule_harness_message",
         "parameters": [
           {

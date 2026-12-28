@@ -274,6 +274,10 @@ class CommandLane:
             ):
                 return
             result = _failure_result(exc)
+            # A steer that a run has fails only when this worker loses the run.
+            undelivered = row.kind == "steer" and not isinstance(exc, ConflictError)
+            if undelivered:
+                result["error"]["undelivered"] = True
             if not isinstance(exc, (ServiceError, ValueError)):
                 log.exception(
                     "harness_command_failed", command_id=str(row.id), secret_safe=True

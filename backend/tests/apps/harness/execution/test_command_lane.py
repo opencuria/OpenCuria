@@ -193,6 +193,29 @@ async def test_a_failed_command_replies_with_its_error_kind(error, expected):
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("kind", "error", "undelivered"),
+    [
+        ("steer", RuntimeError("boom"), True),
+        ("steer", OperationalError("away"), True),
+        ("steer", ValueError("Unknown skill"), True),
+        # Its run may have it, and so may the run of a request that was cut off.
+        ("steer", RunOwnershipLostError(), None),
+        ("steer", asyncio.CancelledError(), None),
+        ("start", RuntimeError("boom"), None),
+    ],
+)
+async def test_a_failed_steer_tells_that_no_run_has_it(kind, error, undelivered):
+    lane = await lane_for(service_double())
+    lane.dispatcher.execute = AsyncMock(side_effect=error)
+    queued = await sync_to_async(Commands.enqueue)(kind, {"prompt": "hello"})
+    await lane._execute(await sync_to_async(claim)(lane.owner_id))
+    result = Commands.decode_result(await sync_to_async(Commands.get)(queued.id))
+    assert result["ok"] is False
+    assert result["error"].get("undelivered") is undelivered
+
+
+@pytest.mark.django_db(transaction=True)
 async def test_a_failed_poll_is_logged_and_polling_goes_on():
     claims = 0
 
