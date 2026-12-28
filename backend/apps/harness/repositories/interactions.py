@@ -5,36 +5,25 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection
 from datetime import datetime
-from typing import NotRequired, TypedDict, Unpack
+from typing import Unpack
 
 from django.db.models import Q
 
 from apps.harness.models.interactions import QuestionRequest, QuestionRequestStatus
 from apps.harness.permissions.requests import (
+    NewRequest,
     consume_request,
     list_repeatable_requests,
     settle_request,
+    store_request,
 )
-from common.write_fence import fenced_write
 
 
-class NewQuestionRequest(TypedDict):
-    """A pending question request and where the agent asked it."""
+class NewQuestionRequest(NewRequest):
+    """A pending question request and the call that asked it."""
 
-    #: Organization of the session (required).
-    organization_id: uuid.UUID
-    #: Session whose run asks (required).
-    session_id: uuid.UUID
     #: The questions to answer (required).
     questions: list[dict[str, object]]
-    #: Workspace of the session; absent: None.
-    workspace_id: NotRequired[uuid.UUID | None]
-    #: Assistant message of the call; absent: None.
-    message_id: NotRequired[uuid.UUID | None]
-    #: Tool call that asked; absent: "".
-    call_id: NotRequired[str]
-    #: The id of a request that must not be created twice; absent: a new one.
-    id: NotRequired[uuid.UUID]
 
 
 class QuestionRequestRepository:
@@ -43,21 +32,13 @@ class QuestionRequestRepository:
     model = QuestionRequest
 
     @staticmethod
-    @fenced_write()
     def create(**request: Unpack[NewQuestionRequest]) -> QuestionRequest:
         """Persist a pending request; one whose ``id`` exists is returned as it is."""
-        stored, _ = QuestionRequest.objects.get_or_create(
-            id=request.get("id") or uuid.uuid4(),
-            defaults={
-                "organization_id": request["organization_id"],
-                "workspace_id": request.get("workspace_id"),
-                "session_id": request["session_id"],
-                "message_id": request.get("message_id"),
-                "call_id": request.get("call_id", ""),
-                "questions": list(request["questions"]),
-            },
+        return store_request(
+            QuestionRequest.objects.all(),
+            request,
+            questions=list(request["questions"]),
         )
-        return stored
 
     @staticmethod
     def get_by_id(request_id: uuid.UUID) -> QuestionRequest | None:

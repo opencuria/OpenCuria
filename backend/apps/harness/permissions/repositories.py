@@ -5,38 +5,30 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection
 from datetime import datetime
-from typing import NotRequired, TypedDict, Unpack
+from typing import NotRequired, Unpack
 
 from django.db import transaction
 from django.db.models import Q
 
-from common.write_fence import fenced_write
-
 from . import models as perm_models
-from .requests import consume_request, list_repeatable_requests, settle_request
+from .requests import (
+    NewRequest,
+    consume_request,
+    list_repeatable_requests,
+    settle_request,
+    store_request,
+)
 
 
-class NewPermissionRequest(TypedDict):
+class NewPermissionRequest(NewRequest):
     """A pending permission request and the call that asked for it."""
 
-    #: Organization of the session (required).
-    organization_id: uuid.UUID
-    #: Session whose run asks (required).
-    session_id: uuid.UUID
     #: Tool that needs the permission (required).
     tool: str
     #: Permission pattern the user decides on (required).
     pattern: str
-    #: Workspace of the session; absent: None.
-    workspace_id: NotRequired[uuid.UUID | None]
     #: Short description shown to the user; absent: "".
     title: NotRequired[str]
-    #: Assistant message of the call; absent: None.
-    message_id: NotRequired[uuid.UUID | None]
-    #: Tool call that asked; absent: "".
-    call_id: NotRequired[str]
-    #: The id of a request that must not be created twice; absent: a new one.
-    id: NotRequired[uuid.UUID]
 
 
 class PermissionRequestRepository:
@@ -49,21 +41,13 @@ class PermissionRequestRepository:
         **request: Unpack[NewPermissionRequest],
     ) -> perm_models.PermissionRequest:
         """Create a pending request; one whose ``id`` exists is returned as it is."""
-        with fenced_write():
-            stored, _ = perm_models.PermissionRequest.objects.get_or_create(
-                id=request.get("id") or uuid.uuid4(),
-                defaults={
-                    "organization_id": request["organization_id"],
-                    "workspace_id": request.get("workspace_id"),
-                    "session_id": request["session_id"],
-                    "message_id": request.get("message_id"),
-                    "call_id": request.get("call_id", ""),
-                    "tool": request["tool"],
-                    "pattern": request["pattern"],
-                    "title": request.get("title", ""),
-                },
-            )
-        return stored
+        return store_request(
+            perm_models.PermissionRequest.objects.all(),
+            request,
+            tool=request["tool"],
+            pattern=request["pattern"],
+            title=request.get("title", ""),
+        )
 
     @staticmethod
     def get_pending(

@@ -10,19 +10,57 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from functools import partial
-from typing import Any
+from typing import Any, NotRequired, TypedDict, TypeVar
 
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Model, Q, QuerySet
 from django.utils import timezone
 
 from common.wake_signals import wake_signals
 from common.write_fence import fenced_write, hold_write_fence
 
+_Request = TypeVar("_Request", bound=Model)
+
+
+class NewRequest(TypedDict):
+    """The call that asks and where it runs."""
+
+    #: Organization of the session (required).
+    organization_id: uuid.UUID
+    #: Session whose run asks (required).
+    session_id: uuid.UUID
+    #: Workspace of the session; absent: None.
+    workspace_id: NotRequired[uuid.UUID | None]
+    #: Assistant message of the call; absent: None.
+    message_id: NotRequired[uuid.UUID | None]
+    #: Tool call that asked; absent: "".
+    call_id: NotRequired[str]
+    #: The id of a request that must not be created twice; absent: a new one.
+    id: NotRequired[uuid.UUID]
+
 
 def answered_signal(request_id: uuid.UUID) -> str:
     """Name the wake signal of whoever waits for the answer of a request."""
     return f"harness-request-answered:{request_id}"
+
+
+def store_request(
+    requests: QuerySet[_Request], request: NewRequest, **content: object
+) -> _Request:
+    """Store a pending request; one whose ``id`` exists is returned as it is."""
+    with fenced_write():
+        stored, _ = requests.get_or_create(
+            id=request.get("id") or uuid.uuid4(),
+            defaults={
+                "organization_id": request["organization_id"],
+                "workspace_id": request.get("workspace_id"),
+                "session_id": request["session_id"],
+                "message_id": request.get("message_id"),
+                "call_id": request.get("call_id", ""),
+                **content,
+            },
+        )
+    return stored
 
 
 def list_repeatable_requests(
