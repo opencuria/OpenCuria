@@ -141,3 +141,52 @@ def test_strict_explore_read_only_command_allowlist(command: str) -> None:
 )
 def test_strict_explore_rejects_unknown_or_mutating_commands(command: str) -> None:
     assert not shell_command_is_explore_safe(command), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rg --pre=/tmp/run pattern .",
+        "rg --hostname-bin=/tmp/run --hyperlink-format=default pattern .",
+        "rg --hostname-bin /tmp/run pattern .",
+        "git diff --output=/tmp/written",
+        "git log --output=/tmp/written -p",
+        "git grep -O/tmp/run pattern",
+        "git grep -Orun pattern",
+        "git grep -iOrun pattern",
+        "git grep -O pattern",
+        "git grep --open=/tmp/run pattern",
+        "git grep --open-files-in-pager=/tmp/run pattern",
+        "git show --ext-diff=/x",
+        "git config core.fsmonitor /tmp/run/--get",
+        "git config -- core.fsmonitor --get",
+        "git branch --set-upstream-to=origin/-v",
+        "npm view/ls package",
+        "npm help install --viewer=browser --browser=./run",
+        "npm ls --git ./run",
+        "pip list --python=./run",
+        "pip list --log written.txt",
+    ],
+)
+def test_explore_rejects_paths_that_hide_what_an_option_does(command: str) -> None:
+    assert not shell_command_is_explore_safe(command), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rg --files src/app",
+        "rg --pre-glob '*.pdf' pattern .",
+        "git diff --text HEAD~1 -- src/app.py",
+        "git diff --output-indicator-new=+ HEAD~1",
+        "git grep -n --heading pattern -- src/app.py",
+        "git config --get --file=/etc/gitconfig user.name",
+        "npm ls --depth=0 --json",
+        "pip3.12 list --outdated --format=json",
+        "pip show -f django",
+        "ruff -V",
+        "command -V git",
+    ],
+)
+def test_explore_keeps_reads_with_paths_and_options(command: str) -> None:
+    assert shell_command_is_explore_safe(command), command
