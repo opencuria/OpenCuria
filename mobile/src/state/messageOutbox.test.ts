@@ -141,6 +141,15 @@ describe("a message sent while the app runs", () => {
     expect(new Set(ids(requests)).size).toBe(1);
   });
 
+  it("stays the same message when the server failed, which may have it", async () => {
+    const { store } = await opened();
+    const { server, requests, next } = messageServer();
+    next(new ApiRequestError(500, "Internal Server Error"));
+    await expect(send(store, server, "Go on")).rejects.toThrow("Internal");
+    await send(store, server, "Go on");
+    expect(new Set(ids(requests)).size).toBe(1);
+  });
+
   it("still goes out when the phone cannot store it", async () => {
     const { device, store } = await opened();
     device.saveDrafts.mockRejectedValue(new Error("disk full"));

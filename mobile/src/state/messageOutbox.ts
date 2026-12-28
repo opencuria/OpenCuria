@@ -17,7 +17,7 @@ import { isRecord } from "@opencuria/chat-core/records";
 import {
   UnsentMessages,
   editOf,
-  isTurnedAway,
+  isUndecided,
   newChatOf,
   type HeldText,
   type ReturnedTexts,
@@ -457,7 +457,7 @@ export class MessageOutbox {
   }
 
   private failed({ chat, id }: NotedText, error: unknown): void {
-    this.unsent.failed(chat, id, isUnanswered(error) || isTurnedAway(error));
+    this.unsent.failed(chat, id, isUnanswered(error) || isUndecided(error));
   }
 
   private finish(record: OutgoingRecord): void {

@@ -49,6 +49,7 @@ describe('deliver', () => {
     ['got no answer', [LOST]],
     ['got no answer before the sign-in ended', [LOST, new ApiRequestError(401, 'Expired')]],
     ['got no answer before too many requests', [LOST, new ApiRequestError(429, 'Slow down')]],
+    ['met a failing server', [new ApiRequestError(500, 'Internal Server Error')]],
   ])('sends a message that %s again under the same id', async (_name, errors) => {
     expect(new Set(await sentAs(...errors)).size).toBe(1)
   })

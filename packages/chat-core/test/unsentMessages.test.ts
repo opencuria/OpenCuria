@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatInputStorage } from "../src/chatInputCache";
 import {
   editOf,
-  isTurnedAway,
+  isUndecided,
   newChatOf,
   UnsentMessages,
 } from "../src/unsentMessages";
@@ -257,18 +257,19 @@ describe("UnsentMessages", () => {
   });
 });
 
-describe("isTurnedAway", () => {
+describe("isUndecided", () => {
   const answer = (status: number) =>
     Object.assign(new Error("Refused"), { status });
 
   it.each([
     ["the sign-in ended", answer(401), true],
     ["too many requests", answer(429), true],
+    ["the server failed", answer(500), true],
     ["the server refused the message", answer(409), false],
     ["no answer", new Error("Failed to fetch"), false],
     ["nothing", undefined, false],
-  ])("tells whether the message was looked at: %s", (_name, error, turned) => {
-    expect(isTurnedAway(error)).toBe(turned);
+  ])("tells whether the message may have arrived: %s", (_name, error, open) => {
+    expect(isUndecided(error)).toBe(open);
   });
 });
 

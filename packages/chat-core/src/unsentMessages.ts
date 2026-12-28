@@ -67,13 +67,16 @@ function isNotedMessage(value: unknown): value is NotedMessage {
 }
 
 /**
- * Whether the server turned a request away before it looked at the message: the
- * sign-in ended or there were too many requests. That tells nothing about the
- * tries before, which may have arrived.
+ * Whether an answer leaves open if the server has the message. It may have failed
+ * after it took it, or turned the request away unread because the sign-in ended or
+ * there were too many requests: the tries before may have arrived.
  */
-export function isTurnedAway(error: unknown): boolean {
+export function isUndecided(error: unknown): boolean {
+  if (!isRecord(error)) return false;
+  const { status } = error;
   return (
-    isRecord(error) && (error["status"] === 401 || error["status"] === 429)
+    typeof status === "number" &&
+    (status >= 500 || status === 401 || status === 429)
   );
 }
 
