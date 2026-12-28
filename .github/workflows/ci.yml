@@ -548,6 +548,9 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Name the day whose distribution packages the image takes
+        id: packages
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - name: Build the image and push it by digest, without a tag
         id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
@@ -558,9 +561,9 @@ jobs:
           sbom: true
           outputs: >-
             type=image,name=${{ env.REGISTRY }}/opencuria/${{ matrix.name }},push-by-digest=true,name-canonical=true,push=true
-          build-args: >-
-            ${{ matrix.version-argument
-            && format('{0}={1}', matrix.version-argument, needs.version.outputs.build) || '' }}
+          build-args: |
+            PACKAGES_AS_OF=${{ steps.packages.outputs.day }}
+            ${{ matrix.version-argument && format('{0}={1}', matrix.version-argument, needs.version.outputs.build) || '' }}
           # The release job publishes only images with the labels of its version.
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -585,6 +588,8 @@ jobs:
         with:
           sbom: reports/amd64.spdx.json
           severity-cutoff: high
+          # What the distribution has not fixed stays in the report as ignored.
+          only-fixed: true
           output-format: json
           output-file: reports/amd64.json
       - name: Check arm64 packages
@@ -593,6 +598,8 @@ jobs:
         with:
           sbom: reports/arm64.spdx.json
           severity-cutoff: high
+          # What the distribution has not fixed stays in the report as ignored.
+          only-fixed: true
           output-format: json
           output-file: reports/arm64.json
       - name: Keep the image inventories and reports

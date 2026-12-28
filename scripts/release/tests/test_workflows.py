@@ -106,6 +106,29 @@ def test_the_images_learn_their_version():
         assert lines[declared + 1] == f"ENV {argument}=${argument}"
 
 
+def test_the_images_take_todays_fixes_and_fail_on_those_they_lack():
+    job = jobs(CI)["build-images"]
+    dockerfiles = re.findall(r"^ +dockerfile: \./(\S+)$", job, re.MULTILINE)
+    scans = re.findall(r"uses: anchore/scan-action@.*\n((?: {8,}.*\n)+)", job)
+
+    assert "            PACKAGES_AS_OF=${{ steps.packages.outputs.day }}\n" in job
+    assert len(dockerfiles) == len(IMAGES)
+    for path in dockerfiles:
+        final = (REPO_ROOT / path).read_text(encoding="utf-8").rpartition("\nFROM ")[2]
+        assert re.search(
+            r"^ARG PACKAGES_AS_OF\nRUN (apk upgrade|apt-get update && apt-get upgrade) ",
+            final,
+            re.MULTILINE,
+        ), path
+    assert [re.findall(r"sbom: reports/(\w+)\.", scan) for scan in scans] == [
+        ["amd64"],
+        ["arm64"],
+    ]
+    for scan in scans:
+        assert "severity-cutoff: high\n" in scan
+        assert "only-fixed: true\n" in scan
+
+
 def test_nothing_but_the_release_jobs_may_write():
     allowed = {"ci.yml": {"version", "release"}, "testflight-dev.yml": {"mark"}}
     for path in WORKFLOWS.glob("*.yml"):
