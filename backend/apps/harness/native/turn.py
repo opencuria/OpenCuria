@@ -91,7 +91,7 @@ class NativeTurn:
     round: list[RoundCall] = field(default_factory=list[RoundCall])
     #: Steers in the transcript that are not in ``messages`` yet.
     arrived: list[SteerEntry] = field(default_factory=list[SteerEntry])
-    #: Compact once the arrived steers have joined.
+    #: Summarize before the next step, once the arrived steers have joined.
     compaction_due: bool = False
     #: Images the user refused while the messages that show them are prepared.
     refused_reads: set[str] = field(default_factory=set[str])

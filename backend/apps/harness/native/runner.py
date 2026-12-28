@@ -500,7 +500,7 @@ class HarnessRunner(NativeProviderSteps):
             return None
         if overflowing:
             # Summarize for the next turn; this one ends with its answer.
-            await self._maybe_compact_history(turn)
+            await self._maybe_compact_history(turn, ended=True)
         return turn.totals.result(outcome.text, step, "stop")
 
     @staticmethod
@@ -565,6 +565,11 @@ class HarnessRunner(NativeProviderSteps):
         after every outcome (and any compaction). The user may be asked for the
         images it refers to.
         """
+        if turn.compaction_due and not turn.arrived:
+            # The last worker left before this summary. The rest joins after it, as it
+            # would have there: a summary keeps only the last user message as it is.
+            await self._make_due_summary(turn)
+            await self._take_steering(turn)
         if turn.notice:
             turn.messages.append(LLMMessage(role="user", content=turn.notice))
             turn.notice = ""
@@ -575,6 +580,10 @@ class HarnessRunner(NativeProviderSteps):
         turn.messages.extend(steers)
         turn.arrived = []
         turn.refused_reads.clear()
+        await self._make_due_summary(turn)
+
+    async def _make_due_summary(self, turn: NativeTurn) -> None:
+        """Summarize the conversation if that was put off."""
         if turn.compaction_due:
             turn.compaction_due = False
             turn.messages = await self._maybe_compact_history(turn)

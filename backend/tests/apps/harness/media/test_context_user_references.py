@@ -97,6 +97,28 @@ async def test_a_document_of_an_earlier_message_that_is_gone_is_only_named() -> 
         )
 
 
+async def test_the_user_is_asked_once_per_message_for_a_file() -> None:
+    """Also when a document that is gone has the content built again."""
+    paths = [f"/workspace/{name}" for name in ("a.png", "refused.png", "gone.pdf")]
+    accessor = MediaAccessor(dict.fromkeys(paths[:2], TINY_PNG))
+    asked: list[str] = []
+
+    async def authorize(path: str) -> bool:
+        asked.append(path)
+        return "refused" not in path
+
+    for _message in range(2):
+        asked.clear()
+        content = await build_user_content(
+            _user("Go on."),
+            accessor=accessor,
+            history=[_user(" ".join(f"@file:{path}" for path in paths))],
+            authorize_read=authorize,
+        )
+        assert len(_media_blocks(content)) == 1
+        assert asked == paths
+
+
 async def test_more_documents_than_a_request_takes_are_only_named() -> None:
     pdf = b"%PDF-1.7\nmedia"
     paths = [f"/workspace/{number}.pdf" for number in range(MAX_USER_MEDIA_BLOCKS + 1)]

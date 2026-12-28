@@ -170,6 +170,26 @@ async def test_documents_of_the_chat_never_keep_a_new_thread_from_starting(
     assert len(text) < 600_000
 
 
+async def test_the_user_is_asked_once_for_a_file_of_the_chat() -> None:
+    """The document has no text, so the chat is told again without it."""
+    files = {"/workspace/a.png": TINY_PNG, "/workspace/b.pdf": pdf_bytes(text="")}
+    asked: list[str] = []
+
+    async def authorize(path: str) -> bool:
+        asked.append(path)
+        return True
+
+    history = [LLMMessage(role="user", content=f"See @file:{path}") for path in files]
+    content = await media.user_input(
+        "Go on.",
+        accessor=MediaAccessor(files),
+        opts=RunOptions(history=history, authorize_file_read=authorize),
+        include_history=True,
+    )
+    assert sum(part["type"] == "image" for part in content) == 1
+    assert asked == list(files)
+
+
 async def test_a_document_of_the_message_itself_must_be_readable() -> None:
     history = [LLMMessage(role="user", content="Read @file:/workspace/0.pdf")]
     accessor = MediaAccessor({"/workspace/1.pdf": pdf_bytes(text="")})

@@ -9,9 +9,9 @@ import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Protocol, cast
 
-from asgiref.sync import sync_to_async
 from pydantic import TypeAdapter
 
 from apps.harness.access.base import WorkspaceAccessor
@@ -34,6 +34,7 @@ from apps.plugins.services.skill_documents import (
     render_skill_markdown,
     skill_identifier,
 )
+from common.database_outages import outlast_outage_sync
 
 from .errors import CodexRecoveryError
 from .rollout_media import strip_snapshot_media
@@ -143,8 +144,13 @@ class CodexSessionStore:
         uuid.UUID(external_id)
         if self.external_session_id and self.external_session_id != external_id:
             raise ValueError("Codex checkpoint thread mismatch")
-        rows = await sync_to_async(self.repository.list_transcript_entries)(
-            self.session_id, external_session_id=external_id, subpath=SUBPATH
+        rows = await outlast_outage_sync(
+            partial(
+                self.repository.list_transcript_entries,
+                self.session_id,
+                external_session_id=external_id,
+                subpath=SUBPATH,
+            )
         )
         if len(rows) != 1:
             raise CodexRecoveryError(
@@ -175,9 +181,9 @@ class CodexSessionStore:
         if not self.run_id or not self.owner_token:
             raise RuntimeError("Codex checkpoint requires durable run ownership")
 
-        await sync_to_async(
-            self.repository.replace_owned_checkpoint, thread_sensitive=True
-        )(
+        # The turn is done; a repeated replacement leaves the same checkpoint.
+        await outlast_outage_sync(
+            self.repository.replace_owned_checkpoint,
             OwnedCheckpoint(
                 session_id=self.session_id,
                 run_id=self.run_id,
@@ -186,7 +192,7 @@ class CodexSessionStore:
                 subpath=SUBPATH,
                 generation=generation,
                 snapshot=snapshot,
-            )
+            ),
         )
         self.external_session_id = external_id
 

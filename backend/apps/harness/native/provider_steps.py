@@ -89,6 +89,22 @@ class CompactionRunner(Protocol):
         ...
 
 
+def _aside(pause: PauseGate) -> PauseGate:
+    """Return a gate for work the turn can do without; only that work leaves by it.
+
+    It hears what is asked of *pause*, whose runs stay where they are.
+    """
+    gate = PauseGate()
+    gate.begin()
+
+    def follow() -> None:
+        gate.request(pause.pressing(lambda: False))
+
+    pause.watch(follow)
+    follow()
+    return gate
+
+
 class NativeProviderSteps(AuthorizedToolDispatcher):
     """Provider calls of :class:`~apps.harness.native.runner.HarnessRunner`.
 
@@ -283,12 +299,14 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
         )
 
     async def _maybe_compact_history(
-        self, turn: NativeTurn, *, overflow: bool = False
+        self, turn: NativeTurn, *, overflow: bool = False, ended: bool = False
     ) -> list[LLMMessage]:
         """Summarize the turn's history via the hidden compaction agent.
 
         Returns the compacted messages, or ``turn.messages`` itself when there
-        is nothing to summarize or compaction failed.
+        is nothing to summarize or compaction failed. A turn that has *ended*
+        never moves: it goes without a summary when its worker is to end, and the
+        next turn begins with one.
 
         Raises:
             RunPausing: When the turn left its worker meanwhile.
@@ -318,15 +336,16 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
                     session_id=turn.opts.session_id,
                     workspace_id=turn.opts.workspace_id,
                     organization_id=turn.opts.organization_id,
-                    pause=turn.opts.pause,
+                    pause=_aside(turn.opts.pause) if ended else turn.opts.pause,
                 ),
             )
         except Exception:
             # Compaction is best effort: the turn continues on full history.
             log.warning("compaction_failed", exc_info=True, secret_safe=True)
             return messages
-        if result.finish_reason == HANDOVER_FINISH:
-            # The next worker of the turn finds its history as it was.
+        if result.finish_reason == HANDOVER_FINISH and not ended:
+            # The next worker summarizes before it goes on.
+            turn.compaction_due = True
             raise RunPausing
         summary = (result.output or "").strip()
         if not summary:

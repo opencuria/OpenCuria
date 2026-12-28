@@ -17,7 +17,7 @@ from apps.harness.access.base import WorkspaceAccessor, sanitize_harness_path
 from apps.harness.access.file_types import guess_mime_type
 from apps.harness.access.guest import guest_of
 from apps.harness.contracts.engine import RunOptions
-from apps.harness.media.budget import read_media_no_follow
+from apps.harness.media.budget import ask_once, read_media_no_follow
 from apps.harness.media.context import build_user_content, name_history_documents
 from apps.harness.media.formats import content_blocks, data_url_block
 from apps.harness.media.limits import MAX_CLAUDE_DOCUMENT_BYTES, MAX_USER_CONTENT_BYTES
@@ -145,6 +145,7 @@ async def user_input(
     documents of the history are only named if one has no text, or all too much.
     """
     context = await deliver_message_skills(accessor, opts.message_skills)
+    authorize_read = ask_once(opts.authorize_file_read)
 
     async def build(history: list[LLMMessage]) -> list[dict[str, Any]]:
         content = await build_user_content(
@@ -152,7 +153,7 @@ async def user_input(
             accessor=accessor,
             history=history,
             include_history=include_history,
-            authorize_read=opts.authorize_file_read,
+            authorize_read=authorize_read,
         )
         return await convert(
             content_blocks(content) if isinstance(content, str) else content

@@ -22,6 +22,7 @@ from .budget import (
     MediaLimitError,
     MediaLoader,
     RequestPlan,
+    ask_once,
     checked_content,
 )
 from .formats import (
@@ -388,7 +389,7 @@ async def build_user_content(
         message,
         accessor=accessor,
         include_history=include_history,
-        authorize_read=authorize_read,
+        authorize_read=ask_once(authorize_read),
     )
     try:
         return await build(history)

@@ -272,7 +272,9 @@ async def test_a_compaction_that_is_due_happens_after_the_move(
 ) -> None:
     compacted: list[int] = []
 
-    async def compact(_self: HarnessRunner, turn: NativeTurn) -> list[LLMMessage]:
+    async def compact(
+        _self: HarnessRunner, turn: NativeTurn, **_options: bool
+    ) -> list[LLMMessage]:
         compacted.append(len(turn.messages))
         return turn.messages
 
