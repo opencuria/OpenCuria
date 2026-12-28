@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, cast
 
 import pytest
+from django.db import OperationalError
 
 from apps.harness.access.base import RunnerAccessorError, RuntimeArtifactDamagedError
 from apps.harness.contracts.engine import EventNotStoredError
@@ -24,6 +25,7 @@ from apps.harness.engines.external_runtime import (
 )
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts import chatgpt_credentials
+from common.database_outages import outlast_outage
 from common.exceptions import AuthenticationError
 
 ORG = uuid.UUID(int=7)
@@ -170,6 +172,32 @@ async def test_codex_api_key_runs_resolve_the_snapshot(monkeypatch) -> None:
     assert runtime.engine_options["auth"] is runtime.auth
     assert callable(runtime.engine_options["refresh_auth"])
     assert runtime.redact_error("echo router-secret") == "echo [redacted]"
+
+
+@pytest.mark.parametrize("engine", ["claude", "codex"])
+async def test_a_run_that_starts_waits_for_the_database(monkeypatch, engine) -> None:
+    answers = [
+        OperationalError("the database is starting up"),
+        AuthConfiguration(auth_type="api_token", token="secret")
+        if engine == "claude"
+        else _codex_auth("openrouter", api_key="secret"),
+    ]
+
+    def resolve(*_account: object) -> AuthConfiguration | CodexAuthConfiguration:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(
+        outlast_outage, "__kwdefaults__", {"seconds": 5.0, "interval": 0.001}
+    )
+    monkeypatch.setattr(external_runtime, "resolve_codex_auth", resolve)
+    run = Run()
+    monkeypatch.setattr(run, "resolve_claude", resolve)
+    runtime = await run.prepare(engine, _session("openrouter/vendor/coder"), _context())
+    assert runtime.redact_error("secret") == "[redacted]"
+    assert not answers
 
 
 async def test_chatgpt_runs_start_with_fresh_tokens_and_refresh_the_same_account(

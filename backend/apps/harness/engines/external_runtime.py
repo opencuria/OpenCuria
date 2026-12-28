@@ -7,14 +7,13 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol, TypedDict, Unpack
 
-from asgiref.sync import sync_to_async
-
 from apps.harness.access.base import RuntimeArtifactDamagedError
 from apps.harness.contracts.engine import EventNotStoredError
 from apps.harness.contracts.handover import HandoverFailedError, HandoverStateError
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts import chatgpt_credentials
 from apps.harness.redaction import redact_text
+from common.database_outages import outlast_outage_sync
 from common.exceptions import AuthenticationError
 
 from .claude.errors import ClaudeTranscriptError
@@ -123,8 +122,11 @@ async def _claude_runtime(request: ExternalRuntimeRequest) -> ExternalRuntime:
     context, session = request["context"], request["session"]
     account_id = dict(context.get("account_ids") or {}).get("claude-agent")
     await request["register_provider_use"](context.get("provider_turn_id"), account_id)
-    auth = await sync_to_async(request["resolve_engine_auth"])(
-        request["organization_id"], _initiator(context), account_id
+    auth = await outlast_outage_sync(
+        request["resolve_engine_auth"],
+        request["organization_id"],
+        _initiator(context),
+        account_id,
     )
     runtime = ExternalRuntime(
         auth=auth,
@@ -178,8 +180,8 @@ async def _codex_runtime(request: ExternalRuntimeRequest) -> ExternalRuntime:
     await request["register_provider_use"](
         context.get("provider_turn_id"), accounts.get(provider_id)
     )
-    auth = await sync_to_async(resolve_codex_auth)(
-        organization_id, user_id, accounts, session.model
+    auth = await outlast_outage_sync(
+        resolve_codex_auth, organization_id, user_id, accounts, session.model
     )
     user = _required_user(user_id)
     if provider_id == "chatgpt":

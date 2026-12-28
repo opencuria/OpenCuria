@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import uuid
+from typing import Any
 
 import pytest
 import structlog
 from asgiref.sync import sync_to_async
+from django.db import OperationalError
 
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.models import PermissionAllowlist, PermissionRequest
@@ -18,6 +20,7 @@ from apps.harness.permissions.service import PermissionService
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
+from common.database_outages import outlast_outage
 
 
 def _service() -> PermissionService:
@@ -154,7 +157,7 @@ async def test_redacted_actions_keep_secret_specific_always_scope(
 
 @pytest.mark.django_db(transaction=True)
 async def test_shared_on_permission_skips_persisted_allowlist(
-    harness_workspace,
+    harness_workspace, monkeypatch
 ) -> None:
     """The shared callback used by both engines honors existing grants."""
     permissions = PermissionService(
@@ -190,6 +193,22 @@ async def test_shared_on_permission_skips_persisted_allowlist(
     )
     assert await asyncio.wait_for(answer, ANSWER_TIMEOUT) == "once"
     assert not PermissionRequest.objects.filter(session_id=session.id).exists()
+
+    # A restart of the database does not refuse the file.
+    allowlisted, errors = permissions.is_allowlisted, [OperationalError("restarting")]
+
+    def after_the_restart(*scope: Any) -> bool:
+        if errors:
+            raise errors.pop()
+        return allowlisted(*scope)
+
+    monkeypatch.setattr(permissions, "is_allowlisted", after_the_restart)
+    monkeypatch.setattr(
+        outlast_outage, "__kwdefaults__", {"seconds": 5.0, "interval": 0.001}
+    )
+    assert await service.interactions.authorize_file_read(
+        session, assistant, "/workspace/docs/guide.md"
+    )
 
     permissions.evaluator = PermissionEvaluator(global_rules={"read": "deny"})
     assert not await service.interactions.authorize_file_read(

@@ -230,6 +230,13 @@ async def test_an_outage_of_the_database_delays_the_transcript(monkeypatch) -> N
                 raise OperationalError("connection refused")
             return [{"type": "user"}]
 
+        @staticmethod
+        def list_transcript_subpaths(*_args, **_fields) -> list[str]:
+            calls.append("subpaths")
+            if len(calls) == 5:
+                raise OperationalError("connection refused")
+            return ["subagents/agent-1"]
+
     monkeypatch.setattr(
         session_store, "outlast_outage", partial(outlast_outage, interval=0.001)
     )
@@ -237,4 +244,5 @@ async def test_an_outage_of_the_database_delays_the_transcript(monkeypatch) -> N
     key = {"project_key": "-workspace", "session_id": str(uuid.uuid4())}
     await store.append(key, [{"type": "user"}])
     assert await store.load(key) == [{"type": "user"}]
-    assert calls == ["append", "append", "list", "list"]
+    assert await store.list_subkeys(key) == ["subagents/agent-1"]
+    assert calls == [*["append"] * 2, *["list"] * 2, *["subpaths"] * 2]

@@ -151,9 +151,12 @@ class HarnessClaudeSessionStore:
         _, external_id, subpath = self._validate_key(key)
         if subpath:
             raise ValueError("Claude list_subkeys requires a main-session key")
-        return await sync_to_async(
+        read = sync_to_async(
             self.repository.list_transcript_subpaths, thread_sensitive=True
-        )(self.session_id, external_session_id=external_id)
+        )
+        return await outlast_outage(
+            partial(read, self.session_id, external_session_id=external_id)
+        )
 
     async def list_sessions(self, project_key: object) -> list[dict[str, Any]]:
         """Return this harness's one external session for SDK continue APIs."""

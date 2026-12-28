@@ -371,8 +371,12 @@ class InteractionService:
         # Explicit policy denials remain authoritative, including agent hard bans.
         if decision == DENY:
             return False
-        if await sync_to_async(self.permissions.is_allowlisted)(
-            session.organization_id, "read", action, session.workspace_id
+        if await outlast_outage_sync(
+            self.permissions.is_allowlisted,
+            session.organization_id,
+            "read",
+            action,
+            session.workspace_id,
         ):
             return True
         if decision == ASK:
