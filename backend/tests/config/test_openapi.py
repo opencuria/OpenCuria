@@ -13,7 +13,12 @@ from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.harness.schemas import HarnessScheduledMessageOut
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.schemas import Recurrence, RunStatus
-from config.openapi import CONTRACT_PATH, REGENERATE_COMMAND, render_contract
+from config.openapi import (
+    CONTRACT_PATH,
+    REGENERATE_COMMAND,
+    ContractOpenAPISchema,
+    render_contract,
+)
 from config.urls import api
 
 SUCCESS_WITHOUT_BODY = "204"
@@ -201,6 +206,16 @@ def test_contract_literals_match_their_model_choices(
     # Nested ``Status`` choices would collide as OpenAPI component names, so
     # the contract spells their values out; they must stay the model's values.
     assert set(get_args(literal)) == set(choices.values)
+
+
+def test_a_name_with_two_definitions_is_an_error() -> None:
+    """Otherwise the later one replaces the earlier in the document unnoticed."""
+    document = ContractOpenAPISchema(api, "")
+    document.add_schema_definitions({"Shape": {"type": "string"}})
+    document.add_schema_definitions({"Shape": {"type": "string"}})
+
+    with pytest.raises(ValueError, match="'Shape' has two different definitions"):
+        document.add_schema_definitions({"Shape": {"type": "integer"}})
 
 
 @pytest.mark.parametrize(

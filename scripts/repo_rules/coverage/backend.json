@@ -58,7 +58,7 @@
     "apps/runners/repositories": 97,
     "apps/runners/schemas": 99,
     "apps/runners/services": 93,
-    "apps/scheduled_tasks": 92,
+    "apps/scheduled_tasks": 93,
     "apps/workspace_files": 96,
     "common": 99,
     "config": 98,
