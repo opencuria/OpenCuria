@@ -124,6 +124,22 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
             assert wait_until((Path(tmp) / "p_r1.exit").exists)
             assert runs.read_text() == "x\n"
 
+    def test_what_an_earlier_release_started_is_not_started_again(self) -> None:
+        """Up to v1.0-dev.4 a start left its log, but not its PID."""
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "p_r1.log"
+            log.write_text("started\n")
+            with unittest.mock.patch(
+                "src.services.sessions.background.guest.BACKGROUND_PROCESS_DIR", tmp
+            ):
+                shell = BackgroundProcessManager._build_background_start_shell(
+                    "echo again", str(log), f"{tmp}/p_r1.exit"
+                )
+            start = run_guest_command_sync(["sh", "-lc", shell])
+            assert start.returncode != 0
+            assert "cut off" in start.stdout
+            assert log.read_text() == "started\n"
+
     async def test_workspace_stop_kills_all(self) -> None:
         service, runtime, ws_id = service_with_workspace()
         service.credentials.remove_workspace_credentials = AsyncMock()

@@ -39,6 +39,9 @@ BACKGROUND_VERIFY_MAX_ENTRIES = protocol.PROCESS_VERIFY_MAX_ENTRIES
 #: concurrent SSH channels.
 BACKGROUND_STATUS_BATCH_SIZE = 100
 
+#: What a start says whose command an earlier one may have started already.
+_CUT_OFF = shlex.quote("An earlier start was cut off, and its process may still run")
+
 #: One process status as reported to the backend.
 ProcessStatus: TypeAlias = JsonObject
 
@@ -177,7 +180,9 @@ class BackgroundGuest:
         shell still writes ``$?`` to the exit file.
 
         A repeated start echoes the PID that the first one left next to the
-        exit file, which belongs to this one run of the process.
+        exit file, which belongs to this one run of the process. A log without a
+        PID was left by a runner that did not write the PID down: that start is not
+        made again.
 
         ``credential_env_file`` defaults to the runner guest path; manager
         calls pass the configured ``self._credential_env_file``.
@@ -198,7 +203,8 @@ class BackgroundGuest:
         return (
             f"mkdir -p {shlex.quote(BACKGROUND_PROCESS_DIR)} && "
             f"{{ cat {pid_path} 2>/dev/null || "
-            f"{{ rm -f {shlex.quote(exit_path)}; "
+            f"{{ if [ -e {shlex.quote(log_path)} ]; then echo {_CUT_OFF}; exit 1; fi; "
+            f"rm -f {shlex.quote(exit_path)}; "
             f"setsid bash -c {shlex.quote(runner_cmd + '; echo $? > ' + exit_path)}"
             f" > {shlex.quote(log_path)} 2>&1 < /dev/null & "
             f"echo $! > {pid_path}; echo $!; }}; }}"
