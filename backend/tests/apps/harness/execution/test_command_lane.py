@@ -348,11 +348,11 @@ async def test_what_waits_for_a_run_that_leaves_with_its_worker_goes_to_the_next
     run = await sync_to_async(running)(session, lane.owner_id)
     moved = asyncio.Event()
 
-    async def execute(_kind: str, _payload: JsonObject) -> None:
+    async def leave(*_args: object) -> object:
         await moved.wait()
         raise ConflictError("The run left")
 
-    lane.dispatcher.execute = execute
+    lane.dispatcher.execute = AsyncMock(side_effect=leave)
     stop = await sync_to_async(Commands.enqueue)(
         "abort", {"session_id": str(session.id)}
     )
@@ -378,7 +378,8 @@ async def test_a_lane_that_ends_does_not_hold_a_left_message_back(harness_worksp
     session = await sync_to_async(create_session)(harness_workspace)
     lane = await lane_for(service_double())
     refusal = ConflictError("full", code=STEER_QUEUE_FULL_CODE)
-    lane.dispatcher.execute = AsyncMock(side_effect=refusal)
+    execute = AsyncMock(side_effect=refusal)
+    lane.dispatcher.execute = execute
     payload: JsonObject = {
         "session_id": str(session.id),
         "prompt": "one more thing",
@@ -386,7 +387,7 @@ async def test_a_lane_that_ends_does_not_hold_a_left_message_back(harness_worksp
     }
     queued = await sync_to_async(Commands.enqueue)("steer", payload)
     lane.start()
-    await poll_until(lambda: lane.dispatcher.execute.await_count == 1)
+    await poll_until(lambda: execute.await_count == 1)
     await asyncio.wait_for(lane.finish_controls(), 0.5)
     row = await sync_to_async(Commands.get)(queued.id)
     assert (row.kind, row.state) == ("start", "queued")

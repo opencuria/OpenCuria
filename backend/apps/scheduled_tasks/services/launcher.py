@@ -195,7 +195,10 @@ class ScheduledRunLauncher:
         scheduled_for = task.next_run_at
 
         def hand_over(claim: ScheduledTaskRun | None) -> None:
-            if claim is not None and claim.status == ScheduledTaskRun.Status.CLAIMED:
+            if (
+                claim is not None
+                and claim.status == ScheduledTaskRun.Status.CLAIMED.value
+            ):
                 claimed.append(claim)
                 if on_claim is not None:
                     on_claim(task, scheduled_for, claim)

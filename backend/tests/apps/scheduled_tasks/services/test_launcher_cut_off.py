@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
+from unittest.mock import Mock
 
 import pytest
 from django.utils import timezone
@@ -214,6 +215,8 @@ async def test_no_more_is_claimed_than_can_be_launched(scheduled_run_setup):
         assert len(claimed) == (3 if claimed[2:] else 2)
     assert claimed == ["late 0", "late 1", "late 2"]
     await another("missed", now - timedelta(hours=1))
-    await launcher.dispatch_due(now=now, on_claim=pytest.fail, limit=0)
+    launched = Mock()
+    await launcher.dispatch_due(now=now, on_claim=launched, limit=0)
+    launched.assert_not_called()
     missed = await ScheduledTaskRun.objects.aget(scheduled_task__name="missed")
     assert missed.reason == "missed_occurrence"
