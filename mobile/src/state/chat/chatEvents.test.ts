@@ -318,6 +318,52 @@ describe("ChatEvents", () => {
     controller.dispose();
   });
 
+  it.each([
+    { ran: "ended", listed: "busy", status: "idle", unread: true },
+    { ran: "began", listed: "idle", status: "busy", unread: false },
+  ] as const)(
+    "knows that a subagent $ran before the list had its chat",
+    async ({ listed, status, unread }) => {
+      const root = session("root", { status: "busy" });
+      const { client, realtime } = makeClient([root]);
+      const controller: ChatEvents = new ChatController(client);
+      await openRoot(controller);
+      const child = () =>
+        controller.getSnapshot().sessions.find(({ id }) => id === "child");
+      const list = deferred<HarnessSession[]>();
+      vi.mocked(client.harness.listSessions).mockReturnValueOnce(list.promise);
+      const chat = { workspace_id: "workspace-a", message_id: "a1" };
+      realtime.emit("harness.subtask_started", {
+        ...chat,
+        session_id: "root",
+        part_id: "task-1",
+        subtask_id: "task-1",
+        child_session_id: "child",
+        agent: "explore",
+        description: "Look around",
+      });
+      realtime.emit("harness.session_status", {
+        ...chat,
+        session_id: "child",
+        message_id: "c1",
+        status,
+      });
+      // The server read the list before that.
+      const row = session("child", { parent_id: "root", status: listed });
+      list.resolve([root, row]);
+      await vi.waitFor(() => {
+        expect(child()).toMatchObject({ status, unread });
+      });
+      expect(client.harness.listSessions).toHaveBeenCalledTimes(2);
+
+      // The next list is newer than the event.
+      vi.mocked(client.harness.listSessions).mockResolvedValueOnce([root, row]);
+      await controller.refresh();
+      expect(child()?.status).toBe(listed);
+      controller.dispose();
+    },
+  );
+
   it("reconciles the current workspace after a realtime reconnect", async () => {
     const root = session("root");
     const { client, realtime } = makeClient([root]);

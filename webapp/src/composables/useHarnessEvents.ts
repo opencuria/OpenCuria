@@ -1,8 +1,8 @@
 /**
  * Binds the workspace's harness Socket.IO events to the harness store: live
  * deltas, todos, queues, subtasks, run status and gates. A reconnect
- * reconciles the active session from REST. A finished `preview_show` call
- * opens its web preview and points at the element.
+ * reconciles the session list and the active session from REST. A finished
+ * `preview_show` call opens its web preview and points at the element.
  */
 import type {
   HarnessPermissionRequired,
@@ -104,12 +104,12 @@ export function useHarnessEvents(workspaceId: () => string) {
   const harness = useHarnessStore()
   const cleanupFns: (() => void)[] = []
 
-  function reconcileActiveSession(): void {
+  function reconcile(): void {
     const sessionId = harness.activeSessionId
-    if (!sessionId) return
     // Both afresh: a load from before the interruption may end before what was missed.
+    // The list also without an open chat: the next one opens with the status it has there.
     void harness.fetchSessions(workspaceId(), true).then(() => {
-      if (harness.activeSessionId !== sessionId) return
+      if (!sessionId || harness.activeSessionId !== sessionId) return
       const latest = harness.sessions.find((item) => item.id === sessionId)
       if (!latest) return
       harness.handleSessionStatus(sessionId, latest.status)
@@ -132,7 +132,7 @@ export function useHarnessEvents(workspaceId: () => string) {
   function setupSocketListeners(): void {
     cleanupFns.push(
       subscribeToWorkspace(workspaceId()),
-      onReconnect(reconcileActiveSession),
+      onReconnect(reconcile),
       listen('harness.part_updated', (data) => {
         harness.handlePartUpdated(data.session_id, data.delta, {
           step: data.step,

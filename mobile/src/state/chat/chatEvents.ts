@@ -98,6 +98,13 @@ function sessionWithStatus(
   };
 }
 
+/** What the event changes of a chat that is not listed yet, and so not open. */
+function unlistedStatus({
+  status,
+}: HarnessSessionStatusEvent): Partial<HarnessSession> {
+  return { status, unread: status === "idle" };
+}
+
 /** Realtime handling of `ChatController`; see `chatController.ts`. */
 export abstract class ChatEvents extends ChatSync {
   constructor(client: OpenCuriaClient, options: ChatControllerOptions = {}) {
@@ -323,10 +330,10 @@ export abstract class ChatEvents extends ChatSync {
     // The stopped run's late "idle" must not end the edit's new run.
     if (!this.acceptsTurnEvent(event)) return;
     const session = this.sessionById(event.session_id);
-    if (session) {
+    if (session)
       this.replaceSession(event.session_id, sessionWithStatus(session, event));
-      this.bumpSessionRevision(event.session_id);
-    }
+    else this.unlistedChanges.set(event.session_id, unlistedStatus(event));
+    this.bumpSessionRevision(event.session_id);
     if (event.status === "busy") {
       if (event.message_id) this.startTurn(event, event.message_id, session);
       this.publish();

@@ -40,6 +40,7 @@ import {
   freezeMessages,
   type ChatControllerSnapshot,
 } from "./chatSnapshot";
+import { mergeSessionList } from "./sessionList";
 import { SnapshotLists } from "./snapshotLists";
 import { syncTimelineGates, type Gate, type GateScope } from "./timelineGates";
 import { ChatDraftStore } from "../chatDrafts";
@@ -134,6 +135,11 @@ export abstract class ChatStore {
   protected readonly ownedSessionIds = new Set<string>();
   /** Child ids explicitly announced by an owned parent, before list refresh commits them. */
   protected readonly trustedChildSessionIds = new Set<string>();
+  /** What events told about such children; the list on its way may be older. */
+  protected readonly unlistedChanges = new Map<
+    string,
+    Partial<HarnessSession>
+  >();
   protected readonly pendingSends = new Set<string>();
   /** The first prompt of a chat being created, shown until the chat exists. */
   protected pendingPrompt: {
@@ -489,47 +495,20 @@ export abstract class ChatStore {
     incoming: HarnessSession[],
     requestRevisions: Map<string, number>,
   ): void {
-    if (this.disposed || !this.workspaceId) return;
-    const previous = this.sessions;
-    const changedDuringRequest = (id: string) =>
-      (this.sessionRevisions.get(id) ?? 0) > (requestRevisions.get(id) ?? 0);
-    const next = this.mergeServerSessions(
-      incoming,
-      previous,
-      changedDuringRequest,
+    const { workspaceId, sessions: previous } = this;
+    if (this.disposed || !workspaceId) return;
+    const next = mergeSessionList(
+      incoming.filter((session) => session.workspace_id === workspaceId),
+      {
+        previous,
+        unlisted: this.unlistedChanges,
+        deleted: this.sessionTombstones,
+        hasChanged: (id) =>
+          (this.sessionRevisions.get(id) ?? 0) >
+          (requestRevisions.get(id) ?? 0),
+      },
     );
-    // Preserve sessions created or otherwise updated locally after this list request began.
-    const listed = new Set(next.map((session) => session.id));
-    for (const current of previous) {
-      if (listed.has(current.id) || this.sessionTombstones.has(current.id))
-        continue;
-      if (changedDuringRequest(current.id)) next.push(current);
-    }
     this.commitSessionList(previous, next);
-  }
-
-  /** The server's sessions of this workspace; local changes made meanwhile win. */
-  private mergeServerSessions(
-    incoming: HarnessSession[],
-    previous: HarnessSession[],
-    changedDuringRequest: (id: string) => boolean,
-  ): HarnessSession[] {
-    const next: HarnessSession[] = [];
-    for (const serverSession of incoming) {
-      if (
-        serverSession.workspace_id !== this.workspaceId ||
-        this.sessionTombstones.has(serverSession.id)
-      )
-        continue;
-      this.ownedSessionIds.add(serverSession.id);
-      const current = previous.find((item) => item.id === serverSession.id);
-      next.push(
-        changedDuringRequest(serverSession.id) && current
-          ? { ...serverSession, ...current }
-          : serverSession,
-      );
-    }
-    return next;
   }
 
   /** Take the new list over and forget whatever left it. */
@@ -538,7 +517,9 @@ export abstract class ChatStore {
     next: HarnessSession[],
   ): void {
     this.sessions = next;
+    this.unlistedChanges.clear();
     const ids = new Set(next.map((session) => session.id));
+    for (const id of ids) this.ownedSessionIds.add(id);
     for (const childId of [...this.trustedChildSessionIds]) {
       if (ids.has(childId)) this.trustedChildSessionIds.delete(childId);
     }

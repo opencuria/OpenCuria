@@ -86,6 +86,7 @@ export abstract class ChatSync extends ChatStore {
     for (const collection of [
       this.ownedSessionIds,
       this.trustedChildSessionIds,
+      this.unlistedChanges,
       this.messagesBySession,
       this.todosBySession,
       this.permissionsById,

@@ -191,6 +191,21 @@ describe('useHarnessEvents', () => {
     expect(harness.fetchParts).toHaveBeenCalledWith('child')
   })
 
+  it('loads the list once after a reconnect without an open chat', async () => {
+    connect()
+    // The user opens a chat, which loads itself, while the list is on its way.
+    harness.fetchSessions.mockImplementationOnce(() => {
+      harness.activeSessionId = 's1'
+      return Promise.resolve()
+    })
+    socket.reconnect[0]?.()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(harness.fetchSessions.mock.calls).toEqual([['ws-1', true]])
+    expect(harness.handleSessionStatus).not.toHaveBeenCalled()
+    expect(harness.fetchParts).not.toHaveBeenCalled()
+  })
+
   it('reconciles the open chat after a reconnect and cleans up on disconnect', async () => {
     const events = connect()
     harness.activeSessionId = 's1'
