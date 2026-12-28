@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 import pytest
+from typing_extensions import override
 
 from apps.harness.contracts.handover import (
     SKIPPED_CALL_OUTPUT,
@@ -33,6 +34,7 @@ from tests.apps.harness.engines.codex.handover_fixtures import (
     notes,
     question,
     script,
+    unanswered_notes,
     wait_for_user,
     working,
     write,
@@ -249,6 +251,48 @@ async def test_a_script_goes_on_in_the_next_worker(tmp_path):
     assert second.result.output == "Done."
     assert turn.effects == ["one", "two"]
     assert len(notes(model.requests[-1])) == 1
+
+
+class _ScriptWriter(ScriptedModel):
+    """Writes a script, and after every move one with the steps that are left.
+
+    It takes the newest note at its word. What earlier ones list as carried out
+    counts only if that one does not claim to speak for the whole turn.
+    """
+
+    steps = {
+        "echo one": 'await tools.exec_command({cmd: "echo one >> effects"});',
+        "Really?": f"text(await tools.question({json.dumps(question('Really?')[1])}));",
+        "echo two": 'await tools.exec_command({cmd: "echo two >> effects"});',
+    }
+
+    @override
+    def _again(self, body: dict[str, Any]) -> list[Call | str]:
+        if not (heard := unanswered_notes(body)):
+            return []
+        done = [note.partition("carried out completely")[2] for note in heard]
+        if "since the last note like this one" not in heard[-1]:
+            del done[:-1]
+        return [self.write(without="".join(done))]
+
+    def write(self, without: str = "") -> Call:
+        left = [code for step, code in self.steps.items() if step not in without]
+        return script("".join(left))
+
+
+async def test_a_script_is_not_repeated_however_often_the_turn_moves(tmp_path):
+    """The question stays open, so the later workers never see the first step."""
+    model = _ScriptWriter([])
+    model.rounds.append([model.write()])
+    async with MovingTurn(tmp_path, model, code_mode=True) as turn:
+        for _ in range(3):
+            gate = leaving(PauseLevel.WAITING)
+            assert moved(await turn.work(pause=gate, asked=wait_for_user(gate)))
+        last = await turn.work()
+    assert last.result.output == "Done."
+    assert turn.effects == ["one", "two"]
+    listed = ["echo one" in note for _index, note in notes(model.requests[-1])]
+    assert listed == [True, False, False], "every note is in the history"
 
 
 async def test_a_withdrawn_request_lets_the_turn_go_on_here(tmp_path):

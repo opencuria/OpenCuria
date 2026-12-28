@@ -67,6 +67,17 @@ def test_a_command_keeps_the_turn_busy_until_it_ends():
     assert "fine" in activity.ended_actions[0].result
 
 
+def test_no_command_is_forgotten_however_many_there_are():
+    """Old results go; what was called must be known or it may be called again."""
+    turn = _Turn()
+    for number in range(300):
+        turn.command("completed", f"c{number}", aggregatedOutput="fine", exitCode=0)
+    ended = turn.activity.ended_actions
+    assert [action.title for action in ended] == [f"$ run c{n}" for n in range(300)]
+    assert ended[43].result == "[cut]"
+    assert "fine" in ended[44].result
+
+
 def test_a_command_that_outlasts_its_round_runs_in_the_background():
     turn = _Turn()
     turn.command("started", "server")

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections import deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .events import has_failed, presentation
@@ -15,7 +15,7 @@ from .protocol import Message
 _SPEECH = frozenset({"agentMessage", "reasoning"})
 #: Items that report something and take no time.
 _REMARKS = frozenset({"userMessage", "hookPrompt", "plan", "subAgentActivity"})
-#: How many ended actions and subagents a turn remembers.
+#: How many ended subagents a turn remembers, and of how many actions the result.
 _MAX_ENDED = 256
 #: How much it remembers of an action's arguments and of a result.
 _MAX_ARGUMENTS = 500
@@ -78,7 +78,8 @@ class TurnActivity:
         self._speech: dict[str, int] = {}
         self._answers: dict[str, str] = {}
         self._known_ended: set[str] = set()
-        self.ended_actions: deque[EndedAction] = deque(maxlen=_MAX_ENDED)
+        #: None is ever left out: whoever goes on with the turn must know them all.
+        self.ended_actions: list[EndedAction] = []
         self.ended_agents: deque[EndedAgent] = deque(maxlen=_MAX_ENDED)
 
     @property
@@ -144,3 +145,6 @@ class TurnActivity:
                 key, title, has_failed(item), output[:_MAX_RESULT], began, self.rounds
             )
         )
+        if len(self.ended_actions) > _MAX_ENDED:
+            old = self.ended_actions[-_MAX_ENDED - 1]
+            self.ended_actions[-_MAX_ENDED - 1] = replace(old, result="[cut]")

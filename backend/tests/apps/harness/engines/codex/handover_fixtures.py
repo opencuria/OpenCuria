@@ -100,6 +100,16 @@ def notes(body: dict[str, Any]) -> list[tuple[int, str]]:
     ]
 
 
+def unanswered_notes(body: dict[str, Any]) -> list[str]:
+    """Return all notes in a request, or none if the model answered the last one."""
+    found = notes(body)
+    if not found or any(
+        item.get("type", "").endswith("_call") for item in body["input"][found[-1][0] :]
+    ):
+        return []
+    return [note for _index, note in found]
+
+
 @dataclass
 class ScriptedModel:
     """Makes the calls of its rounds in turn and answers after the last one.
@@ -161,13 +171,9 @@ class ScriptedModel:
 
     def _again(self, body: dict[str, Any]) -> list[Call | str]:
         """Return what the last note asks for, if nothing came after it."""
-        found = notes(body)
-        if not found or any(
-            item.get("type", "").endswith("_call")
-            for item in body["input"][found[-1][0] :]
-        ):
+        if not (unanswered := unanswered_notes(body)):
             return []
-        note = found[-1][1]
+        note = unanswered[-1]
         aborted = {
             item["call_id"]
             for item in body["input"]

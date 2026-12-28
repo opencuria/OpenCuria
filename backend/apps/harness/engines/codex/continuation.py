@@ -17,10 +17,12 @@ from .session_store import OpenCalls
 #: How the note is named in the model's context.
 NOTE_NAME = "opencuria_continuation"
 
-#: How many entries a list has; the latest count.
-_MAX_ENTRIES = 32
-#: Characters that the entries of a list share for arguments or results.
-_SHARED_CHARACTERS = 8000
+#: Characters the entries of a list share for what was called, so that every call can
+#: be told from the others, and for the arguments or results.
+_NAMES = 32_000
+_DETAILS = 8_000
+#: How many entries a list has. Shares of more would tell nothing.
+_MAX_ENTRIES = 500
 
 _INTRODUCTION = """\
 OpenCuria moved this conversation to another process at {time} and had to \
@@ -37,13 +39,9 @@ _CARRIED_OUT = """\
 These calls were carried out completely, even if your history shows them, or the \
 script that made them, as aborted or cancelled. Do not make them again:"""
 
-_NOT_CARRIED_OUT = """\
-Every other call that your history shows as aborted or cancelled was not carried \
-out and had no effect."""
-
-_SCRIPTS = """\
-Scripts you had running were stopped. Only the calls listed above were carried \
-out; do the rest in a new script."""
+_UNNAMED = """\
+- {count} before these, for which there is no room here. Find out what they did \
+before you repeat anything."""
 
 _COMMANDS = """\
 These commands, which you had left running, have ended, and their sessions are \
@@ -52,16 +50,34 @@ gone:"""
 _AGENTS = """\
 These subagents have ended. You may not have received their answers:"""
 
+_NOT_CARRIED_OUT = """\
+Every other call that you made in this turn and that your history shows as aborted \
+or cancelled was not carried out and had no effect."""
+
+_NOT_CARRIED_OUT_SINCE = """\
+Every other call that you made since the last note like this one and that your \
+history shows as aborted or cancelled was not carried out and had no effect. What \
+the earlier notes say about the calls before them still holds: do not repeat what \
+they list as carried out, even if this note does not list it."""
+
+_SCRIPTS = """\
+Scripts you had running were stopped. Of the calls they made, only those listed \
+above as carried out or ended had an effect; do the rest in a new script."""
+
 
 def continuation_note(
     now: datetime,
     activity: TurnActivity,
     found: OpenCalls,
     put_off: Sequence[PutOffCall],
+    *,
+    moved_before: bool,
 ) -> str:
     """Return what the model needs to know to go on with its turn.
 
-    *found* is what the thread's record had open when the turn came to rest.
+    *found* is what the thread's record had open when the turn came to rest. A turn
+    that *moved_before* has notes of earlier workers in its history. This one only
+    knows what happened since the last of them.
     """
     current, carried_out = activity.rounds, set(found.carried_out)
     left_running = [x for x in activity.ended_actions if x.began < x.ended]
@@ -82,8 +98,6 @@ def continuation_note(
             ],
         ),
         _section(_CARRIED_OUT, [_outcome(action) for action in done]),
-        _NOT_CARRIED_OUT,
-        _SCRIPTS if found.scripts else "",
         _section(_COMMANDS, [_outcome(action) for action in left_running]),
         _section(
             _AGENTS,
@@ -94,6 +108,8 @@ def continuation_note(
                 if agent.ended >= current - 1
             ],
         ),
+        _NOT_CARRIED_OUT_SINCE if moved_before else _NOT_CARRIED_OUT,
+        _SCRIPTS if found.scripts else "",
     ]
     return "\n\n".join(part for part in parts if part)
 
@@ -110,12 +126,28 @@ def _section(heading: str, entries: list[tuple[str, str]]) -> str:
     if not entries:
         return ""
     latest = entries[-_MAX_ENTRIES:]
-    share = _SHARED_CHARACTERS // len(latest)
-    lines = [f"- {what}\n  {_clip(details, share)}" for what, details in latest]
+    names = _shorten([what for what, _ in latest], _NAMES)
+    details = _shorten([more for _, more in latest], _DETAILS)
+    lines = [f"- {what}\n  {more}" for what, more in zip(names, details, strict=True)]
     if len(latest) < len(entries):
-        lines.insert(0, f"- {len(entries) - len(latest)} earlier ones")
+        lines.insert(0, _UNNAMED.format(count=len(entries) - len(latest)))
     return "\n".join([heading, *lines])
 
 
+def _shorten(texts: list[str], total: int) -> list[str]:
+    """Cut the longest of *texts* until all of them share *total* characters."""
+    limit = left = total
+    for position, length in enumerate(sorted(map(len, texts))):
+        limit = left // (len(texts) - position)
+        if length > limit:
+            break
+        left -= length
+    return [_clip(text, limit) for text in texts]
+
+
 def _clip(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[:limit] + " [cut]"
+    """Cut *text* in its middle: what tells calls apart is often at their end."""
+    if len(text) <= limit:
+        return text
+    tail = limit // 3
+    return f"{text[: limit - tail]} [cut] {text[len(text) - tail :]}"

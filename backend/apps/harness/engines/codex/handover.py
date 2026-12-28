@@ -79,7 +79,11 @@ class CodexHandover(CodexEngineBase):
             for used in found.unreported
         )
         self._note = continuation_note(
-            datetime.now(UTC), activity, found, self.invoker.put_off
+            datetime.now(UTC),
+            activity,
+            found,
+            self.invoker.put_off,
+            moved_before=self._resumed is not None,
         )
 
     async def _hand_over(

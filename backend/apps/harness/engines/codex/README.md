@@ -47,7 +47,9 @@ and transports; it makes no model, prompt, tool or permission decisions.
   the chat's history, never one that refuses to run.
 - The next worker resumes the thread with a note in `additionalContext`, which no
   chat, history or title shows. It lists the calls to make again and those that were
-  carried out, because Codex records both as aborted.
+  carried out, because Codex records both as aborted. It speaks only for the calls
+  since the last such note: that one stays in the thread as long as the calls it
+  explains, and compaction drops both.
 - A thread keeps the dynamic tools it started with; tools of plugins enabled
   later arrive with the next chat, removed ones answer with an error. Role, depth
   and policy are checked on every dispatch.
