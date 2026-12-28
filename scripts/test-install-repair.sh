@@ -617,6 +617,107 @@ test_container_lost_after_the_switch_comes_back() {
   done
 }
 
+# An installation that never finished an update has no note of what worked, and its files
+# from before had no .env or no gateway.
+test_infrastructure_lost_in_the_first_update_comes_back() {
+  local case layout service command
+  for case in "fresh gateway" "fresh redis" "unversioned gateway"; do
+    read -r layout service <<<"${case}"
+    reset_host
+    command=("${SERVER_ARGS[@]}")
+    if [[ "${layout}" == unversioned ]]; then
+      unversioned_server
+      unversioned_proxy
+      command=(update)
+    fi
+    echo "POWER cleanup started after" >"${FAKE}/kill_journal"
+    run "${command[@]}"
+    expect_no_path "${FAKE}/kill_journal"
+    start_fake_docker
+    fake_docker lose "opencuria_${service}"
+    boot
+    wait_for_installers
+    expect_serving 1.43
+    expect_active_worker 1.43
+    expect_container "opencuria_${service}"
+    [[ "$(update_state result)" == "done" ]] || fail "${case}: last.json says $(update_state result)"
+    updates_to 1.43
+  done
+}
+
+# Killed when the new container runs but nobody has seen yet whether it works. The next
+# installer finds nothing to renew.
+test_interrupted_renewal_that_does_not_work_is_undone() {
+  local case version service fault image
+  for case in "1.50 gateway gateway caddy:2" "1.50 gateway crash caddy:2" "1.51 redis crash redis:7"; do
+    read -r version service fault image <<<"${case}"
+    reset_host
+    install_server
+    pointer main "${version}"
+    breaks "${fault}" "${image}-alpine@sha256:$(digest "${image%:*}")"
+    echo "SIGKILL after compose up -d --no-deps ${service}" >"${FAKE}/kill_at"
+    run update
+    wait_for_installers
+    expect_no_path "${FAKE}/kill_at"
+    expect_serving "${version}"
+    expect_active_worker "${version}"
+    expect_container "opencuria_${service}"
+    rm "${FAKE}/fail/${fault}"
+    updates_to "${version}"
+    grep -qF "$(digest "${image%:*}")" "${FAKE}/docker/containers/opencuria_${service}" ||
+      fail "${case}: it was not renewed"
+  done
+}
+
+# What an installer without that left behind: an update that finds it and fails repairs it.
+test_rollback_brings_back_the_gateway_that_worked() {
+  install_server
+  sed -i -E "s/(caddy:2-alpine@sha256:)[0-9a-f]+/\1$(digest caddy)/; s/(\"hash\": \")[0-9a-f]+/\1/" \
+    "${FAKE}/docker/containers/opencuria_gateway"
+  breaks gateway "caddy:2-alpine@sha256:$(digest caddy)"
+  [[ -z "$(fake_docker serving)" ]] || fail "the gateway of this test works"
+  run update
+  expect_status 1
+  expect_out "Failed: OpenCuria does not answer through the gateway."
+  expect_out "OpenCuria 1.43 keeps running as before."
+  expect_serving 1.43
+  updates_to 1.43
+}
+
+# With the host the API starts again, and that may take longer than a new gateway gets.
+test_new_gateway_waits_for_an_api_that_still_starts() {
+  install_server
+  pointer main 1.50
+  echo "POWER switch done after" >"${FAKE}/kill_journal"
+  echo 3 >"${FAKE}/slow_boot"
+  run update
+  expect_no_path "${FAKE}/kill_journal"
+  boot
+  wait_for_installers
+  expect_serving 1.50
+  [[ "$(update_state result)" == "done" ]] || fail "last.json says $(update_state result)"
+  grep -qF "$(digest caddy)" "${FAKE}/docker/containers/opencuria_gateway" || fail "the gateway was not renewed"
+}
+
+# A signal while the installer brings back what Docker lost: no other step starts, because
+# from there on nothing would end it.
+test_interrupt_after_a_crash_starts_no_step() {
+  install_server
+  pointer main 1.51
+  echo "POWER retire done after" >"${FAKE}/kill_journal"
+  run update
+  expect_no_path "${FAKE}/kill_journal"
+  start_fake_docker
+  fake_docker lose opencuria-1-51-backend-1
+  echo "SIGTERM up -d --no-recreate --no-deps" >"${FAKE}/kill_at"
+  boot
+  expect_no_path "${FAKE}/kill_at"
+  expect_out "OpenCuria 1.51 serves; the remaining steps go on in the background"
+  [[ "$(sed -n 's/^  "step": "\(.*\)",$/\1/p' /opt/opencuria/update/journal.json)" == retire ]] ||
+    fail "another step was started"
+  updates_to 1.51
+}
+
 # Whoever finishes the update does not know the options it was started with.
 test_options_survive_a_crash() {
   local options

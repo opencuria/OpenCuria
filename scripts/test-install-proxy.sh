@@ -343,6 +343,38 @@ test_standalone_proxy_comes_back_after_a_crash() {
   expect_proxy_colocated
 }
 
+# What cp writes is on disk only after a sync, a file that is renamed into place at once.
+test_push_proxy_comes_back_after_a_power_failure() {
+  local file
+  make_push_keys
+  run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+  pointer main 1.44
+  breaks push "$(push_image 1.44)"
+  replace_command cp <<EOF
+[[ "\${*: -1}" != */update/push.partial/ ]] || basename "\${*: -2:1}" >>"${FAKE}/unwritten"
+exec "${HOST_BIN}/cp" "\$@"
+EOF
+  replace_command sync <<EOF
+[[ \$# -gt 0 ]] || rm -f "${FAKE}/unwritten"
+exec "${STUBS}/sync" "\$@"
+EOF
+  echo "POWER up -d --remove-orphans" >"${FAKE}/kill_at"
+  run update
+  expect_no_path "${FAKE}/kill_at"
+  if [[ -f "${FAKE}/unwritten" ]]; then
+    while read -r file; do : >"/opt/opencuria/update/push/${file}"; done <"${FAKE}/unwritten"
+  fi
+  boot
+  wait_for_installers
+  expect_push_proxy 1.43
+  expect_container opencuria_push_proxy
+  [[ "$(env_of "${PUSH_ENV}" PUSH_PROXY_DOMAIN)" == push.example.com ]] || fail "its settings are gone"
+  rm "${FAKE}/fail/push"
+  run update
+  expect_status 0
+  expect_push_proxy 1.44
+}
+
 test_push_proxy_alone_is_taken_back() {
   make_push_keys
   run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y

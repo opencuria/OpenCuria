@@ -173,7 +173,9 @@ step_push() {
     for file in .env compose.yml compose.colocated.yml Caddyfile; do
       [[ ! -f "${PUSH_DIR}/${file}" ]] || cp -p "${PUSH_DIR}/${file}" "${saved}.partial/"
     done
+    sync # before the originals change
     mv "${saved}.partial" "${saved}"
+    flush "${UPDATE_DIR}"
   fi
   for file in compose.yml compose.colocated.yml Caddyfile; do
     replace_file "${PUSH_DIR}/${file}" 644 <"${dir}/push-proxy/${file}"

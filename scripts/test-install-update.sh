@@ -271,7 +271,7 @@ test_broken_web_app_ends_the_update() {
 test_recovery_service_that_crashes_ends_the_update() {
   install_server
   breaks crash-recovery 1.44
-  failing_update start "The new recovery service does not run."
+  failing_update start "The new recovery service does not run (log above)."
   then_updates
 }
 

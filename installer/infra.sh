@@ -64,6 +64,9 @@ recreate_gateway() {
   step "Renewing the gateway"
   check_gateway_file Caddyfile "$(compose_image "${INSTALL_DIR}/compose.yml" gateway)" new ||
     die "The gateway of this release does not work with its configuration (see above); the previous one keeps running."
+  # While the API still starts, as after a power failure, a new gateway would seem to be broken.
+  wait_for_backend "$(release_container "${to}" backend)" ||
+    die "The API does not answer; the gateway stays as it is."
   if ! start_gateway; then
     warn "Docker could not start the new gateway: $(tail -n 1 "${LOG_FILE}")"
   elif wait_for_gateway "${to}" 20; then
@@ -152,7 +155,11 @@ replace_lost_containers() {
 release_serves() { # release_serves ID: until all of it answers, with a pause ended
   local backend
   backend="$(release_container "$1" backend)"
-  wait_for_backend "${backend}" && wait_for_gateway "$1" || return 1
+  wait_for_backend "${backend}" || return 1
+  if ! wait_for_gateway "$1"; then # perhaps a new one, as in bring_back_infra
+    warn "Nothing answers through the gateway; it comes back as it last worked."
+    start_applied gateway && wait_for_gateway "$1" || return 1
+  fi
   [[ ! -f "${UPDATE_DIR}/paused" ]] || resume_work "${backend}"
   wait_for_worker "$1"
 }
@@ -193,11 +200,15 @@ applied_image() { # applied_image SERVICE: the image its container was made from
 }
 
 # applied_compose SERVICE ARGS...: Compose on a service of the infrastructure as it last
-# worked; an installation that never noted it has the files from before this update.
+# worked. An installation that never noted it has the files from before this update, and
+# those of now for a service that this update brought.
 applied_compose() {
-  local dir="${UPDATE_DIR}/applied/$1"
+  local dir service="$1"
   shift
-  [[ -f "${dir}/compose.yml" ]] || dir="${SAVED_DIR}"
+  for dir in "${UPDATE_DIR}/applied/${service}" "${SAVED_DIR}" "${INSTALL_DIR}"; do
+    [[ ! -f "${dir}/.env" || ! -f "${dir}/compose.yml" ||
+      -z "$(compose_image "${dir}/compose.yml" "${service}")" ]] || break
+  done
   compose_from "${dir}" "${dir}/.env" "$@"
 }
 
@@ -210,14 +221,18 @@ start_applied() { # start_applied SERVICE...: the infrastructure as it last work
   done
 }
 
-bring_back_infra() { # it runs, and what does not start comes back as it last worked
+bring_back_infra() { # it runs, and what does not work comes back as it last worked
   local service container
   for service in db redis gateway; do
     container="$(infra_container "${service}")"
     container_running "${container}" || docker container start "${container}" >/dev/null ||
       start_applied "${service}" || die "Docker could not start ${service}: $(tail -n 1 "${LOG_FILE}")"
   done
-  wait_for_databases 180 || die "PostgreSQL or Redis does not answer any more."
+  # A renewal that a crash cut off may have left a new one that runs but does not work.
+  wait_for_databases 180 db redis || {
+    warn "PostgreSQL or Redis does not answer; both come back as they last worked."
+    start_applied db redis && wait_for_databases 180
+  } || die "PostgreSQL or Redis does not answer any more."
 }
 
 # bring_back_release ID [replaced]: its containers run. After a try of new settings in

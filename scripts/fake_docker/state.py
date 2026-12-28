@@ -86,7 +86,12 @@ class Container:
         self.broken = False
         self.directory = ""  # of its Compose project
         self.standby = False  # a worker that joined while another one was active
-        self.away = 0  # how often it is asked for before it has joined
+        self.away = 0  # how often it is asked for before it has joined or answers
+
+    @property
+    def kept_up(self) -> bool:
+        """Whether Docker calls it running, as it does one that keeps crashing."""
+        return self.running or self.status == "restarting"
 
     def caddyfile(self) -> Path:
         """Return the file that a Caddy container has mounted."""
@@ -235,7 +240,7 @@ def upstream(name: str) -> Container | None:
 
 def healthy(container: Container | None) -> bool:
     """Whether a backend or web app answers."""
-    if not container or not container.running:
+    if not container or not container.running or container.away:
         return False
     if container.service == "webapp":
         return not fails("webapp", container.release)

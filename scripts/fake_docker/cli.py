@@ -41,7 +41,7 @@ from fake_docker.state import (
 Handler = Callable[[list[str]], None]
 
 TEMPLATES: dict[str, Callable[[Container], str]] = {
-    "{{.State.Running}}": lambda c: "true" if c.running else "false",
+    "{{.State.Running}}": lambda c: "true" if c.kept_up else "false",
     "{{.State.Status}} {{.RestartCount}}": lambda c: f"{c.status} {c.restarts}",
     "{{.RestartCount}}": lambda c: str(c.restarts),
     "{{.State.Pid}}": lambda _: "1",
@@ -107,7 +107,7 @@ def container_ls(args: list[str]) -> None:
     shown = TEMPLATES[args[args.index("--format") + 1]] if "--format" in args else None
     everything = any(re.match(r"-\w*a", a) for a in args)
     for container in [*containers(), *lost_containers()]:
-        if not everything and not container.running:
+        if not everything and not container.kept_up:
             continue
         if all(matches(container, condition) for condition in filters_of(args)):
             out(shown(container) if shown else container.name)
@@ -315,12 +315,21 @@ def lose(args: list[str]) -> None:
 
 
 def reboot(_args: list[str]) -> None:
-    """For the tests: the host lost power and Docker starts what ran before."""
+    """For the tests: the host lost power and Docker starts what ran before.
+
+    ``$FAKE/slow_boot``: how often an API is then asked in its container before it
+    answers. Through the gateway a request takes its whole time limit until then.
+    """
+    slow = FAKE / "slow_boot"
     ran = [c for c in containers() if c.running and not c.oneoff and c.restart != "no"]
     for container in containers():
         container.stop()
     for container in ran:
-        find(container.name).start()
+        started = find(container.name)
+        started.start()
+        if started.service == "backend" and slow.exists():
+            started.away = int(slow.read_text())
+            started.save()
 
 
 def add(args: list[str]) -> None:

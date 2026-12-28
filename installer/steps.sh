@@ -33,7 +33,7 @@ step_prepare() {
 }
 
 step_start() {
-  local to="${JOURNAL[to]}" backend
+  local to="${JOURNAL[to]}" backend recovery
   if [[ -n "${JOURNAL[from]}" ]]; then
     step "Starting $(release_label "${to}") beside the running version"
   else
@@ -47,7 +47,11 @@ step_start() {
   wait_for_backend "${backend}" || die "The new API did not become healthy (log above)."
   check_api "${backend}"
   check_webapp "${backend}" "webapp-${to//./-}"
-  container_running "$(release_container "${to}" recovery)" || die "The new recovery service does not run."
+  recovery="$(release_container "${to}" recovery)"
+  stays_up "${recovery}" || {
+    show_container_log "${recovery}" 15
+    die "The new recovery service does not run (log above)."
+  }
 }
 
 step_switch() {

@@ -399,6 +399,20 @@ test_interrupt_removes_the_download() {
   expect_no_out "OpenCuria is ready."
 }
 
+test_interrupt_while_the_account_is_created_starts_no_step() {
+  echo "SIGTERM manage.py bootstrap_deployment" >"${FAKE}/kill_at"
+  run server --domain oc.example.com --admin-email admin@example.com -y
+  expect_status 4
+  expect_no_path "${FAKE}/kill_at"
+  # The last step would have made the command "opencuria".
+  expect_out "OpenCuria 1.43 serves; the remaining steps go on in the background, see: sudo /opt/opencuria/releases/1.43/install.sh status"
+  wait_for_installers
+  [[ "$(update_state result)" == incomplete ]] || fail "last.json says $(update_state result)"
+  run server --domain oc.example.com --admin-email admin@example.com -y
+  expect_status 0
+  expect_out "OpenCuria is ready."
+}
+
 test_full_commit_sha_selects_the_short_sha_image() {
   touch "${FAKE}/unsigned"
   run server --version 0123456789abcdef0123456789abcdef01234567 --domain oc.example.com \

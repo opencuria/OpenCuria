@@ -290,6 +290,8 @@ def read_project(options: dict[str, list[str]]) -> Project:
     """Find the files and values of a Compose command from its options."""
     directory = Path(options.get("--project-directory", [str(Path.cwd())])[0])
     file = Path(options.get("--env-file", [str(directory / ".env")])[0])
+    if "--env-file" in options and not file.exists():
+        raise DockerError(f"couldn't find env file: {file}")
     env = {**read_env(file), **os.environ}
     names = options.get("--file") or env.get("COMPOSE_FILE", "compose.yml").split(":")
     files = [Path(name) if name[0] == "/" else directory / name for name in names]

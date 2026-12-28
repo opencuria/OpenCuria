@@ -115,8 +115,20 @@ inspect() { # inspect CONTAINER TEMPLATE
   docker container inspect --format "$2" "$1" 2>/dev/null || true
 }
 
+# One that keeps crashing runs, too, for Docker.
 container_running() {
   [[ -n "$1" && "$(inspect "$1" '{{.State.Running}}')" == true ]]
+}
+
+stays_up() { # stays_up CONTAINER: it runs, and Docker does not start it again and again
+  local state before="" deadline=$(($(uptime_s) + 60))
+  state="$(inspect "$1" '{{.State.Status}} {{.RestartCount}}')"
+  until [[ "${state}" == "running 0" || "${state}" == "${before}" ]] || (($(uptime_s) >= deadline)); do
+    before="${state}"
+    sleep 10
+    state="$(inspect "$1" '{{.State.Status}} {{.RestartCount}}')"
+  done
+  [[ "${state}" == "running 0" || ("${state}" == "running "* && "${state}" == "${before}") ]]
 }
 
 # The Compose projects of the releases of this installation.
@@ -241,7 +253,7 @@ databases_ready() {
     [[ "$(database_exec redis redis-cli ping 2>/dev/null)" == PONG ]]
 }
 
-# wait_for_databases SECONDS [SERVICE...]: until both answer. SERVICE are new containers.
+# wait_for_databases SECONDS [SERVICE...]: until both answer. SERVICE may be new containers.
 wait_for_databases() {
   local deadline=$(($(uptime_s) + $1))
   until databases_ready; do

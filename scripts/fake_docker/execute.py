@@ -88,6 +88,10 @@ MANAGE: dict[str, Callable[[list[str]], None]] = {
 def http_status(container: Container, args: list[str]) -> None:
     """Answer the installer's request from inside a backend container."""
     host, port, path = args[0], args[1], args[2]
+    if container.away:
+        container.away -= 1
+        container.save()
+        return
     if not healthy(container):
         return
     status = "200"

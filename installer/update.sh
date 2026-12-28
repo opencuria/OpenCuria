@@ -81,8 +81,10 @@ run_update() {
   start_guard
   plan_steps
   for step in "${PLAN[@]}"; do
+    if [[ "${INTERRUPTED}" -eq 0 && ("${step}" == push || "${step}" == runner || "${step}" == cleanup) ]]; then
+      ensure_admin
+    fi
     if [[ "${INTERRUPTED}" -eq 0 ]]; then
-      if [[ "${step}" == push || "${step}" == runner || "${step}" == cleanup ]]; then ensure_admin; fi
       if [[ "${step}" == runner && "${SERVER_READY}" -eq 0 ]] && with_server; then continue; fi
       run_step "${step}" "step_${step}"
       if [[ "${STEP_STATUS}" -eq 0 ]]; then continue; fi
@@ -425,6 +427,7 @@ resume_update() {
       check_server
       [[ -z "${SERVER_DOWN}" ]] || break
     fi
+    [[ "${INTERRUPTED}" -eq 0 ]] || break # no signal would end the next step
     if [[ "${step}" == runner && "${SERVER_READY}" -eq 0 ]] && with_server; then
       note_failure "admin account"
       continue
