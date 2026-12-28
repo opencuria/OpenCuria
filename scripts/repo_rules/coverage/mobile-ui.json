@@ -20,7 +20,7 @@
     "src/offline:lines": 68,
     "src/offline:statements": 68,
     "src/platform:branches": 86,
-    "src/platform:functions": 78,
+    "src/platform:functions": 80,
     "src/platform:lines": 91,
     "src/platform:statements": 91,
     "src/scheduledTasks:branches": 85,

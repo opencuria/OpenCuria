@@ -12,6 +12,7 @@ from apps.harness.contracts.runs import NewSession
 from apps.harness.interactions.service import InteractionService
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.repositories.interactions import QuestionRequestRepository
@@ -103,6 +104,32 @@ async def test_resolve_requires_pending_request_from_same_session(
     row.refresh_from_db()
     assert row.status == previous_status
     assert events == []
+
+
+@pytest.mark.parametrize(("response", "allowed"), [("once", True), ("reject", False)])
+async def test_a_file_behind_a_rule_is_read_only_after_the_user_agreed(
+    interaction_setup: InteractionSetup, response: str, allowed: bool
+) -> None:
+    """Other files are read without a question, this one as the user answers."""
+    service, session, assistant, events, emitted = interaction_setup
+    service.permissions.evaluator = PermissionEvaluator(
+        global_rules={"read": {"*.env": "ask"}}
+    )
+    assert await service.authorize_file_read(session, assistant, "/workspace/a.png")
+    assert events == []
+
+    reading = asyncio.create_task(
+        service.authorize_file_read(session, assistant, "/workspace/.env")
+    )
+    pending = await asyncio.wait_for(emitted.get(), timeout=2)
+    assert (pending["tool"], pending["title"]) == ("read", "Read /workspace/.env")
+    await service.resolve_permission(
+        session=session,
+        request_id=uuid.UUID(pending["request_id"]),
+        response=response,
+    )
+
+    assert await asyncio.wait_for(reading, timeout=2) is allowed
 
 
 async def test_question_rejection_wakes_waiter(

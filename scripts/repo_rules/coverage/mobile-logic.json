@@ -35,10 +35,10 @@
     "src/settings:functions": 75,
     "src/settings:lines": 77,
     "src/settings:statements": 75,
-    "src/state:branches": 79,
-    "src/state:functions": 90,
-    "src/state:lines": 92,
-    "src/state:statements": 88,
+    "src/state:branches": 82,
+    "src/state:functions": 91,
+    "src/state:lines": 94,
+    "src/state:statements": 91,
     "src/tools:branches": 86,
     "src/tools:functions": 96,
     "src/tools:lines": 96,
@@ -64,8 +64,8 @@
     "src/workspaces:lines": 79,
     "src/workspaces:statements": 75,
     "total:branches": 81,
-    "total:functions": 88,
-    "total:lines": 90,
-    "total:statements": 88
+    "total:functions": 89,
+    "total:lines": 91,
+    "total:statements": 89
   }
 }
