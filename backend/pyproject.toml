@@ -78,7 +78,7 @@ exhaustive = true
 exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
-  "admin | api",
+  "admin | admin_login | api",
   "api_auth",
   "auth_backends | services",
   "events | schemas",
@@ -1077,6 +1077,7 @@ strict = [
   "common/*.py",
   "common/generated",
   "apps/accounts/admin.py",
+  "apps/accounts/admin_login.py",
   "apps/accounts/api.py",
   "apps/accounts/api_auth.py",
   "apps/accounts/auth_backends.py",

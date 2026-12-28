@@ -88,6 +88,11 @@ def test_port_mode_previews_live_on_ports_of_the_web_apps_host():
     assert config.match("10.0.0.1:8101") is None
     assert preview_url(config, KEY, 8101) == "http://192.168.1.20:8101/"
     assert preview_url(config, KEY, None) is None
+    # Under another name a preview port serves nothing, least of all the admin.
+    for host in ("192.168.1.20:8101", "localhost:8100", "[::1]:8102", " a.test:8100 "):
+        assert config.claims(host)
+    for host in ("192.168.1.20", "192.168.1.20:8103", "8100", "", "a.test:", "a:x8100"):
+        assert not config.claims(host)
     ipv6 = parse_preview_settings("http://[fd00::1]", "", "8100")
     assert ipv6.match("[fd00::1]:8100") == PreviewRef(port=8100)
     assert preview_url(ipv6, KEY, 8100) == "http://[fd00::1]:8100/"
@@ -139,6 +144,8 @@ def test_port_views_are_hosts_of_their_own_in_domain_modes():
     assert config.host(KEY, None, 8000) == host
     assert config.origin(KEY, None, 8000) == f"https://{host}"
     assert config.match(host.upper()) == PreviewRef(key=KEY, view=8000)
+    assert config.claims(host)
+    assert not config.claims("opencuria.example.com:8100")
     assert config.match_name(host) == PreviewRef(key=KEY, view=8000)
     # Port mode has no hosts to spare for port views.
     ports = parse_preview_settings("http://10.0.0.5", "", "8100-8101")

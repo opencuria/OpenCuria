@@ -66,9 +66,11 @@ test_previews_on_ports_publish_the_range() {
     fail "the ports are not published"
   grep -qxF 'http://:8100, http://:8101, http://:8102 {' /opt/opencuria/gateway/Caddyfile ||
     fail "Caddy does not listen on every preview port"
+  # Only what asks for a preview: under other names the backend serves its admin.
+  local guard='@elsewhere not header_regexp Host (?i)^203\.0\.113\.7:(8100|8101|8102)$'
   [[ "$(sed -n '/^http:\/\/:8100/,/^}$/p' /opt/opencuria/gateway/Caddyfile | tail -n +2 |
-    tr -d '\t\n')" == "$(preview_directives)}" ]] ||
-    fail "Caddy does not hand the preview ports to the backend"
+    tr -d '\t\n')" == "${guard}respond @elsewhere 404$(preview_directives)}" ]] ||
+    fail "Caddy does not hand the previews of the ports, and only them, to the backend"
   expect_out "Previews:  ports 8100-8102 of this host"
   # --no-previews turns them off again.
   run update --no-previews

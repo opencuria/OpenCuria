@@ -13,6 +13,16 @@ preview_directives() {
   printf '\timport backend\n'
 }
 
+# preview_ports_only HOST PORT...: refuse what does not ask for a preview. These ports
+# are open to everyone, while the backend serves Django's admin to its other names.
+preview_ports_only() {
+  local host="${1//./\\.}"
+  host="${host//\[/\\[}" host="${host//\]/\\]}"
+  shift
+  (IFS='|'; printf '\t@elsewhere not header_regexp Host (?i)^%s:(%s)$\n' "${host}" "$*")
+  printf '\trespond @elsewhere 404\n'
+}
+
 # preview_site: the Caddy site of the web previews in .env, if any. Every preview
 # host reaches the backend, which picks the preview by host. On HTTPS each
 # preview host gets its certificate on its first visit, usually the backend's own
@@ -35,12 +45,13 @@ preview_site() {
   elif [[ -n "${ports}" ]]; then
     host="${url#*://}"
     host="${host%%/*}"
-    host="${host%%:*}"
+    [[ "${host}" == *"]" ]] || host="${host%:*}"
     first="${ports%-*}"
     last="${ports#*-}"
-    local addresses=()
+    local addresses=() numbers=()
     # Caddy site addresses name single ports; one site lists them all.
     for ((port = first; port <= last; port++)); do
+      numbers+=("${port}")
       if [[ "${url}" == https://* ]]; then
         addresses+=("https://${host}:${port}")
       else
@@ -49,6 +60,7 @@ preview_site() {
     done
     printf '\n# Web previews on ports %s, added by install.sh.\n' "${ports}"
     (IFS=,; printf '%s {\n' "${addresses[*]}") | sed 's/,/, /g'
+    preview_ports_only "${host}" "${numbers[@]}"
     preview_directives
     printf '}\n'
   fi

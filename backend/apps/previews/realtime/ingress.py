@@ -153,11 +153,11 @@ _VISITS = SharedReads(_read_visit)
 
 
 def is_preview_request(scope: ASGIMessage) -> bool:
-    """Whether the request's ``Host`` names a preview (any path)."""
+    """Whether the request's ``Host`` is one of previews (any path)."""
     if scope.get("type") not in ("http", "websocket"):
         return False
     host = header_value(scope.get("headers", []), b"host")
-    return bool(host) and preview_settings().match(host or "") is not None
+    return preview_settings().claims(host or "")
 
 
 def _navigates(scope: ASGIMessage) -> bool:
