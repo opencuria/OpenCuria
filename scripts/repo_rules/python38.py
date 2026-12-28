@@ -100,18 +100,19 @@ PY38_STDLIB = {
     "functools": _names("partial"),
     "gzip": _names("open"),
     "hashlib": _names("sha256"),
+    "importlib": _names("import_module"),
     "io": _names("BytesIO RawIOBase"),
     "json": _names("dump dumps load loads"),
     "marshal": _names("dump"),
     "math": _names("isfinite"),
     "os": _names(
         "O_CREAT O_DIRECTORY O_EXCL O_NOFOLLOW O_NONBLOCK O_RDONLY O_RDWR O_WRONLY "
-        "POSIX_SPAWN_DUP2 WEXITSTATUS WNOHANG WTERMSIG _exit chdir chmod "
-        "close dup dup2 environ execvpe fchmod fdopen fork fsencode fstat fsync getcwd "
-        "geteuid getpgid getpid getsid getuid kill killpg listdir lstat makedirs mkdir "
-        "open openpty pipe posix_spawn read rename replace rmdir scandir sep "
-        "set_blocking setsid stat strerror symlink ttyname umask unlink urandom "
-        "waitpid walk write"
+        "POSIX_SPAWN_DUP2 WEXITSTATUS WNOHANG WTERMSIG _exit chdir chmod close dup "
+        "dup2 environ execvpe fchmod fdopen fork fsencode fstat fsync "
+        "get_inheritable getcwd geteuid getpgid getpid getsid getuid kill killpg "
+        "listdir lstat makedirs mkdir open openpty pipe posix_spawn read rename "
+        "replace rmdir scandir sep set_blocking setsid stat strerror symlink "
+        "ttyname umask unlink urandom waitpid walk write"
     ),
     "os.path": _names(
         "abspath basename commonpath dirname exists expanduser getmtime isdir islink "
