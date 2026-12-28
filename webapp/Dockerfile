@@ -30,6 +30,11 @@ RUN find webapp/dist/assets -type f -size +1k \
 
 FROM nginx:alpine
 
+# Fixes Alpine published after the base image was built. CI passes the day, so that
+# no cached layer keeps older packages.
+ARG PACKAGES_AS_OF
+RUN apk upgrade --no-cache
+
 COPY webapp/nginx.conf /etc/nginx/conf.d/default.conf
 COPY webapp/entrypoint.sh /docker-entrypoint.d/40-runtime-config.sh
 RUN chmod +x /docker-entrypoint.d/40-runtime-config.sh

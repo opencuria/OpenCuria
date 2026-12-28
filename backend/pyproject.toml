@@ -78,7 +78,7 @@ exhaustive = true
 exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
-  "admin | api",
+  "admin | admin_login | api",
   "api_auth",
   "auth_backends | services",
   "events | schemas",
@@ -322,7 +322,7 @@ exhaustive = true
 exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
-  "api | views",
+  "api | signals | views",
   "services",
   "schemas",
   "client_metadata | repositories",
@@ -529,7 +529,7 @@ layers = [
   "browser_login",
   "desktop | files | preview | process | question | shell | skill | subagents | todos | webfetch",
   "base",
-  "file_diffs | file_locks | spill | truncate",
+  "file_diffs | file_locks | html_worker | spill | truncate",
 ]
 
 [[tool.importlinter.contracts]]
@@ -547,6 +547,7 @@ layers = [
   "transports",
   "public_http",
   "builtin | discovery | results | scopes | stdio | workspace_http",
+  "http_messages",
   "streams",
 ]
 
@@ -603,7 +604,7 @@ exhaustive = true
 layers = [
   "service",
   "repositories",
-  "requests",
+  "approvals | requests",
   "evaluator | models | scopes | vocabulary",
 ]
 
@@ -1024,11 +1025,13 @@ only_mutate = [
   "apps/accounts/services/api_keys.py",
   "apps/credentials/oauth/transport.py",
   "apps/credentials/services/provider_secrets.py",
+  "apps/harness/mcp_client/http_messages.py",
   "apps/harness/mcp_client/public_http.py",
   "apps/harness/permissions/*",
   "apps/harness/providers/egress.py",
   "apps/notifications/encryption.py",
   "apps/notifications/vapid.py",
+  "common/http_bodies.py",
   "common/public_egress.py",
   "common/utils.py",
 ]
@@ -1046,6 +1049,7 @@ pytest_add_cli_args_test_selection = [
   "tests/apps/credentials/oauth/test_transport.py",
   "tests/apps/credentials/oauth/test_transport_endpoints.py",
   "tests/apps/credentials/services/test_provider_secrets.py",
+  "tests/apps/harness/mcp_client/test_http_messages.py",
   "tests/apps/harness/mcp_client/test_public_http.py",
   "tests/apps/harness/mcp_client/test_public_http_oauth.py",
   "tests/apps/harness/permissions",
@@ -1055,6 +1059,7 @@ pytest_add_cli_args_test_selection = [
   "tests/apps/harness/providers/test_egress_urls.py",
   "tests/apps/notifications/test_encryption.py",
   "tests/apps/notifications/test_vapid.py",
+  "tests/common/test_http_bodies.py",
   "tests/common/test_public_egress.py",
   "tests/common/test_public_egress_backends.py",
   "tests/common/test_utils.py",
@@ -1072,6 +1077,7 @@ strict = [
   "common/*.py",
   "common/generated",
   "apps/accounts/admin.py",
+  "apps/accounts/admin_login.py",
   "apps/accounts/api.py",
   "apps/accounts/api_auth.py",
   "apps/accounts/auth_backends.py",

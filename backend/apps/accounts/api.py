@@ -264,7 +264,9 @@ def check_password_reset(
 def reset_password(
     request: HttpRequest, payload: PasswordResetIn
 ) -> Status[PasswordResetOut] | Status[ErrorBody]:
-    """Set a new password, end the link and sign out every device.
+    """Set a new password, end the link and all access from before.
+
+    Every device is signed out; API keys and connected apps stop working.
 
     The account's failed logins are forgotten, so it can sign in right away.
     """

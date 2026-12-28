@@ -5,16 +5,19 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from django.utils import timezone
 from pytest_django.fixtures import Settings
 
 from apps.accounts.models import User
 from apps.accounts.services.password_reset import PasswordResetService
 from apps.organizations.models import Membership, MembershipRole, Organization
+from apps.organizations.services.invitations import InvitationService
 from apps.organizations.services.members import MemberService
 from common.exceptions import (
     AuthenticationError,
     ConflictError,
     InvalidRequestError,
+    LinkInvalidError,
     NotFoundError,
 )
 from tests.apps.accounts.factories import create_user
@@ -127,6 +130,82 @@ def test_reset_links_work_for_members_whose_organizations_the_admin_runs(
 
     token = link.url.removeprefix("https://opencuria.test/reset-password/")
     assert PasswordResetService().user_of(token) == member
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda org, admin, member: Membership.objects.filter(user=admin).delete(),
+        lambda org, admin, member: Membership.objects.filter(user=admin).update(
+            role="member"
+        ),
+        lambda org, admin, member: User.objects.filter(id=admin.id).update(
+            is_active=False
+        ),
+        lambda org, admin, member: Membership.objects.filter(user=member).delete(),
+        lambda org, admin, member: Membership.objects.create(
+            user=member, organization=create_organization("Foreign"), role="member"
+        ),
+        lambda org, admin, member: User.objects.filter(id=member.id).update(
+            is_superuser=True
+        ),
+    ],
+    ids=[
+        "issuer removed",
+        "issuer demoted",
+        "issuer deactivated",
+        "member removed",
+        "member joined another organization",
+        "member became an instance admin",
+    ],
+)
+def test_reset_links_end_with_the_admins_right_to_them(
+    org: Organization, admin: User, member: User, change
+) -> None:
+    link = MemberService().password_reset_link(admin, org.id, member.id)
+    token = link.url.rpartition("/")[2]
+    assert PasswordResetService().user_of(token) == member
+
+    change(org, admin, member)
+
+    with pytest.raises(LinkInvalidError):
+        PasswordResetService().user_of(token)
+
+
+@pytest.mark.parametrize("demote", [True, False])
+def test_an_admins_invitations_end_with_the_role(
+    org: Organization, admin: User, demote: bool
+) -> None:
+    """Else a removed admin returns as an admin through their own invitation."""
+    second = add_member(org, "second@example.com", MembershipRole.ADMIN)
+    back_door = InvitationService().invite(second, org.id, "door@example.com", "admin")
+    kept = InvitationService().invite(admin, org.id, "kept@example.com", "member")
+
+    if demote:
+        MemberService().change_role(admin, org.id, second.id, "member")
+    else:
+        MemberService().remove(admin, org.id, second.id)
+
+    with pytest.raises(LinkInvalidError):
+        InvitationService().preview(back_door.url.rpartition("/")[2])
+    assert InvitationService().preview(kept.url.rpartition("/")[2]).role == "member"
+    listed = InvitationService().list_invitations(admin, org.id)
+    now = timezone.now()
+    assert {item.email: item.expires_at <= now for item in listed} == {
+        "door@example.com": True,
+        "kept@example.com": False,
+    }
+
+
+def test_promoting_a_member_keeps_every_invitation(
+    org: Organization, admin: User
+) -> None:
+    second = add_member(org, "second@example.com", MembershipRole.ADMIN)
+    issued = InvitationService().invite(second, org.id, "pat@example.com", "member")
+
+    MemberService().change_role(admin, org.id, second.id, "admin")
+
+    assert InvitationService().preview(issued.url.rpartition("/")[2])
 
 
 def test_reset_links_need_every_organization_of_the_member(

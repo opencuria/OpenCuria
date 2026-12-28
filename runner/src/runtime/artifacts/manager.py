@@ -396,15 +396,18 @@ class RuntimeArtifactManager(ArtifactTransfers):
         spec = computer_use_artifact.manifest_entry()["platforms"].get(target.platform)
         if spec is None:
             raise ArtifactRequestError("Computer Use requires Linux glibc x64 or arm64")
-        async with self._locked(("computer-use", version, target.platform)):
+        cache = ("computer-use", version, target.platform)
+        async with self._provisioning(workspace_id, "computer-use"):
             final = Path(self._guest_runtime_root) / "computer-use" / version
-            package = await self._computer_use_package(target.platform, spec, final)
+            async with self._locked(cache):
+                package = await self._computer_use_package(target.platform, spec, final)
             # A complete verified installation needs no guest upload or
             # package-manager work.
             if await self._computer_use_verified(target, package):
                 self._check_unchanged(target)
             else:
-                node = await self._cached_node(target.platform, spec)
+                async with self._locked(cache):
+                    node = await self._cached_node(target.platform, spec)
                 await self._install_computer_use(target, node, package)
                 self._check_unchanged(target)
                 if not await self._computer_use_verified(target, package):
@@ -450,7 +453,7 @@ class RuntimeArtifactManager(ArtifactTransfers):
         if not is_dict(spec):
             raise ArtifactRequestError("Unsupported workspace platform")
         pin = _native_pin(artifact_id, version, spec, target.platform)
-        async with self._locked((artifact_id, version, target.platform)):
+        async with self._provisioning(workspace_id, artifact_id):
             try:
                 return await self._provision_native(target, pin)
             except (ArtifactRequestError, ArtifactProvisionError):
@@ -576,7 +579,11 @@ class RuntimeArtifactManager(ArtifactTransfers):
 
     async def _provision_native(self, target: _Target, pin: _Pin) -> dict[str, Any]:
         """Keep a verified installation, else cache, upload, install and reverify."""
-        hashes = await self._codex_hashes(target, pin) if pin.is_codex else {}
+        cache = (pin.artifact_id, pin.version, target.platform)
+        hashes: dict[str, str] = {}
+        if pin.is_codex:
+            async with self._locked(cache):
+                hashes = await self._codex_hashes(target, pin)
 
         def command(action: str, source: str) -> list[str]:
             if pin.is_codex:
@@ -596,7 +603,8 @@ class RuntimeArtifactManager(ArtifactTransfers):
         if await verified():
             self._check_unchanged(target)
             return self._native_result(target, pin)
-        binary = await self._cached_native(target, pin)
+        async with self._locked(cache):
+            binary = await self._cached_native(target, pin)
         source = await self._upload_native(target, pin, binary)
         expected = hashes or {claude_binary_name(target.platform): pin.sha256}
         await self._install_native(

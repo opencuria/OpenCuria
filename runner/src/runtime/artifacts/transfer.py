@@ -205,6 +205,7 @@ class ArtifactTransfers:
         self.capture_fence: InteractionFence | None = None
         self._locks: dict[tuple[str, str, str], asyncio.Lock] = {}
         self._locks_guard = asyncio.Lock()
+        self._guest_locks: dict[tuple[uuid.UUID, str], asyncio.Lock] = {}
         self._background_guest_tasks: set[asyncio.Task[Any]] = set()
         #: Hashes of the files in inspected packages, by pinned archive digest.
         self._package_hashes: dict[str, dict[str, str]] = {}
@@ -464,9 +465,17 @@ class ArtifactTransfers:
         except (RuntimeError, OSError, asyncio.TimeoutError, ValueError):
             logger.warning("runtime_artifact_temp_cleanup_unverified")
 
+    def _provisioning(self, workspace_id: uuid.UUID, artifact_id: str) -> asyncio.Lock:
+        """Return the lock that serializes provisioning an artifact in one guest."""
+        return self._guest_locks.setdefault((workspace_id, artifact_id), asyncio.Lock())
+
     @asynccontextmanager
     async def _locked(self, key: tuple[str, str, str]) -> AsyncGenerator[None, None]:
-        """Serialize cache publication across tasks and runner processes."""
+        """Serialize cache publication across tasks and runner processes.
+
+        Every workspace of the runner shares the cache: nothing waits for a guest
+        in here, which could keep all others from their agents.
+        """
         async with self._locks_guard:
             lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:

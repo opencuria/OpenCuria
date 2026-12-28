@@ -45,6 +45,9 @@ function sink(): { stream: Writable; text: () => string } {
       done();
     },
   });
+  // Vitest pipes each worker into the shared reporter output. A worker
+  // finishing must leave it open for the final summary and the other workers.
+  stream.end = () => stream;
   return { stream, text: () => chunks.join("") };
 }
 
@@ -81,6 +84,7 @@ export async function vitestRun(
     await vitest.start();
   } finally {
     await vitest.close();
+    out.stream.destroy();
   }
   const failed = process.exitCode === 1;
   process.exitCode = exitCode;

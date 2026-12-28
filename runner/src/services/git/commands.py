@@ -98,15 +98,26 @@ def build_git_env(
 
 
 #: Fixed body of the throwaway ``GIT_ASKPASS`` script (testable unit).
-#: Answers only GitHub HTTPS credential prompts: ``Username`` → the
-#: non-interactive account name, ``Password``-like prompts → the PAT from
-#: ``GITHUB_TOKEN``.  Any other prompt (host-key verification, SSH
-#: passphrases, unexpected text) yields empty output with a nonzero exit
-#: so no token is ever disclosed to the wrong consumer.
+#: Answers only what Git asks for ``https://github.com`` (with
+#: ``credential.useHttpPath`` a path follows the host): the username with the
+#: non-interactive account name, the password with the PAT from
+#: ``GITHUB_TOKEN``. The remote of a cloned repository names any server, so any
+#: other host, scheme or prompt (host-key verification, SSH passphrases) yields
+#: empty output with a nonzero exit. A user name that could imitate the end of
+#: the host is refused: older Git versions print it as it stands in the URL.
 GIT_ASKPASS_SCRIPT_BODY = (
+    "answer=; rest=; "
     'case "$1" in '
-    "*Username*|*username*) echo x-access-token;; "
-    "*Password*|*password*) printf '%s' \"${GITHUB_TOKEN:-}\";; "
+    '"Username for \'https://"*) answer=x-access-token; '
+    'rest=${1#"Username for \'https://"};; '
+    '"Password for \'https://"*@*) answer=${GITHUB_TOKEN:-}; '
+    'rest=${1#"Password for \'https://"}; '
+    'case "${rest%%@*}" in *[!A-Za-z0-9._-]*) exit 1;; esac; '
+    "rest=${rest#*@};; "
+    "esac; "
+    'case "$rest" in '
+    "*@*) exit 1;; "
+    '"github.com\': "|github.com/*) printf \'%s\' "$answer";; '
     "*) exit 1;; "
     "esac"
 )

@@ -16,6 +16,7 @@ from apps.harness.mcp_client.builtin import (
     open_builtin_server,
     register_builtin_server,
 )
+from apps.harness.permissions.approvals import Approval
 
 
 @pytest.fixture(autouse=True)
@@ -34,12 +35,12 @@ def test_opening_without_a_registered_server_fails() -> None:
 async def test_registered_opener_gets_the_run_scope() -> None:
     calls: list[tuple[uuid.UUID, uuid.UUID, str, str, str]] = []
 
-    async def no_approval(_tool: str, _arguments: dict[str, object]) -> str | None:
+    async def no_approval(_tool: str, _arguments: dict[str, object]) -> Approval | None:
         return None
 
     send_reply, read = anyio.create_memory_object_stream[SessionMessage | Exception]()
     write, receive_request = anyio.create_memory_object_stream[SessionMessage]()
-    server = BuiltinServer(streams=(read, write), approval_reason=no_approval)
+    server = BuiltinServer(streams=(read, write), approval=no_approval)
 
     def opener(
         workspace_id: uuid.UUID,

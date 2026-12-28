@@ -21,6 +21,7 @@ from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.mcp_client.discovery import McpTool
 from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
+from apps.harness.permissions.approvals import Approval
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import (
     Delta,
@@ -82,7 +83,7 @@ class FakeMcpConnection:
         self.closed = False
         self.healthy = not fail
 
-    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
+    async def approval(self, tool: str, arguments: dict[str, Any]) -> Approval | None:
         return None
 
     async def call_tool(self, original_name: str, args: dict[str, Any]) -> ToolResult:

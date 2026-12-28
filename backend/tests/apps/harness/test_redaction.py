@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from apps.harness.redaction import StreamingRedactor, redact_text
@@ -83,6 +85,28 @@ def test_streaming_assignment_redaction_handles_single_character_chunks() -> Non
     assert output == "prefix CLAUDE_CODE_OAUTH_TOKEN=[redacted] suffix"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        'token="two words, one value" and more',
+        "password='it is; long' then secret=\"another one\" end",
+        "token=secret=nested,value rest",
+        "Authorization: Bearer abc.def and token=xyz; done",
+    ],
+)
+def test_streaming_hides_what_the_whole_text_hides_at_every_split(text: str) -> None:
+    """A quoted value ends at its quote, and a joined one with the outer value."""
+    for split in range(len(text) + 1):
+        redactor = StreamingRedactor()
+        shown = redactor.push(text[:split]) + redactor.push(text[split:], final=True)
+        assert shown == redact_text(text), split
+        assert redactor.pending_text == ""
+
+    redactor = StreamingRedactor()
+    shown = "".join(redactor.push(character) for character in text)
+    assert shown + redactor.finish() == redact_text(text)
+
+
 def test_streaming_redactor_is_fresh_per_content_block() -> None:
     first = StreamingRedactor(["sk-ant-reset-fixture-value"])
     first_output = first.push("safe prefix") + first.finish()
@@ -142,3 +166,46 @@ def test_strip_secrets_changes_nothing_else() -> None:
     assert strip_secrets_deep(
         {"a": ["hunter2", 3, ("x hunter2",)], "password": "kept"}, ("hunter2",)
     ) == {"a": ["[redacted]", 3, ("x [redacted]",)], "password": "kept"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "token-" * 3000,
+        "a_token_" * 3000 + " x",
+        "http://" + ":" * 40_000,
+        "token=" * 20_000,
+        "authorization: bearer a " * 10_000,
+    ],
+    ids=["names", "name without value", "url", "assignments", "headers"],
+)
+def test_redaction_takes_time_proportional_to_the_text(text: str) -> None:
+    """Text an agent reads or writes can never keep the shared worker busy."""
+    started = time.process_time()
+
+    redact_text(text)
+    redactor = StreamingRedactor(["known-secret"])
+    redactor.push(text)
+
+    assert time.process_time() - started < 2
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("proxy-authorization: Basic", "proxy-authorization: [redacted]"),
+        ("9-token = x, y", "9-token = [redacted], y"),
+        ("9token=x", "9token=x"),
+        ("tokens: 5", "tokens: 5"),
+        ("my_tokens='a b' c", "my_tokens=[redacted] c"),
+        ("http://a:b:c@host", "http://[redacted]@host"),
+        ("http://host:80/a@b", "http://host:80/a@b"),
+        ("CLAUDEAUTHPLACEHOLDER7END", "CLAUDEAUTHPLACEHOLDER7END"),
+        (
+            "CLAUDEAUTHPLACEHOLDER7END Authorization: Bearer abc",
+            "CLAUDEAUTHPLACEHOLDER7END Authorization: Bearer [redacted]",
+        ),
+    ],
+)
+def test_names_urls_and_headers_are_recognized_exactly(raw: str, expected: str) -> None:
+    assert redact_text(raw) == expected

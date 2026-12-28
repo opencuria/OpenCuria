@@ -102,8 +102,8 @@ class SteerFeed:
     ) -> None:
         while not self._closed and not self._gate.leaving:
             # next() and take() count a message as delivered before Codex has it.
-            pending = channel.pending()
-            entry = channel.reserve(pending[0].id) if pending else None
+            due = channel.due()
+            entry = channel.reserve(due[0].id) if due else None
             if entry is None:
                 await asyncio.sleep(_POLL_SECONDS)
                 continue

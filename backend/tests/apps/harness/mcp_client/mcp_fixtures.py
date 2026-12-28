@@ -21,6 +21,7 @@ from apps.harness.mcp_client.discovery import (
     McpTool,
     McpToolConnection,
 )
+from apps.harness.permissions.approvals import Approval
 from apps.harness.tools.base import ToolError, ToolResult
 from apps.plugins.services.runtime_snapshot import (
     EffectivePluginSnapshot,
@@ -279,7 +280,7 @@ class StubToolConnection:
         default_factory=list[tuple[str, dict[str, Any]]]
     )
 
-    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
+    async def approval(self, tool: str, arguments: dict[str, Any]) -> Approval | None:
         return None
 
     async def call_tool(self, original_name: str, args: dict[str, Any]) -> ToolResult:

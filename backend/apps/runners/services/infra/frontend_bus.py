@@ -23,6 +23,7 @@ from apps.runners.domain.lifecycle_values import (
 from apps.runners.repositories.workspace_operations import WorkspaceOperationRepository
 from common import realtime
 from common.generated import realtime_frontend as events
+from common.session_watch import announce_changed_sharing
 from common.workspace_lifecycle import WorkspaceStatus
 from common.workspace_sharing import WorkspaceAccess, shared_with_members
 
@@ -260,9 +261,11 @@ class FrontendBusService:
         """Apply a committed sharing change to live clients.
 
         Members who may no longer use the workspace leave its events on every
-        server process at once; everyone who saw or now sees it reloads it.
-        Terminals, desktops and links re-check access on their next use.
+        server process at once, and open desktops, previews and apps check their
+        access; everyone who saw or now sees it reloads it. Terminals and links
+        re-check access on their next use.
         """
+        await asyncio.to_thread(announce_changed_sharing, str(workspace.id))
         if shared_with_members(
             previous, WorkspaceAccess.USE
         ) and not shared_with_members(workspace.sharing, WorkspaceAccess.USE):

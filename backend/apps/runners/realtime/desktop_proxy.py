@@ -9,8 +9,8 @@ scripts, headers or redirects. WebSocket connections carry the VNC stream.
 The viewer opens ``/ws/desktop/{workspace_id}/?ticket=…`` with a single-use
 ticket (``common.tickets.DESKTOP_TICKETS``). Redeeming it sets the path-scoped
 HttpOnly ``desktop_auth`` cookie that authenticates every later request while
-the login session that asked for the ticket lasts; signing out also closes
-the viewer's open VNC stream.
+the login session that asked for the ticket lasts; signing out or losing the
+access to the workspace also closes the viewer's open VNC stream.
 Access tokens are never accepted in URLs, and query strings never reach the
 guest. The cookie is SameSite=Lax, so pages of the same site (web previews on
 the server's host or domain) would send it too: requests from any origin but
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import re
+import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import partial
@@ -71,6 +72,9 @@ logger = structlog.get_logger(__name__)
 
 # Match /ws/desktop/<uuid>/<rest>
 _PATH_RE = re.compile(r"^/ws/desktop/(?P<workspace_id>[0-9a-f\-]{36})(?P<rest>/.*)$")
+
+#: Every script tag of a (pinned) viewer page.
+_SCRIPT_TAG_RE = re.compile(rb"<script(?=[\s>])", re.IGNORECASE)
 
 _COOKIE_NAME = "desktop_auth"
 
@@ -171,16 +175,41 @@ def inject_kasm_idle_guard(html: bytes) -> bytes:
     return _KASM_IDLE_GUARD_SCRIPT + html
 
 
+def _page_policy(nonce: str) -> bytes:
+    """Return the policy of a viewer page: only its own scripts run.
+
+    The page has the web app's origin, but shows what the workspace sends. The
+    clients write some of it as HTML, so markup must never run as script there.
+    """
+    framed_by = " ".join(["'self'", *sorted(web_app_origins())])
+    directives = (
+        # The clients load modules, a worker and WebAssembly from their scripts.
+        f"script-src 'nonce-{nonce}' 'strict-dynamic' 'wasm-unsafe-eval'",
+        "worker-src 'self'",
+        "object-src 'none'",
+        "frame-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        f"frame-ancestors {framed_by}",
+    )
+    return "; ".join(directives).encode()
+
+
 def client_file_response(
     file: ClientFile, body: bytes
 ) -> tuple[list[list[bytes]], bytes]:
     """Return headers and body for a verified client file, never upstream's.
 
-    Only vnc.html is patched (idle guard and voice bridge) and never cached,
-    so a reload always picks up the current bridge.
+    Only pages are patched (idle guard, voice bridge and script nonces) and never
+    cached, so a reload always picks up the current bridge.
     """
-    if file.path == "vnc.html":
-        body = inject_kasm_idle_guard(body)
+    policy: list[list[bytes]] = []
+    if file.path.endswith(".html"):
+        nonce = secrets.token_urlsafe(16)
+        body = _SCRIPT_TAG_RE.sub(
+            rb'<script nonce="%s"' % nonce.encode(), inject_kasm_idle_guard(body)
+        )
+        policy = [[b"content-security-policy", _page_policy(nonce)]]
         cache_control = b"no-store"
     else:
         cache_control = b"private, max-age=3600"
@@ -189,6 +218,7 @@ def client_file_response(
         [b"content-length", str(len(body)).encode()],
         [b"cache-control", cache_control],
         [b"x-content-type-options", b"nosniff"],
+        *policy,
     ]
     return headers, body
 
@@ -229,6 +259,13 @@ def _user_can_access_workspace(user_id: str, workspace_id: str) -> bool:
     return get_runner_service().workspace_access.can_user_access_workspace(
         user_id, workspace_id, access=WorkspaceAccess.USE
     )
+
+
+async def _viewer_lasts(grant: EntryGrant, workspace_id: str) -> bool:
+    """Whether an open VNC stream's session lasts and may still use the workspace."""
+    return await grant_lasts(
+        grant.session, grant.user_id
+    ) and await _user_can_access_workspace(str(grant.user_id), workspace_id)
 
 
 async def _authenticate(
@@ -309,7 +346,7 @@ async def _authorized_target(
 
 
 def _session_ended() -> ServerEvent:
-    """Return the close message of a viewer whose login session ended."""
+    """Return the close message of a viewer whose session or access ended."""
     return {"type": "websocket.close", "code": SESSION_ENDED_CLOSE_CODE}
 
 
@@ -335,8 +372,10 @@ async def desktop_proxy_app(scope: DesktopScope, receive: Receive, send: Send) -
         return
     if scope["type"] == "websocket":
         grant, close = viewer.grant, _session_ended()
-        lasts = partial(grant_lasts, grant.session, grant.user_id)
-        async with closed_when_ended(grant.user_id, lasts, send, close) as guarded:
+        lasts = partial(_viewer_lasts, grant, workspace_id)
+        async with closed_when_ended(
+            grant.user_id, lasts, send, close, workspace_id=workspace_id
+        ) as guarded:
             await proxy_websocket(
                 scope,
                 receive,

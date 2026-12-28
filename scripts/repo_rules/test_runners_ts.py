@@ -10,7 +10,7 @@ the computer-use driver's ``unittest discover``. A test file no runner
 collects passes every gate without ever running. The globs are read from the
 committed configs, so a config change cannot leave this check behind; a config
 whose globs cannot be read fails. Exclusions err on the side of leaving a file
-out: every ``exclude`` array of a Vitest config or of ``vitest.shared.ts`` and
+out: every ``exclude`` array outside a Vitest coverage block and
 every ignore array outside a Jest project apply on top of the defaults.
 """
 
@@ -38,14 +38,8 @@ VITEST_SHARED = "vitest.shared.ts"
 #: The Vitest version whose default ``test.exclude`` is copied below
 #: (vitest/dist/chunks/defaults.*.js ``defaultExclude``); an upgrade fails until
 #: the list is checked again.
-VITEST_VERSION = "3.2.7"
-VITEST_DEFAULT_EXCLUDE = (
-    "**/node_modules/**",
-    "**/dist/**",
-    "**/cypress/**",
-    "**/.{idea,git,cache,output,temp}/**",
-    "**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*",
-)
+VITEST_VERSION = "4.1.12"
+VITEST_DEFAULT_EXCLUDE = ("**/node_modules/**", "**/.git/**")
 #: jest-expo's ``testPathIgnorePatterns`` (config/getPlatformPreset.js), which
 #: covers Jest's default ``/node_modules/``.
 JEST_DEFAULT_IGNORE = ("/node_modules/", "/__rsc_tests__/")
@@ -182,6 +176,14 @@ def js_strings(array: str) -> list[str]:
     return values
 
 
+def _without_coverage(text: str) -> str:
+    """Coverage globs select measured sources, independently of test collection."""
+    for start, end in object_spans(text):
+        if re.search(r"\bcoverage\s*:\s*$", text[:start]):
+            text = text[:start] + " " * (end - start) + text[end:]
+    return text
+
+
 def vitest_excludes(text: str) -> list[str]:
     """Return Vitest's default exclude and every ``exclude`` glob of a config."""
     return [
@@ -265,8 +267,8 @@ def _readable(collector: Collector) -> bool:
 def _collectors(runner: Runner, text: str, shared: str) -> list[Collector]:
     if runner.key == "testMatch":
         return jest_collectors(runner, text)
-    globs = runner_globs(runner, text)
-    excluded = vitest_excludes(f"{text}\n{shared}")
+    globs = runner_globs(runner, _without_coverage(text))
+    excluded = vitest_excludes(_without_coverage(f"{text}\n{shared}"))
     return [Collector(tuple(globs), tuple(excluded))] if globs else []
 
 

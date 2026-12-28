@@ -12,7 +12,7 @@ from apps.oauth_server.services.tokens import TokenService
 from common.exceptions import NotFoundError
 from tests.apps.accounts.factories import create_user
 from tests.apps.oauth_server.factories import (
-    approved_code,
+    connect_app,
     document_client,
     registered_client,
 )
@@ -20,29 +20,13 @@ from tests.apps.oauth_server.factories import (
 pytestmark = pytest.mark.django_db
 
 
-def _connect(user, client) -> str:
-    """Connect *client* for *user*; return its access token."""
-    code, pair = approved_code(user, client)
-    return (
-        TokenService()
-        .exchange_code(
-            {
-                "client_id": client.client_id,
-                "code": code,
-                "code_verifier": pair.verifier,
-            }
-        )
-        .access_token
-    )
-
-
 def test_users_see_their_active_apps_newest_first() -> None:
     user = create_user("apps@example.com")
     other = create_user("other@example.com")
-    _connect(user, document_client())
-    _connect(user, registered_client(name="Claude"))
-    _connect(other, registered_client(name="Elsewhere"))
-    revoked = _connect(user, registered_client(name="Gone"))
+    connect_app(user, document_client())
+    connect_app(user, registered_client(name="Claude"))
+    connect_app(other, registered_client(name="Elsewhere"))
+    revoked = connect_app(user, registered_client(name="Gone"))
     ConnectedAppService().revoke(user, OAuthGrant.objects.get(client__name="Gone").id)
     assert TokenService().authenticate(revoked) is None
 
@@ -58,7 +42,7 @@ def test_users_see_their_active_apps_newest_first() -> None:
 def test_revoking_ends_the_access_at_once_and_only_for_the_owner() -> None:
     user = create_user("apps@example.com")
     intruder = create_user("intruder@example.com")
-    token = _connect(user, document_client())
+    token = connect_app(user, document_client())
     grant = OAuthGrant.objects.get()
     service = ConnectedAppService()
 

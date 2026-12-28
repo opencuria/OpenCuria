@@ -104,6 +104,20 @@ async def test_a_message_is_shown_once_codex_has_it_and_unread_until_the_model_d
     assert _unread(feed) == []
 
 
+async def test_codex_gets_only_the_messages_of_the_runs_user():
+    chat, codex = _Chat(), _Codex()
+    chat.channel.user_id = 7
+    codex.answer.set()
+    chat.channel.submit("theirs", user_id=8)
+    chat.channel.submit("mine", user_id=7)
+    feed = SteerFeed(_working(), chat.channel, _to_input)
+    feed.start(codex, "thread", "turn")
+    await asyncio.wait_for(codex.arrived.wait(), 5)
+    await asyncio.sleep(0.05)
+    await feed.finish()
+    assert (chat.shown, chat.waiting()) == (["mine"], ["theirs"])
+
+
 async def test_a_message_codex_refuses_stays_queued():
     """The turn is over: what was typed too late begins the next one."""
     chat, codex = _Chat(), _Codex(_refuse)

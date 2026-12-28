@@ -84,6 +84,30 @@ def test_submit_accepts_exactly_the_character_limit() -> None:
         channel.submit("x" * (MAX_STEER_CHARS + 1))
 
 
+async def test_a_run_takes_only_the_messages_of_its_user() -> None:
+    """Whoever may write into a shared chat must not act with another's rights."""
+    batches: list[list[str]] = []
+
+    async def deliver(entries: list[SteerEntry]) -> None:
+        batches.append([entry.content for entry in entries])
+
+    channel = SteeringChannel(deliver, user_id=7)
+    channel.submit("theirs", user_id=8)
+    channel.submit("unknown")
+    assert channel.due() == []
+    assert await channel.take() == []
+    waiting = asyncio.create_task(channel.next())
+    await asyncio.sleep(0)
+    channel.submit("mine", user_id=7)
+    entry = await asyncio.wait_for(waiting, timeout=1)
+    assert entry is not None
+    assert entry.content == "mine"
+    channel.submit("mine too", user_id=7)
+    assert [taken.content for taken in await channel.take()] == ["mine too"]
+    assert batches == [["mine"], ["mine too"]]
+    assert [entry.content for entry in channel.close()] == ["theirs", "unknown"]
+
+
 def test_pending_is_a_snapshot() -> None:
     channel, _ = recording_channel()
     channel.submit("a")

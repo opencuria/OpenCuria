@@ -31,6 +31,14 @@ def mark_of(command: str) -> str:
     return found[1] if found else ""
 
 
+def ended_stream(output: bytes = b"") -> asyncio.StreamReader:
+    """Return a stream of a guest command that printed *output* and ended."""
+    stream = asyncio.StreamReader()
+    stream.feed_data(output)
+    stream.feed_eof()
+    return stream
+
+
 class SshGuest:
     """The server's switches, and what it saw."""
 

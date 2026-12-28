@@ -24,11 +24,13 @@ from apps.harness.access.base import ExecResult, WorkspaceByteStream
 from apps.previews.policy import bridge_tag
 from apps.previews.realtime import ingress
 from apps.previews.services import PreviewService
+from common.session_watch import announce_changed_sharing
 from common.tickets import PREVIEW_TICKETS, EntryGrant
 from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 from config import routing
 from tests.apps.accounts.factories import login_grant
 from tests.apps.gateway.backend_fixtures import FakeRunners, listening, process
+from tests.apps.gateway.browser_fixtures import BrowserSocket
 from tests.apps.gateway.upstream_fixtures import SocketStream
 from tests.apps.previews.conftest import (
     PUBLIC_URL,
@@ -496,44 +498,30 @@ async def test_signing_out_ends_the_previews_login_on_this_device_only(world, co
     assert answer(await call(world.host, "/echo", headers=other))[0] == 200
 
 
-async def test_open_websockets_close_when_their_session_ends(world, core):
-    inbox: asyncio.Queue[ASGIMessage] = asyncio.Queue()
-    inbox.put_nowait({"type": "websocket.connect"})
-    sent: list[ASGIMessage] = []
-    accepted = asyncio.Event()
-
-    async def send(message: ASGIMessage) -> None:
-        sent.append(message)
-        if message["type"] == "websocket.accept":
-            accepted.set()
-        elif message["type"] == "websocket.close":
-            inbox.put_nowait({"type": "websocket.disconnect", "code": 4401})
-
-    scope: ASGIMessage = {
-        "type": "websocket",
-        "scheme": "wss",
-        "path": "/socket",
-        "raw_path": b"/socket",
-        "query_string": b"",
-        "headers": [
+@pytest.mark.parametrize("ends", ["session", "access"])
+async def test_open_websockets_close_when_their_session_or_access_ends(
+    world, core, runners, ends
+):
+    browser = BrowserSocket()
+    proxy = await browser.open(
+        ROUTER,
+        "/socket",
+        [
             (b"host", world.host.encode()),
             (b"origin", f"https://{world.host}".encode()),
             (b"cookie", cookie_for(world)),
         ],
-        "subprotocols": [],
-        "extensions": {"websocket.http.response": {}},
-    }
+        scheme="wss",
+    )
 
-    async def serve() -> None:
-        await ROUTER(scope, inbox.get, send)
-
-    proxy = asyncio.create_task(serve())
-    await asyncio.wait_for(accepted.wait(), 5)
-
-    await sync_to_async(LoginSessionService().end)(world.owner, _id(world.grant()))
+    if ends == "session":
+        await sync_to_async(LoginSessionService().end)(world.owner, _id(world.grant()))
+    else:
+        runners.owner_id = -1
+        announce_changed_sharing(str(world.workspace.id))
 
     await asyncio.wait_for(proxy, 5)
-    assert {"type": "websocket.close", "code": 4401} in sent
+    assert {"type": "websocket.close", "code": 4401} in browser.sent
 
 
 def _id(grant: EntryGrant) -> uuid.UUID:

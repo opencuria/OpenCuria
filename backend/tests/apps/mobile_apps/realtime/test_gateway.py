@@ -11,6 +11,7 @@ import pytest
 from asgiref.sync import async_to_sync
 
 from apps.accounts.models import APIKeyPermission
+from apps.accounts.services.sessions import LoginSessionService
 from apps.gateway.addresses import ProcessAddress
 from apps.gateway.proxy import ASGIMessage
 from apps.gateway.services.backends import BackendError, BackendGrant, BackendTarget
@@ -19,7 +20,10 @@ from apps.mobile_apps.realtime import gateway
 from apps.mobile_apps.services.backends import AppBackendService
 from apps.mobile_apps.services.export import backend_labels
 from apps.mobile_apps.services.published_apps import AppService, PublishRequest
+from common.session_watch import announce_changed_sharing, announce_ended_session
+from tests.apps.accounts.factories import login_grant
 from tests.apps.gateway.backend_fixtures import FakeRunners, process
+from tests.apps.gateway.browser_fixtures import BrowserSocket
 from tests.apps.gateway.upstream_fixtures import KeptSocketStream, SocketStream
 from tests.apps.mobile_apps.conftest import FakeReader, build_files
 from tests.apps.mobile_apps.services.test_backends import make_app
@@ -39,7 +43,7 @@ def test_owner_gets_a_gateway_session(app_world):
     assert body["path"] == f"/ws/app-backends/{app.id}"
     assert body["domain"] == "opencuria.local"
     claims = AppBackendService.verify_session(body["token"], str(app.id))
-    assert claims.owner_id == app_world.owner.id
+    assert claims.entry.user_id == app_world.owner.id
 
 
 def test_gateway_sessions_need_permission_ownership_and_a_workspace(app_world):
@@ -66,6 +70,7 @@ class StubService:
     def __init__(self, port: int, *, error: BackendError | None = None) -> None:
         self.port = port
         self.error = error
+        self.admitted = True
         self.forgotten: list[BackendTarget] = []
         self.resolved: list[tuple[BackendGrant, ProcessAddress]] = []
 
@@ -83,9 +88,14 @@ class StubService:
             address=address,
         )
 
+    async def admits(self, grant: BackendGrant) -> bool:
+        return self.admitted
+
     async def open_stream(self, target):
         reader, writer = await asyncio.open_connection("127.0.0.1", target.port)
         return SocketStream(reader, writer)
+
+    open_websocket = open_stream
 
     async def reuse_stream(self, target):
         stream = await self.open_stream(target)
@@ -125,7 +135,9 @@ async def call_gateway(
 def token_for(world, app) -> str:
     return (
         AppBackendService(runners=FakeRunners)
-        .issue_session(app.id, organization_id=world.org.id, owner_id=world.owner.id)
+        .issue_session(
+            app.id, organization_id=world.org.id, entry=login_grant(world.owner)
+        )
         .token
     )
 
@@ -186,6 +198,40 @@ async def test_gateway_reports_backend_errors_and_unreachable_ports(monkeypatch)
     sent = await call_gateway(f"/ws/app-backends/{app.id}/api/80/", token)
     assert sent[0]["status"] == 502
     assert len(stub.forgotten) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("ends", ["sign-out", "sharing", "deleted app"])
+async def test_an_open_websocket_closes_with_its_login_or_access(
+    workspace_process, monkeypatch, ends
+):
+    from asgiref.sync import sync_to_async
+
+    from tests.apps.mobile_apps.conftest import build_world
+
+    world = await sync_to_async(build_world)()
+    app = await sync_to_async(make_app)(world)
+    token = await sync_to_async(token_for)(world, app)
+    stub = StubService(workspace_process.port)
+    monkeypatch.setattr(gateway, "get_backend_service", lambda: stub)
+    browser = BrowserSocket()
+    socket = await browser.open(
+        gateway.app_backend_gateway,
+        f"/ws/app-backends/{app.id}/api/80/socket",
+        [(SESSION_HEADER.encode(), token.encode())],
+    )
+
+    if ends == "sign-out":
+        await sync_to_async(LoginSessionService().end_all)(world.owner)
+    elif ends == "sharing":
+        stub.admitted = False
+        announce_changed_sharing(str(world.workspace.id))
+    else:
+        await sync_to_async(app.delete)()
+        announce_ended_session(world.owner.id)
+
+    await asyncio.wait_for(socket, 5)
+    assert browser.sent[-1] == {"type": "websocket.close", "code": 4401}
 
 
 def _free_port() -> int:

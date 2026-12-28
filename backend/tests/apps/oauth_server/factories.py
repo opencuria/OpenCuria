@@ -16,6 +16,7 @@ from apps.accounts.models import User
 from apps.oauth_server import endpoints, redirects
 from apps.oauth_server.models import ClientKind, OAuthClient
 from apps.oauth_server.services.authorization import AuthorizationService
+from apps.oauth_server.services.tokens import TokenService
 
 #: Claude Code's Client ID Metadata Document.
 CLAUDE_CODE = "https://claude.ai/oauth/claude-code-client-metadata"
@@ -111,3 +112,19 @@ def approved_code(
     request_id = uuid.UUID(query_of(consent_url)["request"])
     back = service.decide(request_id, user, approve=True)
     return query_of(back)["code"], pair
+
+
+def connect_app(user: User, client: OAuthClient) -> str:
+    """Connect *client* for *user*; return its access token."""
+    code, pair = approved_code(user, client)
+    return (
+        TokenService()
+        .exchange_code(
+            {
+                "client_id": client.client_id,
+                "code": code,
+                "code_verifier": pair.verifier,
+            }
+        )
+        .access_token
+    )

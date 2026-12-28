@@ -46,7 +46,9 @@ function controller(
     getSnapshot: vi.fn(() => snapshot),
     previewPrompt: vi.fn(() => vi.fn()),
     steer: vi.fn(() => Promise.resolve()),
-    send: vi.fn(() => Promise.resolve(buildHarnessSession({ mode: "plan" }))),
+    send: vi.fn<ComposerController["send"]>(() =>
+      Promise.resolve(buildHarnessSession({ mode: "plan" })),
+    ),
     edit: vi.fn(() => Promise.resolve(buildHarnessSession())),
     schedule: vi.fn(() => Promise.resolve(buildScheduledMessage())),
     scheduleChat: vi.fn<ChatController["scheduleChat"]>(() =>

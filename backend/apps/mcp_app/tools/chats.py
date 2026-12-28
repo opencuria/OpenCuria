@@ -17,7 +17,9 @@ from asgiref.sync import sync_to_async
 
 from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.execution.service import get_harness_service
+from apps.harness.interactions.access import InteractionAccessService
 from apps.harness.models.sessions import HarnessSession
+from apps.harness.permissions.approvals import Approval
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.settings import SessionSettingsService
@@ -141,30 +143,41 @@ def _other_chat(ctx: ToolContext, chat_id: str) -> OwnedChat:
     return session, workspace
 
 
-def _start_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
+def _start_approval(ctx: ToolContext, args: dict[str, Any]) -> Approval | None:
     """Ask the user before starting an agent in another workspace."""
     try:
         workspace = resolve.workspace(
             ctx, args["workspace"], access=WorkspaceAccess.USE
         )
     except ToolError:
-        return f"start an agent in workspace '{args['workspace']}'"
+        return Approval(f"start an agent in workspace '{args['workspace']}'")
     if workspace.id == ctx.workspace_id:
         return None
-    return f"start an agent in workspace '{workspace.name}'"
+    return Approval(
+        f"start an agent in workspace '{workspace.name}'", subject=str(workspace.id)
+    )
 
 
-def _send_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
+def _send_approval(ctx: ToolContext, args: dict[str, Any]) -> Approval | None:
     """Ask the user before prompting an agent in another workspace."""
+    return _prompting(ctx, args, "send a message to")
+
+
+def _respond_approval(ctx: ToolContext, args: dict[str, Any]) -> Approval | None:
+    """Ask the user as well: an answer steers that agent like a message."""
+    return _prompting(ctx, args, "answer the agent in")
+
+
+def _prompting(ctx: ToolContext, args: dict[str, Any], what: str) -> Approval | None:
     try:
         session, workspace = _owned_chat(ctx, args["chat_id"])
     except ToolError:
         return None  # Not the user's chat: the call fails without effect.
     if workspace.id == ctx.workspace_id:
         return None
-    return (
-        f"send a message to chat '{session.title or session.id}' in workspace "
-        f"'{workspace.name}'"
+    return Approval(
+        f"{what} chat '{session.title or session.id}' in workspace '{workspace.name}'",
+        subject=str(session.id),
     )
 
 
@@ -629,6 +642,7 @@ def _configure_turn(
             are answered by the user in OpenCuria only. The agent resumes right
             away; pass wait_seconds to get its next reply.
         """,
+        approval=_respond_approval,
         tenancy=ON_CHAT,
     )
 )
@@ -681,6 +695,9 @@ async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
         raise ToolError(
             "This is a question; pass answers (one per question) or decline=true."
         )
+    await sync_to_async(InteractionAccessService().require_question_answerer)(
+        request_uuid, ctx.user.id
+    )
     outcome = await service.interactions.resolve_question(
         session=target,
         question_id=request_uuid,

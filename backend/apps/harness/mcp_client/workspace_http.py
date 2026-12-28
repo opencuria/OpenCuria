@@ -25,9 +25,8 @@ OAuth bearer token never use this bridge (see :mod:`.public_http`). The bridge:
 Response/SSE body bounds: the workspace byte stream itself is a bounded
 64 KiB-chunk queue (~4 MiB via ``STREAM_QUEUE_DEPTH``); an overflowing
 peer fails the stream closed instead of buffering unboundedly (see
-``RunnerStreamMux.deliver_output``). The ``MAX_*``
-constants below additionally bound request/response framing parsed by
-this bridge.
+``RunnerStreamMux.deliver_output``). One message, a JSON body or an event,
+is limited by :mod:`.http_messages`.
 """
 
 from __future__ import annotations
@@ -49,6 +48,7 @@ from typing_extensions import override
 from apps.harness.access.base import ACCESSOR_FAILURES, WorkspaceByteStream
 from apps.harness.access.runner_streams import validate_workspace_host
 
+from .http_messages import limit_messages
 from .streams import ByteStream
 
 log = structlog.get_logger(__name__)
@@ -347,7 +347,7 @@ class WorkspaceHTTPTransport(httpx.AsyncHTTPTransport):
             raise httpx.ConnectError(
                 f"MCP HTTP request escapes pinned origin {self._origin}: {request.url}",
             )
-        return await super().handle_async_request(request)
+        return limit_messages(await super().handle_async_request(request))
 
 
 def build_workspace_http_client(

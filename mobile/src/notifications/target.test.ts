@@ -26,6 +26,7 @@ describe("native notification targets", () => {
     ])
       expect(notificationTarget(input)).toBeNull();
     for (const url of [
+      "not a link",
       "https://evil.example/",
       "opencuria://evil.example/?sessionId=x",
       "opencuria:///settings",

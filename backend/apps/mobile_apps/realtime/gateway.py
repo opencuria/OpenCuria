@@ -5,6 +5,7 @@ to ``http://<label>.opencuria.local:<port>/<path>``: the OpenCuria mobile app
 rewrites those requests and adds the app session token. The token yields a
 grant for the app's workspace (:class:`AppBackendService`); resolving and
 forwarding HTTP requests and WebSockets are the gateway's (``apps.gateway``).
+A WebSocket closes as soon as its login session or its access ends.
 """
 
 from __future__ import annotations
@@ -28,7 +29,11 @@ from apps.gateway.proxy import (
     forward_http,
     send_error,
 )
-from apps.gateway.services.backends import BackendError, get_backend_service
+from apps.gateway.services.backends import (
+    BackendError,
+    WorkspaceBackendService,
+    get_backend_service,
+)
 from apps.gateway.websocket_proxy import forward_websocket
 from apps.mobile_apps.gateway_protocol import (
     BACKEND_DOMAIN,
@@ -40,8 +45,9 @@ from apps.mobile_apps.gateway_protocol import (
     is_label,
     parse_address,
 )
-from apps.mobile_apps.services.backends import AppBackendService
+from apps.mobile_apps.services.backends import AppBackendService, SessionClaims
 from common.exceptions import ServiceError
+from common.session_watch import SESSION_ENDED_CLOSE_CODE, closed_when_ended
 
 log = structlog.get_logger(__name__)
 
@@ -101,9 +107,10 @@ async def app_backend_gateway(
         await send_error(scope, send, GatewayError(404, str(exc), "backend_not_found"))
         return
     path = (match["rest"] or b"/").decode("latin-1")
-    service = get_backend_service()
+    service, apps = get_backend_service(), AppBackendService()
     try:
-        grant = await AppBackendService().grant(_header(scope, _SESSION_HEADER), app_id)
+        claims = apps.verify_session(_header(scope, _SESSION_HEADER), app_id)
+        grant = await apps.grant(claims)
         target = await service.resolve(
             grant, ProcessAddress(address.label, address.explicit_port)
         )
@@ -121,10 +128,19 @@ async def app_backend_gateway(
         locate=backend_locator(app_id, address, target.port),
         request_filter=_without_session,
     )
-    forward = forward_websocket if websocket else forward_http
     try:
         async with service.keep_active(target.workspace_id):
-            await forward(scope, receive, send, upstream, path)
+            if not websocket:
+                await forward_http(scope, receive, send, upstream, path)
+                return
+            async with closed_when_ended(
+                grant.user_id,
+                functools.partial(_lasts, apps, service, claims),
+                send,
+                {"type": "websocket.close", "code": SESSION_ENDED_CLOSE_CODE},
+                workspace_id=str(grant.workspace_id),
+            ) as guarded:
+                await forward_websocket(scope, receive, guarded, upstream, path)
     except (BackendError, ServiceError) as exc:
         await send_error(scope, send, _refusal(exc, app_id, address))
     except UpstreamError as exc:
@@ -135,6 +151,16 @@ async def app_backend_gateway(
             f"{target.port}: {exc}"
         )
         await send_error(scope, send, GatewayError(502, message, "backend_unreachable"))
+
+
+async def _lasts(
+    apps: AppBackendService, service: WorkspaceBackendService, claims: SessionClaims
+) -> bool:
+    """Whether an app may keep the WebSocket it opened with *claims*."""
+    try:
+        return await service.admits(await apps.grant(claims))
+    except BackendError:
+        return False
 
 
 def _refusal(

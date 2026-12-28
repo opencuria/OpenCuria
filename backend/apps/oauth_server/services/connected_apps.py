@@ -58,3 +58,7 @@ class ConnectedAppService:
         if grant is None:
             raise NotFoundError("Connected app")
         self.grants.revoke(grant.id, timezone.now())
+
+    def revoke_all(self, user: User) -> None:
+        """End the access of every app the user connected."""
+        self.grants.revoke_all(user, timezone.now())

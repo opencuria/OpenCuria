@@ -12,6 +12,7 @@ from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.services import HarnessService
 from apps.mcp_app.tools import chat_transcripts, chats
 from apps.organizations.models import Membership, MembershipRole
@@ -170,6 +171,40 @@ async def test_pending_question_is_answered_with_chat_respond(world):
         answers=["Postgres"],
     )
     assert "No pending request" in stale
+
+
+async def test_chat_respond_leaves_another_members_run_alone(world):
+    """The answer would steer a run that has that member's rights."""
+
+    def ask() -> tuple[HarnessSession, QuestionRequest]:
+        session = _chat(world)
+        message = HarnessMessage.objects.create(
+            session=session, role="assistant", position=2
+        )
+        HarnessRunRepository.create_attempt(
+            session_id=session.id,
+            assistant_message_id=message.id,
+            user_id=create_user(f"asker-{uuid.uuid4()}@example.com").id,
+        )
+        return session, QuestionRequest.objects.create(
+            organization_id=world.org.id,
+            workspace_id=world.workspace.id,
+            session_id=session.id,
+            message_id=message.id,
+            questions=[{"question": "Which database?"}],
+        )
+
+    session, request = await sync_to_async(ask)()
+    refused = await fails(
+        world.ctx(),
+        "chat_respond",
+        chat_id=str(session.id),
+        request_id=str(request.id),
+        answers=["Postgres"],
+    )
+    assert "started this run" in refused
+    await sync_to_async(request.refresh_from_db)()
+    assert request.status == "pending"
 
 
 async def test_chat_read_keeps_mixed_child_gates_ordered_and_scoped(world):

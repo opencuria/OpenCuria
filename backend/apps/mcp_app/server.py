@@ -8,7 +8,9 @@ shares this dispatch.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Sequence
+from dataclasses import replace
 from typing import Any
 
 import jsonschema
@@ -17,6 +19,7 @@ from asgiref.sync import sync_to_async
 from mcp.server.lowlevel import Server
 from mcp.types import CallToolResult, TextContent, Tool
 
+from apps.harness.permissions.approvals import Approval
 from common.exceptions import (
     AuthenticationError,
     ConflictError,
@@ -26,7 +29,7 @@ from common.exceptions import (
 
 from .context import ToolContext
 from .errors import ToolError
-from .registry import ToolSpec
+from .registry import ToolSpec, exactly
 from .results import dump, json_safe_object
 from .tools import TOOLS
 
@@ -107,12 +110,14 @@ def tools_for(ctx: ToolContext) -> list[ToolSpec]:
     return [spec for tool in TOOLS if (spec := tool.for_role(admin=ctx.is_admin))]
 
 
-async def approval_reason(
+async def required_approval(
     ctx: ToolContext, name: str, arguments: dict[str, Any] | None
-) -> str | None:
-    """Return why *ctx*'s user must approve this call, or None.
+) -> Approval | None:
+    """Return what *ctx*'s user must approve before this call, or None.
 
-    Unknown tools and invalid arguments need no approval: the call fails.
+    The approval holds for this user alone: a workspace's members share its
+    remembered approvals, but not what each may do. Unknown tools and invalid
+    arguments need none: the call fails.
     """
     spec = next((tool for tool in tools_for(ctx) if tool.name == name), None)
     if spec is None or spec.approval is None:
@@ -122,7 +127,11 @@ async def approval_reason(
         jsonschema.validate(args, spec.input_schema)
     except jsonschema.ValidationError:
         return None
-    return await sync_to_async(spec.approval)(ctx, args)
+    approval = await sync_to_async(spec.approval)(ctx, args)
+    if approval is None:
+        return None
+    call = [str(ctx.organization_id), name, approval.subject or exactly(args)]
+    return replace(approval, subject=json.dumps([ctx.user.id, *call]))
 
 
 #: Failures a handler raises on purpose or on bad input; they become tool

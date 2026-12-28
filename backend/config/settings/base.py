@@ -135,6 +135,8 @@ TEMPLATES: list[dict[str, object]] = [
 # --- Auth ---
 
 AUTH_USER_MODEL = "accounts.User"
+# Signs in to Django's admin only; the API has AUTH_BACKEND_CLASS.
+AUTHENTICATION_BACKENDS = ["apps.accounts.admin_login.AdminLoginBackend"]
 
 # JWT settings (used by DjangoJWTBackend, ignored by KeycloakBackend)
 JWT_ACCESS_TOKEN_LIFETIME_MINUTES = int(

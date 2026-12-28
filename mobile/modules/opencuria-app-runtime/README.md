@@ -47,8 +47,9 @@ data and draws the Android Apps widget.
   a new `desktop_auth` cookie from a ticket whenever it opens (iOS: in its own
   data store) and clears the shared store when it closes.
 - **Workspace backends:** `AppGateway` rewrites `http://<process>.opencuria.local[:port]`
-  to the API gateway and adds the session token, which the app never sees. Android
-  routes clients created through `OkHttpClientProvider` only.
+  to the API gateway and adds the session token, which neither the app nor a server a
+  process redirects to sees. Android routes clients created through
+  `OkHttpClientProvider` only.
 - **App companion** (`AppCompanion`): shaking, a three-finger long press or the
   draggable menu button (`AppMenuTriggers`, `AppMenuButton`; never all off) show a
   surface of OpenCuria's own React instance (`OpenCuriaAppCompanion`) in a layer

@@ -30,7 +30,7 @@ from apps.runners.realtime.desktop_stream import (
     ServerEvent,
 )
 from common.exceptions import ServiceUnavailableError
-from common.session_watch import announce_ended_session
+from common.session_watch import announce_changed_sharing, announce_ended_session
 from common.tickets import DESKTOP_TICKETS, EntryGrant
 from tests.apps.accounts.factories import login_grant
 from tests.apps.runners.factories import create_member, create_user, take_away
@@ -77,19 +77,29 @@ def pinned_client(monkeypatch) -> dict[str, bytes]:
     return files
 
 
-def _authorize(monkeypatch) -> AsyncMock:
-    """Admit the viewer; return whether its session lasts."""
-    lasts = AsyncMock(return_value=True)
-    monkeypatch.setattr("apps.runners.realtime.desktop_proxy.grant_lasts", lasts)
+@dataclass(frozen=True)
+class _Admission:
+    """Whether the viewer's session lasts and its user may use the workspace."""
+
+    session: AsyncMock
+    access: AsyncMock
+
+
+def _authorize(monkeypatch) -> _Admission:
+    """Admit the viewer; return what may end that."""
+    admission = _Admission(AsyncMock(return_value=True), AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        "apps.runners.realtime.desktop_proxy.grant_lasts", admission.session
+    )
     monkeypatch.setattr(
         "apps.runners.realtime.desktop_proxy._user_can_access_workspace",
-        AsyncMock(return_value=True),
+        admission.access,
     )
     monkeypatch.setattr(
         "apps.runners.realtime.desktop_proxy._get_desktop_proxy_target",
         AsyncMock(return_value=TARGET),
     )
-    return lasts
+    return admission
 
 
 def _runner_sio(monkeypatch, answer) -> AsyncMock:
@@ -557,6 +567,42 @@ async def test_proxy_vnc_html_injects_idle_guard(monkeypatch, pinned_client):
     assert header_map[b"cache-control"] == b"no-store"
 
 
+@pytest.mark.parametrize("path", ["/vnc.html", "/index.html"])
+async def test_only_the_scripts_of_a_viewer_page_run(monkeypatch, settings, path):
+    """The clients write what a workspace sends as HTML, on the web app's origin."""
+    settings.PUBLIC_URL = "https://app.test"
+    settings.CSRF_TRUSTED_ORIGINS = []
+    page = b"<html><head><script src=a.js></script></head><body>kasm</body></html>"
+    digest = hashlib.sha256(page).hexdigest()
+    monkeypatch.setattr(
+        kasmvnc_client,
+        "client_files",
+        lambda client=kasmvnc_client.KASMVNC: {path[1:]: digest},
+    )
+    _authorize(monkeypatch)
+    _runner_sio(monkeypatch, _runner_answer(page))
+
+    first, second = [
+        await _call_http(_scope(str(uuid.uuid4()), path)) for _ in range(2)
+    ]
+
+    policy = first.headers[b"content-security-policy"].decode()
+    directives = dict(
+        directive.strip().split(" ", 1) for directive in policy.split(";")
+    )
+    sources = directives["script-src"].split()
+    nonce = sources[0].removeprefix("'nonce-").removesuffix("'")
+    # Neither inline handlers nor scripts of the platform's own origin run.
+    assert sources[1:] == ["'strict-dynamic'", "'wasm-unsafe-eval'"]
+    assert first.body.count(b"<script") == 2
+    assert first.body.count(f'<script nonce="{nonce}"'.encode()) == 2
+    assert policy != second.headers[b"content-security-policy"].decode()
+    assert first.headers[b"cache-control"] == b"no-store"
+    for name in ("object-src", "frame-src", "base-uri", "form-action"):
+        assert directives[name] == "'none'"
+    assert directives["frame-ancestors"] == "'self' https://app.test"
+
+
 async def test_windows_desktops_serve_only_the_pinned_novnc_client(monkeypatch):
     """QEMU displays (Windows) use upstream noVNC; Kasm files are never served."""
     novnc = {
@@ -637,9 +683,11 @@ async def test_tickets_and_cookies_end_with_their_login_session(monkeypatch, use
     assert await status(with_cookie(other_device)) is None
 
 
-async def test_the_vnc_stream_closes_when_its_session_ends(monkeypatch):
+@pytest.mark.parametrize("ends", ["session", "access"])
+async def test_the_vnc_stream_closes_when_its_session_or_access_ends(monkeypatch, ends):
+    """The stream also goes without the viewer parameters that renew a lease."""
     workspace_id = str(uuid.uuid4())
-    lasts = _authorize(monkeypatch)
+    admission = _authorize(monkeypatch)
     accepted = asyncio.Event()
 
     async def proxy_websocket(scope, receive, send, target) -> None:
@@ -665,8 +713,12 @@ async def test_the_vnc_stream_closes_when_its_session_ends(monkeypatch):
     )
     await asyncio.wait_for(accepted.wait(), 5)
 
-    lasts.return_value = False
-    announce_ended_session(GRANT.user_id)
+    if ends == "session":
+        admission.session.return_value = False
+        announce_ended_session(GRANT.user_id)
+    else:
+        admission.access.return_value = False
+        announce_changed_sharing(workspace_id)
     await asyncio.wait_for(viewer, 5)
 
     assert sent == [

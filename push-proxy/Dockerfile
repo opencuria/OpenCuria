@@ -13,6 +13,11 @@ RUN pip install --no-cache-dir -r requirements.txt \
   && python -m compileall -q -x 'site-packages|ensurepip|idlelib|lib2to3' \
     /usr/local/lib/python3.12
 
+# Fixes Debian published after the base image was built. CI passes the day, so that
+# no cached layer keeps older packages.
+ARG PACKAGES_AS_OF
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+
 COPY push_proxy ./push_proxy
 # Readable for the unprivileged user whatever the build host's umask. UID/GID
 # 10001 own the provider keys mounted at /run/secrets.

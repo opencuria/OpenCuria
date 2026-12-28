@@ -34,5 +34,8 @@ purifier.addHook('uponSanitizeAttribute', (_node, event) => {
 
 /** The elements of `html` (rendered markdown) that are safe to show in the app. */
 export function sanitizeMarkdownHtml(html: string): DocumentFragment {
-  return purifier.sanitize(html, { ...CONFIG, RETURN_DOM_FRAGMENT: true })
+  return (
+    purifier.sanitize(html, { ...CONFIG, RETURN_DOM_FRAGMENT: true }) ??
+    document.createDocumentFragment()
+  )
 }

@@ -14,3 +14,9 @@ class OAuthServerConfig(AppConfig):
     name = "apps.oauth_server"
     verbose_name = "OAuth server"
     default_auto_field = "django.db.models.BigAutoField"
+
+    def ready(self) -> None:
+        """End connected apps when their user recovers the account."""
+        from apps.oauth_server import signals
+
+        signals.connect()

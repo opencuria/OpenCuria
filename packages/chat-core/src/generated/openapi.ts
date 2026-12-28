@@ -372,7 +372,9 @@ export interface paths {
         put?: never;
         /**
          * Set a new password through a reset link
-         * @description Set a new password, end the link and sign out every device.
+         * @description Set a new password, end the link and all access from before.
+         *
+         *     Every device is signed out; API keys and connected apps stop working.
          *
          *     The account's failed logins are forgotten, so it can sign in right away.
          */

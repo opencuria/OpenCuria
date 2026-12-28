@@ -123,10 +123,10 @@ describe("in order", { shuffle: false }, () => {
 
   it("fails a test given any truthy fails mark while its file is collected", async () => {
     const run = await vitestRun({
-      "collected.test.mjs": `import { getCurrentSuite } from "vitest/suite";
+      "collected.test.mjs": `import { TestRunner } from "vitest";
 ${PASSING}
 it("is marked while collected", () => { expect(1).toBe(2); });
-Object.assign(getCurrentSuite().tasks.at(-1), { fails: 1 });
+Object.assign(TestRunner.getCurrentSuite().tasks.at(-1), { fails: 1 });
 `,
     });
     expect(run.failed).toBe(true);
@@ -176,21 +176,21 @@ it("needs a desktop", (context) => { context.skip(!process.env.PROBE_DESKTOP, "n
     const run = await vitestRun({
       "swapped.test.mjs": `${PASSING}
 it("is swapped", () => { expect(1).toBe(2); });
-beforeAll((file) => {
+beforeAll(({}, file) => {
   const index = file.tasks.findIndex((task) => task.name === "is swapped");
   file.tasks[index] = { ...file.tasks[index], fails: true };
 });
 `,
       "quiet.test.mjs": `${PASSING}
 it("is swapped quietly", () => { expect(1).toBe(2); });
-beforeAll((file) => {
+beforeAll(({}, file) => {
   const index = file.tasks.findIndex((task) => task.name === "is swapped quietly");
   Reflect.set(file.tasks, index, { ...file.tasks[index], fails: true });
 });
 `,
       "reassigned.test.mjs": `describe("a suite", () => {
   it("is swapped", () => { expect(1).toBe(2); });
-  beforeAll((suite) => {
+  beforeAll(({}, suite) => {
     suite.tasks = suite.tasks.map((task) => ({ ...task, fails: true }));
   });
 });

@@ -1,4 +1,4 @@
-"""Credential deletions are blocked while a workspace plugin still requires them."""
+"""Credentials that workspace plugins require stay; removed members' connections end."""
 
 from __future__ import annotations
 
@@ -69,6 +69,23 @@ def test_unattached_credentials_are_never_blocked(required_credential):
         signals.block_deleting_required_plugin_credentials(credential=credential) == []
     )
     assert collect_deletion_blockers(credential, org_id=org.id) == []
+
+
+@pytest.mark.parametrize("removed", ["membership", "user", "organization"])
+def test_a_removed_member_s_connections_read_their_access_after_the_commit(
+    monkeypatch, django_capture_on_commit_callbacks, removed
+):
+    told: list[int] = []
+    monkeypatch.setattr(signals, "announce_ended_session", told.append)
+    membership = make_caller(make_org()).user.memberships.get()
+    user_id = membership.user_id
+    target = membership if removed == "membership" else getattr(membership, removed)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        target.delete()
+        assert told == []
+
+    assert told == [user_id]
 
 
 def test_connecting_twice_registers_the_guard_once(required_credential):

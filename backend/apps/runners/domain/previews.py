@@ -141,6 +141,19 @@ class PreviewSettings:
             return None
         return parse_label(host[: -len(self.domain) - 1])
 
+    def claims(self, host: str) -> bool:
+        """Whether nothing but previews answers at a ``Host`` header.
+
+        So does a preview port under any name: ``localhost:<port>`` is not
+        OpenCuria's API or admin.
+        """
+        if self.match(host) is not None:
+            return True
+        _, colon, port = host.strip().rpartition(":")
+        if self.mode is not PreviewMode.PORTS or not colon or not port.isdecimal():
+            return False
+        return int(port) in self.ports
+
     def match_name(self, name: str) -> PreviewRef | None:
         """Return the preview a certificate for host *name* would serve.
 

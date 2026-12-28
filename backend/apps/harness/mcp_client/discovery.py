@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from typing_extensions import override
 
 from apps.harness.json_types import is_array
+from apps.harness.permissions.approvals import Approval
 from apps.harness.tool_names import TOOL_NAME_RE, mcp_tool_name
 from apps.harness.tools.base import Tool, ToolContext, ToolError, ToolResult
 
@@ -96,8 +97,8 @@ class McpToolConnection(Protocol):
         """The server's stored tool policy."""
         ...
 
-    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
-        """Why calling *tool* with *arguments* needs the user's approval."""
+    async def approval(self, tool: str, arguments: dict[str, Any]) -> Approval | None:
+        """Return what the user must approve before *tool* gets *arguments*."""
         ...
 
     async def call_tool(self, original_name: str, args: dict[str, Any]) -> ToolResult:
@@ -170,9 +171,9 @@ class McpTool(Tool[_AllowExtraArgs]):
         self.execution_tool = tool.name in policy.execution_tools
 
     @override
-    async def approval_reason(self, args: dict[str, Any]) -> str | None:
+    async def approval(self, args: dict[str, Any]) -> Approval | None:
         """Ask the server whether this call needs the user's approval."""
-        return await self._connection.approval_reason(self.original_name, args)
+        return await self._connection.approval(self.original_name, args)
 
     @override
     def title(self, args: _AllowExtraArgs, /) -> str:

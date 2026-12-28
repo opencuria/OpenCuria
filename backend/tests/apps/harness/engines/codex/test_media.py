@@ -96,7 +96,7 @@ async def test_pdf_timeout_and_cancellation_reap_parser(
         created.set()
         return process
 
-    monkeypatch.setattr(media.asyncio, "create_subprocess_exec", start)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", start)
     task = asyncio.create_task(media.dynamic_content([file_part(pdf_bytes())]))
     await created.wait()
     if cancel:

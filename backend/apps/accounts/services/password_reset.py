@@ -2,23 +2,29 @@
 
 Users who forgot their password get the link by email (only on instances
 that send email); organization admins can hand a member one to copy
-(``apps.organizations``). Setting the password ends the link, every other
-link of the account and every session on every device.
+(``apps.organizations``), which works as long as they may reset the account.
+Setting the password ends the link, every other link of the account, every
+session on every device, every API key and every connected app: someone else
+may have chosen the old password, or registered the account.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.core import signing
+from django.db import transaction
 from django.utils import timezone
 from django.utils.crypto import constant_time_compare, salted_hmac
 
+from apps.accounts.events import publish_password_reset
 from apps.accounts.models import User
 from apps.accounts.repositories import UserRepository
 from apps.accounts.services.account import AccountService, has_password
+from apps.accounts.services.api_keys import APIKeyService
 from common.exceptions import LinkInvalidError
 from common.mail import ActionEmail, EmailNotSentError, email_enabled, send_email_later
 
@@ -47,20 +53,50 @@ def _state(user: User) -> str:
     return salted_hmac(_SALT, value, algorithm="sha256").hexdigest()[:32]
 
 
+#: Whether the user with this ID may (still) reset the given account's password.
+ResetAuthority = Callable[[int, User], bool]
+
+
+class _Registration:
+    """The process-wide authority on admins' links, installed once at app start."""
+
+    def __init__(self) -> None:
+        self.authority: ResetAuthority | None = None
+
+
+_registration = _Registration()
+
+
+def register_reset_authority(authority: ResetAuthority) -> None:
+    """Install the check every use of an admin's link has to pass."""
+    _registration.authority = authority
+
+
+def _may_reset(issuer_id: int, user: User) -> bool:
+    authority = _registration.authority
+    return authority is not None and authority(issuer_id, user)
+
+
 class PasswordResetService:
     """Issue password reset links and set passwords through them."""
 
-    def link(self, user: User, lifetime: timedelta) -> ResetLink:
+    def link(
+        self, user: User, lifetime: timedelta, *, issuer: User | None = None
+    ) -> ResetLink:
         """Return a reset link for *user* that works for *lifetime*.
+
+        The link of an *issuer*, an admin, ends with their right to reset
+        the account.
 
         Raises:
             ConflictError: The account has no local password (SSO only).
         """
         AccountService.require_password(user)
         expires_at = timezone.now() + lifetime
-        token = signing.dumps(
-            [user.pk, int(expires_at.timestamp()), _state(user)], salt=_SALT
-        )
+        payload = [user.pk, int(expires_at.timestamp()), _state(user)]
+        if issuer is not None:
+            payload.append(issuer.pk)
+        token = signing.dumps(payload, salt=_SALT)
         return ResetLink(
             url=f"{settings.PUBLIC_URL}/reset-password/{token}", expires_at=expires_at
         )
@@ -92,7 +128,8 @@ class PasswordResetService:
                     ),
                     (
                         "Choose a new password with the link below. It works "
-                        "once, for one hour, and signs you out on every device."
+                        "once, for one hour, signs you out on every device and "
+                        "ends your API keys and connected apps."
                     ),
                 ),
                 action_label="Reset password",
@@ -110,14 +147,18 @@ class PasswordResetService:
         """Return the active user a still-valid *token* resets.
 
         Raises:
-            LinkInvalidError: The token is forged, used up or expired.
+            LinkInvalidError: The token is forged, used up or expired, or its
+                issuer may no longer reset the account.
         """
+        issuer_id: int | None = None
         try:
             payload: object = signing.loads(token, salt=_SALT)
         except signing.BadSignature:
             raise LinkInvalidError from None
         match payload:
             case [int(user_id), int(expires), str(state)]:
+                pass
+            case [int(user_id), int(expires), str(state), int(issuer_id)]:
                 pass
             case _:
                 raise LinkInvalidError
@@ -128,12 +169,13 @@ class PasswordResetService:
             user is None
             or not user.is_active
             or not constant_time_compare(state, _state(user))
+            or (issuer_id is not None and not _may_reset(issuer_id, user))
         ):
             raise LinkInvalidError
         return user
 
     def reset(self, token: str, new_password: str) -> User:
-        """Set *new_password* through *token*, ending it and every session.
+        """Set *new_password* through *token* and end all access of before.
 
         Raises:
             LinkInvalidError: The token is forged, used up or expired.
@@ -141,5 +183,8 @@ class PasswordResetService:
             InvalidRequestError: The password breaks the password rules.
         """
         user = self.user_of(token)
-        AccountService().change_password(user, new_password)
+        with transaction.atomic():
+            AccountService().change_password(user, new_password)
+            APIKeyService().revoke_all(user)
+            publish_password_reset(user)
         return user

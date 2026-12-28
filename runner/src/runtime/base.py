@@ -31,6 +31,9 @@ from .managed_process import (
 #: more fails the command instead of growing runner memory.
 PROBE_OUTPUT_LIMIT = 64 * 1024
 COMMAND_OUTPUT_LIMIT = 1024 * 1024
+#: Longest wait (seconds) for one guest's answer to the periodic observation; a
+#: guest may accept a command and never answer it.
+OBSERVATION_TIMEOUT = 10
 #: Desktop clipboard text read back from a guest.
 CLIPBOARD_OUTPUT_LIMIT = 2 * 1024 * 1024
 

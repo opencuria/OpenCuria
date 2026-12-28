@@ -17,6 +17,11 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && python -m compileall -q -x 'site-packages|ensurepip|idlelib|lib2to3' \
         /usr/local/lib/python3.12
 
+# Fixes Debian published after the base image was built. CI passes the day, so that
+# no cached layer keeps older packages.
+ARG PACKAGES_AS_OF
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+
 COPY manage.py entrypoint.sh ./
 COPY common ./common
 COPY config ./config

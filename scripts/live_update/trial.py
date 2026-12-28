@@ -26,6 +26,7 @@ from live_update.load import Load, once, pauses, said, wrong_calls, wrong_words
 from live_update.machine import SERVER, Gauge, Guest, Server, State, memory_in_use
 from live_update.model.script import Call, Script, Step
 from live_update.releases import Workshop
+from live_update.restore import FirstRuns, check_backup
 from live_update.screen import Screen
 from live_update.tools import Chance, Stopwatch, ask, expect, wait_for
 from live_update.user import ENGINES, User
@@ -56,8 +57,10 @@ class Trial:
         self._recorder.open()
         self._install()
         self._workspace()
-        self._first_runs()
+        first = self._first_runs()
         self._update()
+        with self.watch("restore the database backup in isolation"):
+            check_backup(DIRECTORY, self.old, following(self.old), first)
         if failures:
             parts = (self.workshop, self.installation, self.user, self._load)
             Failures(*parts, self.watch, self.chance).run()
@@ -111,17 +114,21 @@ class Trial:
         self.guest = Guest(workspace)
         say(f"The guest: {self.guest.memory()} MB")
 
-    def _first_runs(self) -> None:
+    def _first_runs(self) -> FirstRuns:
         """Let every engine do something once: this installs its program, too."""
+        sessions: list[str] = []
         screen = Screen(self.api, self.user.workspace)
         screen.open()
         with self.watch("a first run of every engine"):
             for engine in ENGINES:
                 key = f"first-{engine}"
                 script = Script(key, (Step(calls=(Call("effect", key),)), Step()))
-                self._first(screen, self.user.chat(engine, script), script)
+                session = self.user.chat(engine, script)
+                self._first(screen, session, script)
+                sessions.append(session)
         screen.close()
         expect(not screen.problems, "everything on the screen", screen.problems)
+        return FirstRuns(self.user.workspace, tuple(sessions))
 
     def _first(self, screen: Screen, session: str, script: Script) -> None:
         def look() -> bool:

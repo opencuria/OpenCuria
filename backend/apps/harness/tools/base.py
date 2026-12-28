@@ -26,6 +26,7 @@ from apps.harness.access.base import (
 )
 from apps.harness.access.guest import guest_of
 from apps.harness.constants import DEFAULT_MAX_DEPTH
+from apps.harness.permissions.approvals import Approval
 from apps.harness.providers.base import ToolSchema
 from apps.harness.redaction import secret_variants, strip_secrets, strip_secrets_deep
 
@@ -181,11 +182,11 @@ class Tool(abc.ABC, Generic[ArgsT]):
         """
         return self.args_schema.model_json_schema()
 
-    async def approval_reason(self, args: dict[str, Any]) -> str | None:
-        """Return why this call needs the user's approval, or None.
+    async def approval(self, args: dict[str, Any]) -> Approval | None:
+        """Return what the user must approve before this call, or None.
 
-        A reason turns an allowed call into an ``ask`` in every engine;
-        denials still win. Default: no extra approval.
+        It turns an allowed call into an ``ask`` in every engine; denials
+        still win. Default: no extra approval.
         """
 
     def coerce_args(self, args: BaseModel | dict[str, Any]) -> ArgsT:

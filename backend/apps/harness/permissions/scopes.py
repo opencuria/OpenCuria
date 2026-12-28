@@ -9,11 +9,15 @@ from django.utils.crypto import salted_hmac
 
 MAX_PERMISSION_PATTERN_LENGTH = 1024
 _SCOPE_MARKER = " [action-scope:v1:"
+_WILDCARD = re.compile(r"[*?\[]")
 _SCOPE_SUFFIX = re.compile(r" \[action-scope:v1:([0-9a-f]{64})\]$")
 
 
 def permission_scope(raw_action: str, display_action: str) -> str:
     """Build a safe persisted action, fingerprinting redacted or long actions.
+
+    So is one with wildcards: a grant for ``rm *`` covers that command, not
+    every other one its pattern matches.
 
     Raw action text is never returned or persisted when it differs from its
     display projection. Its HMAC uses a key derived from the deployment key
@@ -26,8 +30,8 @@ def permission_scope(raw_action: str, display_action: str) -> str:
     needs_fingerprint = (
         raw != display
         or len(display) > MAX_PERMISSION_PATTERN_LENGTH
-        or _SCOPE_MARKER in display
-        or display.endswith("[redacted]")
+        # Its bracket also stands for "[redacted]" and for a planted fingerprint.
+        or _WILDCARD.search(display) is not None
     )
     if not needs_fingerprint:
         return display

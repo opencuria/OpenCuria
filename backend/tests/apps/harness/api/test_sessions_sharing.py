@@ -10,7 +10,10 @@ import pytest
 from apps.accounts.models import APIKeyPermission
 from apps.harness.api import conversations as conversations_api
 from apps.harness.api import sessions as sessions_api
-from apps.harness.models.sessions import HarnessSession
+from apps.harness.models.interactions import QuestionRequest
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.permissions.models import PermissionRequest
+from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.runners.models.workspaces import Workspace
 from common.workspace_sharing import WorkspaceSharing
 from tests.apps.harness.support.helpers import api_client, create_session
@@ -23,6 +26,7 @@ READ_RUN = [
     APIKeyPermission.HARNESS_READ.value,
     APIKeyPermission.HARNESS_RUN.value,
 ]
+GATES = [APIKeyPermission.HARNESS_PERMISSIONS.value]
 
 
 def share(setup: dict[str, Any], sharing: WorkspaceSharing) -> None:
@@ -121,3 +125,53 @@ def test_managers_and_the_owner_delete_any_chat_of_the_workspace(
     by_owner = owner.delete(f"/api/v1/harness/sessions/{theirs.id}")
     assert by_owner.status_code == 204
     assert not HarnessSession.objects.filter(workspace=api_setup["owned"]).exists()
+
+
+@pytest.mark.parametrize(
+    ("kind", "answer", "decision"),
+    [
+        ("permissions", {"response": "always"}, "approved"),
+        ("questions", {"answers": ["yes"]}, "answered"),
+    ],
+)
+def test_only_the_member_whose_run_asks_answers_it(
+    api_setup, fake_harness_service, kind, answer, decision
+):
+    """The run works with that member's rights, whoever else uses the chat."""
+    share(api_setup, WorkspaceSharing.MANAGE)
+    chat = create_session(api_setup["owned"], created_by_id=api_setup["owner"].id)
+    message = HarnessMessage.objects.create(session=chat, role="assistant")
+    HarnessRunRepository.create_attempt(
+        session_id=chat.id,
+        assistant_message_id=message.id,
+        user_id=api_setup["stranger"].id,
+    )
+    gate: PermissionRequest | QuestionRequest
+    asked = {
+        "organization_id": api_setup["org"].id,
+        "workspace_id": api_setup["owned"].id,
+        "session_id": chat.id,
+        "message_id": message.id,
+    }
+    if kind == "permissions":
+        gate = PermissionRequest.objects.create(**asked, tool="bash", pattern="ls")
+    else:
+        gate = QuestionRequest.objects.create(**asked, questions=[{"question": "?"}])
+
+    def respond(user):
+        return api_client(user=user, org=api_setup["org"], permissions=GATES).post(
+            f"/api/v1/harness/sessions/{chat.id}/{kind}/{gate.id}",
+            data=json.dumps(answer),
+            content_type="application/json",
+        )
+
+    # Not even the chat's starter, who owns the workspace.
+    refused = respond(api_setup["owner"])
+    assert refused.status_code == 403
+    assert "started this run" in refused.json()["detail"]
+    gate.refresh_from_db()
+    assert gate.status == "pending"
+
+    assert respond(api_setup["stranger"]).status_code == 200
+    gate.refresh_from_db()
+    assert gate.status == decision

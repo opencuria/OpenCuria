@@ -22,6 +22,7 @@ from common.public_egress import (
 )
 
 from .discovery import McpServerHealthError
+from .http_messages import limit_messages
 from .workspace_http import (
     HttpClientFactory,
     parse_mcp_http_url,
@@ -81,7 +82,7 @@ class _PinnedOriginTransport(httpx.AsyncBaseTransport):
             raise httpx.ConnectError(
                 f"MCP HTTP request escapes pinned origin {self._origin}"
             )
-        return await self._inner.handle_async_request(request)
+        return limit_messages(await self._inner.handle_async_request(request))
 
     @override
     async def aclose(self) -> None:

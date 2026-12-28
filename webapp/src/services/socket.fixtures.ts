@@ -1,13 +1,13 @@
 /** A Socket.IO client socket on which a test plays the server. */
-import { vi } from 'vitest'
+import { vi, type Mock } from 'vitest'
 
 export interface MockSocket {
   connected: boolean
   on: ReturnType<typeof vi.fn>
   off: ReturnType<typeof vi.fn>
   emit: ReturnType<typeof vi.fn>
-  connect: ReturnType<typeof vi.fn>
-  disconnect: ReturnType<typeof vi.fn>
+  connect: Mock<() => void>
+  disconnect: Mock<() => void>
   /** Deliver a server event. */
   trigger: (event: string, data?: unknown) => void
 }

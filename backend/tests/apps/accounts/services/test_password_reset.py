@@ -10,11 +10,15 @@ from django.core import signing
 from django.utils import timezone
 from pytest_django.fixtures import Settings
 
+from apps.accounts.events import on_password_reset, password_reset
 from apps.accounts.models import LoginSession, User
+from apps.accounts.services import password_reset as password_reset_module
+from apps.accounts.services.api_keys import APIKeyService
 from apps.accounts.services.password_reset import (
     ADMIN_LINK_LIFETIME,
     EMAIL_LINK_LIFETIME,
     PasswordResetService,
+    register_reset_authority,
 )
 from common.exceptions import ConflictError, InvalidRequestError, LinkInvalidError
 from common.mail import EmailNotSentError
@@ -71,6 +75,73 @@ def test_a_link_sets_the_password_once_and_ends_every_session(user: User) -> Non
             PasswordResetService().reset(used, "yet-another-passphrase-7")
 
 
+def test_a_reset_leaves_nobody_else_in_the_account(user: User) -> None:
+    """Whoever registered the address first may have left themselves a key."""
+    other = create_user(email="other@example.com")
+    _, key = APIKeyService().create_key(
+        user=user, name="planted", expires_at=None, permissions=None
+    )
+    _, foreign = APIKeyService().create_key(
+        user=other, name="kept", expires_at=None, permissions=None
+    )
+    recovered: list[User] = []
+
+    def receive(*, user: User, **_signal: object) -> None:
+        recovered.append(user)
+
+    on_password_reset(receive)
+    try:
+        token = token_of(PasswordResetService().link(user, EMAIL_LINK_LIFETIME).url)
+        PasswordResetService().reset(token, NEW_PASSWORD)
+    finally:
+        password_reset.disconnect(receive)
+
+    assert APIKeyService().authenticate(key) is None
+    assert APIKeyService().authenticate(foreign) is not None
+    assert recovered == [user]
+
+
+def test_a_reset_that_leaves_access_behind_does_not_happen(user: User) -> None:
+    def fail(**_signal: object) -> None:
+        raise RuntimeError("database is locked")
+
+    token = token_of(PasswordResetService().link(user, EMAIL_LINK_LIFETIME).url)
+    on_password_reset(fail)
+    try:
+        with pytest.raises(RuntimeError):
+            PasswordResetService().reset(token, NEW_PASSWORD)
+    finally:
+        password_reset.disconnect(fail)
+
+    assert User.objects.get(pk=user.pk).check_password("old-password-value")
+    assert PasswordResetService().user_of(token) == user
+
+
+def test_an_admins_link_asks_whether_they_still_may(
+    user: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    issuer = create_user(email="admin@example.com")
+    asked: list[tuple[int, User]] = []
+    allowed = True
+
+    def authority(issuer_id: int, target: User) -> bool:
+        asked.append((issuer_id, target))
+        return allowed
+
+    registration = password_reset_module._Registration()
+    monkeypatch.setattr(password_reset_module, "_registration", registration)
+    link = PasswordResetService().link(user, ADMIN_LINK_LIFETIME, issuer=issuer)
+    with pytest.raises(LinkInvalidError):
+        PasswordResetService().user_of(token_of(link.url))
+
+    register_reset_authority(authority)
+    assert PasswordResetService().user_of(token_of(link.url)) == user
+    assert asked == [(issuer.pk, user)]
+    allowed = False
+    with pytest.raises(LinkInvalidError):
+        PasswordResetService().reset(token_of(link.url), NEW_PASSWORD)
+
+
 def test_expired_links_stop_working(user: User) -> None:
     token = token_of(PasswordResetService().link(user, timedelta(seconds=-1)).url)
 
@@ -86,6 +157,8 @@ def test_expired_links_stop_working(user: User) -> None:
         "not-a-list",
         [1, 2],
         ["1", 2, "state"],
+        [1, 2, "state", "1"],
+        [1, 2, "state", 1, 1],
     ],
 )
 def test_forged_and_malformed_tokens_are_invalid(user: User, payload: object) -> None:

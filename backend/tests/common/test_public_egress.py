@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import gzip
 import ipaddress
 import ssl
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpcore
@@ -136,14 +138,18 @@ def test_unusable_resolver_answers_fail_closed(
         resolve_public_addresses("odd.example", 443)
 
 
-@pytest.fixture
-def host_echo_server() -> Iterator[int]:
-    """Serve on 127.0.0.1 and answer with the request's Host header."""
+@contextmanager
+def _serving(
+    answer: Callable[[BaseHTTPRequestHandler], tuple[bytes, dict[str, str]]],
+) -> Generator[int]:
+    """Serve on 127.0.0.1 what *answer* returns: the body and more headers."""
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            body = (self.headers.get("Host") or "").encode()
+            body, headers = answer(self)
             self.send_response(200)
+            for name, value in headers.items():
+                self.send_header(name, value)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -161,6 +167,36 @@ def host_echo_server() -> Iterator[int]:
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
+
+
+@pytest.fixture
+def host_echo_server() -> Iterator[int]:
+    """Answer with the request's Host header."""
+    with _serving(lambda request: ((request.headers["Host"] or "").encode(), {})) as p:
+        yield p
+
+
+@pytest.fixture
+def twice_compressed_server() -> Iterator[int]:
+    """Answer with a body that is compressed twice."""
+    body = gzip.compress(gzip.compress(b"text"))
+    with _serving(lambda _request: (body, {"Content-Encoding": "gzip, gzip"})) as p:
+        yield p
+
+
+async def test_transports_decode_bodies_in_steps(twice_compressed_server: int) -> None:
+    """Else a few hundred bytes unpack to gigabytes before a reader counts them."""
+    url = f"http://pinned.test:{twice_compressed_server}/"
+    pin = ("pinned.test", ("127.0.0.1",))
+
+    async with httpx.AsyncClient(transport=async_pinned_transport(*pin)) as client:
+        with pytest.raises(httpx.DecodingError, match="compressed more than once"):
+            await client.get(url)
+    with (
+        httpx.Client(transport=pinned_transport(*pin)) as client,
+        pytest.raises(httpx.DecodingError, match="compressed more than once"),
+    ):
+        client.get(url)
 
 
 async def test_async_transport_connects_to_the_checked_address_only(

@@ -256,6 +256,12 @@ async def test_a_subagent_that_works_keeps_its_parent(office: Office) -> None:
 # -- what the user asks for while a run moves
 
 
+async def _user_of(chat: HarnessSession) -> int | None:
+    """Return who started the chat's run."""
+    run = await HarnessRun.objects.aget(session=chat)
+    return run.initiated_by_id
+
+
 async def _control(worker: Worker, chat: HarnessSession, what: str) -> None:
     """Carry out a control request like the worker's command lane."""
     async with worker.handovers.attending(chat.id):
@@ -264,7 +270,7 @@ async def _control(worker: Worker, chat: HarnessSession, what: str) -> None:
         elif what == "delete":
             await worker.service.delete_session(chat.id)
         else:
-            await worker.service.steer_run(chat, "more")
+            await worker.service.steer_run(chat, "more", user_id=await _user_of(chat))
 
 
 @pytest.mark.parametrize("stopping", [False, True], ids=["serving", "stopping"])
@@ -343,8 +349,9 @@ async def test_a_steer_the_run_did_not_take_travels_and_can_be_withdrawn(
     old = await office.open()
     chat = await office.begin(old, "prompt", [question("which?")])
     asked = await pending_question(chat)
-    kept = await old.service.steer_run(chat, "kept")
-    withdrawn = await old.service.steer_run(chat, "withdrawn")
+    sender = await _user_of(chat)
+    kept = await old.service.steer_run(chat, "kept", user_id=sender)
+    withdrawn = await old.service.steer_run(chat, "withdrawn", user_id=sender)
     new = await _move(office, old)
     pending = new.service.list_pending_steers(chat.id)
     assert [steer.content for steer in pending] == ["kept", "withdrawn"]

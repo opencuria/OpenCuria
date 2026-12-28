@@ -161,7 +161,9 @@ relevant to your change:
 # at the repository root
 push-proxy/.venv/bin/ruff check scripts && push-proxy/.venv/bin/ruff format --check scripts
 (cd scripts && ../push-proxy/.venv/bin/pyright --pythonpath ../push-proxy/.venv/bin/python)
-push-proxy/.venv/bin/python -m pytest scripts -n 2 -q   # needs oasdiff 1.46.0 (.github/actions/oasdiff)
+report=$(mktemp)  # needs gh and oasdiff 1.46.0 (.github/actions/oasdiff)
+push-proxy/.venv/bin/python -m pytest scripts -n 2 -q --junitxml="$report"
+(cd scripts && python3 -m repo_rules.test_skips scripts "$report")
 (cd scripts && python3 -m repo_rules.compatibility)   # what older versions still need, and until when
 (cd scripts && python3 -m contracts)                  # contracts vs the last release; needs oasdiff
 (cd scripts && python3 -m release.mixed_versions)     # runner and worker of earlier releases with this backend
@@ -178,8 +180,8 @@ backend/.venv/bin/python scripts/contracts/realtime.py --check
 node mobile/scripts/sync-app-runtime.mjs --check
 sudo scripts/test-install.sh   # install.sh, against stubs in a private namespace
 (cd scripts && sudo python3 -m live_update --throwaway)   # updates and failures under load, see below; only on a throwaway machine
-npm audit --package-lock-only --audit-level=critical
-python3 scripts/check_python_critical_vulns.py <p>/requirements.txt <p>/requirements-dev.txt  # pip-audit==2.10.1; runner/*.lock too
+npm audit --package-lock-only --audit-level=high
+PYTHONPATH=scripts python3 -m repo_rules.python_audit --reports /tmp/opencuria-audits <p>/requirements.txt <p>/requirements-dev.txt  # pip-audit==2.10.1; runner/*.lock too
 scripts/lock-runner.sh         # after a change of runner/requirements*.txt: what runner hosts install (--upgrade: newer versions)
 npm run test:mutation          # nightly, like each Python project's README command
 # Android native modules: mobile/README.md

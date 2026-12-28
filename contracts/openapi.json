@@ -15598,7 +15598,7 @@
     },
     "/api/v1/auth/password/reset/": {
       "post": {
-        "description": "Set a new password, end the link and sign out every device.\n\nThe account's failed logins are forgotten, so it can sign in right away.",
+        "description": "Set a new password, end the link and all access from before.\n\nEvery device is signed out; API keys and connected apps stop working.\n\nThe account's failed logins are forgotten, so it can sign in right away.",
         "operationId": "apps_accounts_api_reset_password",
         "parameters": [],
         "requestBody": {

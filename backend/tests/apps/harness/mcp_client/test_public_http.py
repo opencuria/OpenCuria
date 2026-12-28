@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from apps.harness.mcp_client import public_http
+from apps.harness.mcp_client import http_messages, public_http
 from apps.harness.mcp_client.discovery import McpServerHealthError
 from apps.harness.mcp_client.public_http import (
     PublicEndpointError,
@@ -83,6 +83,20 @@ async def test_clients_follow_no_redirects_and_read_no_environment() -> None:
         assert default.timeout == httpx.Timeout(30.0, read=300.0)
         assert given.timeout == timeout
         assert default.cookies is not given.cookies
+
+
+async def test_a_server_cannot_send_endless_messages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(http_messages, "MAX_MESSAGE_BYTES", 100)
+    answer = httpx.MockTransport(lambda _request: httpx.Response(200, text="[" * 101))
+    monkeypatch.setattr(
+        public_http, "async_pinned_transport", lambda *_pin, **_options: answer
+    )
+
+    async with build_public_http_client(ORIGIN) as client:
+        with pytest.raises(httpx.ReadError, match="message is too large"):
+            await client.get("https://mcp.example/mcp")
 
 
 async def test_oauth_clients_carry_the_auth_and_the_given_timeout() -> None:

@@ -161,6 +161,22 @@ async def test_preview_hosts_go_to_the_preview_ingress_before_any_path(
     assert calls == [(app, "/api/v1/workspaces/")]
 
 
+async def test_a_preview_port_serves_no_admin_under_another_name(
+    calls: Recorded, monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    """Preview ports are open to everyone, the admin only behind the gateway."""
+    settings.PUBLIC_URL = "http://10.0.0.5"
+    settings.PREVIEW_DOMAIN = ""
+    settings.PREVIEW_PORTS = "8100-8101"
+    monkeypatch.setattr(routing, "preview_asgi", _recorder("preview", calls))
+    scope = _http("/admin/")
+    scope["headers"] = [(b"host", b"localhost:8100")]
+
+    await routing.application(scope, _receive, _send)
+
+    assert calls == [("preview", "/admin/")]
+
+
 def _to_preview() -> HTTPScope:
     scope = _http("/")
     scope["headers"] = [(b"host", b"abcdefghijk23456.preview.oc.test")]
@@ -169,7 +185,8 @@ def _to_preview() -> HTTPScope:
 
 def _to_app_backend() -> HTTPScope:
     app = str(uuid.uuid4())
-    token = signing.dumps({"a": app, "o": str(uuid.uuid4()), "u": 1}, salt=SESSION_SALT)
+    claims = {"a": app, "o": str(uuid.uuid4()), "u": 1, "s": session_ref(uuid.uuid4())}
+    token = signing.dumps(claims, salt=SESSION_SALT)
     scope = _http(f"/ws/app-backends/{app}/api/80/")
     scope["headers"] = [(SESSION_HEADER.encode(), token.encode())]
     return scope

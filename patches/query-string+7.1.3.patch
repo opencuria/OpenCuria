@@ -1,0 +1,12 @@
+diff --git a/node_modules/query-string/index.js b/node_modules/query-string/index.js
+--- a/node_modules/query-string/index.js
++++ b/node_modules/query-string/index.js
+@@ -1,5 +1,7 @@
+ 'use strict';
+ const strictUriEncode = require('strict-uri-encode');
+-const decodeComponent = require('decode-uri-component');
++// Expo Router 57 still uses query-string 7. Keep its plus handling with the ESM decoder.
++const decoder = require('decode-uri-component').default;
++const decodeComponent = value => decoder(value.replace(/\+/g, ' '));
+ const splitOnFirst = require('split-on-first');
+ const filterObject = require('filter-obj');

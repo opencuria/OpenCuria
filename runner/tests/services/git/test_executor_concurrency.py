@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from pathlib import Path
 from typing import Literal
 
 import pytest
 
+from src.models import WorkspaceInfo
 from src.services.capture_fence import CaptureFence
 from src.services.git import executor as git_executor
 from src.services.git.protocol import GitError
+from src.services.git.service import GitService
 from tests.support.git import FakeGitRuntime, git_service, make_repo
 
 #: discovery: realpath of each candidate; head: per-repo HEAD batch;
@@ -201,9 +204,11 @@ async def test_read_budget_is_shared_across_requests(held) -> None:
             return await super().acquire()
 
     slots = (
-        "_untracked_diff_slots" if runtime.phase == "untracked" else "_git_list_slots"
+        service._untracked_diff_slots
+        if runtime.phase == "untracked"
+        else service._git_list_slots
     )
-    setattr(service, slots, ObservedSemaphore(4))
+    slots._slots["instance-1"] = ObservedSemaphore(4)
     first = asyncio.create_task(operation())
     second = None
     try:
@@ -224,6 +229,34 @@ async def test_read_budget_is_shared_across_requests(held) -> None:
     finally:
         runtime.release.set()
         await _settle(first, second)
+
+
+async def test_a_guest_that_answers_slowly_keeps_no_other_one_waiting(held) -> None:
+    """Each guest has a budget of its own; one may hold its reads for minutes."""
+    runtime, _service, _operation = held
+    guests = {uuid.uuid4(): f"instance-{index}" for index in (1, 2)}
+    healthy = FakeGitRuntime(runtime.workspace_root)
+    service = GitService(
+        lambda workspace: WorkspaceInfo(workspace, guests[workspace], "running"),
+        lambda workspace: runtime if guests[workspace] == "instance-1" else healthy,
+    )
+
+    def operation(workspace: uuid.UUID):
+        if runtime.phase == "untracked":
+            return service.execute_git_operation(
+                workspace, "working_diff", "/workspace/repo", {}
+            )
+        return service.execute_git_operation(workspace, "list_repos")
+
+    slow, other = guests
+    waiting = asyncio.create_task(operation(slow))
+    try:
+        await asyncio.wait_for(runtime.four_active.wait(), 5)
+        assert (await asyncio.wait_for(operation(other), 5))["ok"]
+        assert not waiting.done()
+    finally:
+        runtime.release.set()
+        await _settle(waiting)
 
 
 async def test_capture_waits_until_every_child_read_settles(tmp_path: Path) -> None:
