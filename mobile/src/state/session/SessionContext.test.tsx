@@ -98,6 +98,11 @@ function makeClient(
     {
       auth: { login, me },
       api: { refreshAccessToken },
+      instance: {
+        version: jest
+          .fn<Promise<{ version: string; major: number }>, []>()
+          .mockResolvedValue({ version: "1.0", major: 1 }),
+      },
       realtime: {
         connect,
         setActive: jest.fn(),
