@@ -127,6 +127,8 @@ export class RealtimeClient {
   private serverRestarting = false;
   /** Consecutive refused handshakes; drives the recovery backoff. */
   private refusals = 0;
+  /** Whether the last refused handshake was followed by a new token. */
+  private hasNewToken = false;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private contextKey: string;
   constructor(private readonly options: RealtimeOptions) {
@@ -323,6 +325,7 @@ export class RealtimeClient {
       this.behind = true;
       this.serverRestarting = false;
       this.refusals = 0;
+      this.hasNewToken = false;
       this.clearRetry();
       for (const workspaceId of this.workspaceOwners.keys())
         this.emitRoom("frontend:subscribe_workspace", workspaceId);
@@ -371,7 +374,8 @@ export class RealtimeClient {
         .then((renewed) => {
           // An expired token is the usual reason. If the server refuses the new
           // one, too, the reason is its own.
-          const soon = renewed && attempt === 0;
+          const soon = renewed && !this.hasNewToken;
+          this.hasNewToken = renewed;
           this.retryHandshake(socket, soon ? 0 : reconnectDelay(attempt));
         });
     });
@@ -446,6 +450,7 @@ export class RealtimeClient {
   private detachSocket(): void {
     this.clearRetry();
     this.refusals = 0;
+    this.hasNewToken = false;
     this.serverRestarting = false;
     if (!this.socket) return;
     this.socket.disconnect();

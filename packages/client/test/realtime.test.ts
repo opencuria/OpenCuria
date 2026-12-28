@@ -157,6 +157,31 @@ describe("realtime and file transfers", () => {
     }
   });
 
+  it("tries a token at once that could only be renewed later", async () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: MockSocket[] = [];
+      const client = clientOptions().create(fetchStub(), {
+        socketFactory: mockSocketFactory(sockets),
+      });
+      vi.spyOn(client.api, "refreshAccessToken")
+        .mockResolvedValueOnce(false)
+        .mockResolvedValue(true);
+      client.realtime.connect();
+      const socket = socketAt(sockets, 0);
+      socket.refusal = "Unauthorized";
+      socket.connect();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(socket.connectCalls).toBe(1);
+      // Refused once more with the old token, then tried with the new one.
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socket.connectCalls).toBe(3);
+      client.realtime.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("leaves a transport that Socket.IO tries again to Socket.IO", async () => {
     const sockets: MockSocket[] = [];
     const client = clientOptions().create(fetchStub(), {
