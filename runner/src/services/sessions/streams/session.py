@@ -458,6 +458,6 @@ class StreamSessions(abc.ABC):
             self._ended.popitem(last=False)
 
     async def end_delivered(self, connection_id: str) -> None:
-        """Note that the backend knows of the end of a stream."""
+        """Note that the end of a stream need not be told any more."""
         if self.intent_store is not None:
             await self.intent_store.end_delivered(connection_id)

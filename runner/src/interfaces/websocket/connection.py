@@ -69,6 +69,8 @@ class Connection(Interface):
         self._reconnected = asyncio.Event()
         #: Whether the backend knows this process, for the installer.
         self.reachability = Reachability(connected=False)
+        #: When the connection came about, by the clock of the event loop.
+        self._connected_at = 0.0
         #: Calls to the backend that await its answer over this connection.
         self._calls: set[asyncio.Future[object]] = set()
         self._last_inventory_at = 0.0
@@ -204,6 +206,7 @@ class Connection(Interface):
     def _connection_ready(self) -> None:
         """Repeat now what waited for a connection."""
         self.reachability = Reachability(connected=True)
+        self._connected_at = asyncio.get_running_loop().time()
         self._reconnected.set()
         self._reconnected = asyncio.Event()
 

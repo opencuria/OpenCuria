@@ -210,7 +210,7 @@ class StreamIntentStore:
         await self._db.call(run)
 
     async def end_delivered(self, connection_id: str) -> None:
-        """Note that the backend knows of the stream's end."""
+        """Note that the stream's end need not be told any more."""
 
         def run(db: sqlite3.Connection) -> None:
             db.execute(

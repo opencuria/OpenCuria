@@ -29,8 +29,9 @@ logger = structlog.get_logger(__name__)
 
 #: Raw bytes per guest read.
 STREAM_READ_CHUNK = 256 * 1024
-#: Seconds a stream without an owner waits for a backend that is away: as long
-#: as the lease of an owner lasts.
+#: Seconds without an owner: as long as the lease of an owner lasts. A stream that
+#: never had one waits so long for a backend that is away; and so long a backend that
+#: is there is told of an end that nobody takes, for the process that waited is gone.
 _UNOWNED_PATIENCE = 420.0
 
 
@@ -247,7 +248,10 @@ class StreamHandlers(Connection):
             raise _UnwantedStreamError
 
     async def _report_stream_end(self, end: StreamEnd, *, managed: bool) -> None:
-        """Close an ended stream and tell the backend until it knows."""
+        """Close an ended stream and tell the backend until it knows.
+
+        One that is away hears of a *managed* one whenever it comes back.
+        """
         notice: protocol.StreamClosed = {
             "connection_id": end.connection_id,
             "workspace_id": str(end.workspace_id),
@@ -258,14 +262,17 @@ class StreamHandlers(Connection):
         if end.error is not None:
             notice["error"] = end.error
         loop = asyncio.get_running_loop()
-        until = loop.time() + _UNOWNED_PATIENCE
-        answer = await self._call_until_settled(
-            protocol.WORKSPACE_STREAM_CLOSED,
-            notice,
-            lambda: managed or loop.time() < until,
-        )
-        if answer is not None:
-            await self._service.streams.end_delivered(end.connection_id)
+        began = loop.time()
+
+        def wanted() -> bool:
+            if not managed:
+                return loop.time() < began + _UNOWNED_PATIENCE
+            told_since = max(began, self._connected_at)
+            away = not self.reachability.connected
+            return away or loop.time() < told_since + _UNOWNED_PATIENCE
+
+        await self._call_until_settled(protocol.WORKSPACE_STREAM_CLOSED, notice, wanted)
+        await self._service.streams.end_delivered(end.connection_id)
 
     async def _close_stream_evidence(self, connection_id: str) -> CloseEvidence:
         """Report termination only when stream_close verifies it."""

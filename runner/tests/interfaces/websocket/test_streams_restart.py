@@ -99,6 +99,27 @@ async def test_an_end_nobody_heard_of_is_told_by_the_next_process(
     assert runner.backend.output == b"done\n"
 
 
+async def test_an_end_nobody_takes_is_told_only_so_long(runner: Runner) -> None:
+    """The worker that waited for it was killed: nobody ever will."""
+    runner.backend.answers = [{"ok": True}, *[{"ok": False}] * 1000]
+    with patch.object(streams, "_UNOWNED_PATIENCE", 0.3):
+        await _start_stream(runner, "echo done; exit 4")
+        await eventually(lambda: bool(runner.backend.ends))
+        await runner.disconnect()
+        runner.backend.ends.clear()
+        await asyncio.sleep(0.5)  # Away longer than that: it may still know somebody.
+        assert "stream:c1" in runner.interface._running_tasks
+
+        await runner.connect()
+        await eventually(lambda: "stream:c1" not in runner.interface._running_tasks)
+    assert runner.backend.ends
+
+    runner.backend.ends.clear()
+    await runner.restart(runner.stop)
+    await asyncio.sleep(0.1)
+    assert runner.backend.ends == []
+
+
 async def test_an_end_that_cannot_be_recorded_is_told_all_the_same(
     runner: Runner,
 ) -> None:
