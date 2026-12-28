@@ -13,6 +13,7 @@ import pytest
 
 from apps.harness.access.base import RunnerAccessorError, WorkspaceByteStream
 from apps.harness.access.process_launch import ProcessStreamLaunch
+from apps.harness.mcp_client import session_host
 from apps.harness.mcp_client.runtime import McpRuntime, RunScope
 from apps.harness.mcp_client.session_host import (
     DEFAULT_IDLE_SECONDS,
@@ -601,6 +602,37 @@ async def test_a_lease_status_the_runner_refuses_makes_the_host_unhealthy(world)
 
     assert await old.healthy() is False
     assert await old.healthy() is True
+
+
+async def test_a_run_waits_for_a_runner_that_restarts_and_keeps_the_host(
+    world, monkeypatch
+):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    old, ask = host_of(), world.accessor.desktop_action
+    monkeypatch.setattr(session_host, "PING_SECONDS", 0.05)
+
+    async def back_after_a_moment(action, *args):
+        if action == "lease_status":
+            await asyncio.sleep(0.1)
+        return await ask(action, *args)
+
+    monkeypatch.setattr(world.accessor, "desktop_action", back_after_a_moment)
+    second = await run(world, turn="turn-2", plan=lambda r: r.js("x"))
+
+    assert second.value == "1"
+    assert host_of() is old
+
+
+async def test_a_runner_that_stays_away_does_not_hold_a_run(world, monkeypatch):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    monkeypatch.setattr(session_host, "LEASE_PROBE_SECONDS", 0.01)
+
+    async def silent(*_args):
+        await asyncio.Event().wait()
+
+    with monkeypatch.context() as away:
+        away.setattr(world.accessor, "desktop_action", silent)
+        assert await host_of().healthy() is False
 
 
 async def test_only_the_attached_run_binds_the_host(world):

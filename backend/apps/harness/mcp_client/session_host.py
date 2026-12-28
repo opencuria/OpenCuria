@@ -39,8 +39,11 @@ log = structlog.get_logger(__name__)
 DEFAULT_IDLE_SECONDS = 15 * 60
 #: Idle hosts kept in one workspace once another chat starts one.
 KEPT_IDLE_PER_WORKSPACE = 8
-#: Bound of each reuse probe (runner lease status, MCP ping).
-HEALTH_TIMEOUT_SECONDS = 5.0
+#: Bound of the lease probe: a runner that restarts for an update is back by then,
+#: and it keeps the lease and the server.
+LEASE_PROBE_SECONDS = 30.0
+#: Bound of the MCP ping, once the runner has answered.
+PING_SECONDS = 5.0
 
 OpenConnection = Callable[[McpServerConnection], Awaitable[None]]
 
@@ -305,7 +308,7 @@ class ComputerUseSessionHost:
         try:
             status = await asyncio.wait_for(
                 self._accessor.desktop_action("lease_status", lease.claim()),
-                HEALTH_TIMEOUT_SECONDS,
+                LEASE_PROBE_SECONDS,
             )
         except ACCESSOR_FAILURES:
             return False
@@ -315,7 +318,7 @@ class ComputerUseSessionHost:
             or not status.get("lease_live")
         ):
             return False
-        return await connection.check_alive(HEALTH_TIMEOUT_SECONDS)
+        return await connection.check_alive(PING_SECONDS)
 
     async def _end_run(self) -> bool:
         try:
