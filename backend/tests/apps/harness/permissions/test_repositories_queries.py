@@ -195,6 +195,24 @@ def test_the_first_answer_counts_and_is_used_once(
     assert not PermissionRequestRepository.consume(request.id, timezone.now())
 
 
+def test_a_request_with_a_chosen_id_is_created_once() -> None:
+    """Whoever lost the answer of the database to an outage asks again."""
+    asked: dict[str, Any] = {
+        "id": uuid.uuid4(),
+        "organization_id": uuid.uuid4(),
+        "session_id": uuid.uuid4(),
+        "tool": "bash",
+        "pattern": "ls",
+    }
+    first = PermissionRequestRepository.create(**asked)
+    assert first.id == asked["id"]
+    PermissionRequestRepository.mark_resolved(first, approved=True, remember="once")
+    again = PermissionRequestRepository.create(**asked)
+    assert (again, again.status) == (first, "approved")
+    asked["id"] = uuid.uuid4()
+    assert PermissionRequestRepository.create(**asked) != first
+
+
 def test_a_repeated_call_finds_its_unused_request() -> None:
     """By its ID; an engine that repeats it under a new one by what it does."""
     scope: dict[str, Any] = {"session_id": uuid.uuid4(), "message_id": uuid.uuid4()}
@@ -209,20 +227,20 @@ def test_a_repeated_call_finds_its_unused_request() -> None:
         for call_id, pattern in (("a", "ls"), ("b", "ls"), ("", "pwd"))
     ]
 
-    def find(call_id: str, pattern: str) -> uuid.UUID | None:
-        found = PermissionRequestRepository.find_asked(
+    def find(call_id: str, pattern: str) -> list[PermissionRequest]:
+        return PermissionRequestRepository.list_asked(
             call_id=call_id, tool="bash", pattern=pattern, **scope
         )
-        return found.id if found else None
 
-    assert find("b", "ls") == rows[1].id
-    assert find("new", "ls") == rows[0].id
-    assert find("", "ls") == rows[0].id
-    assert find("new", "whoami") is None
+    assert find("b", "ls") == [rows[1], rows[0]]
+    assert find("new", "ls") == [rows[0], rows[1]]
+    assert find("", "ls") == [rows[0], rows[1]]
+    assert find("b", "whoami") == [rows[1]]
+    assert find("new", "whoami") == find("", "whoami") == []
     PermissionRequestRepository.mark_resolved(rows[1], approved=True, remember="once")
-    assert find("b", "ls") == rows[1].id
+    assert find("b", "ls") == [rows[1], rows[0]]
     PermissionRequestRepository.consume(rows[1].id, timezone.now())
-    assert find("b", "ls") == rows[0].id
+    assert find("b", "ls") == [rows[0]]
 
 
 @pytest.mark.parametrize(
@@ -246,5 +264,5 @@ def test_a_repeated_call_never_finds_what_another_one_asked(
     }
     row = PermissionRequestRepository.create(organization_id=uuid.uuid4(), **asked)
 
-    assert PermissionRequestRepository.find_asked(call_id="", **asked) == row
-    assert PermissionRequestRepository.find_asked(call_id="", **asked | other) is None
+    assert PermissionRequestRepository.list_asked(call_id="", **asked) == [row]
+    assert PermissionRequestRepository.list_asked(call_id="", **asked | other) == []

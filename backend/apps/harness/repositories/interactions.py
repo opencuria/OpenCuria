@@ -7,8 +7,14 @@ from collections.abc import Collection
 from datetime import datetime
 from typing import NotRequired, TypedDict, Unpack
 
+from django.db.models import Q
+
 from apps.harness.models.interactions import QuestionRequest, QuestionRequestStatus
-from apps.harness.permissions.requests import consume_request, settle_request
+from apps.harness.permissions.requests import (
+    consume_request,
+    list_repeatable_requests,
+    settle_request,
+)
 from common.write_fence import fenced_write
 
 
@@ -27,6 +33,8 @@ class NewQuestionRequest(TypedDict):
     message_id: NotRequired[uuid.UUID | None]
     #: Tool call that asked; absent: "".
     call_id: NotRequired[str]
+    #: The id of a request that must not be created twice; absent: a new one.
+    id: NotRequired[uuid.UUID]
 
 
 class QuestionRequestRepository:
@@ -37,15 +45,19 @@ class QuestionRequestRepository:
     @staticmethod
     @fenced_write()
     def create(**request: Unpack[NewQuestionRequest]) -> QuestionRequest:
-        """Persist a pending question request."""
-        return QuestionRequest.objects.create(
-            organization_id=request["organization_id"],
-            workspace_id=request.get("workspace_id"),
-            session_id=request["session_id"],
-            message_id=request.get("message_id"),
-            call_id=request.get("call_id", ""),
-            questions=list(request["questions"]),
+        """Persist a pending request; one whose ``id`` exists is returned as it is."""
+        stored, _ = QuestionRequest.objects.get_or_create(
+            id=request.get("id") or uuid.uuid4(),
+            defaults={
+                "organization_id": request["organization_id"],
+                "workspace_id": request.get("workspace_id"),
+                "session_id": request["session_id"],
+                "message_id": request.get("message_id"),
+                "call_id": request.get("call_id", ""),
+                "questions": list(request["questions"]),
+            },
         )
+        return stored
 
     @staticmethod
     def get_by_id(request_id: uuid.UUID) -> QuestionRequest | None:
@@ -92,23 +104,21 @@ class QuestionRequestRepository:
         )
 
     @staticmethod
-    def find_asked(
+    def list_asked(
         *,
         session_id: uuid.UUID,
         message_id: uuid.UUID,
         call_id: str,
         questions: list[dict[str, object]],
-    ) -> QuestionRequest | None:
-        """Return the request a repeated call asked before, if its answer is unused.
-
-        A call keeps its ID; engines that repeat it under a new one are matched
-        by their questions.
-        """
-        unused = QuestionRequest.objects.filter(
-            session_id=session_id, message_id=message_id, consumed_at__isnull=True
-        ).order_by("created_at")
-        by_call = unused.filter(call_id=call_id).first() if call_id else None
-        return by_call or unused.filter(questions=questions).first()
+    ) -> list[QuestionRequest]:
+        """Return the unused requests a repeated call may have made, its own first."""
+        return list_repeatable_requests(
+            QuestionRequest.objects.filter(
+                session_id=session_id, message_id=message_id
+            ),
+            call_id,
+            Q(questions=questions),
+        )
 
     @staticmethod
     def resolve(

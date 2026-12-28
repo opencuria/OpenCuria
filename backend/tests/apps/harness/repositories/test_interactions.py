@@ -9,7 +9,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from apps.harness.models.interactions import QuestionRequestStatus
+from apps.harness.models.interactions import QuestionRequest, QuestionRequestStatus
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 
@@ -110,6 +110,17 @@ def test_the_first_answer_counts_and_is_used_once(harness_session) -> None:
     assert not QuestionRequestRepository.consume(request.id, timezone.now())
 
 
+def test_a_question_with_a_chosen_id_is_asked_once(harness_session) -> None:
+    """Whoever lost the answer of the database to an outage asks again."""
+    chosen = uuid.uuid4()
+    first = _ask(harness_session, id=chosen)
+    assert first.id == chosen
+    QuestionRequestRepository.resolve(first, answers=["a"], status="answered")
+    again = _ask(harness_session, id=chosen)
+    assert (again, again.answers) == (first, ["a"])
+    assert _ask(harness_session, id=uuid.uuid4()) != first
+
+
 def test_a_repeated_call_finds_its_unused_request(harness_session) -> None:
     """By its ID; an engine that repeats it under a new one by its questions."""
     message_id = uuid.uuid4()
@@ -124,20 +135,19 @@ def test_a_repeated_call_finds_its_unused_request(harness_session) -> None:
         for call_id, question in (("a", "Go?"), ("b", "Go?"), ("", "Stay?"))
     ]
 
-    def find(call_id: str, question: str) -> uuid.UUID | None:
-        found = QuestionRequestRepository.find_asked(
+    def find(call_id: str, question: str) -> list[QuestionRequest]:
+        return QuestionRequestRepository.list_asked(
             session_id=harness_session.id,
             message_id=message_id,
             call_id=call_id,
             questions=[{"question": question}],
         )
-        return found.id if found else None
 
-    assert find("b", "Go?") == rows[1].id
-    assert find("new", "Go?") == rows[0].id
-    assert find("", "Go?") == rows[0].id
-    assert find("new", "Else?") is None
+    assert find("b", "Go?") == [rows[1], rows[0]]
+    assert find("new", "Go?") == [rows[0], rows[1]]
+    assert find("", "Go?") == [rows[0], rows[1]]
+    assert find("new", "Else?") == find("", "Else?") == []
     QuestionRequestRepository.resolve(rows[0], answers=["x"], status="answered")
-    assert find("a", "Go?") == rows[0].id
+    assert find("a", "Go?") == [rows[0], rows[1]]
     QuestionRequestRepository.consume(rows[0].id, timezone.now())
-    assert find("a", "Go?") == rows[1].id
+    assert find("a", "Go?") == [rows[1]]

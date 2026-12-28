@@ -13,7 +13,7 @@ from django.db.models import Q
 from common.write_fence import fenced_write
 
 from . import models as perm_models
-from .requests import consume_request, settle_request
+from .requests import consume_request, list_repeatable_requests, settle_request
 
 
 class NewPermissionRequest(TypedDict):
@@ -35,6 +35,8 @@ class NewPermissionRequest(TypedDict):
     message_id: NotRequired[uuid.UUID | None]
     #: Tool call that asked; absent: "".
     call_id: NotRequired[str]
+    #: The id of a request that must not be created twice; absent: a new one.
+    id: NotRequired[uuid.UUID]
 
 
 class PermissionRequestRepository:
@@ -46,18 +48,22 @@ class PermissionRequestRepository:
     def create(
         **request: Unpack[NewPermissionRequest],
     ) -> perm_models.PermissionRequest:
-        """Create a pending permission request."""
+        """Create a pending request; one whose ``id`` exists is returned as it is."""
         with fenced_write():
-            return perm_models.PermissionRequest.objects.create(
-                organization_id=request["organization_id"],
-                workspace_id=request.get("workspace_id"),
-                session_id=request["session_id"],
-                message_id=request.get("message_id"),
-                call_id=request.get("call_id", ""),
-                tool=request["tool"],
-                pattern=request["pattern"],
-                title=request.get("title", ""),
+            stored, _ = perm_models.PermissionRequest.objects.get_or_create(
+                id=request.get("id") or uuid.uuid4(),
+                defaults={
+                    "organization_id": request["organization_id"],
+                    "workspace_id": request.get("workspace_id"),
+                    "session_id": request["session_id"],
+                    "message_id": request.get("message_id"),
+                    "call_id": request.get("call_id", ""),
+                    "tool": request["tool"],
+                    "pattern": request["pattern"],
+                    "title": request.get("title", ""),
+                },
             )
+        return stored
 
     @staticmethod
     def get_pending(
@@ -120,24 +126,22 @@ class PermissionRequestRepository:
         )
 
     @staticmethod
-    def find_asked(
+    def list_asked(
         *,
         session_id: uuid.UUID,
         message_id: uuid.UUID,
         call_id: str,
         tool: str,
         pattern: str,
-    ) -> perm_models.PermissionRequest | None:
-        """Return the request a repeated call asked before, if its answer is unused.
-
-        A call keeps its ID; engines that repeat it under a new one are matched
-        by what they want to do.
-        """
-        unused = perm_models.PermissionRequest.objects.filter(
-            session_id=session_id, message_id=message_id, consumed_at__isnull=True
-        ).order_by("created_at")
-        by_call = unused.filter(call_id=call_id).first() if call_id else None
-        return by_call or unused.filter(tool=tool, pattern=pattern).first()
+    ) -> list[perm_models.PermissionRequest]:
+        """Return the unused requests a repeated call may have made, its own first."""
+        return list_repeatable_requests(
+            perm_models.PermissionRequest.objects.filter(
+                session_id=session_id, message_id=message_id
+            ),
+            call_id,
+            Q(tool=tool, pattern=pattern),
+        )
 
     @staticmethod
     def mark_resolved(

@@ -10,7 +10,6 @@ manages run execution.
 from __future__ import annotations
 
 import asyncio
-import itertools
 import math
 import uuid
 from collections.abc import Awaitable, Callable
@@ -113,19 +112,6 @@ def _normalize_question_answers(answers: list[Any]) -> list[Any]:
     ]
 
 
-async def _stored_once(
-    create: Callable[[], _Request], asked_before: Callable[[], _Request | None]
-) -> _Request:
-    """Create a request; one whose answer got lost in an outage is found again."""
-    attempts = itertools.count()
-
-    def store() -> _Request:
-        stored = asked_before() if next(attempts) else None
-        return create() if stored is None else stored
-
-    return await outlast_outage_sync(store)
-
-
 class InteractionService:
     """Persist, present and settle user interactions without owning agent runs."""
 
@@ -145,7 +131,8 @@ class InteractionService:
         self.permissions = stores.permissions
         self._emit = emit
         self._is_running = is_running
-        #: Requests a run of this process waits for.
+        #: Requests a run of this process waits for, each taken by one call until
+        #: that call has used the answer.
         self._awaited: set[uuid.UUID] = set()
 
     def _session_ids(
@@ -166,6 +153,17 @@ class InteractionService:
         """End the waits for requests that a committed message edit removed."""
         for request_id in (*permission_ids, *question_ids):
             wake_signals().notify(answered_signal(request_id))
+
+    async def _asked_before(
+        self, look: Callable[[], list[_Request]]
+    ) -> _Request | None:
+        """Return the request a repeated call goes on with, if it asked before.
+
+        Identical calls get one each: the caller has to go on to :meth:`_answer`,
+        which takes the request, without awaiting anything else.
+        """
+        rows = await outlast_outage_sync(look)
+        return next((row for row in rows if row.id not in self._awaited), None)
 
     async def _answered(
         self, requests: AnsweredRequests[_Request], request_id: uuid.UUID
@@ -202,12 +200,12 @@ class InteractionService:
             row = await (pause or PauseGate()).rest(
                 self._answered(requests, request_id), for_user=True
             )
+            # The run works again and stays here, so the answer belongs to it alone.
+            use = partial(sync_to_async(requests.consume), request_id, timezone.now())
+            if not await outlast_outage(use):
+                raise ConflictError("The answer was already used")
         finally:
             self._awaited.discard(request_id)
-        # The run works again and stays here, so the answer belongs to it alone.
-        use = partial(sync_to_async(requests.consume), request_id, timezone.now())
-        if not await outlast_outage(use):
-            raise ConflictError("The answer was already used")
         return row
 
     def list_pending_interactions(
@@ -419,15 +417,18 @@ class InteractionService:
             scope = permission_scope(raw_action, display_action)
         title = redact_title(str(kwargs.get("title", "")))
         call_id = str(kwargs.get("call_id", ""))
-        asked_before = partial(
-            self.permissions.requests.find_asked,
-            session_id=session.id,
-            message_id=assistant.id,
-            call_id=call_id,
-            tool=tool,
-            pattern=scope,
-        )
-        request = await outlast_outage_sync(asked_before) if repeated else None
+        request: PermissionRequest | None = None
+        if repeated:
+            request = await self._asked_before(
+                partial(
+                    self.permissions.requests.list_asked,
+                    session_id=session.id,
+                    message_id=assistant.id,
+                    call_id=call_id,
+                    tool=tool,
+                    pattern=scope,
+                )
+            )
         if request is None:
             if await outlast_outage_sync(
                 self.permissions.is_allowlisted,
@@ -439,6 +440,7 @@ class InteractionService:
                 return "once"
             create = partial(
                 self.permissions.requests.create,
+                id=uuid.uuid4(),
                 organization_id=session.organization_id,
                 session_id=session.id,
                 workspace_id=session.workspace_id,
@@ -448,7 +450,7 @@ class InteractionService:
                 message_id=assistant.id,
                 call_id=call_id,
             )
-            request = await _stored_once(create, asked_before)
+            request = await outlast_outage_sync(create)
             await self._emit(
                 FRONTEND_EVENT_PERMISSION,
                 {
@@ -482,17 +484,21 @@ class InteractionService:
         asked = kwargs.get("questions")
         questions = list(asked) if is_array(asked) else []
         call_id = str(kwargs.get("call_id", ""))
-        asked_before = partial(
-            self.questions.find_asked,
-            session_id=session.id,
-            message_id=assistant.id,
-            call_id=call_id,
-            questions=questions,
-        )
-        request = await outlast_outage_sync(asked_before) if repeated else None
+        request: QuestionRequest | None = None
+        if repeated:
+            request = await self._asked_before(
+                partial(
+                    self.questions.list_asked,
+                    session_id=session.id,
+                    message_id=assistant.id,
+                    call_id=call_id,
+                    questions=questions,
+                )
+            )
         if request is None:
             create = partial(
                 self.questions.create,
+                id=uuid.uuid4(),
                 organization_id=session.organization_id,
                 session_id=session.id,
                 workspace_id=session.workspace_id,
@@ -500,7 +506,7 @@ class InteractionService:
                 call_id=call_id,
                 questions=questions,
             )
-            request = await _stored_once(create, asked_before)
+            request = await outlast_outage_sync(create)
             await self._emit(
                 FRONTEND_EVENT_QUESTION,
                 {

@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
+import threading
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from asgiref.sync import sync_to_async
 from django.db import InterfaceError, OperationalError
+from django.utils import timezone
 
 from apps.harness.contracts.handover import PauseGate, PauseLevel, RunPausing
 from apps.harness.interactions import service as service_module
@@ -186,7 +190,7 @@ async def test_an_engine_that_renames_its_calls_finds_them_by_content(
     resumed = asyncio.ensure_future(
         getattr(new, kind)(chat, call_id="renamed", repeated=True)
     )
-    model = PermissionRequest if kind == "permission" else QuestionRequest
+    model = _requests_of(kind)
     await asyncio.sleep(0.05)
     assert await model.objects.acount() == 1
     row = await model.objects.aget()
@@ -200,6 +204,124 @@ async def test_an_engine_that_renames_its_calls_finds_them_by_content(
             session=chat[0], question_id=row.id, answers=["ok"]
         )
         assert await asyncio.wait_for(resumed, WAIT) == ["ok"]
+
+
+def _requests_of(kind: str) -> type[PermissionRequest] | type[QuestionRequest]:
+    return PermissionRequest if kind == "permission" else QuestionRequest
+
+
+async def _allow(worker: Worker, chat: Chat, kind: str, request_id: uuid.UUID) -> None:
+    """Answer one request in the affirmative."""
+    if kind == "permission":
+        await worker.service.resolve_permission(
+            session=chat[0], request_id=request_id, response="once"
+        )
+    else:
+        await worker.service.resolve_question(
+            session=chat[0], question_id=request_id, answers=["yes"]
+        )
+
+
+@pytest.mark.parametrize("kind", ["permission", "question"])
+async def test_calls_that_ask_the_same_keep_a_request_each_under_new_ids(
+    chat: Chat, kind: str
+) -> None:
+    old, new = Worker(), Worker()
+    asked = [getattr(old, kind)(chat, call_id=call) for call in ("a", "b")]
+    await old.leave(*await _asks(old, *asked))
+    for _ in asked:
+        new.gate.begin()
+    # Both look before either has found its request.
+    resumed: list[asyncio.Future[Any]] = [
+        asyncio.ensure_future(getattr(new, kind)(chat, call_id=call, repeated=True))
+        for call in ("renamed", "renamed too")
+    ]
+    rows = [row async for row in _requests_of(kind).objects.all()]
+    assert len(rows) == 2
+    for row in rows:
+        await _allow(new, chat, kind, row.id)
+    answer = "once" if kind == "permission" else ["yes"]
+    assert await asyncio.wait_for(asyncio.gather(*resumed), WAIT) == [answer] * 2
+    used = _requests_of(kind).objects.filter(consumed_at__isnull=False)
+    assert await used.acount() == 2
+    assert not any("agent_name" in event for event in new.events)
+
+
+async def test_a_call_leaves_alone_what_another_one_is_about_to_use(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second one finds both requests before the first has used its answer."""
+    old, new = Worker(), Worker()
+    asked = [old.permission(chat, call_id=call) for call in ("a", "b")]
+    await old.leave(*await _asks(old, *asked))
+    async for row in PermissionRequest.objects.all():
+        await _allow(new, chat, "permission", row.id)
+    requests = new.service.permissions.requests
+    find, look = requests.list_asked, requests.get_by_id
+    loop, looking = asyncio.get_running_loop(), asyncio.Event()
+    second_asks, first_uses = threading.Event(), threading.Event()
+
+    def find_both(**call: Any) -> list[PermissionRequest]:
+        found = find(**call)
+        assert call["call_id"] == "first" or first_uses.wait(WAIT)
+        return found
+
+    def look_at(request_id: uuid.UUID) -> PermissionRequest | None:
+        loop.call_soon_threadsafe(looking.set)
+        assert second_asks.wait(WAIT)
+        return look(request_id)
+
+    def now() -> datetime:
+        first_uses.set()
+        return timezone.now()
+
+    monkeypatch.setattr(requests, "list_asked", staticmethod(find_both))
+    monkeypatch.setattr(requests, "get_by_id", staticmethod(look_at))
+    monkeypatch.setattr(service_module, "timezone", SimpleNamespace(now=now))
+    new.gate.begin()
+    first = asyncio.ensure_future(new.permission(chat, call_id="first", repeated=True))
+    await asyncio.wait_for(looking.wait(), WAIT)
+    new.gate.begin()
+    second = asyncio.ensure_future(
+        new.permission(chat, call_id="second", repeated=True)
+    )
+    await asyncio.sleep(0)
+    second_asks.set()
+    assert await asyncio.wait_for(asyncio.gather(first, second), WAIT) == ["once"] * 2
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["lost", "committed"])
+@pytest.mark.parametrize("kind", ["permission", "question"])
+async def test_calls_that_ask_the_same_keep_a_request_each_over_an_outage(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch, kind: str, committed: bool
+) -> None:
+    """The database restarts while the second of two parallel calls asks."""
+    worker = Worker()
+    service = worker.service
+    requests = (
+        service.permissions.requests if kind == "permission" else service.questions
+    )
+    create, tries = requests.create, itertools.count(1)
+
+    def interrupted(**request: Any) -> Any:
+        if next(tries) != 2:
+            return create(**request)
+        if committed:
+            create(**request)
+        raise OperationalError("the database is restarting")
+
+    monkeypatch.setattr(requests, "create", staticmethod(interrupted))
+    asked = [getattr(worker, kind)(chat, call_id=call) for call in ("a", "b")]
+    waits = await _asks(worker, *asked)
+    rows = [row async for row in _requests_of(kind).objects.order_by("created_at")]
+    assert [row.call_id for row in rows] == ["a", "b"]
+    assert [event["request_id"] for event in worker.events] == [
+        str(row.id) for row in rows
+    ]
+    for row in rows:
+        await _allow(worker, chat, kind, row.id)
+    answer = "once" if kind == "permission" else ["yes"]
+    assert await asyncio.wait_for(asyncio.gather(*waits), WAIT) == [answer] * 2
 
 
 async def test_an_answer_from_another_process_is_found_without_a_signal(

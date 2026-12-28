@@ -25,6 +25,19 @@ def answered_signal(request_id: uuid.UUID) -> str:
     return f"harness-request-answered:{request_id}"
 
 
+def list_repeatable_requests(
+    requests: QuerySet[Any], call_id: str, content: Q
+) -> list[Any]:
+    """Return the requests that a repeated call may have made, its own first.
+
+    A call keeps its ID; engines that repeat it under a new one are matched by
+    the *content* they ask for. Used answers belong to the call that used them.
+    """
+    own = Q(call_id=call_id) if call_id else Q()
+    unused = requests.filter(own | content, consumed_at__isnull=True)
+    return sorted(unused.order_by("created_at"), key=lambda row: row.call_id != call_id)
+
+
 def settle_request(
     requests: QuerySet[Any], request_id: uuid.UUID, **answer: object
 ) -> bool:
