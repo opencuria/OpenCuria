@@ -1,4 +1,4 @@
-"""Live connections close when the login session they belong to ends."""
+"""Live connections close when their login session or their access ends."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from common.session_watch import (
     SESSION_ENDED_CLOSE_CODE,
     ClosingSend,
     SessionWatch,
+    announce_changed_sharing,
     announce_ended_session,
     closed_when_ended,
 )
@@ -24,6 +25,7 @@ from tests.support.rendered_logs import SECRET, rendered_logs
 Message = dict[str, Any]
 CLOSE: Message = {"type": "websocket.close", "code": SESSION_ENDED_CLOSE_CODE}
 USER, STRANGER = 7, 8
+WORKSPACE = "workspace-1"
 
 
 class Session:
@@ -76,6 +78,31 @@ async def test_connections_read_their_session_when_one_of_the_user_ends() -> Non
         watch.stop()
     await asyncio.sleep(0)
     assert watches() == 0
+
+
+async def test_connections_into_a_workspace_read_their_access_when_it_changes() -> None:
+    """Whoever loses the workspace is out; the others stay."""
+    lost, kept, elsewhere = Session(), Session(), Session()
+    watched = [
+        SessionWatch(USER, lost.lasts, lost.close, workspace_id=WORKSPACE),
+        SessionWatch(STRANGER, kept.lasts, kept.close, workspace_id=WORKSPACE),
+        SessionWatch(
+            STRANGER, elsewhere.lasts, elsewhere.close, workspace_id="workspace-2"
+        ),
+    ]
+    for session in (lost, kept, elsewhere):
+        await asyncio.wait_for(session.read.wait(), 5)
+        session.read.clear()
+
+    lost.live = False
+    await asyncio.to_thread(announce_changed_sharing, WORKSPACE)
+
+    await asyncio.wait_for(lost.closed.wait(), 5)
+    await asyncio.wait_for(kept.read.wait(), 5)
+    assert not kept.closed.is_set()
+    assert not elsewhere.read.is_set()
+    for watch in watched:
+        watch.stop()
 
 
 @pytest.fixture
@@ -226,7 +253,9 @@ async def test_a_websocket_is_watched_while_it_is_open() -> None:
         if message["type"] == "websocket.close":
             await session.close()
 
-    async with closed_when_ended(USER, session.lasts, send, CLOSE) as guarded:
+    async with closed_when_ended(
+        USER, session.lasts, send, CLOSE, workspace_id=WORKSPACE
+    ) as guarded:
         await guarded({"type": "websocket.accept"})
         await asyncio.wait_for(session.read.wait(), 5)
         session.live = False
@@ -247,7 +276,9 @@ async def test_the_watch_ends_even_when_the_connection_fails(
         return None
 
     async def fail(work: Awaitable[object]) -> None:
-        async with closed_when_ended(USER, session.lasts, send, CLOSE):
+        async with closed_when_ended(
+            USER, session.lasts, send, CLOSE, workspace_id=WORKSPACE
+        ):
             await work
             raise error("proxy failed")
 

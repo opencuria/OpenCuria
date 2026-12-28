@@ -1,10 +1,11 @@
-"""Close live connections when the login session they belong to ends.
+"""Close live connections when their login session or their access ends.
 
-Requests check their session each time, but a WebSocket (Socket.IO, the desktop
-viewer, a web preview) is authenticated once, when it opens. Such a connection reads
-its session again when one of its user's sessions ends, in whichever API process that
-happens (``common.wake_signals``), and every few minutes: a session also expires, and
-nobody announces what an administrator changes in the database.
+Requests check both each time, but a WebSocket (Socket.IO, the desktop viewer, a
+web preview, an app's backend) is authorized once, when it opens. Such a connection
+reads again whether it lasts when a session or membership of its user ends or the
+sharing of its workspace changes, in whichever API process that happens
+(``common.wake_signals``), and every few minutes: a session also expires, and nobody
+announces what an administrator changes in the database.
 """
 
 from __future__ import annotations
@@ -22,36 +23,59 @@ logger = structlog.get_logger(__name__)
 
 #: The ASGI messages a connection sends.
 M = TypeVar("M", bound=Mapping[str, object])
-#: Reads whether the session of a connection still lasts.
+#: Reads whether the session and the access of a connection still last.
 Lasts = Callable[[], Awaitable[bool]]
 
-#: WebSocket close code of a connection whose session ended (application range).
+#: WebSocket close code of a connection that lasts no longer (application range).
 SESSION_ENDED_CLOSE_CODE = 4401
-#: How often a connection reads its session without a signal.
+#: How often a connection reads whether it lasts without a signal.
 READ_SECONDS = 300.0
 #: The same after a read that failed: the database is away.
 RETRY_SECONDS = 5.0
 
 
 def announce_ended_session(user_id: int) -> None:
-    """Let the connections of a user read their sessions; call it after the commit."""
-    wake_signals().notify(_signal(user_id))
+    """Let the connections of a user read whether they last.
+
+    Call it after the commit that ended a session or a membership.
+    """
+    wake_signals().notify(_user_signal(user_id))
 
 
-def _signal(user_id: int) -> str:
+def announce_changed_sharing(workspace_id: str) -> None:
+    """Let the connections into a workspace read their access, after the commit."""
+    wake_signals().notify(_workspace_signal(workspace_id))
+
+
+def _user_signal(user_id: int) -> str:
     return f"sessions:{user_id}"
 
 
+def _workspace_signal(workspace_id: str) -> str:
+    return f"sharing:{workspace_id}"
+
+
 class SessionWatch:
-    """Watches the session of one open connection of a user."""
+    """Watches whether one open connection of a user lasts."""
 
     def __init__(
-        self, user_id: int, lasts: Lasts, on_end: Callable[[], Awaitable[None]]
+        self,
+        user_id: int,
+        lasts: Lasts,
+        on_end: Callable[[], Awaitable[None]],
+        *,
+        workspace_id: str | None = None,
     ) -> None:
-        """Run *on_end* on the current event loop once the session does not last."""
+        """Run *on_end* on the current event loop once the connection does not last.
+
+        *workspace_id* names the one workspace the connection leads into.
+        """
         self._ended = False
+        signals = [_user_signal(user_id)]
+        if workspace_id is not None:
+            signals.append(_workspace_signal(workspace_id))
         self._task = asyncio.create_task(
-            self._run(user_id, lasts, on_end), name="session-watch"
+            self._run(signals, lasts, on_end), name="session-watch"
         )
 
     def stop(self) -> None:
@@ -60,10 +84,12 @@ class SessionWatch:
             self._task.cancel()
 
     async def _run(
-        self, user_id: int, lasts: Lasts, on_end: Callable[[], Awaitable[None]]
+        self, signals: list[str], lasts: Lasts, on_end: Callable[[], Awaitable[None]]
     ) -> None:
         wake = Wake()
-        with wake_signals().listen(_signal(user_id), wake):
+        with contextlib.ExitStack() as listening:
+            for signal in signals:
+                listening.enter_context(wake_signals().listen(signal, wake))
             # The first read finds a session that ended while the connection opened.
             while (pause := await _pause(lasts)) is not None:
                 await wake.wait(pause)
@@ -77,7 +103,7 @@ class SessionWatch:
 
 
 async def _pause(lasts: Lasts) -> float | None:
-    """Return how long a session needs no read; None once it ended."""
+    """Return how long a connection needs no read; None once it has to end."""
     try:
         return READ_SECONDS if await lasts() else None
     except Exception:
@@ -107,7 +133,7 @@ class ClosingSend(Generic[M]):
             await self._send(message)
 
     async def close(self) -> None:
-        """Close the WebSocket because its session ended."""
+        """Close the WebSocket because it lasts no longer."""
         async with self._lock:
             if self._closed:
                 return
@@ -117,15 +143,20 @@ class ClosingSend(Generic[M]):
 
 @contextlib.asynccontextmanager
 async def closed_when_ended(
-    user_id: int, lasts: Lasts, send: Callable[[M], Awaitable[None]], close: M
+    user_id: int,
+    lasts: Lasts,
+    send: Callable[[M], Awaitable[None]],
+    close: M,
+    *,
+    workspace_id: str,
 ) -> AsyncGenerator[Callable[[M], Awaitable[None]]]:
-    """Yield a send for a WebSocket that sends *close* once its session ends.
+    """Yield a send for a WebSocket that sends *close* once it lasts no longer.
 
     *close* is the connection's ``websocket.close`` message, with
-    ``SESSION_ENDED_CLOSE_CODE``.
+    ``SESSION_ENDED_CLOSE_CODE``; *workspace_id* is the workspace it leads into.
     """
     closing = ClosingSend(send, close)
-    watch = SessionWatch(user_id, lasts, closing.close)
+    watch = SessionWatch(user_id, lasts, closing.close, workspace_id=workspace_id)
     try:
         yield closing
     finally:

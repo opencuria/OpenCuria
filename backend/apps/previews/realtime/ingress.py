@@ -292,7 +292,7 @@ async def _forward(
 ) -> None:
     """Forward an authenticated request of the preview to its workspace.
 
-    A WebSocket closes as soon as its login session ends.
+    A WebSocket closes as soon as its login session or its access ends.
     """
     if entry is None:
         if request.navigates:
@@ -327,9 +327,16 @@ async def _forward(
     if not request.websocket:
         await _Exchange(request, receive, send, service, core, grant, entry).run()
         return
+
+    async def lasts() -> bool:
+        return await grant_lasts(entry.session, entry.user_id) and await core.admits(
+            grant
+        )
+
     close: ASGIMessage = {"type": "websocket.close", "code": SESSION_ENDED_CLOSE_CODE}
-    lasts = functools.partial(grant_lasts, entry.session, entry.user_id)
-    async with closed_when_ended(entry.user_id, lasts, send, close) as guarded:
+    async with closed_when_ended(
+        entry.user_id, lasts, send, close, workspace_id=str(grant.workspace_id)
+    ) as guarded:
         await _Exchange(request, receive, guarded, service, core, grant, entry).run()
 
 

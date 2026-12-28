@@ -35,6 +35,7 @@ from common.realtime import (
     subscribe_frontend,
     unsubscribe_frontend,
     user_room,
+    watched_workspaces,
     workspace_room,
 )
 from common.realtime_contract import parse_payload
@@ -45,7 +46,7 @@ P = TypeVar("P")
 
 logger = structlog.get_logger(__name__)
 
-#: The watch over the login session of a connected client (by Socket.IO sid).
+#: The watch over the session and access of a connected client (by Socket.IO sid).
 _session_watches: dict[str, SessionWatch] = {}
 
 #: The latest request of a client (by Socket.IO sid) for a workspace's events
@@ -97,6 +98,20 @@ async def _frontend_workspace_access(
         )
         return None
     return access
+
+
+async def _connection_lasts(sid: str, session: str, user_id: int) -> bool:
+    """Whether a client's session lasts and it may still watch its workspaces.
+
+    One that may not connects again and joins what is left to it.
+    """
+    if not await grant_lasts(session, user_id):
+        return False
+    for workspace_id in watched_workspaces(sid):
+        access = await _frontend_user_access(user_id, workspace_id)
+        if access is None or not access.allows(WorkspaceAccess.USE):
+            return False
+    return True
 
 
 async def _ensure_frontend_workspace_access(
@@ -228,8 +243,9 @@ def _connect_handler(
     ) -> None:
         """Authenticate a client by the JWT in its ``auth.token``.
 
-        The connection ends with the token's login session. Clients renew their
-        token and try again when "auth" or "expired token" is in the refusal.
+        The connection ends with the token's login session, or with the access to
+        a workspace it watches. Clients renew their token and try again when
+        "auth" or "expired token" is in the refusal.
         """
         token = auth.get("token") if isinstance(auth, dict) else None
         if not token:
@@ -251,7 +267,12 @@ def _connect_handler(
             get_runner_service().terminal_sessions.keep_renewing()
             _session_watches[sid] = SessionWatch(
                 user.id,
-                partial(grant_lasts, session_ref(authentication.session_id), user.id),
+                partial(
+                    _connection_lasts,
+                    sid,
+                    session_ref(authentication.session_id),
+                    user.id,
+                ),
                 lambda: sio.disconnect(sid, namespace=NAMESPACE),
             )
             logger.info("frontend_connected", sid=sid, user_id=str(user.id))

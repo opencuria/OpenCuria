@@ -249,6 +249,10 @@ class WorkspaceBackendService:
         # A page loads many files at once: equal checks share their reads.
         self._facts = SharedReads(self._read_facts)
 
+    async def admits(self, grant: BackendGrant) -> bool:
+        """Whether the grant still holds; for connections that stay open."""
+        return await self._facts(grant) is not None
+
     # -- Resolving a backend ----------------------------------------------
 
     async def resolve(

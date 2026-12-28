@@ -9,8 +9,8 @@ scripts, headers or redirects. WebSocket connections carry the VNC stream.
 The viewer opens ``/ws/desktop/{workspace_id}/?ticket=…`` with a single-use
 ticket (``common.tickets.DESKTOP_TICKETS``). Redeeming it sets the path-scoped
 HttpOnly ``desktop_auth`` cookie that authenticates every later request while
-the login session that asked for the ticket lasts; signing out also closes
-the viewer's open VNC stream.
+the login session that asked for the ticket lasts; signing out or losing the
+access to the workspace also closes the viewer's open VNC stream.
 Access tokens are never accepted in URLs, and query strings never reach the
 guest. The cookie is SameSite=Lax, so pages of the same site (web previews on
 the server's host or domain) would send it too: requests from any origin but
@@ -261,6 +261,13 @@ def _user_can_access_workspace(user_id: str, workspace_id: str) -> bool:
     )
 
 
+async def _viewer_lasts(grant: EntryGrant, workspace_id: str) -> bool:
+    """Whether an open VNC stream's session lasts and may still use the workspace."""
+    return await grant_lasts(
+        grant.session, grant.user_id
+    ) and await _user_can_access_workspace(str(grant.user_id), workspace_id)
+
+
 async def _authenticate(
     scope: DesktopScope, workspace_id: str, rest_path: str, query_string: str
 ) -> _Viewer | None:
@@ -339,7 +346,7 @@ async def _authorized_target(
 
 
 def _session_ended() -> ServerEvent:
-    """Return the close message of a viewer whose login session ended."""
+    """Return the close message of a viewer whose session or access ended."""
     return {"type": "websocket.close", "code": SESSION_ENDED_CLOSE_CODE}
 
 
@@ -365,8 +372,10 @@ async def desktop_proxy_app(scope: DesktopScope, receive: Receive, send: Send) -
         return
     if scope["type"] == "websocket":
         grant, close = viewer.grant, _session_ended()
-        lasts = partial(grant_lasts, grant.session, grant.user_id)
-        async with closed_when_ended(grant.user_id, lasts, send, close) as guarded:
+        lasts = partial(_viewer_lasts, grant, workspace_id)
+        async with closed_when_ended(
+            grant.user_id, lasts, send, close, workspace_id=workspace_id
+        ) as guarded:
             await proxy_websocket(
                 scope,
                 receive,

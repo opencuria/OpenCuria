@@ -24,6 +24,7 @@ from apps.harness.access.base import ExecResult, WorkspaceByteStream
 from apps.previews.policy import bridge_tag
 from apps.previews.realtime import ingress
 from apps.previews.services import PreviewService
+from common.session_watch import announce_changed_sharing
 from common.tickets import PREVIEW_TICKETS, EntryGrant
 from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 from config import routing
@@ -496,7 +497,10 @@ async def test_signing_out_ends_the_previews_login_on_this_device_only(world, co
     assert answer(await call(world.host, "/echo", headers=other))[0] == 200
 
 
-async def test_open_websockets_close_when_their_session_ends(world, core):
+@pytest.mark.parametrize("ends", ["session", "access"])
+async def test_open_websockets_close_when_their_session_or_access_ends(
+    world, core, runners, ends
+):
     inbox: asyncio.Queue[ASGIMessage] = asyncio.Queue()
     inbox.put_nowait({"type": "websocket.connect"})
     sent: list[ASGIMessage] = []
@@ -530,7 +534,11 @@ async def test_open_websockets_close_when_their_session_ends(world, core):
     proxy = asyncio.create_task(serve())
     await asyncio.wait_for(accepted.wait(), 5)
 
-    await sync_to_async(LoginSessionService().end)(world.owner, _id(world.grant()))
+    if ends == "session":
+        await sync_to_async(LoginSessionService().end)(world.owner, _id(world.grant()))
+    else:
+        runners.owner_id = -1
+        announce_changed_sharing(str(world.workspace.id))
 
     await asyncio.wait_for(proxy, 5)
     assert {"type": "websocket.close", "code": 4401} in sent

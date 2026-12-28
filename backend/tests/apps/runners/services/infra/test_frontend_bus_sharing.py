@@ -183,8 +183,12 @@ async def test_announcing_closes_the_shared_room_only_when_use_is_lost(
     current: str,
     closes: bool,
 ) -> None:
-    close_room = AsyncMock()
+    close_room, checked = AsyncMock(), []
     monkeypatch.setattr("common.realtime.close_shared_workspace_room", close_room)
+    monkeypatch.setattr(
+        "apps.runners.services.infra.frontend_bus.announce_changed_sharing",
+        checked.append,
+    )
     workspace.sharing = current
     await workspace.asave(update_fields=["sharing"])
 
@@ -196,6 +200,8 @@ async def test_announcing_closes_the_shared_room_only_when_use_is_lost(
         )
     else:
         close_room.assert_not_awaited()
+    # Open desktops, previews and apps check their access after every change.
+    assert checked == [str(workspace.id)]
     [call] = frontend.await_args_list
     assert str(call.args[0]) == "workspace:sharing_changed"
     assert set(call.kwargs["user_ids"]) == {str(workspace.created_by_id)} | _ids(

@@ -243,6 +243,11 @@ def workspace_subscribers(workspace_id: str, user_id: str) -> set[str]:
     }
 
 
+def watched_workspaces(sid: str) -> list[str]:
+    """Return the workspaces whose events a connected client watches."""
+    return list(_frontend_sid_workspaces.get(sid, ()))
+
+
 def subscribe_frontend(sid: str, workspace_id: str) -> None:
     """Subscribe frontend client *sid* to events of *workspace_id*."""
     _frontend_subscriptions[workspace_id].add(sid)
