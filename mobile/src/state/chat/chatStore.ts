@@ -69,6 +69,8 @@ export interface ChatControllerOptions {
   isVisible?: () => boolean;
   /** A message that starts a run is on its way to the server. */
   onRunSent?: (run: SentChatRun, request: Promise<unknown>) => void;
+  /** The open chat changed without a navigation; null is the empty new chat. */
+  onMoved?: (from: string | null, to: string | null) => void;
   /** The account's messages on their way; without it they last as long as the app. */
   outbox?: () => MessageOutbox;
   /** Whether the server counts a message that arrives twice once. */
@@ -529,10 +531,8 @@ export abstract class ChatStore {
         this.ownedSessionIds.delete(previousSession.id);
       }
     }
-    if (this.activeSessionId && !ids.has(this.activeSessionId)) {
-      this.activeSessionId = null;
-      this.selectionGeneration += 1;
-    }
+    if (this.activeSessionId && !ids.has(this.activeSessionId))
+      this.moveTo(null);
     this.activeWorkspaceSessionsLoaded = true;
     this.publish();
   }
@@ -720,13 +720,21 @@ export abstract class ChatStore {
     );
   }
 
-  protected selectSession(sessionId: string | null): void {
+  /** Open the chat the user just made. */
+  protected selectSession(sessionId: string): void {
     if (this.activeSessionId === sessionId) return;
     if (this.activeSessionId) this.touchTranscript(this.activeSessionId);
+    this.moveTo(sessionId);
+    this.touchTranscript(sessionId);
+    this.publish();
+  }
+
+  /** Show another chat, or none once the open one is gone, without a navigation. */
+  protected moveTo(sessionId: string | null): void {
+    const from = this.activeSessionId;
     this.activeSessionId = sessionId;
     this.selectionGeneration += 1;
-    if (sessionId) this.touchTranscript(sessionId);
-    this.publish();
+    this.options.onMoved?.(from, sessionId);
   }
 
   protected touchTranscript(sessionId: string, recalculate = false): void {

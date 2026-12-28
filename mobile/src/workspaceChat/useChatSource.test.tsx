@@ -14,6 +14,7 @@ interface MockController {
   client: unknown;
   isVisible: () => boolean;
   onRunSent: NonNullable<ChatControllerOptions["onRunSent"]>;
+  onMoved: NonNullable<ChatControllerOptions["onMoved"]>;
   outbox: NonNullable<ChatControllerOptions["outbox"]>;
   knowsMessageIds: NonNullable<ChatControllerOptions["knowsMessageIds"]>;
   /** Told why a message of an earlier start did not get through. */
@@ -31,6 +32,7 @@ jest.mock("../state/chat/chatController", () => ({
         client,
         isVisible: options.isVisible,
         onRunSent: options.onRunSent,
+        onMoved: options.onMoved,
         outbox: options.outbox,
         knowsMessageIds: options.knowsMessageIds,
         resumed: [],
@@ -90,6 +92,7 @@ interface Props {
   userId: number | undefined;
   offline: boolean;
   onRunSent?: ChatControllerOptions["onRunSent"];
+  onMoved?: ChatControllerOptions["onMoved"];
   onResumed?: NonNullable<ResumeCallbacks[1]>;
 }
 
@@ -170,15 +173,18 @@ describe("useChatSource", () => {
     if (original) Object.defineProperty(AppState, "currentState", original);
   });
 
-  it("announces sent runs to the newest listener with one controller", () => {
+  it("announces sent runs and moves to the newest listener with one controller", () => {
     const run = { sessionId: "s1", workspaceId: "w1", title: "Chat" };
     const request = Promise.resolve();
     const { hook } = source();
     mockControllers[0]?.onRunSent(run, request);
-    const onRunSent = jest.fn();
-    hook.rerender({ client: first, userId: 7, offline: false, onRunSent });
+    mockControllers[0]?.onMoved(null, "s1");
+    const listeners = { onRunSent: jest.fn(), onMoved: jest.fn() };
+    hook.rerender({ client: first, userId: 7, offline: false, ...listeners });
     mockControllers[0]?.onRunSent(run, request);
-    expect(onRunSent.mock.calls).toEqual([[run, request]]);
+    mockControllers[0]?.onMoved("s1", null);
+    expect(listeners.onRunSent.mock.calls).toEqual([[run, request]]);
+    expect(listeners.onMoved.mock.calls).toEqual([["s1", null]]);
     expect(mockControllers).toHaveLength(1);
   });
 

@@ -36,6 +36,32 @@ describe("ChatTurns", () => {
     controller.dispose();
   });
 
+  it("reports every change of the open chat that no navigation asked for", async () => {
+    const root = session("root");
+    const { client } = makeClient([root]);
+    const onMoved = vi.fn();
+    const controller = new ChatController(client, { onMoved });
+    await openRoot(controller);
+    await controller.newChat("workspace-a");
+    expect(onMoved).not.toHaveBeenCalled();
+
+    const created = await controller.send("another task");
+    vi.mocked(client.harness.fork).mockResolvedValueOnce(session("copy"));
+    await controller.fork();
+    await controller.delete("copy");
+    await controller.openSession("root");
+    vi.mocked(client.harness.listSessions).mockResolvedValueOnce([created]);
+    await controller.refresh();
+    expect(controller.getSnapshot().activeSessionId).toBeNull();
+    expect(onMoved.mock.calls).toEqual([
+      [null, created.id],
+      [created.id, "copy"],
+      ["copy", null],
+      ["root", null],
+    ]);
+    controller.dispose();
+  });
+
   it("lists a new chat without opening it once the user is in another one", async () => {
     const { client, rows } = makeClient([session("root")]);
     const controller: ChatTurns = new ChatController(client);

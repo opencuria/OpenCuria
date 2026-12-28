@@ -372,10 +372,7 @@ export class ChatController extends ChatTurns {
         (session) => session.id !== sessionId,
       );
       this.forgetSession(sessionId);
-      if (this.activeSessionId === sessionId) {
-        this.activeSessionId = null;
-        this.selectionGeneration += 1;
-      }
+      if (this.activeSessionId === sessionId) this.moveTo(null);
       for (const childId of [...this.ownedSessionIds]) {
         if (this.sessions.some((session) => session.id === childId)) continue;
         this.ownedSessionIds.delete(childId);

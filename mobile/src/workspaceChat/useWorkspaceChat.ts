@@ -99,6 +99,9 @@ function useChatBase(options: WorkspaceChatOptions) {
       )?.name;
       runSent({ ...run, workspaceName: name ?? "" }, request);
     },
+    onMoved: (from, to) => {
+      stores.navigator.follow(from, to);
+    },
     onResumed: (accepted, model) => {
       const { rememberModel } = catalogs;
       rememberRun({ model, rememberModel }, accepted);

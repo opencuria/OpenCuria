@@ -41,22 +41,24 @@ interface SourceInput {
   /** Disposed with the session's resources (sign-out, account switch). */
   registerResource: (dispose: () => void) => () => void;
   onRunSent?: ChatControllerOptions["onRunSent"];
+  onMoved?: ChatControllerOptions["onMoved"];
   /** A message of an earlier start of the app runs in `chat` now. */
   onResumed?: (chat: HarnessSession, model: string) => void;
 }
 
 /** The live chat controller of one client, disposed with it or the session. */
 function useController(
-  { client, registerResource, onRunSent }: SourceInput,
+  { client, registerResource, onRunSent, onMoved }: SourceInput,
   drafts: ChatDraftStore,
 ): ChatController | null {
-  const latest = useLatest({ onRunSent, drafts });
+  const latest = useLatest({ onRunSent, onMoved, drafts });
   const controller = useMemo(
     () =>
       client
         ? new ChatController(client, {
             isVisible: () => AppState.currentState === "active",
             onRunSent: (run, request) => latest().onRunSent?.(run, request),
+            onMoved: (from, to) => latest().onMoved?.(from, to),
             outbox: () => latest().drafts.outbox,
             knowsMessageIds: () => knowsMessageIds(client.instance),
           })

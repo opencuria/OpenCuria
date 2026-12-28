@@ -113,7 +113,12 @@ function useNavigationRunner(
 ): void {
   useEffect(() => {
     if (!navigation) return;
-    const run = openTarget(navigation, { offline, controller, savedView });
+    // It runs again when the chat on screen changes its source.
+    const run = openTarget(navigator.destination(navigation), {
+      offline,
+      controller,
+      savedView,
+    });
     if (!run) return;
     let alive = true;
     run

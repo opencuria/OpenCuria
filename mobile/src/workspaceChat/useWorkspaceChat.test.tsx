@@ -83,6 +83,31 @@ it("shows a sent run on the Live Activity with its workspace's name", async () =
   view.unmount();
 });
 
+it("opens the chat just created again after the server was away", async () => {
+  const online = sessionValue(account("first"));
+  mockUseSession.mockReturnValue(online);
+  const view = renderHook(() => useWorkspaceChat());
+  await waitFor(() => {
+    expect(view.result.current.workspaceId).toBe("workspace-a");
+  });
+  expect(mockController.newChat).toHaveBeenCalledTimes(1);
+
+  const away = { ...online, offline: true };
+  mockUseSession.mockReturnValue(away);
+  view.rerender({});
+  // The server is back and answers before the app knows it.
+  jest.mocked(ChatController).mock.lastCall?.[1]?.onMoved?.(null, "created");
+  mockUseSession.mockReturnValue({ ...away, offline: false });
+  view.rerender({});
+  await waitFor(() => {
+    expect(mockController.openWorkspace.mock.calls).toEqual([
+      ["workspace-a", "created"],
+    ]);
+  });
+  expect(mockController.newChat).toHaveBeenCalledTimes(1);
+  view.unmount();
+});
+
 it("starts a new chat with the model of a message delivered late", async () => {
   const client = account("first");
   client.harness.listRecentModels.mockResolvedValue([
