@@ -558,7 +558,7 @@
         },
         "deferrals": {
           "type": "integer",
-          "description": "How often the call was put off."
+          "description": "How often in a row the call was put off before a worker took it up."
         }
       },
       "required": ["id", "public_id", "wire", "identity", "tool", "step"]
