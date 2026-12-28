@@ -15,6 +15,7 @@ import { nth } from "../platform/expectations.fixtures";
 import type { VisualClipSource } from "./visualClips";
 import type { ChatVoiceClip } from "./voiceClipStore";
 import {
+  heldVoiceQueue,
   sharedVoiceQueue,
   type VoiceQueueClient,
   type VoiceQueuePort,
@@ -116,6 +117,19 @@ beforeEach(() => {
 });
 
 describe("sharedVoiceQueue", () => {
+  it("only returns the active queue for its account and holder", () => {
+    const main = port(CHAT, null);
+    const shared = sharedVoiceQueue(ACCOUNT);
+    const release = shared.acquire(main);
+    expect(heldVoiceQueue(ACCOUNT, main)).toBe(shared);
+    expect(
+      heldVoiceQueue("https://curia.test/api/v1|org-b|7", main),
+    ).toBeNull();
+    expect(heldVoiceQueue(ACCOUNT, port(CHAT, null))).toBeNull();
+    release();
+    expect(heldVoiceQueue(ACCOUNT, main)).toBeNull();
+  });
+
   it("transcribes once for every root and hands the text to the one showing its chat", async () => {
     const connection = client();
     const receive = vi.fn();

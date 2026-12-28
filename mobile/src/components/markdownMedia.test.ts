@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { splitMarkdownMedia, type MarkdownPiece } from "./markdownMedia";
+import {
+  isSafeExternalUrl,
+  splitMarkdownMedia,
+  type MarkdownPiece,
+} from "./markdownMedia";
 
 /** Compact view: markdown text, or `[media:<path|uri>]`. */
 function shape(markdown: string): string[] {
@@ -15,6 +19,19 @@ function mediaPaths(markdown: string): string[] {
     piece.kind === "media" ? [piece.media.path ?? piece.media.uri ?? ""] : [],
   );
 }
+
+describe("isSafeExternalUrl", () => {
+  it("only opens complete links without credentials or token parameters", () => {
+    expect(isSafeExternalUrl("https://example.com/image?size=small")).toBe(
+      true,
+    );
+    expect(isSafeExternalUrl("relative/path")).toBe(false);
+    expect(isSafeExternalUrl("https://user@example.com/")).toBe(false);
+    expect(isSafeExternalUrl("https://example.com/?access_token=example")).toBe(
+      false,
+    );
+  });
+});
 
 describe("splitMarkdownMedia", () => {
   it("splits paragraphs at workspace images and keeps the prose", () => {
