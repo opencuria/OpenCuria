@@ -134,9 +134,26 @@ def test_vitest_drops_its_default_exclude_and_the_config_s_own():
         "export default { test: { exclude: ['**/archive/**'] } }"
     )
 
-    assert "**/eslint.config.*" in excludes
-    assert "**/.idea/**" in excludes
-    assert excludes[-1] == "**/archive/**"
+    assert excludes == ["**/node_modules/**", "**/.git/**", "**/archive/**"]
+
+
+def test_coverage_neither_collects_nor_excludes_tests():
+    config = """export default { test: {
+      coverage: { include: ['hidden/**'], exclude: ['**/*.test.ts'] },
+      include: ['src/**/*.test.ts'], exclude: ['src/legacy/**']
+    } }"""
+    texts = {
+        **CONFIGS,
+        "webapp/vitest.config.ts": config,
+        "webapp/src/index.test.ts": "",
+        "webapp/src/legacy/index.test.ts": "",
+        "webapp/hidden/index.test.ts": "",
+    }
+    errors = problems(texts)
+    assert len(errors) == 2
+    assert errors[0].startswith("webapp/hidden/index.test.ts:")
+    assert errors[1].startswith("webapp/src/legacy/index.test.ts:")
+    assert "`src/legacy/**` excludes it" in errors[1]
 
 
 def test_javascript_strings_are_read_with_their_escapes():
@@ -155,22 +172,19 @@ def test_a_test_an_exclusion_drops_fails_with_the_exclusion():
         **CONFIGS,
         "mobile/eslint.config.test.ts": "",
         "webapp/src/dist/format.test.ts": "",
+        "webapp/src/node_modules/format.test.ts": "",
         "mobile/src/ui/__rsc_tests__/Button.android.test.tsx": "",
     }
 
     assert problems(texts) == [
-        (
-            "mobile/eslint.config.test.ts: no test runner of mobile collects it "
-            "(`**/eslint.config.*` excludes it)"
-        ),
         (
             "mobile/src/ui/__rsc_tests__/Button.android.test.tsx: no test runner of "
             "mobile collects it (`\\.android\\.test\\.tsx$` excludes it; "
             "`/__rsc_tests__/` excludes it)"
         ),
         (
-            "webapp/src/dist/format.test.ts: no test runner of webapp collects it "
-            "(`**/dist/**` excludes it)"
+            "webapp/src/node_modules/format.test.ts: no test runner of webapp collects it "
+            "(`**/node_modules/**` excludes it)"
         ),
     ]
 
