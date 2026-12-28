@@ -30,8 +30,7 @@ def permission_scope(raw_action: str, display_action: str) -> str:
     needs_fingerprint = (
         raw != display
         or len(display) > MAX_PERMISSION_PATTERN_LENGTH
-        or _SCOPE_MARKER in display
-        or display.endswith("[redacted]")
+        # Its bracket also stands for "[redacted]" and for a planted fingerprint.
         or _WILDCARD.search(display) is not None
     )
     if not needs_fingerprint:

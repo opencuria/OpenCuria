@@ -246,3 +246,24 @@ class _Clock:
 
     def now(self) -> datetime:
         return self._now
+
+
+def test_revoking_every_key_ends_what_they_opened_for_that_user_alone(
+    service: APIKeyService,
+    owner: User,
+    monkeypatch: pytest.MonkeyPatch,
+    django_capture_on_commit_callbacks,
+) -> None:
+    closed: list[int] = []
+    monkeypatch.setattr(
+        "apps.accounts.services.sessions.announce_ended_session", closed.append
+    )
+    tokens = [_create(service, owner)[1] for _ in range(2)]
+    _key, foreign = _create(service, create_user("other@example.com"))
+
+    with django_capture_on_commit_callbacks(execute=True):
+        service.revoke_all(owner)
+
+    assert [service.authenticate(token) for token in tokens] == [None, None]
+    assert service.authenticate(foreign) is not None
+    assert closed == [owner.id]

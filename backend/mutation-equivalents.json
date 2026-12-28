@@ -64,6 +64,27 @@
     ],
     "reason": "validate_endpoint has already refused a URL without a host, so the fallback is never used"
   },
+  "apps.harness.mcp_client.http_messages.xǁMcpResponseǁaiter_bytes__mutmut_10": {
+    "mutation": [
+      "- media_type = self.headers.get(\"content-type\", \"\").partition(\";\")[0]",
+      "+ media_type = self.headers.get(\"content-type\", \"XXXX\").partition(\";\")[0]"
+    ],
+    "reason": "'XXXX' is no event stream either"
+  },
+  "apps.harness.mcp_client.http_messages.xǁMcpResponseǁaiter_bytes__mutmut_21": {
+    "mutation": [
+      "- last = b\"\"",
+      "+ last = b\"XXXX\""
+    ],
+    "reason": "it holds no line end, and sizes are counted from the end of the text"
+  },
+  "apps.harness.mcp_client.http_messages.xǁMcpResponseǁaiter_bytes__mutmut_9": {
+    "mutation": [
+      "- media_type = self.headers.get(\"content-type\", \"\").partition(\";\")[0]",
+      "+ media_type = self.headers.get(\"CONTENT-TYPE\", \"\").partition(\";\")[0]"
+    ],
+    "reason": "httpx header names are case-insensitive"
+  },
   "apps.harness.mcp_client.public_http.x_build_public_http_client__mutmut_9": {
     "mutation": [
       "- follow_redirects=False,"
@@ -91,14 +112,14 @@
     ],
     "reason": "'XXXX' carries no fingerprint suffix either, so the search fails as for ''"
   },
-  "apps.harness.permissions.scopes.x_permission_scope__mutmut_31": {
+  "apps.harness.permissions.scopes.x_permission_scope__mutmut_28": {
     "mutation": [
       "- raw.encode(\"utf-8\", errors=\"surrogatepass\"),",
       "+ raw.encode(errors=\"surrogatepass\"),"
     ],
     "reason": "str.encode defaults to utf-8"
   },
-  "apps.harness.permissions.scopes.x_permission_scope__mutmut_34": {
+  "apps.harness.permissions.scopes.x_permission_scope__mutmut_31": {
     "mutation": [
       "- raw.encode(\"utf-8\", errors=\"surrogatepass\"),",
       "+ raw.encode(\"UTF-8\", errors=\"surrogatepass\"),"
@@ -256,6 +277,13 @@
       "+ algorithm=hashes.SHA256(), length=48, info=_IDENTITY_INFO"
     ],
     "reason": "HKDF's salt defaults to None"
+  },
+  "common.http_bodies.x_decode_in_steps__mutmut_7": {
+    "mutation": [
+      "- named = response.headers.get_list(\"content-encoding\", split_commas=True)",
+      "+ named = response.headers.get_list(\"CONTENT-ENCODING\", split_commas=True)"
+    ],
+    "reason": "httpx header names are case-insensitive"
   },
   "common.public_egress.x_resolve_public_addresses__mutmut_7": {
     "mutation": [

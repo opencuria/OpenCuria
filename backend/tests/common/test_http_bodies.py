@@ -108,7 +108,10 @@ async def test_a_body_compressed_more_than_once_is_refused(coding: str) -> None:
         synchronous.read()
 
 
-@pytest.mark.parametrize("headers", [{}, {"content-encoding": "identity"}])
+@pytest.mark.parametrize(
+    "headers",
+    [{}, {"content-encoding": "identity"}, {"content-encoding": ""}],
+)
 def test_uncompressed_bodies_pass_as_they_arrive(headers: dict[str, str]) -> None:
     body = _Body(b"x" * (2 * STEP_BYTES))
     response = httpx.Response(200, headers=headers, stream=body)

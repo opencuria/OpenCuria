@@ -23,6 +23,7 @@ from apps.mobile_apps.services.published_apps import AppService, PublishRequest
 from common.session_watch import announce_changed_sharing, announce_ended_session
 from tests.apps.accounts.factories import login_grant
 from tests.apps.gateway.backend_fixtures import FakeRunners, process
+from tests.apps.gateway.browser_fixtures import BrowserSocket
 from tests.apps.gateway.upstream_fixtures import KeptSocketStream, SocketStream
 from tests.apps.mobile_apps.conftest import FakeReader, build_files
 from tests.apps.mobile_apps.services.test_backends import make_app
@@ -213,34 +214,12 @@ async def test_an_open_websocket_closes_with_its_login_or_access(
     token = await sync_to_async(token_for)(world, app)
     stub = StubService(workspace_process.port)
     monkeypatch.setattr(gateway, "get_backend_service", lambda: stub)
-    path = f"/ws/app-backends/{app.id}/api/80/socket"
-    inbox: asyncio.Queue[ASGIMessage] = asyncio.Queue()
-    inbox.put_nowait({"type": "websocket.connect"})
-    sent: list[ASGIMessage] = []
-    accepted = asyncio.Event()
-
-    async def send(message: ASGIMessage) -> None:
-        sent.append(message)
-        if message["type"] == "websocket.accept":
-            accepted.set()
-        elif message["type"] == "websocket.close":
-            inbox.put_nowait({"type": "websocket.disconnect", "code": 4401})
-
-    scope: ASGIMessage = {
-        "type": "websocket",
-        "path": path,
-        "raw_path": path.encode(),
-        "query_string": b"",
-        "headers": [(SESSION_HEADER.encode(), token.encode())],
-        "subprotocols": [],
-        "extensions": {"websocket.http.response": {}},
-    }
-
-    async def serve() -> None:
-        await gateway.app_backend_gateway(scope, inbox.get, send)
-
-    socket = asyncio.create_task(serve())
-    await asyncio.wait_for(accepted.wait(), 5)
+    browser = BrowserSocket()
+    socket = await browser.open(
+        gateway.app_backend_gateway,
+        f"/ws/app-backends/{app.id}/api/80/socket",
+        [(SESSION_HEADER.encode(), token.encode())],
+    )
 
     if ends == "sign-out":
         await sync_to_async(LoginSessionService().end_all)(world.owner)
@@ -252,7 +231,7 @@ async def test_an_open_websocket_closes_with_its_login_or_access(
         announce_ended_session(world.owner.id)
 
     await asyncio.wait_for(socket, 5)
-    assert sent[-1] == {"type": "websocket.close", "code": 4401}
+    assert browser.sent[-1] == {"type": "websocket.close", "code": 4401}
 
 
 def _free_port() -> int:

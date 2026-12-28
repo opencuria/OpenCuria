@@ -66,7 +66,11 @@ async function save(): Promise<void> {
 <template>
   <AuthCard
     title="Choose a new password"
-    :description="state === 'valid' ? `For ${email}. This signs out every device and ends API keys and connected apps.` : undefined"
+    :description="
+      state === 'valid'
+        ? `For ${email}. This signs out every device and ends API keys and connected apps.`
+        : undefined
+    "
   >
     <div v-if="state === 'checking'" class="flex justify-center py-6">
       <LoadingSpinner :size="24" />

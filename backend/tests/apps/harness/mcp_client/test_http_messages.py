@@ -31,7 +31,7 @@ def _response(
             201,
             headers={"content-type": media_type, "content-encoding": coding},
             content=body(),
-            extensions={"http_version": b"HTTP/1.1"},
+            extensions={"http_version": b"HTTP/2"},
         )
     )
 
@@ -41,7 +41,7 @@ async def test_a_body_may_have_the_limit_and_no_byte_more() -> None:
 
     assert await response.aread() == b"x" * 12 + b"y" * 8
     assert response.status_code == 201
-    assert response.http_version == "HTTP/1.1"
+    assert response.http_version == "HTTP/2"
     with pytest.raises(httpx.ReadError, match=TOO_LARGE):
         await _response([b"x" * 12, b"y" * 9], "application/json").aread()
 
@@ -53,6 +53,12 @@ async def test_the_limit_counts_decompressed_bytes() -> None:
         await _response([packed], "application/json", "gzip").aread()
 
 
+async def test_the_body_arrives_in_the_pieces_the_reader_asks_for() -> None:
+    response = _response([b"0123456789"], "application/json")
+
+    assert [part async for part in response.aiter_bytes(4)] == [b"0123", b"4567", b"89"]
+
+
 @pytest.mark.parametrize("line_end", [b"\n", b"\r\n", b"\r"])
 @pytest.mark.parametrize("size", [1, 2, 3, 7, 1000])
 async def test_an_endless_stream_of_small_events_is_read(
@@ -62,9 +68,15 @@ async def test_an_endless_stream_of_small_events_is_read(
     text = (b"data: 0123456789" + line_end * 2) * 10
     chunks = [text[start : start + size] for start in range(0, len(text), size)]
 
-    response = _response(chunks, "text/event-stream; charset=utf-8")
+    for parameters in ("", "; charset=utf-8", "; charset=utf-8; q=1"):
+        response = _response(chunks, f"text/event-stream{parameters}")
+        assert await response.aread() == text
 
-    assert await response.aread() == text
+
+async def test_a_further_blank_line_belongs_to_the_event_before() -> None:
+    text = [b"data: 1\n\n", b"\n" + b"x" * 20]
+
+    assert await _response(text, "text/event-stream").aread() == b"".join(text)
 
 
 @pytest.mark.parametrize("line_end", [b"\n", b"\r\n", b"\r"])

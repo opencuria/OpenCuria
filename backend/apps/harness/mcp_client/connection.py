@@ -229,15 +229,14 @@ class McpServerConnection:
     async def approval(self, tool: str, arguments: dict[str, Any]) -> Approval | None:
         """Return what the user must approve before *tool* gets *arguments*.
 
-        Only the built-in server declares approvals; a failing check fails
-        closed and asks.
+        Only the built-in server declares approvals; a failing check asks.
         """
         if self._approval_check is None:
             return None
         try:
             return await self._approval_check(tool, dict(arguments))
         except Exception:
-            # Fail-closed boundary: any failure of the policy asks the user.
+            # Fail closed: ask, and let no answer cover another call.
             log.warning(
                 "mcp_approval_check_failed",
                 server=self.desc,
@@ -245,7 +244,6 @@ class McpServerConnection:
                 exc_info=True,
                 secret_safe=True,
             )
-            # Nobody knows what is approved here, so no answer covers another call.
             return Approval("OpenCuria could not check this call", str(uuid.uuid4()))
 
     async def open(self, accessor: WorkspaceAccessor) -> list[DiscoveredMcpTool]:
