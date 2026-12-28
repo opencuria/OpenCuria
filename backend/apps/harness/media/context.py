@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 from apps.harness.access.base import (
@@ -35,7 +36,7 @@ from .limits import (
     MAX_CLAUDE_TOOL_ARGUMENT_BYTES,
     MAX_USER_IMAGE_BLOCKS,
 )
-from .references import MediaReference, media_references
+from .references import MediaReference, media_references, name_documents
 
 
 def mcp_content_blocks(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -344,6 +345,28 @@ async def _message_blocks(
     return [*skills, *blocks]
 
 
+def name_history_documents(history: list[LLMMessage]) -> list[LLMMessage]:
+    """Return *history* with its documents named instead of attached."""
+
+    def named(part: dict[str, Any]) -> dict[str, Any]:
+        if part.get("type") == "file":
+            name = str(part.get("filename") or "unnamed")
+            return {"type": "text", "text": f"[Document: {name}]"}
+        if part.get("type") == "text" and isinstance(part.get("text"), str):
+            return {**part, "text": name_documents(part["text"])}
+        return part
+
+    return [
+        replace(
+            message,
+            content=[named(part) for part in message.content]
+            if isinstance(message.content, list)
+            else name_documents(message.content or ""),
+        )
+        for message in history
+    ]
+
+
 async def build_user_content(
     message: LLMMessage,
     *,
@@ -354,9 +377,36 @@ async def build_user_content(
 ) -> str | list[dict[str, Any]]:
     """Build shared media content; unavailable images always remain as paths.
 
+    So do the documents of the history if one of them is gone by now, or they are
+    more than a request takes: they must not keep the chat from going on.
+
     The skills of a message precede its text as they are: only the user's own
     text can reference workspace files.
     """
+    build = partial(
+        _user_content,
+        message,
+        accessor=accessor,
+        include_history=include_history,
+        authorize_read=authorize_read,
+    )
+    try:
+        return await build(history)
+    except ACCESSOR_FAILURES:
+        if not (include_history and history):
+            raise
+    return await build(name_history_documents(history))
+
+
+async def _user_content(
+    message: LLMMessage,
+    history: list[LLMMessage] | None,
+    *,
+    accessor: WorkspaceAccessor,
+    include_history: bool,
+    authorize_read: AuthorizeRead | None,
+) -> str | list[dict[str, Any]]:
+    """Build the content with every document that is referenced."""
     plan, history = await _prepare_request(
         message, history, include_history=include_history
     )

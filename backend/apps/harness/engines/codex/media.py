@@ -18,7 +18,7 @@ from apps.harness.access.file_types import guess_mime_type
 from apps.harness.access.guest import guest_of
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.media.budget import read_media_no_follow
-from apps.harness.media.context import build_user_content
+from apps.harness.media.context import build_user_content, name_history_documents
 from apps.harness.media.formats import content_blocks, data_url_block
 from apps.harness.media.limits import MAX_CLAUDE_DOCUMENT_BYTES, MAX_USER_CONTENT_BYTES
 from apps.harness.providers.base import LLMMessage
@@ -28,6 +28,9 @@ log = structlog.get_logger(__name__)
 
 PDF_TIMEOUT = 10
 MAX_PDF_TEXT_BYTES = 512 * 1024
+#: Characters a message may have together with the documents of the chat before it.
+#: Codex refuses more than a million, and the context of many models holds fewer.
+_MAX_TOLD = 600_000
 _PDF_WORKER = Path(__file__).resolve().parents[1] / "shared" / "pdf_worker.py"
 
 
@@ -138,19 +141,30 @@ async def user_input(
 ) -> list[dict[str, Any]]:
     """Hydrate only authorized no-follow workspace media before conversion.
 
-    ``opts`` describes this message: its skills and the history before it.
+    ``opts`` describes this message: its skills and the history before it. The
+    documents of the history are only named if one has no text, or all too much.
     """
     context = await deliver_message_skills(accessor, opts.message_skills)
-    content = await build_user_content(
-        LLMMessage(role="user", content=prompt, skill_context=context),
-        accessor=accessor,
-        history=opts.history,
-        include_history=include_history,
-        authorize_read=opts.authorize_file_read,
-    )
-    return await convert(
-        content_blocks(content) if isinstance(content, str) else content
-    )
+
+    async def build(history: list[LLMMessage]) -> list[dict[str, Any]]:
+        content = await build_user_content(
+            LLMMessage(role="user", content=prompt, skill_context=context),
+            accessor=accessor,
+            history=history,
+            include_history=include_history,
+            authorize_read=opts.authorize_file_read,
+        )
+        return await convert(
+            content_blocks(content) if isinstance(content, str) else content
+        )
+
+    if not (include_history and opts.history):
+        return await build(opts.history)
+    with contextlib.suppress(ValueError):
+        told = await build(opts.history)
+        if sum(len(part.get("text", "")) for part in told) <= _MAX_TOLD:
+            return told
+    return await build(name_history_documents(opts.history))
 
 
 async def dynamic_content(

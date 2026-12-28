@@ -14,6 +14,7 @@ from apps.harness.media.context import build_user_content
 from apps.harness.media.limits import (
     MAX_CLAUDE_TOOL_ARGUMENT_BYTES,
     MAX_USER_CONTENT_BYTES,
+    MAX_USER_MEDIA_BLOCKS,
 )
 from apps.harness.providers.base import LLMMessage
 from tests.apps.harness.support.fakes import TINY_PNG, MediaAccessor
@@ -35,6 +36,16 @@ def _text(content: str | list[dict[str, Any]]) -> str:
     return "".join(
         block.get("text", "") for block in content if block.get("type") == "text"
     )
+
+
+def _inline_pdf(payload: bytes) -> dict[str, Any]:
+    url = "data:application/pdf;base64," + base64.b64encode(payload).decode()
+    return {
+        "type": "file",
+        "url": url,
+        "mime": "application/pdf",
+        "filename": "report.pdf",
+    }
 
 
 async def test_current_and_history_user_file_refs_load_png_and_pdf_in_place() -> None:
@@ -63,6 +74,46 @@ async def test_current_and_history_user_file_refs_load_png_and_pdf_in_place() ->
     ]
     assert all(max_size is not None for _, max_size in accessor.no_follow_reads)
     assert len(accessor.no_follow_reads) == len(accessor.reads)
+
+
+async def test_a_document_of_an_earlier_message_that_is_gone_is_only_named() -> None:
+    """Otherwise no message would ever get through to such a chat again."""
+    pdf = b"%PDF-1.7\nmedia"
+    accessor = MediaAccessor({"/workspace/new.pdf": pdf, "/workspace/a.png": TINY_PNG})
+    history = [
+        _user("Prior @file:/workspace/gone.pdf and @file:/workspace/a.png"),
+        LLMMessage(role="tool", tool_call_id="read-1", content=[_inline_pdf(pdf)]),
+    ]
+    content = await build_user_content(
+        _user("Now @file:/workspace/new.pdf"), accessor=accessor, history=history
+    )
+    assert [block["type"] for block in _media_blocks(content)] == ["image", "document"]
+    assert "Prior /workspace/gone.pdf and @file:" in _text(content)
+    assert "[Document: report.pdf]" in _text(content)
+
+    with pytest.raises(FileNotFoundError):
+        await build_user_content(
+            _user("Now @file:/workspace/gone.pdf"), accessor=accessor, history=history
+        )
+
+
+async def test_more_documents_than_a_request_takes_are_only_named() -> None:
+    pdf = b"%PDF-1.7\nmedia"
+    paths = [f"/workspace/{number}.pdf" for number in range(MAX_USER_MEDIA_BLOCKS + 1)]
+    accessor = MediaAccessor(dict.fromkeys(paths, pdf))
+    content = await build_user_content(
+        _user("Go on."),
+        accessor=accessor,
+        history=[_user(f"Read @file:{path}") for path in paths],
+    )
+    assert not _media_blocks(content)
+    assert all(path in _text(content) for path in paths)
+    assert accessor.reads == []
+
+    with pytest.raises(MediaLimitError, match="too many media blocks"):
+        await build_user_content(
+            _user(" ".join(f"@file:{path}" for path in paths)), accessor=accessor
+        )
 
 
 async def test_user_media_requires_optional_authorization_before_read() -> None:

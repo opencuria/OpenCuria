@@ -14,6 +14,7 @@ from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex import media
 from apps.harness.engines.codex.media import image_attachments
 from apps.harness.engines.codex.turn import CodexSession
+from apps.harness.providers.base import LLMMessage
 from apps.harness.tools import default_tool_registry
 from tests.apps.harness.engines.codex.codex_fixtures import (
     auth,
@@ -140,6 +141,45 @@ async def test_pdf_workspace_read_is_authorized_and_no_follow() -> None:
     assert authorized == ["/workspace/local.pdf"]
     assert len(accessor.reads) == 1
     assert "Hello PDF" in str(content)
+
+
+@pytest.mark.parametrize(
+    ("documents", "named"),
+    [
+        ([pdf_bytes(text="")], True),
+        ([pdf_bytes(text="A" * 400_000)] * 2, True),
+        ([pdf_bytes(text="A" * 400_000)], False),
+    ],
+    ids=["image-only", "too-long", "fits"],
+)
+async def test_documents_of_the_chat_never_keep_a_new_thread_from_starting(
+    documents: list[bytes], named: bool
+) -> None:
+    """What the chat was told once may not be readable now, or be too much at once."""
+    files = {f"/workspace/{n}.pdf": payload for n, payload in enumerate(documents)}
+    history = [LLMMessage(role="user", content=f"Read @file:{path}") for path in files]
+    content = await media.user_input(
+        "Go on.",
+        accessor=MediaAccessor(files),
+        opts=RunOptions(history=history),
+        include_history=True,
+    )
+    text = "".join(part["text"] for part in content)
+    assert ("PDF extracted text only" in text) is not named
+    assert all(path in text for path in files)
+    assert len(text) < 600_000
+
+
+async def test_a_document_of_the_message_itself_must_be_readable() -> None:
+    history = [LLMMessage(role="user", content="Read @file:/workspace/0.pdf")]
+    accessor = MediaAccessor({"/workspace/1.pdf": pdf_bytes(text="")})
+    with pytest.raises(ValueError, match="no extractable text"):
+        await media.user_input(
+            "Read @file:/workspace/1.pdf",
+            accessor=accessor,
+            opts=RunOptions(history=history),
+            include_history=True,
+        )
 
 
 async def test_tool_images_use_checked_inline_dynamic_content():

@@ -211,3 +211,14 @@ def media_references(text: str) -> list[MediaReference]:
         ordered.append(reference)
         end = reference.end
     return ordered
+
+
+def name_documents(text: str) -> str:
+    """Return *text* with the paths of its documents, which no longer load them."""
+    parts: list[str] = []
+    cursor = 0
+    for reference in media_references(text):
+        if reference.kind == "document":
+            parts += [text[cursor : reference.start], reference.path]
+            cursor = reference.end
+    return "".join([*parts, text[cursor:]])
