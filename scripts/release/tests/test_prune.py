@@ -284,6 +284,27 @@ def test_a_stop_of_the_pointer_stays_however_old(releases):
     assert set(releases.visible()) == kept
 
 
+def test_the_first_release_of_main_stays_the_way_to_a_key_it_brought(
+    world, monkeypatch
+):
+    """The key signs when only the kept release shows that older ones lack it."""
+    monkeypatch.setattr(module, "KEPT", 2)
+    reserve = (world.folder / "reserve.key").read_text()
+    world.release("dev")
+    world.release("dev")
+    new = world.keys(active=False, new=True)["new"]
+    world.release("main", key=reserve)
+    for key in (reserve, reserve, new, new):
+        world.release("dev", key=key)
+        list_tags(world)
+        prune(world.project)
+
+    assert world.pointer("dev")["version"] == "1.1-dev.4"
+    assert world.pointer("dev")["stops"] == ["1.0"]
+    kept = {"v1.0-dev.2", "v1.0", "v1.1-dev.3", "v1.1-dev.4"}
+    assert set(world.visible()) == kept
+
+
 def test_a_new_key_is_reached_from_releases_that_are_gone(world, monkeypatch):
     """It signs only after every release that lacks it was removed."""
     monkeypatch.setattr(module, "KEPT", 2)

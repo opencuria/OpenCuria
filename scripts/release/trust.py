@@ -54,26 +54,30 @@ class Trust:
 
     def accepts(self, installed: Version, offered: Version) -> bool:
         """Whether an installation of *installed* can verify *offered*."""
-        known = self._keys(installed)
-        # Only once keys differ it matters which of them signed.
-        return self._keys(offered) <= known or self._signer(offered) in known
+        known, own = self._keys(installed), self._keys(offered)
+        # One of its own keys signed a release. Which one takes two downloads to find
+        # out, so only where it matters: the installation has some of them, not all.
+        return own <= known or (
+            not own.isdisjoint(known) and self._signer(offered) in known
+        )
 
     def bringing_keys(self, versions: Iterable[Version]) -> set[Version]:
         """Return those of *versions* that give an older one a key it lacks.
 
-        Only one the older installation can verify does that, and the first of them.
+        Only one the older installation can verify does that, and the first of them. The
+        signature of a later one is not read (``accepts``).
         """
         found: list[Version] = []
         ordered = sorted(versions)
         for position, version in enumerate(ordered):
             if any(
-                self._brings(version, before)
-                and not any(
-                    self._brings(stop, before)
+                not any(
+                    before < stop
                     and self._keys(version) <= self._keys(stop)
+                    and self._brings(stop, before)
                     for stop in found
-                    if before < stop
                 )
+                and self._brings(version, before)
                 for before in ordered[:position]
             ):
                 found.append(version)

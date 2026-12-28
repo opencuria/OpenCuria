@@ -2,6 +2,7 @@
 
 import pytest
 
+from release import pointers
 from release.tests.conftest import git
 from release.tools import ReleaseError
 from release.trust import Trust
@@ -74,6 +75,31 @@ def test_without_a_replaced_key_no_signature_is_read(world):
     world.programs.failing = {"releases/assets": 99}
 
     assert trust(world, "1.0").accepts(required("1.0"), required("1.0"))
+
+
+def test_replaced_keys_cost_a_signature_each_and_none_per_release(
+    world, rotated, monkeypatch
+):
+    """Reading one takes two downloads, and the releases of main only get more."""
+    world.release("main", key=rotated)
+    world.keys(reserve=False, newer=True)
+    for _ in range(3):
+        world.release("main", key=rotated)
+    newest = world.project.github.published(required("1.6"))
+    assert newest is not None
+    read: list[str] = []
+    find_signer = Trust._find_signer
+
+    def counted(self, version):
+        read.append(str(version))
+        return find_signer(self, version)
+
+    monkeypatch.setattr(Trust, "_find_signer", counted)
+    pointers.update(world.project, newest)
+
+    # The two that brought a key, and the newest one.
+    assert sorted(read) == ["1.1", "1.4", "1.6"]
+    assert world.pointer("main")["stops"] == ["1.1"]
 
 
 def test_a_key_the_installations_lack_signs_no_release(world):

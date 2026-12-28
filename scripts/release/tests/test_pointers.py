@@ -144,6 +144,9 @@ def test_a_stop_of_dev_stays_when_the_releases_that_needed_it_are_gone():
     assert pointer("dev", names, [], accepts, ["1.0-dev.5"])[1] == []
     assert pointer("dev", names, ["1.0-dev.6"], accepts, ["1.0-dev.6"])[1] == []
     assert pointer("main", [*names, "1.0"], [], accepts, ["1.0-dev.6"])[1] == []
+    # Nor what was the last release of a major version until the next one came.
+    names = ["1.0", "1.1", "2.0-dev.1"]
+    assert pointer("dev", names, bringing=["1.0"])[1] == ["1.1"]
 
 
 def test_installations_without_a_way_are_named(capsys):

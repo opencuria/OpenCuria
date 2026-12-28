@@ -62,6 +62,8 @@ def compute(
     }
     # The dev releases that needed one may be gone (prune), their installations not. One
     # that an older release cannot verify is no stop if that gets to the newest anyway.
+    # Not those of main: who needs one for its key stays published, and *bringing* also
+    # has the former last ones of a major version.
     stops |= {
         stop
         for stop in bringing
@@ -113,7 +115,9 @@ def _key_stops(
         last = max(lacking)
         carrying = [v for v in usable if last < v < goal and accepts(v, goal)]
         if carrying:
-            step = min([v for v in carrying if accepts(last, v)] or carrying)
+            # The first one ends the search: every other answer takes two downloads.
+            accepted = (v for v in sorted(carrying) if accepts(last, v))
+            step = next(accepted, min(carrying))
             path.add(step)
             open_goals.append(step)
         elif goal.channel == "dev" or any(v.channel == "main" for v in lacking):

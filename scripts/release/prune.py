@@ -20,6 +20,7 @@ from release.project import Project, State
 from release.publish import CHANNEL_TAGS, release_images
 from release.registry import IMAGES
 from release.tools import say, warning
+from release.trust import Trust
 from release.versions import CHANNELS, Version
 
 KEPT = 50
@@ -124,6 +125,22 @@ def _prune_image(project: Project, name: str, kept: Kept) -> None:
                 project.github.delete_package_version(name, numbers[digest])
 
 
+def _lacking_first_key(project: Project, state: State) -> set[Version]:
+    """Return the last release before the first one of main if that brought a key.
+
+    With it published the pointers lead older installations through the first one. Who
+    lacks a key of a later one shows in the releases of main before it: they stay.
+    """
+    published = state.published
+    first = min((v for v in published if v.channel == "main"), default=None)
+    before = max((v for v in published if first and v < first), default=None)
+    if first is None or before is None:
+        return set()
+    pair = {before: published[before], first: published[first]}
+    brings = Trust(project, pair, state.tags).bringing_keys(pair)
+    return {before} if brings else set()
+
+
 def _prune_releases(project: Project, state: State) -> None:
     """Delete what is older than the newest ``KEPT`` dev releases."""
     newest = state.newest("dev")
@@ -135,6 +152,7 @@ def _prune_releases(project: Project, state: State) -> None:
     versions = {*published[-KEPT:]}
     versions |= pointers.named(project.git, head, "version")
     versions |= pointers.named(project.git, head, "stops")
+    versions |= _lacking_first_key(project, state)
     kept = Kept(frozenset(versions), newest)
     for version in sorted(set(published) | set(state.tags)):
         if not kept.expired(version):
