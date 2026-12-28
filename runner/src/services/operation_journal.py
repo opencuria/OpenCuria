@@ -65,15 +65,12 @@ def serialized(
 async def _wait_shielded(work: asyncio.Task[_T]) -> bool:
     """Wait for *work* without cancelling it; return whether we were cancelled.
 
-    The worker's own failure ends the wait as well: the caller reads it from
-    the finished task.
+    The caller reads the outcome of the work, a failure too, from its task.
     """
     try:
-        await asyncio.shield(work)
+        await asyncio.wait({work})
     except asyncio.CancelledError:
         return True
-    except BaseException:  # noqa: BLE001 -- drain worker before unlock
-        return False
     return False
 
 
