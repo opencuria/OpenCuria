@@ -5,6 +5,7 @@ import { harnessMessageIn } from "@opencuria/chat-core/harness";
 import { isUnanswered } from "@opencuria/client/api";
 import { createClient } from "@opencuria/client/client";
 import { ChatDraftStore } from "./chatDrafts";
+import type { MessageServer } from "./messageOutbox";
 
 interface NativeRequest {
   start: () => Promise<void>;
@@ -54,14 +55,13 @@ function deliver(store: ChatDraftStore) {
     sessionId: "s1",
     input: harnessMessageIn("Go on", { model: "m" }),
   };
-  return store.outbox.deliver(
-    {
-      harness: client.harness,
-      knowsMessageIds: () => Promise.resolve(true),
-      isGone: () => false,
-    },
-    message,
-    (delivery) => delivery.turn(message),
+  const server: MessageServer = {
+    harness: client.harness,
+    knowsMessageIds: () => Promise.resolve(true),
+    isGone: () => false,
+  };
+  return store.outbox.deliver(server, message, (delivery) =>
+    delivery.turn(message),
   );
 }
 
