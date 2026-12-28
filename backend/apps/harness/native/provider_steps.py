@@ -18,7 +18,7 @@ from apps.harness.compaction import (
     select,
 )
 from apps.harness.contracts import engine as engine_contracts
-from apps.harness.contracts.handover import PauseGate
+from apps.harness.contracts.handover import HANDOVER_FINISH, PauseGate, RunPausing
 from apps.harness.media.context import limit_image_messages
 from apps.harness.prompts.max_steps import MAX_STEPS_PROMPT
 from apps.harness.provider_accounts.resolver import ResolvedModel
@@ -289,6 +289,9 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
 
         Returns the compacted messages, or ``turn.messages`` itself when there
         is nothing to summarize or compaction failed.
+
+        Raises:
+            RunPausing: When the turn left its worker meanwhile.
         """
         messages = turn.messages
         if turn.agent.name == "compaction":
@@ -315,12 +318,16 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
                     session_id=turn.opts.session_id,
                     workspace_id=turn.opts.workspace_id,
                     organization_id=turn.opts.organization_id,
+                    pause=turn.opts.pause,
                 ),
             )
         except Exception:
             # Compaction is best effort: the turn continues on full history.
             log.warning("compaction_failed", exc_info=True, secret_safe=True)
             return messages
+        if result.finish_reason == HANDOVER_FINISH:
+            # The next worker of the turn finds its history as it was.
+            raise RunPausing
         summary = (result.output or "").strip()
         if not summary:
             return messages

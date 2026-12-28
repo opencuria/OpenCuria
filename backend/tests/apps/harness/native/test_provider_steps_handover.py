@@ -122,7 +122,7 @@ class Turn:
     async def moved(self) -> RunResult:
         """Begin, leave while the provider wants to wait, and end elsewhere."""
         running = self.begin()
-        await poll_until(lambda: self.count("retry_scheduled"))
+        await poll_until(lambda: self.provider.asked in self.provider.refused)
         self.gate.request(PauseLevel.SAFE_POINT)
         paused = await asyncio.wait_for(running, 5)
         assert paused.finish_reason == HANDOVER_FINISH
@@ -177,6 +177,24 @@ async def test_what_was_summarized_is_not_summarized_again(
     steps: list[list[Delta]],
 ) -> None:
     turn = Turn(BusyProvider(steps, {len(steps) + 1: 3600}), **FULL)
+    result = await turn.moved()
+    assert (result.output, result.steps) == ("done", 1)
+    assert turn.count("compaction") == steps.count(SUMMARY)
+
+
+CUT_OFF = [Delta(text="cut", usage=MUCH, finish_reason="length")]
+
+
+@pytest.mark.parametrize(
+    ("steps", "refused"),
+    [([SUMMARY], 1), ([SUMMARY, CUT_OFF, SUMMARY], 3)],
+    ids=["previous turn", "answer cut off"],
+)
+async def test_a_turn_whose_summary_waits_for_the_provider_leaves(
+    steps: list[list[Delta]], refused: int
+) -> None:
+    """The largest request of a turn is the likeliest to be put off for long."""
+    turn = Turn(BusyProvider(steps, {refused: 3600}), **FULL)
     result = await turn.moved()
     assert (result.output, result.steps) == ("done", 1)
     assert turn.count("compaction") == steps.count(SUMMARY)
