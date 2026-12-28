@@ -60,6 +60,27 @@ function installed(appId: string, number: number, scope = SCOPE): InstalledApp {
 const options = { scope: SCOPE, platform: "android" as const, hostSdk: 57 };
 
 describe("appRows", () => {
+  it.each([
+    appScope("https://other.example", "org", 1),
+    appScope("https://curia", "other-org", 1),
+    appScope("https://curia", "org", 2),
+  ])("keeps a copy from %s out of the signed-in account's updates", (scope) => {
+    const app = published("same-id", "Current account");
+    const copy = installed(app.id, 1, scope);
+    const rows = appRows([app], [copy], options);
+    expect(rows).toEqual([
+      {
+        appId: app.id,
+        name: app.name,
+        state: "available",
+        installed: null,
+        published: app,
+        otherAccount: null,
+      },
+    ]);
+    expect(appSections(rows).installed).toEqual([]);
+  });
+
   it("joins published and installed apps into states", () => {
     const rows = appRows(
       [
