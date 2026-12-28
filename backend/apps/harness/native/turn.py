@@ -83,7 +83,7 @@ class NativeTurn:
     recent_calls: list[str] = field(default_factory=list[str])
     authorize_read: AuthorizeRead | None = None
     scope: DispatchScope | None = None
-    #: Provider steps begun so far.
+    #: Provider steps completed so far.
     step: int = 0
     #: The opening messages are composed, their images are not loaded yet.
     opening: bool = True

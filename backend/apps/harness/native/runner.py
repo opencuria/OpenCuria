@@ -328,9 +328,11 @@ class HarnessRunner(NativeProviderSteps):
                 await self._finish_round(turn)
             await self._join_arrivals(turn)
             await turn.opts.pause.clearance()
-            turn.step += 1
-            outcome = await self._model_step(turn, turn.step)
-            result = await self._conclusion(turn, turn.step, outcome)
+            step = turn.step + 1
+            outcome = await self._model_step(turn, step)
+            # Until here the turn may leave, and the next worker begins the step anew.
+            turn.step = step
+            result = await self._conclusion(turn, step, outcome)
             if result is not None:
                 return result
 

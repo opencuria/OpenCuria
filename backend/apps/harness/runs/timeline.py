@@ -306,16 +306,16 @@ class RunTimeline:
         self, session: HarnessSession, assistant: HarnessMessage, event: dict[str, Any]
     ) -> None:
         step = event.get("step")
+        step_parts = self._run_context(str(session.id)).get("step_parts", {})
         part = await sync_to_async(self.parts.create)(
             message_id=assistant.id,
             type="step-start",
-            id=event.get("record_id"),
+            # A step that another worker began and did not finish has its part.
+            id=step_parts.get(str(step)) or event.get("record_id"),
             state="running",
             meta={"step": step},
         )
-        self._run_context(str(session.id)).get("step_parts", {})[str(step)] = str(
-            part.id
-        )
+        step_parts[str(step)] = str(part.id)
         await self._publish(
             session,
             assistant,

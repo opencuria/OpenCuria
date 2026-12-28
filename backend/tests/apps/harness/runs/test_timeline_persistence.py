@@ -416,6 +416,30 @@ async def test_text_part_is_per_step_so_final_answer_stays_after_tools(
     assert ordered == ["text", "tool", "text"]
 
 
+async def test_a_step_that_begins_again_before_it_finished_keeps_its_part(
+    harness_workspace,
+) -> None:
+    """The next worker of a run asks for the step the last one had begun."""
+    service, _, events = make_service()
+    session = await acreate_session(harness_workspace)
+    assistant = await sync_to_async(HarnessMessageRepository.create)(
+        session_id=session.id, role="assistant", content=""
+    )
+    attach_run_context(service, session, assistant)
+    start = {"type": "step_start", "step": 1}
+    finish = {"type": "step_finish", "step": 1, "tokens": {}, "cost": 0.0}
+    for event in (start, start, finish, start):
+        await service.on_runner_event(session, assistant, event)
+    first, finished, new = parts_for_message(assistant.id)
+    assert [(part.type, part.state) for part in (first, finished, new)] == [
+        ("step-start", "completed"),
+        ("step-finish", "completed"),
+        ("step-start", "running"),
+    ]
+    begun = [event["part_id"] for event in events if "step_start" in event["delta"]]
+    assert begun == [str(first.id), str(first.id), str(new.id)]
+
+
 def test_part_positions_sequential_with_tied_timestamps(harness_workspace) -> None:
     """Parts allocate 0..n positions per message in creation order."""
     from django.utils import timezone
