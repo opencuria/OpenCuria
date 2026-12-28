@@ -5,7 +5,8 @@ set a new password. Nobody changes their own membership here, so the admin
 who makes a change stays; changes of one organization run one at a time
 (its row is locked), so concurrent changes never leave it without an admin.
 Removing a membership revokes the member's live access (``pre_delete``
-receivers); their workspaces stay with the organization.
+receivers); their workspaces stay with the organization. The invitations and
+reset links an admin issued end with their rights.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import uuid
 
 import structlog
 from django.db import transaction
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.accounts.services.admins import is_instance_admin
@@ -24,6 +26,7 @@ from apps.accounts.services.password_reset import (
 )
 from apps.organizations.models import Membership, MembershipRole
 from apps.organizations.repositories import (
+    InvitationRepository,
     MembershipRepository,
     OrganizationRepository,
 )
@@ -50,12 +53,32 @@ def parse_role(value: str) -> MembershipRole:
         raise InvalidRequestError("The role must be admin or member.") from None
 
 
+def may_reset_password(issuer_id: int, target: User) -> bool:
+    """Whether the user *issuer_id* may, right now, reset *target*'s password.
+
+    Asked again when a link is used: the issuer may have lost their rights,
+    *target* may have joined another organization or become an instance admin.
+    """
+    memberships = MembershipRepository
+    organizations = memberships.organization_ids_of(target.id)
+    administered = memberships.administered_organization_ids(issuer_id)
+    if not organizations or organizations - administered:
+        return False
+    issuer = memberships.get_for_user_and_org(issuer_id, next(iter(organizations)))
+    return (
+        issuer is not None
+        and issuer.user.is_active
+        and (is_instance_admin(issuer.user) or not is_instance_admin(target))
+    )
+
+
 class MemberService:
     """List and manage the members of an organization (admins only)."""
 
     def __init__(self) -> None:
         self.organizations = OrganizationRepository
         self.memberships = MembershipRepository
+        self.invitations = InvitationRepository
         self.access = OrganizationService()
 
     def list_members(self, user: User, org_id: uuid.UUID) -> list[Membership]:
@@ -84,6 +107,8 @@ class MemberService:
             membership = self._other_member(user, org_id, member_id, lock=True)
             if membership.role != new_role.value:
                 self.memberships.set_role(membership, new_role)
+            if new_role is not MembershipRole.ADMIN:
+                self.invitations.expire_issued_by(org_id, member_id, timezone.now())
         logger.info(
             "member_role_changed",
             organization_id=str(org_id),
@@ -104,6 +129,7 @@ class MemberService:
         with transaction.atomic():
             membership = self._other_member(user, org_id, member_id, lock=True)
             self.memberships.delete(membership)
+            self.invitations.expire_issued_by(org_id, member_id, timezone.now())
         logger.info(
             "member_removed",
             organization_id=str(org_id),
@@ -143,7 +169,7 @@ class MemberService:
             raise AuthenticationError(
                 "This member also belongs to organizations you do not administer."
             )
-        link = PasswordResetService().link(target, ADMIN_LINK_LIFETIME)
+        link = PasswordResetService().link(target, ADMIN_LINK_LIFETIME, issuer=user)
         logger.info(
             "password_reset_link_issued",
             organization_id=str(org_id),

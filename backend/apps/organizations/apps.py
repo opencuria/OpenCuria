@@ -14,3 +14,10 @@ class OrganizationsConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "apps.organizations"
     verbose_name = "Organizations"
+
+    def ready(self) -> None:
+        """Let password reset links ask whether their admin still may."""
+        from apps.accounts.services.password_reset import register_reset_authority
+        from apps.organizations.services.members import may_reset_password
+
+        register_reset_authority(may_reset_password)

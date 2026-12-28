@@ -322,7 +322,7 @@ exhaustive = true
 exhaustive_ignores = ["migrations"]
 layers = [
   "apps",
-  "api | views",
+  "api | signals | views",
   "services",
   "schemas",
   "client_metadata | repositories",

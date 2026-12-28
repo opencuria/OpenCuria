@@ -272,6 +272,11 @@ class APIKeyRepository:
         return api_key
 
     @staticmethod
+    def deactivate_all(user: User) -> None:
+        """Revoke every key of *user*."""
+        APIKey.objects.filter(user=user, is_active=True).update(is_active=False)
+
+    @staticmethod
     def is_active_for_user(key_id: uuid.UUID, user_id: int) -> bool:
         """Whether *user_id* owns an active, unexpired key *key_id* and is active."""
         now = timezone.now()

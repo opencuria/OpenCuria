@@ -128,7 +128,7 @@ function resetLink(member: Member): Promise<void> {
       url: created.url,
       title: `Password reset link for ${nameOf(member)}`,
       description:
-        'Send this link to them. It works once, for one day, and signs them out on every device.',
+        'Send this link to them. It works once, for one day. It signs them out on every device and ends their API keys and connected apps.',
     }
   })
 }

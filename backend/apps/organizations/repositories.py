@@ -283,6 +283,13 @@ class InvitationRepository:
         )
 
     @staticmethod
+    def expire_issued_by(org_id: uuid.UUID, user_id: int, at: datetime) -> None:
+        """End the links *user_id* issued; other admins can renew them."""
+        Invitation.objects.filter(
+            organization_id=org_id, invited_by_id=user_id, expires_at__gt=at
+        ).update(expires_at=at)
+
+    @staticmethod
     def renew(invitation: Invitation, terms: InvitationTerms) -> Invitation:
         """Give an invitation new terms: a new link, role, inviter and expiry."""
         invitation.role = terms.role

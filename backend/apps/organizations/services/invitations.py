@@ -1,10 +1,11 @@
 """Invitations: admins invite an email address into their organization.
 
-Each invitation has one link, which works for seven days and only for its
-address. The admin copies it; on instances that send email it also goes out
-by mail. Whoever opens it signs in with that address and joins, or creates
-the account first. Only the SHA-256 hash of a link's token is stored, so a
-link is shown once: renewing an invitation replaces its link.
+Each invitation has one link, which works for seven days, only for its address
+and only while the inviter is an admin. The admin copies it; on instances that
+send email it also goes out by mail. Whoever opens it signs in with that
+address and joins, or creates the account first. Only the SHA-256 hash of a
+link's token is stored, so a link is shown once: renewing an invitation
+replaces its link.
 """
 
 from __future__ import annotations
@@ -250,9 +251,24 @@ class InvitationService:
 
     def _open_invitation(self, token: str, *, lock: bool) -> Invitation:
         invitation = self.invitations.get_by_token_hash(hash_token(token), lock=lock)
-        if invitation is None or invitation.expires_at <= timezone.now():
+        if (
+            invitation is None
+            or invitation.expires_at <= timezone.now()
+            or not self._may_invite(invitation)
+        ):
             raise LinkInvalidError
         return invitation
+
+    def _may_invite(self, invitation: Invitation) -> bool:
+        """Whether the inviter still is an active admin (or their account is gone).
+
+        Else an admin who lost the role could return through a link of their own.
+        """
+        inviter = invitation.invited_by
+        if inviter is None:
+            return True
+        membership = self.memberships.get_active(inviter, invitation.organization)
+        return membership is not None and membership.role == MembershipRole.ADMIN.value
 
     def _join(self, user: User, invitation: Invitation) -> None:
         """Add *user* with the invitation's role (unless a member) and use it up."""

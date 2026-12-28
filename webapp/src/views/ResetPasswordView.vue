@@ -1,6 +1,6 @@
 <!--
   ResetPasswordView — choose a new password through a reset link (mailed, or
-  handed over by an admin). Every device is signed out afterwards.
+  handed over by an admin). Every device, API key and connected app is signed out afterwards.
 -->
 <script setup lang="ts">
 import { errorMessage } from '@opencuria/client/failures'
@@ -66,7 +66,7 @@ async function save(): Promise<void> {
 <template>
   <AuthCard
     title="Choose a new password"
-    :description="state === 'valid' ? `For ${email}. Every device will be signed out.` : undefined"
+    :description="state === 'valid' ? `For ${email}. This signs out every device and ends API keys and connected apps.` : undefined"
   >
     <div v-if="state === 'checking'" class="flex justify-center py-6">
       <LoadingSpinner :size="24" />

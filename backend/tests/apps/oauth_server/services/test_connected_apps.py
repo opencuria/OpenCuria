@@ -6,6 +6,10 @@ import uuid
 
 import pytest
 
+from apps.accounts.services.password_reset import (
+    EMAIL_LINK_LIFETIME,
+    PasswordResetService,
+)
 from apps.oauth_server.models import OAuthGrant
 from apps.oauth_server.services.connected_apps import ConnectedAppService
 from apps.oauth_server.services.tokens import TokenService
@@ -53,6 +57,23 @@ def test_users_see_their_active_apps_newest_first() -> None:
         ("Claude Code", "claude.ai"),
     ]
     assert apps[0].last_used_at is None
+
+
+def test_recovering_the_account_ends_every_connected_app(settings) -> None:
+    settings.PUBLIC_URL = "http://testserver"
+    user = create_user("apps@example.com", password="old-password-value")
+    other = create_user("other@example.com")
+    planted = _connect(user, document_client())
+    foreign = _connect(other, registered_client(name="Elsewhere"))
+    link = PasswordResetService().link(user, EMAIL_LINK_LIFETIME)
+
+    PasswordResetService().reset(
+        link.url.rpartition("/")[2], "a-much-better-passphrase-42"
+    )
+
+    assert TokenService().authenticate(planted) is None
+    assert TokenService().authenticate(foreign) is not None
+    assert ConnectedAppService().list(user) == []
 
 
 def test_revoking_ends_the_access_at_once_and_only_for_the_owner() -> None:

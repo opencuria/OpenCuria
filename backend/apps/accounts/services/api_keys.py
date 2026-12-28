@@ -79,6 +79,11 @@ class APIKeyService:
         self.keys.deactivate(self._get_owned(key_id, user))
         close_connections(user.id)
 
+    def revoke_all(self, user: User) -> None:
+        """Deactivate every key of *user* and close what they opened."""
+        self.keys.deactivate_all(user)
+        close_connections(user.id)
+
     def authenticate(self, token: str) -> APIKey | None:
         """Return the active, unexpired key for *token* and record its use.
 

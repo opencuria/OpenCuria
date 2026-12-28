@@ -253,6 +253,32 @@ def test_expired_and_unknown_links_are_invalid(org: Organization, admin: User) -
             InvitationService().preview(token)
 
 
+@pytest.mark.parametrize("lost", ["membership", "role", "account"])
+def test_links_of_people_who_are_no_admins_anymore_are_invalid(
+    org: Organization, admin: User, lost: str
+) -> None:
+    """However the role went, also outside the member settings."""
+    token = token_of(
+        InvitationService().invite(admin, org.id, "pat@example.com", "admin").url
+    )
+    pat = create_user(email="pat@example.com")
+    if lost == "membership":
+        Membership.objects.filter(user=admin).delete()
+    elif lost == "role":
+        Membership.objects.filter(user=admin).update(role=MembershipRole.MEMBER)
+    else:
+        User.objects.filter(id=admin.id).update(is_active=False)
+
+    with pytest.raises(LinkInvalidError):
+        InvitationService().accept(pat, token)
+    with pytest.raises(LinkInvalidError):
+        InvitationService().register(
+            token, first_name="", last_name="", password=PASSWORD
+        )
+
+    assert not Membership.objects.filter(user=pat).exists()
+
+
 def test_the_invited_account_accepts_once_with_the_offered_role(
     org: Organization, admin: User
 ) -> None:

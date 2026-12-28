@@ -200,6 +200,13 @@ class GrantRepository:
         )
 
     @staticmethod
+    def revoke_all(user: User, at: datetime) -> None:
+        """Revoke every grant of *user*."""
+        OAuthGrant.objects.filter(user=user, revoked_at__isnull=True).update(
+            revoked_at=at
+        )
+
+    @staticmethod
     def touch(grant: OAuthGrant, at: datetime) -> None:
         """Record that the grant's app used it."""
         OAuthGrant.objects.filter(id=grant.id).update(last_used_at=at)
