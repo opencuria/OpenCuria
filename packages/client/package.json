@@ -18,8 +18,8 @@
     "socket.io-client": "^4.8.3"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^3.2.7",
+    "@vitest/coverage-v8": "4.1.12",
     "eslint": "9.39.5",
-    "vitest": "^3.2.7"
+    "vitest": "4.1.12"
   }
 }

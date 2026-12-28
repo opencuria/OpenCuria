@@ -119,8 +119,8 @@ describe('CaptureTargetFields', () => {
     const fetch = seedImages([])
     await mountFields(null)
     expect(fetch).toHaveBeenCalledOnce()
-    const known = seedImages([OWN])
+    useImageStore().capturedImages = [OWN]
     await mountFields(null)
-    expect(known).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledOnce()
   })
 })

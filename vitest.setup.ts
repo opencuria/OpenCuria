@@ -28,11 +28,11 @@ import {
   describe,
   test,
   vi,
+  TestRunner,
   type RunnerTestCase,
   type RunnerTestFile,
   type RunnerTestSuite,
 } from "vitest";
-import { getCurrentSuite } from "vitest/suite";
 
 type Guarded = "error" | "warn";
 
@@ -157,7 +157,8 @@ function lockTasks(suite: RunnerTestFile | RunnerTestSuite): void {
 }
 
 // The setup's hook comes first, before any hook or test of the file runs.
-beforeAll((file) => {
+const file = TestRunner.getCurrentSuite().file;
+beforeAll(() => {
   lockTasks(file);
 });
 
@@ -175,7 +176,7 @@ function guardedTable(table: Callable, name: string): Callable {
     const register: unknown = Reflect.apply(table, this, rows);
     if (!isCallable(register)) return register;
     return (...registration: unknown[]): void => {
-      const { tasks } = getCurrentSuite();
+      const { tasks } = TestRunner.getCurrentSuite();
       const before = tasks.length;
       Reflect.apply(register, undefined, registration);
       if (tasks.length === before)

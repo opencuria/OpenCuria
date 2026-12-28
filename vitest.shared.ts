@@ -74,14 +74,22 @@ export function sharedTest(options: SharedTestOptions) {
     reporters: [...VITEST_REPORTERS, new NotRunReporter(options.runtimeSkips)],
     coverage: {
       provider: "v8" as const,
-      // Statements, branches and functions from the source's syntax tree
-      // (V8's ranges only give the counts): V8's own ranges vary with how
-      // often code ran, so branch totals moved with the test order.
-      experimentalAstAwareRemapping: true,
-      all: options.allMeasured ?? true,
-      include: options.measured,
+      // Vitest 4 measures every matching file if include is set. Mobile's
+      // logic and UI suites check their combined coverage of the sources.
+      ...(options.allMeasured === false
+        ? {}
+        : {
+            include: options.measured.map((glob) =>
+              glob.endsWith("/**")
+                ? glob + "/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts,vue}"
+                : glob,
+            ),
+          }),
       exclude: [
         ...coverageConfigDefaults.exclude,
+        "**/*.d.ts",
+        "**/*.{test,spec}.{ts,tsx,js,mjs}",
+        "test/**",
         ...NOT_MEASURED,
         ...(options.generated ?? []),
         ...Object.keys(options.unmeasured ?? {}),
