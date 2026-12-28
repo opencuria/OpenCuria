@@ -9,6 +9,7 @@ import { ref, shallowRef, triggerRef } from 'vue'
 import type { HarnessMessage, HarnessSteer } from '@opencuria/chat-core/harness'
 import {
   UnsentMessages,
+  isTurnedAway,
   type HeldText,
   type ReturnedTexts,
   type SendingMessage,
@@ -93,7 +94,7 @@ export const useUnsentMessageStore = defineStore('unsentMessages', () => {
       unsent.value.sent(chat, message.id)
       return result
     } catch (e: unknown) {
-      unsent.value.failed(chat, message.id, isUnanswered(e))
+      unsent.value.failed(chat, message.id, isUnanswered(e) || isTurnedAway(e))
       throw e
     } finally {
       triggerRef(unsent)

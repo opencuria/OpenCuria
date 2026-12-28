@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatInputStorage } from "../src/chatInputCache";
-import { editOf, newChatOf, UnsentMessages } from "../src/unsentMessages";
+import {
+  editOf,
+  isTurnedAway,
+  newChatOf,
+  UnsentMessages,
+} from "../src/unsentMessages";
 
 /** A tab's storage; it outlives the page. */
 function tabStorage() {
@@ -47,17 +52,33 @@ describe("UnsentMessages", () => {
     expect(second.mayBeKnown).toBe(false);
   });
 
-  it.each([
-    ["got no answer", true],
-    ["was refused", false],
-  ])("sends the same text as the same message after it %s", (_name, lost) => {
+  it("sends the same text as the same message after a try without an answer", () => {
     const messages = page(tabStorage().storage);
     const first = messages.begin("s1", "Fix it\n");
-    messages.failed("s1", first.id, lost);
+    messages.failed("s1", first.id, true);
     expect(messages.begin("s1", " Fix it")).toEqual({
       id: first.id,
-      mayBeKnown: lost,
+      mayBeKnown: true,
     });
+  });
+
+  it("sends the same text as another message once the server refused it", () => {
+    const messages = page(tabStorage().storage);
+    const { id } = messages.begin("s1", "Fix it");
+    messages.failed("s1", id, true);
+    // The first try may have arrived, so the second one is still that message.
+    expect(messages.begin("s1", "Fix it").id).toBe(id);
+    messages.failed("s1", id, false);
+
+    const next = messages.begin("s1", "Fix it");
+    expect(next).toEqual({
+      id: expect.any(String) as string,
+      mayBeKnown: false,
+    });
+    expect(next.id).not.toBe(id);
+    // Of the two, the one without an answer is sent again.
+    messages.failed("s1", next.id, true);
+    expect(messages.begin("s1", "Fix it").id).toBe(next.id);
   });
 
   it("gives another text, another chat or a late repeat a new id", () => {
@@ -233,6 +254,21 @@ describe("UnsentMessages", () => {
     messages.clear();
     expect(messages.takeBack("s1")).toEqual(NOTHING);
     expect(messages.isSending("s1")).toBe(false);
+  });
+});
+
+describe("isTurnedAway", () => {
+  const answer = (status: number) =>
+    Object.assign(new Error("Refused"), { status });
+
+  it.each([
+    ["the sign-in ended", answer(401), true],
+    ["too many requests", answer(429), true],
+    ["the server refused the message", answer(409), false],
+    ["no answer", new Error("Failed to fetch"), false],
+    ["nothing", undefined, false],
+  ])("tells whether the message was looked at: %s", (_name, error, turned) => {
+    expect(isTurnedAway(error)).toBe(turned);
   });
 });
 

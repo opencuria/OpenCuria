@@ -4,7 +4,8 @@
  * A message has an id of its own from its first try on, so the server counts it
  * once however often it arrives. Its text stays noted here until the server has
  * it: a try that fails, a chat left meanwhile or a page that reloads gives it
- * back to the composer, and the same text sent again is the same message.
+ * back to the composer. The same text sent again is the same message while the
+ * server may have it, and another one once the server refused it.
  */
 
 import type { ChatInputStorage } from "./chatInputCache";
@@ -62,6 +63,17 @@ function isNotedMessage(value: unknown): value is NotedMessage {
     typeof value["returned"] === "boolean" &&
     typeof value["arrived"] === "boolean" &&
     isTexts(value["sentAs"])
+  );
+}
+
+/**
+ * Whether the server turned a request away before it looked at the message: the
+ * sign-in ended or there were too many requests. That tells nothing about the
+ * tries before, which may have arrived.
+ */
+export function isTurnedAway(error: unknown): boolean {
+  return (
+    isRecord(error) && (error["status"] === 401 || error["status"] === 429)
   );
 }
 
@@ -130,6 +142,8 @@ export class UnsentMessages {
     const before = messages.find(
       (message) =>
         message.prompt === text &&
+        // The server keeps its refusal of an id and would only repeat it.
+        message.unanswered &&
         !message.arrived &&
         isRecent(message) &&
         !this.isInUse(message),
@@ -140,7 +154,7 @@ export class UnsentMessages {
       unanswered: true,
     });
     this.sending.add(message.id);
-    return { id: message.id, mayBeKnown: before?.unanswered ?? false };
+    return { id: message.id, mayBeKnown: before !== undefined };
   }
 
   /**
@@ -208,7 +222,7 @@ export class UnsentMessages {
     );
   }
 
-  /** The message was refused, or got no answer (`unanswered`). */
+  /** The server refused the message, or may have it all the same (`unanswered`). */
   failed(chat: string, id: string, unanswered: boolean): void {
     this.sending.delete(id);
     this.write(

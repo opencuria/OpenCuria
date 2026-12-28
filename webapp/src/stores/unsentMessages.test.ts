@@ -27,22 +27,36 @@ describe('deliver', () => {
     expect(storedMessages('s1')).toBeNull()
   })
 
-  it.each([
-    ['refused', new ApiRequestError(409, 'Busy', 'conflict'), false],
-    ['lost', new TypeError('Failed to fetch'), true],
-  ])('sends a %s message again under the same id', async (_name, error, mayBeKnown) => {
+  /** Send the message through tries that fail with `errors`; the ids of all tries. */
+  async function sentAs(...errors: Error[]): Promise<string[]> {
     const store = useUnsentMessageStore()
-    let id = ''
-    await expect(
-      store.deliver('s1', HI, (message) => {
-        id = message.id
+    const ids: string[] = []
+    for (const error of errors) {
+      const failing = store.deliver('s1', HI, ({ id }) => {
+        ids.push(id)
         return Promise.reject(error)
-      }),
-    ).rejects.toBe(error)
-    await expect(store.deliver('s1', HI, (message) => Promise.resolve(message))).resolves.toEqual({
-      id,
-      mayBeKnown,
-    })
+      })
+      await expect(failing).rejects.toBe(error)
+    }
+    ids.push(await store.deliver('s1', HI, ({ id }) => Promise.resolve(id)))
+    return ids
+  }
+
+  const LOST = new ApiRequestError(502, 'Bad Gateway')
+  const REFUSED = new ApiRequestError(409, 'The run was interrupted', 'execution_interrupted')
+
+  it.each([
+    ['got no answer', [LOST]],
+    ['got no answer before the sign-in ended', [LOST, new ApiRequestError(401, 'Expired')]],
+    ['got no answer before too many requests', [LOST, new ApiRequestError(429, 'Slow down')]],
+  ])('sends a message that %s again under the same id', async (_name, errors) => {
+    expect(new Set(await sentAs(...errors)).size).toBe(1)
+  })
+
+  it('sends a message the server refused under a new id', async () => {
+    const [lost, refused, sent] = await sentAs(LOST, REFUSED)
+    expect(refused).toBe(lost)
+    expect(sent).not.toBe(refused)
   })
 
   it('keeps the text over a reload until a composer takes it back', () => {
