@@ -69,26 +69,65 @@ def test_exec_wrapper_keeps_argv_literal_and_tolerates_missing_credentials(
     assert "rm -rf" not in evil[2]
 
 
+def _askpass_script(tmp_path: Path) -> Path:
+    script = tmp_path / "askpass.sh"
+    script.write_text("#!/bin/sh\n" + GIT_ASKPASS_SCRIPT_BODY + "\n")
+    script.chmod(0o700)
+    return script
+
+
 @pytest.mark.parametrize(
     ("prompt", "code", "output"),
     [
-        ("Username for 'https://github.com':", 0, "x-access-token\n"),
-        ("Password for 'https://x-access-token@github.com':", 0, "SECRET-123"),
+        ("Username for 'https://github.com': ", 0, "x-access-token"),
+        ("Password for 'https://x-access-token@github.com': ", 0, "SECRET-123"),
+        ("Password for 'https://me@github.com/owner/repo.git': ", 0, "SECRET-123"),
         ("Enter passphrase for key '/root/.ssh/id_ed25519':", 1, ""),
         ("Are you sure you want to continue connecting (yes/no)?", 1, ""),
+        # The remote of a cloned repository names any server.
+        ("Username for 'https://git.example': ", 1, ""),
+        ("Password for 'https://x-access-token@git.example': ", 1, ""),
+        ("Password for 'https://x-access-token@github.com.git.example': ", 1, ""),
+        ("Password for 'https://x-access-token@notgithub.com': ", 1, ""),
+        ("Password for 'https://x-access-token@github.com:8443': ", 1, ""),
+        ("Password for 'http://x-access-token@github.com': ", 1, ""),
+        # Older Git versions print the user name of a URL as it is.
+        ("Password for 'https://github.com@git.example': ", 1, ""),
+        ("Password for 'https://x@github.com': @git.example': ", 1, ""),
+        ("Password for 'https://x@github.com/y@git.example': ", 1, ""),
+        ("Password for 'https://x'y@github.com': ", 1, ""),
     ],
 )
 def test_askpass_answers_only_github_prompts(
     tmp_path: Path, prompt: str, code: int, output: str
 ) -> None:
-    script = tmp_path / "askpass.sh"
-    script.write_text("#!/bin/sh\n" + GIT_ASKPASS_SCRIPT_BODY + "\n")
-    script.chmod(0o700)
     result = run_guest_command_sync(
-        [str(script), prompt],
+        [str(_askpass_script(tmp_path)), prompt],
         env={"GITHUB_TOKEN": "SECRET-123", "PATH": "/usr/bin:/bin"},
     )
     assert (result.returncode, result.stdout) == (code, output)
+
+
+@pytest.mark.parametrize(
+    ("host", "answered"), [("github.com", True), ("git.example", False)]
+)
+def test_git_gets_the_token_for_github_alone(
+    tmp_path: Path, host: str, answered: bool
+) -> None:
+    request = f"printf 'protocol=https\\nhost={host}\\n\\n' | git credential fill"
+    result = run_guest_command_sync(
+        ["sh", "-c", request],
+        env={
+            **build_git_env(askpass_script=str(_askpass_script(tmp_path))),
+            "GITHUB_TOKEN": "SECRET-123",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "PATH": "/usr/bin:/bin",
+        },
+    )
+    assert (result.returncode == 0) == answered
+    assert ("password=SECRET-123" in result.stdout.splitlines()) == answered
+    assert ("SECRET-123" in result.stdout + result.stderr) == answered
 
 
 MARKER = "a" * 32
