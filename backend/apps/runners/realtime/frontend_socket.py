@@ -16,11 +16,14 @@ from typing import Any, TypeVar
 import socketio
 import structlog
 from asgiref.sync import sync_to_async
+from django.db import InterfaceError, OperationalError
+from socketio.exceptions import ConnectionRefusedError as HandshakeRefusedError
 
 from apps.accounts import auth_backends
 from apps.accounts.services.sessions import grant_lasts, session_ref
 from apps.runners.services.composition import get_runner_service
-from common.exceptions import ConflictError
+from common.database_outages import OUTAGE_SECONDS, outlast_outage
+from common.exceptions import AuthenticationError, ConflictError
 from common.generated import realtime_frontend as protocol
 from common.realtime import (
     FRONTEND_NAMESPACE as NAMESPACE,
@@ -45,6 +48,10 @@ logger = structlog.get_logger(__name__)
 #: The watch over the login session of a connected client (by Socket.IO sid).
 _session_watches: dict[str, SessionWatch] = {}
 
+#: The latest request of a client (by Socket.IO sid) for a workspace's events
+#: whose access is still being read.
+_joining: dict[tuple[str, str], object] = {}
+
 #: A client event handler: socket id and the parsed payload.
 Handler = Callable[[str, P], Awaitable[None]]
 #: Builds the requester's completion of a refused request.
@@ -61,11 +68,14 @@ async def _frontend_workspace_access(
     sio: socketio.AsyncServer,
     sid: str,
     workspace_id: str,
+    *,
+    patience: float = 0,
 ) -> WorkspaceAccess | None:
     """Return the access of the connected user if they may use *workspace_id*.
 
     Workspace events, terminals and files need the ``use`` access; members
-    who may only open previews get None like strangers.
+    who may only open previews get None like strangers. A database that is away
+    is waited for up to *patience* seconds.
     """
     if not workspace_id:
         return None
@@ -74,7 +84,9 @@ async def _frontend_workspace_access(
     if not user_id:
         logger.warning("frontend_event_rejected", reason="no user", sid=sid)
         return None
-    access = await _frontend_user_access(int(user_id), workspace_id)
+    access = await outlast_outage(
+        partial(_frontend_user_access, int(user_id), workspace_id), seconds=patience
+    )
     if access is None or not access.allows(WorkspaceAccess.USE):
         logger.warning(
             "frontend_event_rejected",
@@ -216,12 +228,13 @@ def _connect_handler(
     ) -> None:
         """Authenticate a client by the JWT in its ``auth.token``.
 
-        The connection ends with the token's login session.
+        The connection ends with the token's login session. Clients renew their
+        token and try again when "auth" or "expired token" is in the refusal.
         """
         token = auth.get("token") if isinstance(auth, dict) else None
         if not token:
             logger.warning("frontend_connection_rejected", reason="no token", sid=sid)
-            raise ConnectionRefusedError("Authentication required")
+            raise HandshakeRefusedError("Authentication required")
         try:
             backend = auth_backends.get_auth_backend()
             authentication = await sync_to_async(backend.validate_access_token)(token)
@@ -243,13 +256,16 @@ def _connect_handler(
             )
             logger.info("frontend_connected", sid=sid, user_id=str(user.id))
         except Exception as exc:
+            invalid = isinstance(exc, AuthenticationError)
             logger.warning(
                 "frontend_connection_rejected",
-                reason="token",
+                reason="token" if invalid else "failure",
                 sid=sid,
                 error_type=type(exc).__name__,
             )
-            raise ConnectionRefusedError("Invalid or expired token") from exc
+            raise HandshakeRefusedError(
+                "Invalid or expired token" if invalid else "Authentication unavailable"
+            ) from exc
 
     return frontend_connect
 
@@ -259,6 +275,8 @@ async def _disconnect(sid: str) -> None:
     watch = _session_watches.pop(sid, None)
     if watch is not None:
         watch.stop()
+    for key in [key for key in _joining if key[0] == sid]:
+        del _joining[key]
     drop_frontend(sid)
     logger.info("frontend_disconnected", sid=sid)
 
@@ -273,13 +291,27 @@ def _subscribe_handler(
 
     async def subscribe(sid: str, data: protocol.WorkspaceSubscription) -> None:
         workspace_id = data["workspace_id"]
-        access = await _frontend_workspace_access(sio, sid, workspace_id)
-        if access is None:
-            return
-        await sio.enter_room(
-            sid, _events_room(workspace_id, access), namespace=NAMESPACE
-        )
-        subscribe_frontend(sid, workspace_id)
+        key, request = (sid, workspace_id), object()
+        _joining[key] = request
+        try:
+            access = await _frontend_workspace_access(
+                sio, sid, workspace_id, patience=OUTAGE_SECONDS
+            )
+            # The client may have left meanwhile, or changed its mind.
+            if access is None or _joining.get(key) is not request:
+                return
+            await sio.enter_room(
+                sid, _events_room(workspace_id, access), namespace=NAMESPACE
+            )
+            subscribe_frontend(sid, workspace_id)
+        except (OperationalError, InterfaceError):
+            # A client asks again only when it connects again.
+            if _joining.get(key) is request:
+                await sio.disconnect(sid, namespace=NAMESPACE)
+            raise
+        finally:
+            if _joining.get(key) is request:
+                del _joining[key]
         logger.debug("frontend_subscribed", sid=sid, workspace_id=workspace_id)
 
     return subscribe
@@ -292,6 +324,7 @@ def _unsubscribe_handler(
 
     async def unsubscribe(sid: str, data: protocol.WorkspaceSubscription) -> None:
         workspace_id = data["workspace_id"]
+        _joining.pop((sid, workspace_id), None)
         for room in (workspace_room(workspace_id), shared_workspace_room(workspace_id)):
             await sio.leave_room(sid, room, namespace=NAMESPACE)
         unsubscribe_frontend(sid, workspace_id)

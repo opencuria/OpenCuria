@@ -126,8 +126,8 @@ export class RealtimeClient {
   /** The server announced that it closes this connection to restart. */
   private serverRestarting = false;
   /** Consecutive refused handshakes; drives the recovery backoff. */
-  private authFailures = 0;
-  private authRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  private refusals = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private contextKey: string;
   constructor(private readonly options: RealtimeOptions) {
     this.contextKey = options.getContextKey();
@@ -168,7 +168,7 @@ export class RealtimeClient {
 
   disconnect(): void {
     if (this.disposed) return;
-    this.clearAuthRetry();
+    this.clearRetry();
     this.interrupt(
       new FileTransferError("Socket disconnected", "disconnected"),
     );
@@ -198,7 +198,7 @@ export class RealtimeClient {
     this.assertNotDisposed();
     this.active = active;
     if (!active) {
-      this.clearAuthRetry();
+      this.clearRetry();
       this.interrupt(new FileTransferError("Socket suspended", "disconnected"));
       this.socket?.disconnect();
     } else {
@@ -322,8 +322,8 @@ export class RealtimeClient {
       const reconnect = this.behind;
       this.behind = true;
       this.serverRestarting = false;
-      this.authFailures = 0;
-      this.clearAuthRetry();
+      this.refusals = 0;
+      this.clearRetry();
       for (const workspaceId of this.workspaceOwners.keys())
         this.emitRoom("frontend:subscribe_workspace", workspaceId);
       for (const callback of [...this.connectHooks]) callback();
@@ -357,23 +357,22 @@ export class RealtimeClient {
       if (reason === "io server disconnect")
         this.retryHandshake(socket, this.serverRestarting ? restartDelay() : 0);
     });
-    socket.on("connect_error", (error: unknown) => {
-      const message = error instanceof Error ? error.message : "";
+    socket.on("connect_error", () => {
       if (socket !== this.socket) return;
-      if (!this.isAuthError(message)) {
-        this.behind = true;
-        return;
-      }
-      // Namespace authentication failures do not participate in Socket.IO's
-      // automatic transport retry loop; explicitly reconnect after refresh.
-      // Back off and retry while the refresh cannot get through (offline,
-      // server restart) instead of staying down until the app is reopened.
-      const attempt = this.authFailures++;
+      this.behind = true;
+      // Socket.IO tries a lost transport again, a refused handshake never. Back
+      // off and try again for as long as the server refuses, whatever for,
+      // instead of staying down until the app is reopened.
+      if (socket.active) return;
+      const attempt = this.refusals++;
       void this.options
         .refreshAccessToken()
         .catch(() => false)
-        .then((refreshed) => {
-          this.retryHandshake(socket, refreshed ? 0 : reconnectDelay(attempt));
+        .then((renewed) => {
+          // An expired token is the usual reason. If the server refuses the new
+          // one, too, the reason is its own.
+          const soon = renewed && attempt === 0;
+          this.retryHandshake(socket, soon ? 0 : reconnectDelay(attempt));
         });
     });
     for (const [event, callbacks] of this.listeners) {
@@ -417,9 +416,9 @@ export class RealtimeClient {
   }
 
   private retryHandshake(socket: RealtimeSocket, delay: number): void {
-    this.clearAuthRetry();
+    this.clearRetry();
     const retry = () => {
-      this.authRetryTimer = undefined;
+      this.retryTimer = undefined;
       if (socket !== this.socket || this.disposed || !this.active) return;
       if (socket.connected || socket.active) return;
       // Backing off without any token (signed out) has nothing to retry with.
@@ -427,26 +426,26 @@ export class RealtimeClient {
       socket.connect();
     };
     if (delay <= 0) retry();
-    else this.authRetryTimer = setTimeout(retry, delay);
+    else this.retryTimer = setTimeout(retry, delay);
   }
 
-  private clearAuthRetry(): void {
-    if (this.authRetryTimer === undefined) return;
-    clearTimeout(this.authRetryTimer);
-    this.authRetryTimer = undefined;
+  private clearRetry(): void {
+    if (this.retryTimer === undefined) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
   }
 
   /** Reconnect now if Socket.IO stopped retrying, as after a refused handshake. */
   private revive(): void {
     const socket = this.socket;
     if (!socket || !this.active || socket.connected || socket.active) return;
-    this.clearAuthRetry();
+    this.clearRetry();
     socket.connect();
   }
 
   private detachSocket(): void {
-    this.clearAuthRetry();
-    this.authFailures = 0;
+    this.clearRetry();
+    this.refusals = 0;
     this.serverRestarting = false;
     if (!this.socket) return;
     this.socket.disconnect();
@@ -503,13 +502,6 @@ export class RealtimeClient {
 
   private interrupt(error: FileTransferError): void {
     for (const callback of [...this.interruptHooks]) callback(error);
-  }
-
-  private isAuthError(message: string): boolean {
-    const value = message.toLowerCase();
-    return ["auth", "401", "unauthorized", "forbidden", "expired token"].some(
-      (part) => value.includes(part),
-    );
   }
 
   private assertNotDisposed(): void {

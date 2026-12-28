@@ -706,7 +706,7 @@ async def test_frontend_clients_join_their_user_room(monkeypatch):
         "sid-1", f"user:{user.id}", namespace="/frontend"
     )
 
-    with pytest.raises(ConnectionRefusedError):
+    with pytest.raises(socketio.exceptions.ConnectionRefusedError):
         await connect("sid-2", {}, {})
     server.enter_room.assert_awaited_once()
     await server.handlers["/frontend"]["disconnect"]("sid-1")
@@ -769,7 +769,7 @@ async def test_a_client_that_left_while_it_was_admitted_leaves_nothing(monkeypat
     registered = Mock()
     monkeypatch.setattr(frontend_socket, "register_frontend", registered)
 
-    with pytest.raises(ConnectionRefusedError):
+    with pytest.raises(socketio.exceptions.ConnectionRefusedError):
         await server.handlers["/frontend"]["connect"]("sid-gone", {}, {"token": "jwt"})
 
     registered.assert_not_called()

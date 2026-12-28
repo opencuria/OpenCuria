@@ -118,6 +118,61 @@ describe("realtime and file transfers", () => {
     }
   });
 
+  it("tries again and catches up although the server gives no reason or refuses the new token", async () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: MockSocket[] = [];
+      const client = clientOptions().create(fetchStub(), {
+        socketFactory: mockSocketFactory(sockets),
+      });
+      const refresh = vi
+        .spyOn(client.api, "refreshAccessToken")
+        .mockResolvedValue(true);
+      const caughtUp = vi.fn();
+      client.realtime.onReconnect(caughtUp);
+      client.realtime.connect();
+      const socket = socketAt(sockets, 0);
+      socket.refusal = "Connection refused by server";
+      socket.connect();
+      // The renewed token is tried at once, then no more often than without one.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(socket.connectCalls).toBe(2);
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(socket.connectCalls).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socket.connectCalls).toBe(3);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(socket.connectCalls).toBeLessThan(12);
+      expect(refresh).toHaveBeenCalledTimes(socket.connectCalls);
+
+      // What happened since the page was read is missing, even if this is the
+      // first connection.
+      socket.refusal = undefined;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(client.realtime.status).toBe("connected");
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      client.realtime.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves a transport that Socket.IO tries again to Socket.IO", async () => {
+    const sockets: MockSocket[] = [];
+    const client = clientOptions().create(fetchStub(), {
+      socketFactory: mockSocketFactory(sockets),
+    });
+    const refresh = vi.spyOn(client.api, "refreshAccessToken");
+    client.realtime.connect();
+    const socket = socketAt(sockets, 0);
+    socket.active = true;
+    socket.trigger("connect_error", new Error("xhr poll error"));
+    await Promise.resolve();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(socket.connectCalls).toBe(0);
+    client.realtime.dispose();
+  });
+
   it("reconnects after the server ended the connection, as when the login session changed", () => {
     const sockets: MockSocket[] = [];
     const client = clientOptions().create(fetchStub(), {
