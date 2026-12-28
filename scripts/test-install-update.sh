@@ -182,8 +182,8 @@ test_major_update_waits_for_the_workers_of_older_releases() {
   pointer main 2.0 '["1.46"]'
   run update
   expect_status 1
-  expect_out "The worker of 1.43 still finishes its runs; OpenCuria 2.0 waits for that"
-  expect_out "OpenCuria 2.0 needs every run on 1.46 first, but the worker of 1.43 still finishes some."
+  expect_out "The worker of 1.43 is still finishing its runs; OpenCuria 2.0 waits for it"
+  expect_out "OpenCuria 2.0 needs every run on 1.46 first, but the worker of 1.43 is still finishing some."
   expect_serving 1.46
   expect_container opencuria-1-43-execution-1
   [[ "$(tail -n 1 "${FAKE}/migrations")" == 1.46 ]] || fail "2.0 migrated beside the worker of 1.43"
@@ -271,7 +271,7 @@ test_broken_web_app_ends_the_update() {
 test_recovery_service_that_crashes_ends_the_update() {
   install_server
   breaks crash-recovery 1.44
-  failing_update start "The new recovery service does not run (log above)."
+  failing_update start "The new recovery service is not running (log above)."
   then_updates
 }
 

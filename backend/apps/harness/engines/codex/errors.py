@@ -9,10 +9,9 @@ class CodexRecoveryError(RuntimeError):
 
 #: Ends the message of a turn that broke off in the middle.
 BROKEN_OFF = (
-    "what the turn did in the workspace remains. Send another message to go on."
+    "what the turn did in the workspace is kept. Send another message to continue."
 )
 #: The message of a turn that broke off before Codex began it.
 NOT_BEGUN = (
-    "Codex could not begin the turn, so nothing was carried out. "
-    "Send your message again."
+    "Codex could not start the turn, so nothing was done. Send your message again."
 )

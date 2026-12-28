@@ -110,7 +110,7 @@ step_migrate() {
     info "The database is busy; trying again"
     sleep $((try * 5))
     try=$((try + 1))
-    wait_for_databases 180 || die "PostgreSQL or Redis does not answer any more."
+    wait_for_databases 180 || die "PostgreSQL or Redis no longer answers."
   done
   rm -f "${out}"
 }

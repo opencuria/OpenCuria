@@ -69,9 +69,9 @@ check_major() {
     die "OpenCuria $2 needs every runner on $1 first. Update or delete these runners, then try again: ${behind}. Nothing was changed."
   old="$(draining_releases "${FROM}")"
   [[ -n "${old}" ]] || return 0
-  info "The worker of ${old//$'\n'/, } still finishes its runs; OpenCuria $2 waits for that"
+  info "The worker of ${old//$'\n'/, } is still finishing its runs; OpenCuria $2 waits for it"
   old_workers_ended "${OLD_WORKER_LIMIT}" "${FROM}" ||
-    die "OpenCuria $2 needs every run on $1 first, but the worker of ${old//$'\n'/, } still finishes some. Try again when '$(installer_command) status' lists it no more. Nothing was changed."
+    die "OpenCuria $2 needs every run on $1 first, but the worker of ${old//$'\n'/, } is still finishing some. Try again once '$(installer_command) status' no longer lists it. Nothing was changed."
 }
 
 # PostgreSQL reads its files only with the major version that wrote them.

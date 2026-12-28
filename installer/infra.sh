@@ -66,7 +66,7 @@ recreate_gateway() {
     die "The gateway of this release does not work with its configuration (see above); the previous one keeps running."
   # While the API still starts, as after a power failure, a new gateway would seem to be broken.
   wait_for_backend "$(release_container "${to}" backend)" ||
-    die "The API does not answer; the gateway stays as it is."
+    die "The API does not answer; the gateway was not changed."
   if ! start_gateway; then
     warn "Docker could not start the new gateway: $(tail -n 1 "${LOG_FILE}")"
   elif wait_for_gateway "${to}" 20; then
@@ -157,7 +157,7 @@ release_serves() { # release_serves ID: until all of it answers, with a pause en
   backend="$(release_container "$1" backend)"
   wait_for_backend "${backend}" || return 1
   if ! wait_for_gateway "$1"; then # perhaps a new one, as in bring_back_infra
-    warn "Nothing answers through the gateway; it comes back as it last worked."
+    warn "Nothing answers through the gateway; restoring its last working configuration."
     start_applied gateway && wait_for_gateway "$1" || return 1
   fi
   [[ ! -f "${UPDATE_DIR}/paused" ]] || resume_work "${backend}"
@@ -230,9 +230,9 @@ bring_back_infra() { # it runs, and what does not work comes back as it last wor
   done
   # A renewal that a crash cut off may have left a new one that runs but does not work.
   wait_for_databases 180 db redis || {
-    warn "PostgreSQL or Redis does not answer; both come back as they last worked."
+    warn "PostgreSQL or Redis does not answer; restoring both as they last worked."
     start_applied db redis && wait_for_databases 180
-  } || die "PostgreSQL or Redis does not answer any more."
+  } || die "PostgreSQL or Redis no longer answers."
 }
 
 # bring_back_release ID [replaced]: its containers run. After a try of new settings in

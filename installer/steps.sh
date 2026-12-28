@@ -50,7 +50,7 @@ step_start() {
   recovery="$(release_container "${to}" recovery)"
   stays_up "${recovery}" || {
     show_container_log "${recovery}" 15
-    die "The new recovery service does not run (log above)."
+    die "The new recovery service is not running (log above)."
   }
 }
 
