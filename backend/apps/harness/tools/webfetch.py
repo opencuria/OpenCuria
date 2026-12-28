@@ -12,16 +12,15 @@ addresses; redirects are followed here, never by httpx
 from __future__ import annotations
 
 import asyncio
-from html.parser import HTMLParser
+from pathlib import Path
 from typing import Literal
 
 import httpx
-from bs4 import BeautifulSoup
-from markdownify import ATX, markdownify
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import override
 
 from apps.harness.providers.egress import pinned_client
+from common.isolated_worker import WorkerFailedError, run_isolated
 from common.public_egress import (
     NonPublicAddressError,
     UnresolvableHostError,
@@ -41,9 +40,9 @@ BROWSER_USER_AGENT = (
 )
 HONEST_USER_AGENT = "opencuria"
 
-_SKIP_TEXT_TAGS = frozenset(
-    {"script", "style", "noscript", "iframe", "object", "embed"}
-)
+#: Wall-clock limit of one conversion; the worker's own CPU limit is shorter.
+HTML_CONVERSION_SECONDS = 60.0
+_HTML_WORKER = Path(__file__).with_name("html_worker.py")
 
 WebfetchFormat = Literal["text", "markdown", "html"]
 
@@ -168,74 +167,28 @@ def _is_cloudflare_challenge(response: httpx.Response) -> bool:
     )
 
 
-class _VisibleTextExtractor(HTMLParser):
-    """Collect visible text, skipping script/style chrome like htmlparser2."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self._skip_depth = 0
-        self._parts: list[str] = []
-
-    @override
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        """Increment skip depth for chrome tags and anything nested in them."""
-        del attrs  # Visible text does not depend on tag attributes.
-        if self._skip_depth > 0 or tag in _SKIP_TEXT_TAGS:
-            self._skip_depth += 1
-
-    @override
-    def handle_endtag(self, tag: str) -> None:
-        """Decrement skip depth on any close while skipping."""
-        if self._skip_depth > 0:
-            self._skip_depth -= 1
-
-    @override
-    def handle_data(self, data: str) -> None:
-        """Append text that is not inside a skipped tag."""
-        if self._skip_depth == 0:
-            self._parts.append(data)
-
-    def text(self) -> str:
-        """Return concatenated visible text."""
-        return "".join(self._parts).strip()
-
-
-def extract_text_from_html(html: str) -> str:
-    """Return visible text from *html*, dropping script/style/chrome tags."""
-    parser = _VisibleTextExtractor()
-    parser.feed(html)
-    parser.close()
-    return parser.text()
-
-
-def convert_html_to_markdown(html: str) -> str:
-    """Convert HTML to Markdown with Turndown-equivalent options.
-
-    Turndown ``remove`` drops script/style/meta/link *and* their
-    contents. markdownify ``strip`` keeps the text, so those tags are
-    decomposed first.
-    """
-    soup = BeautifulSoup(html, "html.parser")
-    for tag in soup(["script", "style", "meta", "link"]):
-        tag.decompose()
-    return markdownify(
-        str(soup),
-        heading_style=ATX,
-        bullets="-",
-    )
-
-
-def convert_fetched_content(
-    content: str, content_type: str, fmt: WebfetchFormat
+async def convert_fetched_content(
+    raw: bytes, content_type: str, fmt: WebfetchFormat
 ) -> str:
-    """Convert a fetched body using OpenCode's HTML format rules."""
-    if "text/html" not in content_type:
-        return content
-    if fmt == "markdown":
-        return convert_html_to_markdown(content)
-    if fmt == "text":
-        return extract_text_from_html(content)
-    return content
+    """Convert a fetched body using OpenCode's HTML format rules.
+
+    HTML is converted in a process of its own (:mod:`.html_worker`).
+
+    Raises:
+        ToolError: The page takes more time or memory than a conversion gets.
+    """
+    if fmt == "html" or "text/html" not in content_type:
+        return raw.decode("utf-8", errors="replace")
+    try:
+        output = await run_isolated(
+            _HTML_WORKER, raw, fmt, seconds=HTML_CONVERSION_SECONDS
+        )
+    except (TimeoutError, WorkerFailedError):
+        raise ToolError(
+            f"The page is too complex to convert to {fmt}; fetch it as html",
+            tool="webfetch",
+        ) from None
+    return output.decode("utf-8")
 
 
 class WebfetchTool(Tool[WebfetchArgs]):
@@ -284,8 +237,7 @@ class WebfetchTool(Tool[WebfetchArgs]):
                 f"Unable to fetch {url}",
                 tool=self.name,
             ) from exc
-        text = raw.decode("utf-8", errors="replace")
-        output = convert_fetched_content(text, content_type, args.format)
+        output = await convert_fetched_content(raw, content_type, args.format)
         return ToolResult(
             output=output,
             metadata={

@@ -7,6 +7,9 @@ from typing import Protocol, TypeAlias
 from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 from mcp.shared.message import SessionMessage
 
+#: The largest JSON-RPC message a server may send, over every transport.
+MAX_MESSAGE_BYTES = 8 * 1024 * 1024
+
 #: The SDK's ``(read, write)`` memory streams of one server session.
 SessionStreams: TypeAlias = tuple[
     MemoryObjectReceiveStream[SessionMessage | Exception],

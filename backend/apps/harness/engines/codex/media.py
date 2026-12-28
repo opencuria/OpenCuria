@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import contextlib
 import json
-import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -23,6 +21,7 @@ from apps.harness.media.formats import content_blocks, data_url_block
 from apps.harness.media.limits import MAX_CLAUDE_DOCUMENT_BYTES, MAX_USER_CONTENT_BYTES
 from apps.harness.providers.base import LLMMessage
 from apps.harness.tools.skill import deliver_message_skills
+from common.isolated_worker import WorkerFailedError, run_isolated
 
 log = structlog.get_logger(__name__)
 
@@ -47,26 +46,6 @@ def _pdf_record_text(output: bytes) -> str:
     return "PDF extracted text only (images and layout are not preserved):\n" + text
 
 
-async def _reap(process: asyncio.subprocess.Process) -> None:
-    """Kill and reap *process*, even while the caller is being cancelled."""
-    # wait_for cancels communicate, not the child. Always kill and reap it,
-    # including on caller cancellation; never leave a parser thread running.
-    if process.returncode is None:
-        # The process may exit between the status check and kill.
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
-    reaped = asyncio.create_task(process.wait())
-    cancelled = False
-    while not reaped.done():
-        try:
-            await asyncio.shield(reaped)
-        except asyncio.CancelledError:
-            cancelled = True
-    reaped.result()
-    if cancelled:
-        raise asyncio.CancelledError
-
-
 async def _pdf_text(block: dict[str, Any]) -> str:
     """Extract PDF text in a cancellable process with hard CPU/memory limits."""
     source = block["source"]
@@ -74,27 +53,13 @@ async def _pdf_text(block: dict[str, Any]) -> str:
     payload = base64.b64decode(source["data"], validate=True)
     if len(payload) > MAX_CLAUDE_DOCUMENT_BYTES:
         raise ValueError("PDF exceeds the input limit")
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-I",
-        str(_PDF_WORKER),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-        env={"LANG": "C.UTF-8"},
-    )
     try:
-        try:
-            output, _ = await asyncio.wait_for(
-                process.communicate(payload), PDF_TIMEOUT
-            )
-        except TimeoutError:
-            raise ValueError("PDF extraction exceeded its time limit") from None
-        if process.returncode:
-            raise ValueError("PDF extraction exceeded resource limits or failed")
-        return _pdf_record_text(output)
-    finally:
-        await _reap(process)
+        output = await run_isolated(_PDF_WORKER, payload, seconds=PDF_TIMEOUT)
+    except TimeoutError:
+        raise ValueError("PDF extraction exceeded its time limit") from None
+    except WorkerFailedError:
+        raise ValueError("PDF extraction exceeded resource limits or failed") from None
+    return _pdf_record_text(output)
 
 
 async def convert(

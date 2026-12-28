@@ -12,25 +12,39 @@ from urllib.parse import quote, quote_plus
 
 from typing_extensions import TypeIs
 
-_CREDENTIAL_NAME = (
-    r"(?:[A-Za-z_][A-Za-z0-9_-]*?(?:api[_-]?key|access[_-]?token|"
-    r"token|secret|password|passwd|credential|private[_-]?key)"
-    r"[A-Za-z0-9_-]*|api[_-]?key|access[_-]?token|authorization|token|"
-    r"secret|password|passwd|credential|private[_-]?key)"
+#: These expressions read text of models, tools and web pages. Each character is
+#: read a constant number of times: what is matched once is never given back
+#: (``*+``, ``(?>...)``), and a name starts only where its word starts.
+_CREDENTIAL_WORDS = (
+    r"api[_-]?key|access[_-]?token|token|secret|password|passwd|credential|"
+    r"private[_-]?key"
 )
+_CREDENTIAL_NAME = rf"""
+    (?<![A-Za-z0-9_-])
+    (?:
+        (?:-|[0-9][A-Za-z0-9]*+[_-])*+     # what no name starts with
+        (?:
+            (?>[A-Za-z_][A-Za-z0-9_-]*?(?:{_CREDENTIAL_WORDS}))[A-Za-z0-9_-]*+
+            |(?:authorization|{_CREDENTIAL_WORDS})(?![A-Za-z0-9_-])
+        )
+        |[A-Za-z0-9_-]++(?<=[_-]authorization)
+    )
+"""
 _SECRET_ASSIGNMENT_PREFIX = re.compile(
-    rf"(?i)(?<![A-Za-z0-9])({_CREDENTIAL_NAME}\s*[:=]\s*)"
+    rf"({_CREDENTIAL_NAME}\s*+[:=]\s*+)", re.IGNORECASE | re.VERBOSE
 )
 _SECRET_ASSIGNMENT = re.compile(
-    rf"(?i)(?<![A-Za-z0-9])({_CREDENTIAL_NAME}(?!\s*bearer)\s*[:=]\s*)"
-    r"(?:\"[^\"]*\"|'[^']*'|[^\s,;&|]+)"
+    rf"""({_CREDENTIAL_NAME}\s*+[:=]\s*+)(?:"[^"]*"|'[^']*'|[^\s,;&|]+)""",
+    re.IGNORECASE | re.VERBOSE,
 )
 _AUTH_HEADER = re.compile(r'(?i)(authorization:\s*bearer\s+)[^"\s,;]+')
 _SECRET_OPTION = re.compile(
     r"(?i)(--(?:api[-_]?key|access[-_]?token|password|passwd|secret|"
     r"token|authorization|credential)\s+|bearer\s+|basic\s+)\S+"
 )
-_URL_CREDENTIALS = re.compile(r"(?i)(https?://)[^/@\s]+:[^/@\s]+@")
+_URL_CREDENTIALS = re.compile(r"(?i)(https?://)[^/@\s][^/@\s:]*+:[^/@\s]++@")
+_VALUE_END = re.compile(r"[\s,;&|]")
+_HEADER_PLACEHOLDER = re.compile(r"CLAUDEAUTHPLACEHOLDER([0-9]+)END")
 _BEARER_PREFIX_END = re.compile(r"(?i)\bauthorization\s*:\s*bearer\s*$")
 _OPEN_BEARER_HEADER = re.compile(r"(?i)authorization:\s*bearer\s+\S*$")
 #: Credential-key fragments that must stay buffered before their separator.
@@ -139,19 +153,21 @@ def redact_text(value: str, secrets: Iterable[str] = ()) -> str:
     text = str(value or "")
     for secret in _clean_secrets(secrets):
         text = text.replace(secret, "[redacted]")
-    headers: list[str] = []
+    headers: dict[str, str] = {}
 
     def hide_header(match: re.Match[str]) -> str:
-        headers.append(match.group(1) + "[redacted]")
-        return f"CLAUDEAUTHPLACEHOLDER{len(headers) - 1}END"
+        index = str(len(headers))
+        headers[index] = match.group(1) + "[redacted]"
+        return f"CLAUDEAUTHPLACEHOLDER{index}END"
+
+    def show_header(match: re.Match[str]) -> str:
+        return headers.get(match.group(1), match.group(0))
 
     text = _AUTH_HEADER.sub(hide_header, text)
     text = _SECRET_ASSIGNMENT.sub(r"\1[redacted]", text)
     text = _SECRET_OPTION.sub(r"\1[redacted]", text)
     text = _URL_CREDENTIALS.sub(r"\1[redacted]@", text)
-    for index, header in enumerate(headers):
-        text = text.replace(f"CLAUDEAUTHPLACEHOLDER{index}END", header)
-    return text
+    return _HEADER_PLACEHOLDER.sub(show_header, text) if headers else text
 
 
 #: Usage counters are public numeric metadata, not credentials.
@@ -259,33 +275,28 @@ def _known_secret_cutoff(pending: str, secrets: tuple[str, ...]) -> int:
     return cutoff
 
 
-def _value_open(pending: str, value_start: int) -> bool:
-    """Return whether an assignment value starting here may still grow."""
-    if value_start >= len(pending):
-        return True
-    quote = pending[value_start] if pending[value_start] in {"'", '"'} else ""
-    if quote:
-        return pending.find(quote, value_start + 1) < 0
-    value_end = value_start
-    while value_end < len(pending) and not (
-        pending[value_end].isspace() or pending[value_end] in ",;&|"
-    ):
-        value_end += 1
-    return value_end == len(pending)
-
-
 def _assignment_cutoff(pending: str) -> int:
     """Keep a possible secret assignment buffered until its value ends.
 
-    The whole value is then redacted at once.
+    The whole value is then redacted at once. The first assignment whose value
+    may still grow decides; unquoted values that overlap share their end.
     """
-    cutoff = len(pending)
+    value_end = 0
     for match in _SECRET_ASSIGNMENT_PREFIX.finditer(pending):
         if _BEARER_PREFIX_END.search(match.group(0)):
             continue
-        if _value_open(pending, match.end()):
-            cutoff = min(cutoff, match.start())
-    return cutoff
+        start = match.end()
+        quote = pending[start : start + 1]
+        if quote and quote in "'\"":
+            if pending.find(quote, start + 1) < 0:
+                return match.start()
+            continue
+        if start >= value_end:
+            end = _VALUE_END.search(pending, start)
+            if end is None:
+                return match.start()
+            value_end = end.start()
+    return len(pending)
 
 
 def _marker_cutoff(pending: str) -> int:

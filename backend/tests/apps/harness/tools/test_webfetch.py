@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import httpx
 import pytest
@@ -98,6 +100,49 @@ async def test_format_html_returns_raw_html() -> None:
     )
     assert result.output == SAMPLE_HTML
     assert "<script>" in result.output
+
+
+@pytest.mark.parametrize("fmt", ["markdown", "text"])
+async def test_a_page_too_complex_to_convert_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fmt: str
+) -> None:
+    """A conversion that never ends stops neither the event loop nor the run."""
+    worker = tmp_path / "html_worker.py"
+    worker.write_text("while True: pass\n")
+    monkeypatch.setattr(webfetch, "_HTML_WORKER", worker)
+    monkeypatch.setattr(webfetch, "HTML_CONVERSION_SECONDS", 0.5)
+    turns = 0
+
+    async def other_run() -> None:
+        nonlocal turns
+        while True:
+            await asyncio.sleep(0.01)
+            turns += 1
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, headers={"content-type": "text/html"}, text=SAMPLE_HTML
+        )
+
+    other = asyncio.create_task(other_run())
+    with pytest.raises(ToolError, match=f"too complex to convert to {fmt}"):
+        await _tool(handler).execute(
+            {"url": "https://example.com/page", "format": fmt}, _ctx()
+        )
+    other.cancel()
+    assert turns > 10
+
+
+async def test_endlessly_nested_pages_are_refused() -> None:
+    """The converter gives up on them; that is an answer, no crash."""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, headers={"content-type": "text/html"}, text="<b>" * 5000
+        )
+
+    with pytest.raises(ToolError, match="fetch it as html"):
+        await _tool(handler).execute({"url": "https://example.com/deep"}, _ctx())
 
 
 async def test_rejects_non_http_schemes() -> None:

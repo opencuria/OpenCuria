@@ -17,6 +17,7 @@ import pytest
 from typing_extensions import override
 
 from apps.harness.access.base import StreamClosedError, WorkspaceByteStream
+from apps.harness.mcp_client import http_messages
 from apps.harness.mcp_client.workspace_http import (
     WorkspaceNetworkBackend,
     WorkspaceNetworkStream,
@@ -118,6 +119,18 @@ async def test_http_post_over_workspace_tcp_with_chunked_body():
     # Request bytes actually went through the fake stream.
     assert b"POST /mcp HTTP/1.1" in bytes(accessor.streams[0].sent)
     assert b"Host: localhost:8123" in bytes(accessor.streams[0].sent)
+
+
+async def test_a_server_in_the_workspace_cannot_send_endless_messages(monkeypatch):
+    """The workspace is the guest's; its answers must fit into the shared worker."""
+    monkeypatch.setattr(http_messages, "MAX_MESSAGE_BYTES", 100)
+    accessor = HttpAccessor(lambda *_target: _http_response(b"[" * 101, chunked=True))
+    client, _transport = build_workspace_http_client(
+        accessor, "http://localhost:8123/mcp"
+    )
+    async with client:
+        with pytest.raises(httpx.ReadError, match="message is too large"):
+            await client.get("http://localhost:8123/mcp")
 
 
 async def test_http_sse_stream_over_workspace_tcp():

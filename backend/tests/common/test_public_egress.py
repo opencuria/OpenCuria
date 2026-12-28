@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import ipaddress
 import ssl
 import threading
@@ -161,6 +162,49 @@ def host_echo_server() -> Iterator[int]:
         server.shutdown()
         thread.join(timeout=2)
         server.server_close()
+
+
+@pytest.fixture
+def twice_compressed_server() -> Iterator[int]:
+    """Serve on 127.0.0.1 a body that is compressed twice."""
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = gzip.compress(gzip.compress(b"text"))
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip, gzip")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        @override
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_address[1]
+    finally:
+        server.shutdown()
+        thread.join(timeout=2)
+        server.server_close()
+
+
+async def test_transports_decode_bodies_in_steps(twice_compressed_server: int) -> None:
+    """Else a few hundred bytes unpack to gigabytes before a reader counts them."""
+    url = f"http://pinned.test:{twice_compressed_server}/"
+    pin = ("pinned.test", ("127.0.0.1",))
+
+    async with httpx.AsyncClient(transport=async_pinned_transport(*pin)) as client:
+        with pytest.raises(httpx.DecodingError, match="compressed more than once"):
+            await client.get(url)
+    with (
+        httpx.Client(transport=pinned_transport(*pin)) as client,
+        pytest.raises(httpx.DecodingError, match="compressed more than once"),
+    ):
+        client.get(url)
 
 
 async def test_async_transport_connects_to_the_checked_address_only(
