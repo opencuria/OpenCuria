@@ -140,20 +140,20 @@ def test_vitest_drops_its_default_exclude_and_the_config_s_own():
 def test_coverage_neither_collects_nor_excludes_tests():
     config = """export default { test: {
       coverage: { include: ['hidden/**'], exclude: ['**/*.test.ts'] },
-      include: ['src/**/*.test.ts'], exclude: ['src/legacy/**']
+      include: ['src/**/*.test.ts'], exclude: ['src/retired/**']
     } }"""
     texts = {
         **CONFIGS,
         "webapp/vitest.config.ts": config,
         "webapp/src/index.test.ts": "",
-        "webapp/src/legacy/index.test.ts": "",
+        "webapp/src/retired/index.test.ts": "",
         "webapp/hidden/index.test.ts": "",
     }
     errors = problems(texts)
     assert len(errors) == 2
     assert errors[0].startswith("webapp/hidden/index.test.ts:")
-    assert errors[1].startswith("webapp/src/legacy/index.test.ts:")
-    assert "`src/legacy/**` excludes it" in errors[1]
+    assert errors[1].startswith("webapp/src/retired/index.test.ts:")
+    assert "`src/retired/**` excludes it" in errors[1]
 
 
 def test_javascript_strings_are_read_with_their_escapes():
