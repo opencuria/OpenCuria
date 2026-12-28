@@ -3,9 +3,10 @@
 A run tree (a root run and the subagents its calls wait for) shares one
 :class:`PauseGate`. Whoever works for the tree holds one unit of its work and
 gives it back wherever the turn can be continued from its state alone: at a step
-boundary, before a tool starts, while the user is asked, and while a subagent
-runs. The tree may leave as soon as nobody works; from then on every resting
-place raises :class:`RunPausing`, and the engine returns its state.
+boundary, before a tool starts, while the user is asked, while a subagent runs,
+and before a provider is tried again. The tree may leave as soon as nobody works;
+from then on every resting place raises :class:`RunPausing`, and the engine returns
+its state.
 
 An engine that supports this gets the gate as ``RunOptions.pause`` and returns
 ``RunResult(finish_reason=HANDOVER_FINISH, handover=<state>)``; the next worker
