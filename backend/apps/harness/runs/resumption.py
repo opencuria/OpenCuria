@@ -181,7 +181,8 @@ class RunResumption:
             channel = SteeringChannel(
                 deliver=lambda entries: self.ports.deliver_steers(
                     session, assistant, entries
-                )
+                ),
+                user_id=run.initiated_by_id,
             )
             channel.restore(run.steers)
             context["steering"] = channel

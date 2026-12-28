@@ -135,6 +135,11 @@ class HarnessRunRepository:
         )
 
     @staticmethod
+    def get_by_answer(message_id: uuid.UUID) -> HarnessRun | None:
+        """Return the run that writes, or wrote, this assistant message."""
+        return HarnessRun.objects.filter(assistant_message_id=message_id).first()
+
+    @staticmethod
     def list_open_for_sessions(session_ids: list[uuid.UUID]) -> list[HarnessRun]:
         """Return unresolved engine attempts for an abort closure."""
         if not session_ids:

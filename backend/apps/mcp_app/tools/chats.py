@@ -17,6 +17,7 @@ from asgiref.sync import sync_to_async
 
 from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.execution.service import get_harness_service
+from apps.harness.interactions.access import InteractionAccessService
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
@@ -681,6 +682,9 @@ async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
         raise ToolError(
             "This is a question; pass answers (one per question) or decline=true."
         )
+    await sync_to_async(InteractionAccessService().require_question_answerer)(
+        request_uuid, ctx.user.id
+    )
     outcome = await service.interactions.resolve_question(
         session=target,
         question_id=request_uuid,

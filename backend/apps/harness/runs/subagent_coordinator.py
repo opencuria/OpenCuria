@@ -212,7 +212,7 @@ class SubagentCoordinator:
                     organization_id=organization_id,
                     workspace_id=str(parent.workspace_id),
                     max_depth=ctx.max_depth,
-                    user_id=getattr(parent, "created_by_id", None),
+                    user_id=self._run_user(parent),
                 ),
             )
             link.message_id = str(answer.id)
@@ -265,6 +265,13 @@ class SubagentCoordinator:
                 "resumed": subtask.resumed,
             },
         )
+
+    def _run_user(self, parent: HarnessSession) -> int | None:
+        """Return who started the parent's run: in a shared chat, any member."""
+        user_id: int | None = self.ports.run_registry.get_context(str(parent.id)).get(
+            "initiated_by_id"
+        )
+        return user_id
 
     async def _validated_codex_model(self, parent: HarnessSession, model: str) -> str:
         """Bind a Codex child to its parent's provider; tool errors on refusal."""

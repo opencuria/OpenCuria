@@ -17,6 +17,7 @@ from django.db import DataError
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.contracts.steering import NO_ACTIVE_RUN_CODE
+from apps.harness.models.engine_runs import HarnessRun
 from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -50,6 +51,7 @@ from tests.apps.harness.support.helpers import (
     parts_for_session,
     poll_until,
 )
+from tests.apps.runners.factories import create_member
 
 # -- native runner ----------------------------------------------------------
 
@@ -404,7 +406,8 @@ async def test_what_became_of_a_steer_stands_although_its_queue_is_not_saved(
     """Told of a failure its sender would send it again, or lose what came back."""
     run = await _start_held_run(harness_workspace)
     _fail_to_save_the_queue_once(monkeypatch, DataError("broken"))
-    entry = await run.service.steer_run(run.session, "only once")
+    sender = harness_workspace.created_by_id
+    entry = await run.service.steer_run(run.session, "only once", user_id=sender)
     assert run.service.list_pending_steers(run.session.id) == [entry]
     other = await run.service.steer_run(run.session, "never mind")
     _fail_to_save_the_queue_once(monkeypatch, DataError("broken"))
@@ -531,6 +534,54 @@ async def test_steer_that_arrives_too_late_starts_a_follow_up_run(
     # The follow-up is a regular run: the model saw the message as a new prompt.
     kept_text = await _skill_text(harness_workspace, kept)
     assert provider.seen[1][-1].content == f"{kept_text}after the fact"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_another_members_message_becomes_a_turn_of_their_own(
+    harness_workspace,
+) -> None:
+    """The running turn acts with the rights of whoever started it."""
+    member = await sync_to_async(create_member)(harness_workspace.organization)
+    run = await _start_held_run(harness_workspace)
+    service, session, provider = run.service, run.session, run.provider
+    owner = harness_workspace.created_by_id
+
+    await service.steer_run(session, "use my rights", user_id=owner)
+    await service.steer_run(session, "use their rights", user_id=member.id)
+    await run.finish()
+
+    def turns() -> list[tuple[int | None, str]]:
+        rows = HarnessRun.objects.filter(session=session).order_by("created_at")
+        return [(row.initiated_by_id, row.status) for row in rows]
+
+    await poll_until(
+        lambda: turns() == [(owner, "completed"), (member.id, "completed")]
+    )
+    first, second = provider.seen[1], provider.seen[2]
+    assert first[-1].content == "use my rights"
+    assert all(message.content != "use their rights" for message in first)
+    assert second[-1].content == "use their rights"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_messages_left_behind_are_one_turn_per_sender(harness_workspace) -> None:
+    service, _ = _service(ScriptedProvider([]))
+    session = _new_session(harness_workspace)
+    left = AsyncMock()
+    service.leave_message = left
+    channel, _ = recording_channel()
+    for user_id, content in ((1, "a"), (2, "b"), (1, "c")):
+        channel.submit(content, user_id=user_id)
+
+    async def settle_run() -> None:
+        service.collaborators.steering().schedule_followup(session, channel.close())
+
+    await service.background.shutdown(settle_run)
+
+    assert [(call.args[2].user_id, call.args[1]) for call in left.await_args_list] == [
+        (1, "a\n\nc"),
+        (2, "b"),
+    ]
 
 
 @pytest.mark.django_db(transaction=True)

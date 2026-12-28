@@ -65,9 +65,15 @@ class SteeringChannel:
     ``deliver`` persists and publishes entries the engine has taken; it runs
     before the engine hands the text to the model so the transcript order
     matches what the model saw.
+
+    A run acts with the rights of the user who started it, so only their messages
+    flow into it. What others of a shared chat write stays pending and becomes a
+    run of its own.
     """
 
     deliver: DeliverFn
+    #: Whose run this is; one without a user takes every message.
+    user_id: int | None = None
     _pending: list[SteerEntry] = field(default_factory=list[SteerEntry])
     _reserved: set[str] = field(default_factory=set[str])
     _closed: bool = False
@@ -82,6 +88,14 @@ class SteeringChannel:
     def pending(self) -> list[SteerEntry]:
         """Return a snapshot of entries not yet taken by the engine."""
         return list(self._pending)
+
+    def due(self) -> list[SteerEntry]:
+        """Return the pending entries this run may take."""
+        return [
+            entry
+            for entry in self._pending
+            if self.user_id is None or entry.user_id == self.user_id
+        ]
 
     def submit(
         self,
@@ -175,10 +189,11 @@ class SteeringChannel:
         self._wakeup.set()
 
     async def take(self) -> list[SteerEntry]:
-        """Pop and deliver all pending entries without waiting."""
-        if self._feed_ended or not self._pending:
+        """Pop and deliver all pending entries for the run without waiting."""
+        taken = self.due()
+        if self._feed_ended or not taken:
             return []
-        taken, self._pending = self._pending, []
+        self._pending = [row for row in self._pending if row not in taken]
         try:
             await self.deliver(taken)
         except BaseException:
@@ -195,8 +210,9 @@ class SteeringChannel:
         while True:
             if self._feed_ended:
                 return None
-            if self._pending:
-                entry = self._pending.pop(0)
+            entry = next(iter(self.due()), None)
+            if entry is not None:
+                self._pending.remove(entry)
                 try:
                     await self.deliver([entry])
                 except BaseException:

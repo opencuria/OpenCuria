@@ -364,7 +364,8 @@ class _Admission:
             self.run_context["steering"] = SteeringChannel(
                 deliver=lambda entries: self.ports.deliver_steers(
                     session, assistant, entries
-                )
+                ),
+                user_id=prepared.run_user_id,
             )
         self.ports.run_registry.attach_context(
             self.key,

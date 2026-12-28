@@ -6,12 +6,14 @@ import uuid
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from asgiref.sync import sync_to_async
 from django.http import HttpRequest, HttpResponse
 from ninja import Query, Router, Status
 from pydantic import JsonValue
 
 from apps.accounts.api_auth import check_api_key_permission
 from apps.accounts.models import APIKeyPermission
+from apps.harness.interactions.access import InteractionAccessService
 from apps.harness.presenters import (
     TimelineBounds,
     TimelineSources,
@@ -253,6 +255,9 @@ async def resolve_harness_permission(
         return api_key_permission_denied(_GATES.value)
 
     async def resolve(call: common.SessionRequest) -> Status[HarnessPermissionOut]:
+        await sync_to_async(InteractionAccessService().require_permission_answerer)(
+            request_id, call.caller.user.id
+        )
         service = common.service_for(call.service, client_request_id)
         outcome = await service.interactions.resolve_permission(
             session=call.session, request_id=request_id, response=payload.response
@@ -301,6 +306,9 @@ async def resolve_harness_question(
         return api_key_permission_denied(_GATES.value)
 
     async def answer(call: common.SessionRequest) -> Status[HarnessQuestionOut]:
+        await sync_to_async(InteractionAccessService().require_question_answerer)(
+            question_id, call.caller.user.id
+        )
         service = common.service_for(call.service, client_request_id)
         outcome = await service.interactions.resolve_question(
             session=call.session,

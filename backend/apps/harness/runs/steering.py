@@ -260,12 +260,23 @@ class SteeringService:
     async def _leave_followup(
         self, session: HarnessSession, entries: list[SteerEntry]
     ) -> None:
-        """Leave steers that arrived too late to flow in as a normal message."""
+        """Leave steers the run did not take as one normal message per sender."""
+        senders = dict.fromkeys(entry.user_id for entry in entries)
+        try:
+            for user_id in senders:
+                await self._leave_message_of(
+                    session, user_id, [e for e in entries if e.user_id == user_id]
+                )
+        finally:
+            await self.emit_queue(session)
+
+    async def _leave_message_of(
+        self, session: HarnessSession, user_id: int | None, entries: list[SteerEntry]
+    ) -> None:
         try:
             fresh = await outlast_outage(
                 partial(sync_to_async(self.ports.conversations.get_session), session.id)
             )
-            user_id = entries[-1].user_id
             skill_ids = await outlast_outage(
                 partial(
                     sync_to_async(usable_skill_ids),
@@ -296,5 +307,3 @@ class SteeringService:
                 session_id=str(session.id),
                 secret_safe=True,
             )
-        finally:
-            await self.emit_queue(session)
