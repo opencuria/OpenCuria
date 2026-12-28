@@ -155,7 +155,7 @@ test_withdrawn_versions_are_not_installed() {
 test_a_withdrawn_stop_blocks_the_way() {
   install_server
   pointer main 1.46 '["1.44"]' '["1.44"]'
-  refused "The way to 1.46 leads through 1.44, which was withdrawn. Try again once another release takes its place. Nothing was changed." update
+  refused "Updating to 1.46 requires 1.44 first, which was withdrawn. Try again once another release takes its place. Nothing was changed." update
 }
 
 test_update_passes_through_the_stops() {
@@ -205,7 +205,7 @@ test_old_openssl_is_refused() {
 
 test_unknown_versions_are_refused_once_releases_are_signed() {
   install_server
-  refused "--version feature-x is no release: pass latest, dev or a version such as 1.43." \
+  refused "--version feature-x is not a release: pass latest, dev or a version such as 1.43." \
     update --version feature-x
 }
 

@@ -46,7 +46,7 @@ class WebSocket:
         while b"\r\n\r\n" not in head:
             data = self._socket.recv(4096)
             if not data:
-                raise ClosedError("The server hung up instead of an answer")
+                raise ClosedError("The server hung up instead of answering")
             head += data
         head, _, self._early = head.partition(b"\r\n\r\n")
         status = head.split(b"\r\n", 1)[0].decode("latin-1")

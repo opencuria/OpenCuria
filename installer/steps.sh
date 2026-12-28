@@ -21,7 +21,7 @@ step_prepare() {
   valid_version "${id}" || [[ "${id}" =~ ^src-[0-9a-f]{12}$ ]] || die "The release has no valid name: ${id}"
   if needs_docker; then
     forget_lost_containers "${COMPOSE_PROJECT}" "${PUSH_PROJECT}" "$(release_project "${id}")" ||
-      die "Docker lists containers that it lost in a crash, and Compose fails next to them. Restart Docker at a moment when OpenCuria may be away for some seconds (systemctl restart docker), then run the installer again. Nothing was changed."
+      die "Docker lists containers that it lost in a crash, and Compose fails next to them. Restart Docker when OpenCuria can be unavailable for a few seconds (systemctl restart docker), then run the installer again. Nothing was changed."
   fi
   place_release "${id}"
   if with_runner; then runner_prepare "${id}"; fi

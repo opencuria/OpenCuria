@@ -44,7 +44,7 @@ function versionSection(update: InstanceUpdate): NativeFormSection {
       kind: "note",
       id: "finishing",
       testID: "instance-finishing-runs",
-      text: `${String(finishing)} ${finishing === 1 ? "run still finishes" : "runs still finish"} on the previous version.`,
+      text: `${String(finishing)} ${finishing === 1 ? "run is still finishing" : "runs are still finishing"} on the previous version.`,
       tone: "muted",
     });
   return { id: "version", rows };

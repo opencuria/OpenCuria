@@ -34,7 +34,7 @@ def test_a_version_reads_as_it_is_written(text):
 def test_anything_else_is_no_version(text):
     assert Version.parse(text) is None
     assert Version.of_tag(f"v{text}") is None
-    with pytest.raises(ReleaseError, match="is no version"):
+    with pytest.raises(ReleaseError, match="is not a version"):
         required(text)
 
 

@@ -67,8 +67,8 @@ def test_fetch_returns_the_json_object_and_its_cache_time(monkeypatch) -> None:
     ("answer", "message"),
     [
         ((404, {}, {"error": "x"}), "HTTP 404"),
-        ((200, {}, ["not", "an", "object"]), "no JSON object"),
-        ((200, {}, None), "no JSON object"),
+        ((200, {}, ["not", "an", "object"]), "not a JSON object"),
+        ((200, {}, None), "not a JSON object"),
     ],
 )
 def test_fetch_refuses_errors_and_non_objects(monkeypatch, answer, message) -> None:

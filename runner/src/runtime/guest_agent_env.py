@@ -119,7 +119,7 @@ ISOLATED_ENV_LIMIT = 256 * 1024
 def require(condition: object) -> None:
     """Refuse a launch whose request is not exactly as the runner makes it."""
     if not condition:
-        raise ValueError("The launch is not as the runner makes it")
+        raise ValueError("The launch request does not match what the runner creates")
 
 
 def text_of(value: object) -> str:

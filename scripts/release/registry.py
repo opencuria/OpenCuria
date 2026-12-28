@@ -27,7 +27,7 @@ def reference(image: str, digest: str) -> str:
         ReleaseError: *digest* is none.
     """
     if not _DIGEST.fullmatch(digest):
-        raise ReleaseError(f"{digest!r} is no digest of the image {image}")
+        raise ReleaseError(f"{digest!r} is not a digest of the image {image}")
     return f"{REGISTRY}/{image}@{digest}"
 
 

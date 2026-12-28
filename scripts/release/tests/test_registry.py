@@ -24,7 +24,7 @@ def test_a_release_names_images_by_digest_only():
 
     assert reference("webapp", digest) == f"ghcr.io/opencuria/webapp@{digest}"
     for wrong in ("latest", digest[:-1], f"{digest}\n", ""):
-        with pytest.raises(ReleaseError, match="is no digest of the image webapp"):
+        with pytest.raises(ReleaseError, match="is not a digest of the image webapp"):
             reference("webapp", wrong)
 
 

@@ -434,7 +434,7 @@ take_lock() { # take_lock ACTION
       busy "Another installer is running on this host: ${what} since ${since} (process ${pid})."
     info "Waiting for an interrupted update to be cleaned up"
     flock -w 1800 9 ||
-      busy "The cleanup of an interrupted update still runs after 30 minutes (process ${pid:-unknown}); see ${INSTALL_DIR}/update/log."
+      busy "The cleanup of an interrupted update is still running after 30 minutes (process ${pid:-unknown}); see ${INSTALL_DIR}/update/log."
   fi
   printf '%s %s %s\n' "$$" "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"${file}"
 }
@@ -542,7 +542,7 @@ choose_release() {
     "$(version_major "${next:-${target}}")" -gt $(($(version_major "${installed}") + 1)) ]]; then
     die "${next:-${target}} skips a major version after ${installed} and the pointer of ${channel} names no stop in between. Nothing was changed."
   elif [[ "${withdrawn}" == *" ${next:-none} "* ]]; then
-    die "The way to ${target} leads through ${next}, which was withdrawn. Try again once another release takes its place. Nothing was changed."
+    die "Updating to ${target} requires ${next} first, which was withdrawn. Try again once another release takes its place. Nothing was changed."
   fi
   if [[ -n "${next}" ]]; then
     info "On the way to ${target} this installation passes through ${next} first"
@@ -653,7 +653,7 @@ select_target() {
   if ! has_keys "${origin}"; then
     missing="the project has published no key for its releases"
   elif [[ "${VERSION}" != latest && "${VERSION}" != dev ]] && ! valid_version "${VERSION}"; then
-    die "--version ${VERSION} is no release: pass latest, dev or a version such as 1.43."
+    die "--version ${VERSION} is not a release: pass latest, dev or a version such as 1.43."
   elif ! fetch_pointer "${channel}"; then
     missing="the project has published no release of ${channel}"
     [[ ! -f "${origin}/release.json" ]] || die "${missing^}. Nothing was changed."

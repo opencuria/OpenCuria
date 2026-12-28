@@ -79,7 +79,7 @@ def required(text: str) -> Version:
     """
     version = Version.parse(text)
     if version is None:
-        raise ReleaseError(f"{text!r} is no version such as 1.43 or 1.44-dev.17")
+        raise ReleaseError(f"{text!r} is not a version such as 1.43 or 1.44-dev.17")
     return version
 
 

@@ -185,7 +185,7 @@ def parse_ports(value: str) -> range:
     first = int(match[1])
     last = int(match[2] or first)
     if not 1 <= first <= last <= 65535:
-        raise ValueError(f"PREVIEW_PORTS {value!r} is no port range")
+        raise ValueError(f"PREVIEW_PORTS {value!r} is not a valid port range")
     return range(first, last + 1)
 
 

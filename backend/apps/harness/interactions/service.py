@@ -207,7 +207,7 @@ class InteractionService:
         # The run works again and stays here, so the answer belongs to it alone.
         use = partial(sync_to_async(requests.consume), request_id, timezone.now())
         if not await outlast_outage(use):
-            raise ConflictError("The answer was used before")
+            raise ConflictError("The answer was already used")
         return row
 
     def list_pending_interactions(

@@ -126,7 +126,7 @@ test_update_needs_memory_for_two_versions() {
 
 test_update_never_changes_the_postgres_major() {
   install_server
-  failing_update prepare "This release brings PostgreSQL 17, the installation runs 16." 1.52
+  failing_update prepare "This release ships PostgreSQL 17, but the installation runs 16." 1.52
 }
 
 test_update_finds_a_taken_port_first() {
@@ -333,7 +333,7 @@ test_docker_that_dies_is_taken_back_later() {
   expect_out "This goes on in the background as long as it can help, and when you run the installer again."
   run status
   expect_status 0
-  grep -qE "to OpenCuria 1.44 (was interrupted in|runs since .*:) step migrate" <<<"${OUT}" || fail "no word of the update"
+  grep -qE "to OpenCuria 1.44 (was interrupted in|running since .*:) step migrate" <<<"${OUT}" || fail "no word of the update"
   # However long Docker is away, also when it dies again while the update is taken back.
   for again in "container rm" ""; do
     sleep 6
@@ -655,7 +655,7 @@ test_second_installer_is_refused() {
   expect_status 75
   run status
   expect_status 0
-  expect_out "Update         to OpenCuria 1.44 runs since 20"
+  expect_out "Update         to OpenCuria 1.44 running since 20"
   expect_not_called "docker pull"
   kill -CONT "$(cut -d' ' -f1 /opt/opencuria/update/lock)"
   wait "${first}" || fail "the first installer failed"

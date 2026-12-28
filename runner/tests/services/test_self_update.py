@@ -213,7 +213,7 @@ async def test_a_changed_archive_is_refused(host: Host) -> None:
 async def test_a_signed_archive_that_leads_outside_is_refused(host: Host) -> None:
     link = tar_file("opencuria-1.44/x", type=tarfile.SYMTYPE, linkname="/")
     host.releases.publish("1.44", pack((link, b"")))
-    assert "is not one of a release" in await _failure(host)
+    assert "is not a valid release archive" in await _failure(host)
 
 
 async def test_a_withdrawn_version_is_refused(host: Host) -> None:

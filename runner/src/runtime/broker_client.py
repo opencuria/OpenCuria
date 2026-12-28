@@ -457,7 +457,7 @@ class BrokerClient:
         if operation == "output":
             output = self._outputs.get(str(header.get("stream")))
             if output is None:
-                raise ConnectionError("The broker sent output of no stream")
+                raise ConnectionError("The broker sent output for an unknown stream")
             if self._waits_for_readers() or not self._is_full():
                 output.receive(_number(header, "position"), payload)
         elif operation == "attached":

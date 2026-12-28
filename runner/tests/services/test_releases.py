@@ -97,7 +97,7 @@ def test_the_first_stop_on_the_way_comes_next(
         (
             _pointer(("1.44",), ("1.44",)),
             "1.46",
-            "leads through 1.44, which was withdrawn",
+            "requires 1.44 first, which was withdrawn",
         ),
         (_pointer(), "3.0", "3.0 skips a major version after 1.43"),
         (_pointer(("3.0",)), "3.1", "3.0 skips a major version after 1.43"),
@@ -297,7 +297,7 @@ def test_an_archive_with_anything_else_is_refused(
     tmp_path: Path, member: tarfile.TarInfo
 ) -> None:
     release = _download(pack(_INSTALLER, (member, b"")))
-    with pytest.raises(ReleaseError, match="is not one of a release"):
+    with pytest.raises(ReleaseError, match="is not a valid release archive"):
         unpack_release(release, tmp_path / "new" / "1.44.partial")
     assert [path.name for path in tmp_path.iterdir()] == ["new"]
     assert [path.name for path in (tmp_path / "new").iterdir()] == ["1.44.partial"]
@@ -309,7 +309,7 @@ def test_an_archive_with_anything_else_is_refused(
     ids=["nothing", "something else", "cut off", "without files"],
 )
 def test_half_an_archive_is_refused(tmp_path: Path, archive: bytes) -> None:
-    with pytest.raises(ReleaseError, match="is not one of a release"):
+    with pytest.raises(ReleaseError, match="is not a valid release archive"):
         unpack_release(_download(archive), tmp_path / "1.44.partial")
 
 

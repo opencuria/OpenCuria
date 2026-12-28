@@ -67,7 +67,7 @@ def sign(document: Path, private_key: str, keys: Collection[Path]) -> Path:
     signature.write_bytes(base64.b64encode(raw) + b"\n")
     if signer(document, signature, keys) is None:
         raise ReleaseError(
-            f"The secret {KEY_VARIABLE} is no Ed25519 key whose public key is in {KEYS}/"
+            f"The secret {KEY_VARIABLE} is not an Ed25519 key whose public key is in {KEYS}/"
         )
     return signature
 
@@ -84,7 +84,7 @@ def create_key(name: str, private_key: Path, root: Path = REPO_ROOT) -> Path:
     private_key = private_key.expanduser().resolve()
     public_key = root / KEYS / f"{name}.pem"
     if private_key.is_relative_to(root.resolve()):
-        raise ReleaseError("The private key must not lie in the repository")
+        raise ReleaseError("The private key must not be inside the repository")
     if private_key.exists() or public_key.exists():
         raise ReleaseError(f"{private_key} or {public_key} exists already")
     secret = run(["openssl", "genpkey", "-algorithm", "ed25519"])

@@ -111,7 +111,9 @@ def _checked(
         )
     challenge = params.get("code_challenge", "")
     if not _CHALLENGE.match(challenge):
-        raise _RefusedError("invalid_request", "code_challenge is no S256 challenge")
+        raise _RefusedError(
+            "invalid_request", "code_challenge is not an S256 challenge"
+        )
     resource = params.get("resource", "")
     if resource and not endpoints.is_mcp_resource(resource):
         raise _RefusedError(

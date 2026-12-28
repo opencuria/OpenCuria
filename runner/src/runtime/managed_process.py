@@ -233,7 +233,7 @@ def _document(value: object) -> bytes:
         encoded = text.encode()
     except UnicodeEncodeError:
         # Without its context: that one quotes the document.
-        raise ValueError("The command or environment is no valid text") from None
+        raise ValueError("The command or environment is not valid text") from None
     if len(encoded) > guest_launcher.LAUNCH_FRAME_LIMIT:
         raise ValueError("The process has too long a command or environment")
     return struct.pack("!I", len(encoded)) + encoded

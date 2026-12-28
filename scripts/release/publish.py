@@ -51,7 +51,7 @@ class Build:
         """
         if set(self.digests) != set(IMAGES):
             raise ReleaseError(
-                f"Built were {sorted(self.digests)}, needed are {sorted(IMAGES)}"
+                f"Built {sorted(self.digests)}, but a release needs {sorted(IMAGES)}"
             )
         return {name: reference(name, self.digests[name]) for name in IMAGES}
 
@@ -144,7 +144,9 @@ def _upload(project: Project, draft: Release, files: Mapping[str, Path]) -> Rele
                 f"The upload of {name} is incomplete; run this job again"
             )
     if held:
-        raise ReleaseError(f"The draft holds foreign files: {', '.join(sorted(held))}")
+        raise ReleaseError(
+            f"The draft holds unexpected files: {', '.join(sorted(held))}"
+        )
     return current
 
 

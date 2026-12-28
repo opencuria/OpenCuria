@@ -108,7 +108,7 @@ def test_withdraw_and_prune_are_commands_too(ci, capsys):
 
     argv = ["withdraw", "--version", "latest", "--reason", "Broken"]
     assert commands.main(argv) == 1
-    assert "'latest' is no version" in capsys.readouterr().out
+    assert "'latest' is not a version" in capsys.readouterr().out
 
 
 @pytest.fixture

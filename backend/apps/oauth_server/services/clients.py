@@ -115,7 +115,9 @@ class ClientService:
             if "client_secret" in body:
                 raise ValueError("it contains a client secret")
             if body.get("token_endpoint_auth_method", _PUBLIC) != _PUBLIC:
-                raise ValueError("it is no public client (token_endpoint_auth_method)")
+                raise ValueError(
+                    "it is not a public client (token_endpoint_auth_method)"
+                )
             _code_flow(body)
             record = ClientRecord(
                 client_id=url,

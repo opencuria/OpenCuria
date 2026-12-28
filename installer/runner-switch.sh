@@ -135,7 +135,7 @@ wait_for_builds() {
       return 0
     fi
     (($(uptime_s) - began < RUNNER_BUILD_WAIT)) ||
-      die "Image builds or captures still run after $((RUNNER_BUILD_WAIT / 3600)) hours. The runner keeps its version; try again later."
+      die "Image builds or captures are still running after $((RUNNER_BUILD_WAIT / 3600)) hours. The runner keeps its version; try again later."
     touch "${control}/drain" # a forgotten one must not be honoured forever
     sleep 2
   done

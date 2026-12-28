@@ -86,7 +86,7 @@ def test_a_stale_document_is_fetched_again(fetched, monkeypatch) -> None:
     [
         ({"client_id": "https://evil.example/doc"}, "client_id differs"),
         ({"client_secret": "s3cret"}, "client secret"),
-        ({"token_endpoint_auth_method": "client_secret_post"}, "no public client"),
+        ({"token_endpoint_auth_method": "client_secret_post"}, "not a public client"),
         ({"grant_types": ["client_credentials"]}, "authorization_code"),
         ({"grant_types": "authorization_code"}, "authorization_code"),
         ({"response_types": ["token"]}, "include code"),

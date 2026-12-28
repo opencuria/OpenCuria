@@ -58,7 +58,7 @@ show_update() {
     MODE="${JOURNAL[mode]}" # for before_switch
     read -r pid what since <"${UPDATE_DIR}/lock" || true
     if [[ "${pid}" =~ ^[0-9]+$ && "/proc/${pid}/fd/9" -ef "${UPDATE_DIR}/lock" ]]; then
-      info "Update         to $(release_label "${JOURNAL[to]}") runs since ${since}: step ${JOURNAL[step]} (process ${pid}, ${what})"
+      info "Update         to $(release_label "${JOURNAL[to]}") running since ${since}: step ${JOURNAL[step]} (process ${pid}, ${what})"
     elif before_switch; then
       info "Update         to $(release_label "${JOURNAL[to]}") was interrupted in step ${JOURNAL[step]}; the next run of the installer takes it back"
     else

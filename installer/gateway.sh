@@ -125,7 +125,7 @@ point_gateway() {
     flush "${GATEWAY_DIR}"
   fi
   rm -f "${GATEWAY_DIR}/Caddyfile.next"
-  reload_gateway || die "The gateway did not take over its new configuration (see above)."
+  reload_gateway || die "The gateway did not apply its new configuration (see above)."
   forward_to "$1"
 }
 
@@ -181,7 +181,7 @@ check_address() { # check_address SETTING: this host has the address it names, i
   host="${host//[\[\]]/}"
   [[ "${host}" != 127.* && "${host}" != ::1 && "$(cat /proc/sys/net/ipv4/ip_nonlocal_bind 2>/dev/null)" != 1 ]] || return 0
   ! command -v ip >/dev/null || [[ "$(ip route get "${host}" 2>/dev/null)" == local* ]] ||
-    die "$1 in ${INSTALL_DIR}/.env names ${host}, which is no address of this host. Nothing was changed."
+    die "$1 in ${INSTALL_DIR}/.env names ${host}, which is not an address of this host. Nothing was changed."
 }
 
 # check_gateway_ports: an address of another host or a port that something else holds

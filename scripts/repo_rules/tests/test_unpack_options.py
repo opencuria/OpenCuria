@@ -79,7 +79,7 @@ def test_an_options_type_outside_the_project_fails_unless_listed():
 
     assert _problems({path: module}) == [
         (
-            f"{path}:3: Unpack[socketio.ConnectOptions] is no module-level "
+            f"{path}:3: Unpack[socketio.ConnectOptions] is not a module-level "
             "TypedDict of the project"
         )
     ]

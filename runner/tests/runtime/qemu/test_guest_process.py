@@ -173,7 +173,7 @@ async def test_a_second_runtime_continues_where_the_first_one_confirmed(
         ({"command": []}, ValueError, "non-empty argv"),
         ({"command": ["a\x00b"]}, ValueError, "NUL"),
         ({"env": {"NAME": "a\x00b"}}, ValueError, "The value of NAME contains a NUL"),
-        ({"env": {"NAME": "\ud800"}}, ValueError, "is no valid text"),
+        ({"env": {"NAME": "\ud800"}}, ValueError, "is not valid text"),
     ],
 )
 async def test_a_refused_start_says_why(

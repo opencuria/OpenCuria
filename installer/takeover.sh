@@ -20,7 +20,7 @@ pin_unversioned_proxy() {
   out="$(sed -E "/reverse_proxy/{s/([ \t])backend:8000/\1${backend}:8000/g;s/([ \t])webapp:80([^0-9]|\$)/\1${webapp}:80\2/g}" "${file}")"
   # Written in place: the container has this very file mounted.
   [[ "${out}" == "$(cat "${file}")" ]] || printf '%s\n' "${out}" >"${file}"
-  reload_unversioned_proxy "${container}" || die "The proxy did not take over its configuration (see above)."
+  reload_unversioned_proxy "${container}" || die "The proxy did not apply its configuration (see above)."
 }
 
 reload_unversioned_proxy() {

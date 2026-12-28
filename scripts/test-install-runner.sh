@@ -318,7 +318,7 @@ test_runner_update_waits_for_image_builds() {
   new_control_plane 1.45
   run update
   expect_status 1
-  expect_out "Image builds or captures still run after"
+  expect_out "Image builds or captures are still running after"
   expect_runner 1.44
   [[ "$(runner_starts)" -eq 0 ]] || fail "a build was interrupted"
   expect_runner_update_state failed 1.45 "try again later"
@@ -498,7 +498,7 @@ test_runner_killed() {
   else
     expect_only_active_runner
     [[ "$(runner_update_state state)" =~ ^(done|failed|)$ ]] || fail "the update is $(runner_update_state state) forever"
-    [[ "$(runner_update_state state)" != failed || "$(runner_update_state reason)" =~ ^[A-Z] ]] || fail "the reason is no sentence"
+    [[ "$(runner_update_state state)" != failed || "$(runner_update_state reason)" =~ ^[A-Z] ]] || fail "the reason is not a sentence"
   fi
   rm -f "${FAKE}/fail/runner"
   run update

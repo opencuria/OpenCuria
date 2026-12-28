@@ -91,7 +91,7 @@ def fetch(url: str) -> ClientDocument:
     if status != 200:
         raise ClientMetadataError(f"it answered HTTP {status}")
     if not isinstance(body, dict):
-        raise ClientMetadataError("it is no JSON object")
+        raise ClientMetadataError("it is not a JSON object")
     control = next(
         (value for key, value in headers.items() if key.lower() == "cache-control"),
         "",

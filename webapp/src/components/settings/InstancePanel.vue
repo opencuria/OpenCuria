@@ -98,8 +98,8 @@ onUnmounted(() => offReconnect?.())
               data-testid="instance-finishing-runs"
             >
               {{ finishingRuns }}
-              {{ finishingRuns === 1 ? 'run still finishes' : 'runs still finish' }} on the previous
-              version.
+              {{ finishingRuns === 1 ? 'run is still finishing' : 'runs are still finishing' }} on
+              the previous version.
             </p>
           </div>
           <div v-if="update.available" class="space-y-2" data-testid="instance-update">

@@ -18,13 +18,13 @@ _PAGE = "per_page=100"
 
 def _record(value: object) -> dict[str, object]:
     if not isinstance(value, dict):
-        raise ReleaseError(f"GitHub answered something unexpected: {value!r:.200}")
+        raise ReleaseError(f"GitHub returned something unexpected: {value!r:.200}")
     return cast("dict[str, object]", value)
 
 
 def _records(value: object) -> list[dict[str, object]]:
     if not isinstance(value, list):
-        raise ReleaseError(f"GitHub answered something unexpected: {value!r:.200}")
+        raise ReleaseError(f"GitHub returned something unexpected: {value!r:.200}")
     return [_record(item) for item in cast("list[object]", value)]
 
 
@@ -98,7 +98,7 @@ class GitHub:
         arguments = ["gh", "api", "--paginate", "--slurp", path]
         pages: object = json.loads(run(arguments, repeat=True))
         if not isinstance(pages, list):
-            raise ReleaseError(f"GitHub answered no list for {path}")
+            raise ReleaseError(f"GitHub returned no list for {path}")
         return [item for page in cast("list[object]", pages) for item in _records(page)]
 
     def _send(

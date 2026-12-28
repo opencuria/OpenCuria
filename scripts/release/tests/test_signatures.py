@@ -80,7 +80,7 @@ def test_a_key_nobody_trusts_or_that_is_none_fails_the_release(
     (stranger / "release-keys").mkdir(parents=True)
     create_key("other", tmp_path / "other.key", stranger)
 
-    with pytest.raises(ReleaseError, match="is no Ed25519 key whose public key"):
+    with pytest.raises(ReleaseError, match="is not an Ed25519 key whose public key"):
         sign(document, (tmp_path / "other.key").read_text(), trusted_keys(keys))
     with pytest.raises(ReleaseError) as problem:
         sign(document, "my secret text", trusted_keys(keys))
@@ -98,7 +98,7 @@ def test_a_new_private_key_is_readable_by_its_owner_only(keys, tmp_path):
 
 
 def test_a_private_key_never_gets_into_the_repository(keys):
-    with pytest.raises(ReleaseError, match="must not lie in the repository"):
+    with pytest.raises(ReleaseError, match="must not be inside the repository"):
         create_key("new", keys / "new.key", keys)
 
     assert [path.name for path in trusted_keys(keys)] == ["active.pem", "reserve.pem"]

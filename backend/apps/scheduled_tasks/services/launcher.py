@@ -287,7 +287,9 @@ class ScheduledRunLauncher:
             task, scheduled_for, worker_id=self.worker_id
         )
         if await sync_to_async(self.repository.was_sent)(task.id):
-            return await self._skip(run, "already_sent", "This message was sent before")
+            return await self._skip(
+                run, "already_sent", "This message was already sent"
+            )
         config = RunConfiguration.of(task, run.configuration_snapshot)
         try:
             skip = await self.admission.prepare_workspace(

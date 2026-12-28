@@ -80,7 +80,7 @@ async function mountPanel() {
 
 function setInput(selector: string, value: string): void {
   const input = documentElement(selector)
-  if (!(input instanceof HTMLInputElement)) throw new Error(`${selector} is no input`)
+  if (!(input instanceof HTMLInputElement)) throw new Error(`${selector} is not an input`)
   input.value = value
   input.dispatchEvent(new Event('input'))
 }

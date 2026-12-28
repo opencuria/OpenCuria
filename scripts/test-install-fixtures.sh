@@ -93,7 +93,7 @@ expect_replaced() {
   local started ran
   started="$(out_value 'bootstrap pid')" ran="$(out_value 'release pid')"
   [[ -n "${started}" && "${ran}" == "${started}" ]] ||
-    fail "the installer of the release is no replacement: ${ran:-nothing} of ${started}"
+    fail "the installer of the release is not a replacement: ${ran:-nothing} of ${started}"
 }
 
 fail() { # printed at the end of the test: others run at the same time

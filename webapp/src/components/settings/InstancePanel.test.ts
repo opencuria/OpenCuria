@@ -79,10 +79,10 @@ describe('InstancePanel', () => {
 
   it('follows the runs the release before still finishes until there are none', async () => {
     const panel = await mountPanel(state({ finishing_runs: 2 }))
-    expect(panel.text()).toContain('2 runs still finish on the previous version.')
+    expect(panel.text()).toContain('2 runs are still finishing on the previous version.')
     vi.mocked(getInstanceUpdate).mockResolvedValue(state({ finishing_runs: 1 }))
     await vi.advanceTimersByTimeAsync(10_000)
-    expect(panel.text()).toContain('1 run still finishes on the previous version.')
+    expect(panel.text()).toContain('1 run is still finishing on the previous version.')
     vi.mocked(getInstanceUpdate).mockResolvedValue(state())
     await vi.advanceTimersByTimeAsync(10_000)
     expect(panel.find('[data-testid="instance-finishing-runs"]').exists()).toBe(false)

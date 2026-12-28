@@ -115,7 +115,7 @@ async def _open_socket(ssh: asyncssh.SSHClientConnection, path: str) -> _Connect
 def _broker(handle: ProcessHandle | PtyHandle) -> BrokerClient:
     """Return the broker client behind a handle of a managed process."""
     if not isinstance(handle.handle, BrokerClient):
-        raise TypeError("The handle is not one of a managed process")
+        raise TypeError("The handle does not belong to a managed process")
     return handle.handle
 
 
@@ -141,7 +141,7 @@ def _check_started(answer: bytes) -> None:
         return
     code = str(reply.get("code"))
     if code == "exists":
-        raise ProcessExistsError("The process was started before")
+        raise ProcessExistsError("The process was already started")
     if code == "closed":
         raise ProcessGoneError(ProcessState("closed"))
     if code == "token":

@@ -75,7 +75,7 @@ check_postgres() {
   new="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' \
     "$(compose_image "${RELEASE_DIR}/compose.yml" db)" | sed -n 's/^PG_MAJOR=//p')"
   [[ -z "${now}" || -z "${new}" || "${now}" == "${new}" ]] ||
-    die "This release brings PostgreSQL ${new}, the installation runs ${now}. An update never changes PostgreSQL's major version. Nothing was changed."
+    die "This release ships PostgreSQL ${new}, but the installation runs ${now}. An update never changes PostgreSQL's major version. Nothing was changed."
 }
 
 # Redis keeps the password it was created with. A release with another one would start and

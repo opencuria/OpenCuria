@@ -123,7 +123,7 @@ def next_version(
     )
     if step in pointer.withdrawn:
         raise ReleaseError(
-            f"The way to {target} leads through {step}, which was withdrawn"
+            f"Updating to {target} requires {step} first, which was withdrawn"
         )
     if step.major > installed.major + 1:
         raise ReleaseError(
@@ -257,7 +257,7 @@ async def _get(session: aiohttp.ClientSession, url: str, limit: int) -> bytes:
     async with session.get(url, raise_for_status=True) as response:
         passed = [hop.url.scheme for hop in (*response.history, response)]
         if url.startswith("https:") and set(passed) != {"https"}:
-            raise ReleaseError("The release server leaves HTTPS")
+            raise ReleaseError("The release server redirected away from HTTPS")
         async for chunk in response.content.iter_chunked(64 * 1024):
             body += chunk
             if len(body) > limit:
@@ -293,7 +293,9 @@ def unpack_release(release: ReleaseDownload, directory: Path) -> None:
 
 
 def _damaged(version: Version) -> ReleaseError:
-    return ReleaseError(f"The archive of OpenCuria {version} is not one of a release")
+    return ReleaseError(
+        f"The archive of OpenCuria {version} is not a valid release archive"
+    )
 
 
 def _write_member(

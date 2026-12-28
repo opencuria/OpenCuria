@@ -257,7 +257,7 @@ def test_an_upload_github_did_not_keep_stops_the_release(world, monkeypatch, dam
     routes = tuple((r, broken if h is upload else h) for r, h in FakeGitHub.ROUTES)
     monkeypatch.setattr(FakeGitHub, "ROUTES", routes)
 
-    with pytest.raises(ReleaseError, match=r"incomplete|foreign files"):
+    with pytest.raises(ReleaseError, match=r"incomplete|unexpected files"):
         publish(world.project, build, world.key)
     assert world.visible() == {}
     assert world.project.git.released() == {}
@@ -278,7 +278,9 @@ def test_images_of_something_else_are_never_released(world, wrong):
     else:
         build = Build("main", commit, version, {"backend": digest_of("x")})
 
-    with pytest.raises(ReleaseError, match=r"is not the backend image|needed are"):
+    with pytest.raises(
+        ReleaseError, match=r"is not the backend image|but a release needs"
+    ):
         publish(world.project, build, world.key)
     assert world.visible() == {}
     assert world.registry.tags == {}

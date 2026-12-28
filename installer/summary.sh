@@ -67,7 +67,7 @@ warn_about_own_files() {
     [[ " ${COMPOSE_FILES[*]} " == *" ${entry} "* || ! -f "${INSTALL_DIR}/${entry}" ]] || own+=("${entry}")
   done
   [[ "${#own[@]}" -eq 0 ]] ||
-    warn "Your changes in ${own[*]} no longer apply after this update: every release runs from its own files. Settings belong into ${INSTALL_DIR}/.env; for db, redis and gateway you can add a file to COMPOSE_FILE again."
+    warn "Your changes in ${own[*]} no longer apply after this update: every release runs from its own files. Settings belong in ${INSTALL_DIR}/.env; for db, redis and gateway you can add a file to COMPOSE_FILE again."
 }
 
 print_summary() {

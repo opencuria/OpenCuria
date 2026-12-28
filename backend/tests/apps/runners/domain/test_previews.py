@@ -97,9 +97,9 @@ def test_port_mode_previews_live_on_ports_of_the_web_apps_host():
     ("public_url", "domain", "ports", "error"),
     [
         ("https://a.test", "p.test", "8100-8199", "not both"),
-        ("https://a.test", "", "8199-8100", "no port range"),
+        ("https://a.test", "", "8199-8100", "not a valid port range"),
         ("https://a.test", "", "80-90-100", "must look like"),
-        ("https://a.test", "", "0-10", "no port range"),
+        ("https://a.test", "", "0-10", "not a valid port range"),
         ("https://a.test", "bad_domain!", "", "host name"),
         # A usercontent site's cookies reach iframes only with Secure.
         ("http://a.test", "usercontent.test", "", "https"),

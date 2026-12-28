@@ -24,7 +24,7 @@ def withdraw(project: Project, version: Version, reason: str) -> None:
     """
     release = project.github.published(version)
     if release is None:
-        raise ReleaseError(f"{version} is no published release")
+        raise ReleaseError(f"{version} is not a published release")
     pointers.update(project, release, [version])
     current = move_channel(project, release)
     if _NOTE not in release.notes:

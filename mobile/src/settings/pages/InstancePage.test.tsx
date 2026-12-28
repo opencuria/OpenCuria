@@ -138,12 +138,12 @@ describe("InstancePage", () => {
       finishing_runs: 2,
     });
     expect(
-      screen.getByText("2 runs still finish on the previous version."),
+      screen.getByText("2 runs are still finishing on the previous version."),
     ).toBeTruthy();
     server.update = { ...current, finishing_runs: 1 };
     await act(() => jest.advanceTimersByTimeAsync(10_000));
     expect(
-      screen.getByText("1 run still finishes on the previous version."),
+      screen.getByText("1 run is still finishing on the previous version."),
     ).toBeTruthy();
     server.update = current;
     await act(() => jest.advanceTimersByTimeAsync(10_000));

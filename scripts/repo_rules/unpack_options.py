@@ -306,7 +306,7 @@ def option_problems(
             resolved = _resolve(modules, module, name)
             if resolved is None:
                 problems.append(
-                    f"{module.path}:{line}: Unpack[{name}] is no module-level "
+                    f"{module.path}:{line}: Unpack[{name}] is not a module-level "
                     "TypedDict of the project"
                 )
                 continue

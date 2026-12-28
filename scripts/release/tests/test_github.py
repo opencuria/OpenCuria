@@ -198,5 +198,5 @@ def test_an_answer_of_another_shape_is_an_error(monkeypatch, answer):
     if answer == "[]":
         assert GitHub(REPOSITORY).releases() == []
         return
-    with pytest.raises(ReleaseError, match="GitHub answered"):
+    with pytest.raises(ReleaseError, match="GitHub returned"):
         GitHub(REPOSITORY).releases()

@@ -110,7 +110,7 @@ def test_only_published_releases_are_withdrawn(world, version):
     world.release("main")
     world.project.github.create_draft(required("1.1"), "")
 
-    with pytest.raises(ReleaseError, match="is no published release"):
+    with pytest.raises(ReleaseError, match="is not a published release"):
         withdraw(world.project, required(version), "Broken")
     assert world.pointer("main")["withdrawn"] == []
 
