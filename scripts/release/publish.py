@@ -85,18 +85,21 @@ def _check_signer(
 ) -> None:
     """Make sure that the installations of the release before accept this one.
 
+    For a release of main also those of the one of main before: they get no dev release.
+
     Raises:
         ReleaseError: They do not trust the key: it became the signing key before a
             release brought it along.
     """
-    before = max((v for v in state.published if v < version), default=None)
-    if before is None:
-        return
-    commit = state.tags[before]
-    project.git.fetch_commits([commit])
-    with tempfile.TemporaryDirectory() as directory:
-        keys = write_keys(project.git, commit, Path(directory))
-        if signer(files[MANIFEST], files[f"{MANIFEST}.sig"], keys) is None:
+    older = [v for v in state.published if v < version]
+    main = [v for v in older if v.channel == version.channel == "main"]
+    for before in sorted({max(versions) for versions in (older, main) if versions}):
+        commit = state.tags[before]
+        project.git.fetch_commits([commit])
+        with tempfile.TemporaryDirectory() as directory:
+            keys = write_keys(project.git, commit, Path(directory))
+            accepted = signer(files[MANIFEST], files[f"{MANIFEST}.sig"], keys)
+        if accepted is None:
             raise ReleaseError(
                 f"No installation of {before} would accept {version}: {before} does "
                 f"not contain the key of the secret {KEY_VARIABLE}. Set the secret to "
@@ -165,7 +168,7 @@ def _publish(
     return replace(complete, draft=False)
 
 
-def _release_images(project: Project, release: Release) -> dict[str, str]:
+def release_images(project: Project, release: Release) -> dict[str, str]:
     """Return the images of a published release, as it names them."""
     return built_images(project.github.download(release, MANIFEST).decode())
 
@@ -184,7 +187,7 @@ def move_channel(project: Project, release: Release) -> Release:
         current = project.github.published(version) if version else None
         if current is None:
             raise ReleaseError(f"The pointer of {channel} names no release: {version}")
-        for name, image in _release_images(project, current).items():
+        for name, image in release_images(project, current).items():
             project.registry.tag(name, image, CHANNEL_TAGS[channel])
         if pointers.pointed(project.git, channel) == version:
             say(f"{channel} is {version}")
@@ -236,6 +239,6 @@ def publish(project: Project, build: Build, key: str) -> None:
                 "run the whole workflow again"
             )
         release = _publish(project, build, state, drafts[0], key)
-    for name, image in _release_images(project, release).items():
+    for name, image in release_images(project, release).items():
         project.registry.tag(name, image, [str(version), build.commit_tag])
     move_channel(project, release)

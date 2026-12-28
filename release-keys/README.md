@@ -50,8 +50,9 @@ unsigned. Whoever may push to `main` or `dev` can release.
 ## Replace a key
 
 Installations trust only the keys of the version they run, so a new key signs nothing
-before a release that contains it is out on `dev` and on `main`; CI refuses it earlier.
-An older installation then passes through that release on its own.
+before a release that contains it is out on `dev` and on `main`; CI refuses a release
+that installations of the one before could not verify. An older installation then passes
+through the release with the new key on its own.
 
 1. The active key is lost or leaked: put the reserve key in its place
    (`gh secret set RELEASE_SIGNING_KEY --env release < ~/opencuria-reserve.key`). Every

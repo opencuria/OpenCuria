@@ -49,6 +49,16 @@ def test_an_installation_accepts_what_one_of_its_own_keys_signed(world, rotated)
     }
 
 
+def test_a_release_brings_a_key_the_one_before_lacks(world, rotated):
+    known = trust(world, "1.0", "1.1", "1.2")
+
+    assert known.bringing_keys(map(required, ("1.2", "1.0", "1.1"))) == {
+        required("1.1")
+    }
+    # Without the release that did so first (withdrawn) it is the next one.
+    assert known.bringing_keys(map(required, ("1.0", "1.2"))) == {required("1.2")}
+
+
 def test_the_pointers_lead_over_the_release_with_the_new_key(world, rotated):
     assert world.pointer("main")["stops"] == ["1.1"]
 
@@ -93,6 +103,21 @@ def test_a_key_that_only_one_channel_has_signs_nothing_on_the_other(world, reser
 
     with pytest.raises(ReleaseError, match=r"1\.0 does not contain the key"):
         world.release("dev", key=new)
+
+
+def test_a_key_that_only_dev_brought_signs_nothing_on_main(world, reserve):
+    """Installations of main never see the dev release that has it."""
+    world.release("main")
+    new = world.keys(active=False, new=True)["new"]
+    world.release("dev", key=reserve)
+
+    with pytest.raises(ReleaseError, match=r"1\.0 does not contain the key"):
+        world.release("main", key=new)
+    assert list(world.visible()) == ["v1.0", "v1.1-dev.1"]
+
+    world.release("main", key=reserve)
+    world.release("main", key=new)
+    assert world.pointer("main")["stops"] == ["1.2"]
 
 
 def test_withdrawing_the_release_with_the_new_key_names_who_is_stranded(

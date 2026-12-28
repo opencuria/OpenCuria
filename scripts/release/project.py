@@ -38,8 +38,20 @@ class State:
 
     @classmethod
     def read(cls, project: Project) -> State:
-        """Read the state from GitHub and the remote repository."""
-        return cls(tuple(project.github.releases()), project.git.released())
+        """Read the state from GitHub and the remote repository.
+
+        ``prune`` may remove a release and its tag after GitHub listed them: one
+        without a tag only counts when it is still there.
+        """
+        listed, tags = project.github.releases(), project.git.released()
+        releases = tuple(
+            release
+            for release in listed
+            if release.draft
+            or release.version in tags
+            or project.github.published(release.version) is not None
+        )
+        return cls(releases, tags)
 
     @property
     def published(self) -> dict[Version, Release]:

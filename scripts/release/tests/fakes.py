@@ -40,6 +40,8 @@ class FakeGitHub:
     releases: dict[int, Data] = field(default_factory=dict)
     contents: dict[int, bytes] = field(default_factory=dict)
     packages: dict[str, dict[int, Data]] = field(default_factory=dict)
+    #: The digests of the package versions somebody deleted.
+    deleted: set[str] = field(default_factory=set)
     latest: int | None = None
     account: str = "User"
     #: Called before a draft is stored: what another run does at the same time.
@@ -155,7 +157,10 @@ class FakeGitHub:
 
     def _delete_version(self, kind, name, number, *, body, query) -> Answer:
         gone = self.packages[name].pop(int(number), None)
-        return (204, None) if gone else (404, {"message": "Not Found"})
+        if gone is None:
+            return 404, {"message": "Not Found"}
+        self.deleted.add(gone["name"])
+        return 204, None
 
     _R = f"repos/{REPOSITORY}/releases"
     _P = r"(users|orgs)/opencuria/packages/container/([\w-]+)/versions"
@@ -181,6 +186,8 @@ class FakeRegistry:
 
     images: dict[str, Data] = field(default_factory=dict)
     tags: dict[str, str] = field(default_factory=dict)
+    #: The manifests that are gone: ``Programs`` shares those of GitHub's packages.
+    deleted: set[str] = field(default_factory=set)
 
     def push(self, name: str, version: str, revision: str) -> str:
         """Push an image as the build jobs do and return its digest."""
@@ -198,12 +205,16 @@ class FakeRegistry:
     def digest(self, reference: str) -> str | None:
         name = reference.removeprefix("ghcr.io/opencuria/")
         digest = name.partition("@")[2] or self.tags.get(name, "")
-        return digest if digest in self.images else None
+        known = digest in self.images and digest not in self.deleted
+        return digest if known else None
 
     def inspect(self, reference: str) -> str | None:
-        """Return what ``imagetools inspect`` prints for both formats we ask for."""
+        """Return what ``imagetools inspect`` prints for both formats we ask for.
+
+        It reads every manifest of an index and fails when one of them is gone.
+        """
         digest = self.digest(reference)
-        if digest is None:
+        if digest is None or self.deleted & {*self.images[digest]["parts"]}:
             return None
         image = self.images[digest]
         platform = {"config": {"Labels": image["labels"]}}
@@ -230,6 +241,9 @@ class Programs:
     cut_after: bool = False
     #: Requests that fail as if the network did, by the text they contain.
     failing: dict[str, int] = field(default_factory=dict)
+
+    def __post_init__(self):
+        self.registry.deleted = self.github.deleted
 
     def __call__(self, argv, root=None, stdin=None):
         program = Path(argv[0]).name

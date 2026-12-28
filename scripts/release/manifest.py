@@ -65,6 +65,9 @@ def render(
 
 
 def built_images(text: str) -> dict[str, str]:
-    """Return the images of ``release.json`` that CI built."""
+    """Return the images of ``release.json`` that CI built.
+
+    A release from before an image existed does not name it.
+    """
     images = cast("dict[str, dict[str, str]]", json.loads(text))["images"]
-    return {name: images[name] for name in IMAGES}
+    return {name: images[name] for name in IMAGES if name in images}

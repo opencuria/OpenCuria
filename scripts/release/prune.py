@@ -4,17 +4,20 @@ Releases of main stay. A release goes first, then its tag, then its images: what
 interrupted run leaves is found again by the version in tag and image. An image is
 only deleted when its own label says that it belongs to the expired version.
 
-The images of a run that failed have no tag. They go once nobody can repeat that run.
+The images of a run that failed have no tag, nor have the parts of an image that is
+gone. They go once nobody can repeat that run, unless a release names them.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from release import pointers
+from release.github import PackageVersion
 from release.project import Project, State
-from release.publish import CHANNEL_TAGS
+from release.publish import CHANNEL_TAGS, release_images
 from release.registry import IMAGES
 from release.tools import say, warning
 from release.versions import CHANNELS, Version
@@ -55,25 +58,39 @@ def _prune_drafts(project: Project, state: State) -> None:
         project.github.delete(draft)
 
 
-def _prune_untagged(project: Project, name: str) -> None:
-    """Delete the images without a tag that no run can use any more.
+def _named_without_tag(
+    project: Project, state: State, present: Iterable[PackageVersion]
+) -> set[str]:
+    """Return the images of releases whose job failed before it tagged them."""
+    tags = {tag for version in present for tag in version.tags}
+    return {
+        image.partition("@")[2]
+        for version, release in state.published.items()
+        if str(version) not in tags
+        for image in release_images(project, release).values()
+    }
 
-    The parts of a tagged image have no tag either. With one of them unknown nothing
-    is deleted.
+
+def _prune_untagged(project: Project, name: str, state: State) -> None:
+    """Delete the images without a tag that no run and no release can use any more.
+
+    The parts of an image that stays have no tag either. With one of them unknown
+    nothing is deleted.
     """
     limit = datetime.now(UTC) - UNTAGGED_FOR
     present = project.github.package_versions(name)
     old = {v.digest: v for v in present if not v.tags and v.changed_at < limit}
+    named = _named_without_tag(project, state, present) if old else set[str]()
     for entry in present:
         if not old:
             return
-        if entry.tags:
+        if entry.tags or entry.digest in named:
             image = project.registry.inspect(f"{name}@{entry.digest}")
             if image is None:
                 warning(f"{name}@{entry.digest} is gone: no untagged image is deleted")
                 return
-            for part in image.parts:
-                old.pop(part, None)
+            for digest in (entry.digest, *image.parts):
+                old.pop(digest, None)
     if old:
         say(f"Deleting {len(old)} untagged images of {name}")
     for version in old.values():
@@ -81,7 +98,11 @@ def _prune_untagged(project: Project, name: str) -> None:
 
 
 def _prune_image(project: Project, name: str, kept: Kept) -> None:
-    """Delete the images of expired versions, the parts of an image first."""
+    """Delete the images of expired versions.
+
+    An image goes before its parts: nobody can read it any more without one of them,
+    but parts alone are images without a tag.
+    """
     present = project.github.package_versions(name)
     numbers = {version.digest: version.number for version in present}
     channel_tags = {tag for channel in CHANNELS for tag in CHANNEL_TAGS[channel]}
@@ -98,10 +119,9 @@ def _prune_image(project: Project, name: str, kept: Kept) -> None:
             warning(f"{name}@{entry.digest} is not the image of {versions[0]}: kept")
             continue
         say(f"Deleting {name}:{versions[0]}")
-        for part in image.parts:
-            if part in numbers:
-                project.github.delete_package_version(name, numbers[part])
-        project.github.delete_package_version(name, entry.number)
+        for digest in (entry.digest, *image.parts):
+            if digest in numbers:
+                project.github.delete_package_version(name, numbers[digest])
 
 
 def _prune_releases(project: Project, state: State) -> None:
@@ -131,6 +151,7 @@ def prune(project: Project) -> None:
     """Delete old dev releases and what failed runs left."""
     state = State.read(project)
     _prune_drafts(project, state)
-    _prune_releases(project, state)
+    # While every release of the state is still there to tell its images.
     for name in IMAGES:
-        _prune_untagged(project, name)
+        _prune_untagged(project, name, state)
+    _prune_releases(project, state)

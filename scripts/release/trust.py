@@ -8,8 +8,9 @@ still signed and that brings the new one along (``pointers``).
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from functools import cache
+from itertools import pairwise
 from pathlib import Path
 
 from release.git import Git
@@ -57,6 +58,14 @@ class Trust:
         known = self._keys(installed)
         # Only once keys differ it matters which of them signed.
         return self._keys(offered) <= known or self._signer(offered) in known
+
+    def bringing_keys(self, versions: Iterable[Version]) -> set[Version]:
+        """Return those of *versions* that have a key the one before lacks."""
+        return {
+            version
+            for before, version in pairwise(sorted(versions))
+            if not self._keys(version) <= self._keys(before)
+        }
 
     def _read_keys(self, version: Version) -> frozenset[str]:
         files = self._project.git.files(self._commits[version], KEYS)

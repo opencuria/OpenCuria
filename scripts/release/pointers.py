@@ -35,15 +35,15 @@ def compute(
     published: Collection[Version],
     withdrawn: Collection[Version],
     accepts: Accepts,
-    previous: Collection[Version] = (),
+    bringing: Collection[Version] = (),
 ) -> str | None:
     """Return the pointer of *channel*, None while it has no release.
 
     ``version`` is the newest release that was not withdrawn. ``stops`` are the
     releases every older installation passes through: the last one of each major
-    version before it, and one that brings a new key along (*previous* are those
-    the pointers name now). ``withdrawn`` lists what to leave, dev also
-    those of main.
+    version before it, and one that brings a new key along (*bringing* are those of
+    dev that are known already). ``withdrawn`` lists what to leave, dev also those of
+    main.
     """
     own = [version for version in published if version.channel == channel]
     if not own:
@@ -61,7 +61,7 @@ def compute(
         for major in {v.major for v in usable if v.channel == "main"} - {newest.major}
     }
     # The dev releases that needed one may be gone (prune), their installations not.
-    stops |= {v for v in previous if v in usable and v.channel == "dev"}
+    stops |= {v for v in bringing if v in usable and v.channel == "dev"}
     stops |= _key_stops({newest, *stops}, usable, published, accepts)
     listed = [v for v in withdrawn if channel == "dev" or v.channel == "main"]
     document = {
@@ -152,10 +152,13 @@ def update(
                 published[version] = missing
         trust = Trust(project, published, state.tags)
         withdrawn = named(git, head, "withdrawn") | set(withdraw)
-        stops = named(git, head, "stops")
+        # Named at once, not when the key signs: by then prune may have removed every
+        # release that lacks it.
+        bringing = trust.bringing_keys(set(published) - withdrawn)
+        bringing |= named(git, head, "stops")
         files: dict[str, str] = {}
         for channel in CHANNELS:
-            text = compute(channel, published, withdrawn, trust.accepts, stops)
+            text = compute(channel, published, withdrawn, trust.accepts, bringing)
             name = file_name(channel)
             if text is not None and (
                 head is None or git.read(head, name) != text.strip()

@@ -24,13 +24,13 @@ def everyone(installed, offered):
     return True
 
 
-def pointer(channel, published, withdrawn=(), accepts=everyone, previous=()):
+def pointer(channel, published, withdrawn=(), accepts=everyone, bringing=()):
     text = compute(
         channel,
         versions(*published),
         versions(*withdrawn),
         accepts,
-        versions(*previous),
+        versions(*bringing),
     )
     document = json.loads(text or "")
     assert document["schema"] == 1

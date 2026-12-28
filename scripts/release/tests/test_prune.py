@@ -7,6 +7,7 @@ import pytest
 from release import prune as module
 from release.claim import claim
 from release.prune import prune
+from release.publish import publish
 from release.registry import IMAGES
 from release.tests.conftest import resume
 from release.tests.fakes import CutError, digest_of
@@ -99,6 +100,8 @@ def test_an_interrupted_run_is_finished_by_the_next(releases, number, after):
     with pytest.raises(CutError):
         prune(releases.project)
     releases.programs.cut_at = None
+    # Without its index a part is one of the untagged images that go later.
+    aged(releases)
     prune(releases.project)
 
     assert_pruned(releases)
@@ -199,6 +202,48 @@ def test_images_of_failed_runs_go_once_nobody_can_repeat_them(failed, released):
             assert set(image["parts"]) <= left
 
 
+def release_untagged(world, channel):
+    """Publish a release whose job fails before it tags the images."""
+    commit = world.commit()
+    version = claim(world.project, channel, 1, commit)
+    build = world.build(channel, commit, version)
+    world.programs.failing["imagetools create"] = 99
+    with pytest.raises(ReleaseError, match="connection reset"):
+        publish(world.project, build, world.key)
+    world.programs.failing.clear()
+
+
+def test_the_images_of_a_release_stay_although_its_job_never_tagged_them(world):
+    release_untagged(world, "main")
+    world.build("main", world.commit(), None)
+    world.release("main")
+    list_tags(world)
+    aged(world)
+
+    prune(world.project)
+
+    for name in IMAGES:
+        # Two releases with an index and two platforms each, not the unreleased image.
+        assert held(world, name) == ({"1.1"}, 3 * 2)
+    withdraw(world.project, required("1.1"), "Broken")
+    assert world.tagged("backend", "latest") == "1.0"
+
+
+def test_untagged_images_of_an_expired_release_go_after_it(world, monkeypatch):
+    monkeypatch.setattr(module, "KEPT", 1)
+    release_untagged(world, "dev")
+    world.release("dev")
+    list_tags(world)
+    aged(world)
+
+    prune(world.project)
+    assert list(world.visible()) == ["v1.0-dev.2"]
+    prune(world.project)
+
+    for name in IMAGES:
+        assert held(world, name) == ({"1.0-dev.2"}, 3)
+
+
 def test_nothing_untagged_goes_while_a_tagged_image_cannot_be_read(failed, capsys):
     """One of them might be a part of it."""
     failed.github.package("backend", digest_of("unknown"), ["old"])
@@ -237,3 +282,22 @@ def test_a_stop_of_the_pointer_stays_however_old(releases):
         assert releases.pointer("dev")["stops"] == ["1.1-dev.4"]
     kept = {"v1.0", "v1.1-dev.4", "v1.1-dev.7", "v1.1-dev.8"}
     assert set(releases.visible()) == kept
+
+
+def test_a_new_key_is_reached_from_releases_that_are_gone(world, monkeypatch):
+    """It signs only after every release that lacks it was removed."""
+    monkeypatch.setattr(module, "KEPT", 2)
+    reserve = (world.folder / "reserve.key").read_text()
+    world.release("dev")
+    new = world.keys(active=False, new=True)["new"]
+    for _ in range(3):
+        world.release("dev", key=reserve)
+    list_tags(world)
+    prune(world.project)
+    assert "v1.0-dev.1" not in world.visible()
+
+    world.release("dev", key=new)
+
+    assert world.pointer("dev")["version"] == "1.0-dev.5"
+    assert world.pointer("dev")["stops"] == ["1.0-dev.2"]
+    assert "v1.0-dev.2" in world.visible()

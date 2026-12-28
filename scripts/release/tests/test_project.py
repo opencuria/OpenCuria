@@ -34,3 +34,24 @@ def test_a_commit_is_superseded_by_a_release_that_contains_it(world):
     assert not state.is_superseded(git, "main", second)
     assert not state.is_superseded(git, "main", third)
     assert not state.is_superseded(git, "dev", first)
+
+
+def test_a_release_that_is_removed_meanwhile_is_no_part_of_the_state(world):
+    """``prune`` removes the release and its tag after the list was read."""
+    old, new = world.release("dev"), world.release("dev")
+    github, git = world.project.github, world.project.git
+    world.github.listed = list(world.github.releases.values())
+    github.delete(github.published(old))
+    git.delete_tag(old)
+
+    assert set(State.read(world.project).published) == {new}
+
+
+def test_a_release_whose_tag_alone_is_gone_stays_in_the_state(world):
+    """Somebody has to push the tag again or delete the release."""
+    version = world.release("dev")
+    world.project.git.delete_tag(version)
+
+    state = State.read(world.project)
+
+    assert (set(state.published), state.tags) == ({version}, {})

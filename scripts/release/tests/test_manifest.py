@@ -56,3 +56,9 @@ def test_the_manifest_describes_the_release(tmp_path, version):
     }
     assert "2026-12-25T10:00:00Z" in text
     assert built_images(text) == images
+
+
+def test_a_release_from_before_an_image_existed_does_not_name_it():
+    text = json.dumps({"images": {"backend": "one", "postgres": "two"}})
+
+    assert built_images(text) == {"backend": "one"}
