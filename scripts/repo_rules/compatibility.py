@@ -1,12 +1,12 @@
 """What is kept for older versions: the register, its markers and their expiry.
 
-``compatibility.toml`` in the root names the current major version
-(``hauptversion``) and every path that only exists for older versions, one table
-per entry with the boundary it serves (``grenze``), the release that replaced it
-(``veraltet_seit``) and the major that removes it (``entfernen_in``); ``vertrag``
-lists what of the contracts goes with it (``contracts``). Every place
-that serves an entry carries its marker (``word_ban.marker``) in a comment, in
-every language, and so does the test of the old path.
+``compatibility.toml`` in the root names the current major version (``major``) and
+every path that only exists for older versions, one table per entry with the
+``boundary`` it serves, the release that replaced it (``replaced_in``) and the major
+that removes it (``removed_in``); ``contract`` lists what of the contracts goes with
+it (``contracts``). Every place that serves an entry carries its marker
+(``word_ban.marker``) in a comment, in every language, and so does the test of the
+old path.
 
 * A marker without an entry and an entry without a marker fail, and so does an
   area of the repository that serves an entry and does not test it.
@@ -64,8 +64,8 @@ BOUNDARIES: Mapping[str, str] = {
     "installer": "an existing installation and a newer installer",
 }
 
-_FIELDS = frozenset({"grenze", "veraltet_seit", "entfernen_in"})
-_CONTRACT_PARTS = "vertrag"
+_FIELDS = frozenset({"boundary", "replaced_in", "removed_in"})
+_CONTRACT_PARTS = "contract"
 _RELEASE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)")
 _MAJOR = re.compile(r"([1-9]\d*)\.0")
 
@@ -153,15 +153,15 @@ def _entry(name: str, fields: Mapping[str, object], problems: list[str]) -> Entr
             f"{name}: needs exactly {', '.join(sorted(_FIELDS))}, and {_CONTRACT_PARTS} "
             "if parts of a contract go with it"
         )
-    boundary = str(fields.get("grenze"))
+    boundary = str(fields.get("boundary"))
     if boundary not in BOUNDARIES:
-        problems.append(f"{name}: grenze is one of {', '.join(sorted(BOUNDARIES))}")
-    since = _RELEASE.fullmatch(str(fields.get("veraltet_seit")))
+        problems.append(f"{name}: boundary is one of {', '.join(sorted(BOUNDARIES))}")
+    since = _RELEASE.fullmatch(str(fields.get("replaced_in")))
     if since is None:
-        problems.append(f'{name}: veraltet_seit names a release such as "1.43"')
-    removed = _MAJOR.fullmatch(str(fields.get("entfernen_in")))
+        problems.append(f'{name}: replaced_in names a release such as "1.43"')
+    removed = _MAJOR.fullmatch(str(fields.get("removed_in")))
     if removed is None:
-        problems.append(f'{name}: entfernen_in names a major version such as "2.0"')
+        problems.append(f'{name}: removed_in names a major version such as "2.0"')
     parts = fields.get(_CONTRACT_PARTS, ["contracts/"])
     texts = cast("list[object]", parts) if isinstance(parts, list) else []
     if not texts or not all(str(text).startswith("contracts/") for text in texts):
@@ -189,11 +189,11 @@ def parse_register(text: str) -> Register:
     except tomllib.TOMLDecodeError as error:
         raise RegisterError(f"{REGISTER}: {error}") from error
     problems: list[str] = []
-    major = document.get("hauptversion")
+    major = document.get("major")
     if not isinstance(major, int) or isinstance(major, bool) or major < 1:
-        problems.append("hauptversion is the number of the current major version")
+        problems.append("major is the number of the current major version")
         major = 1
-    unknown = set(document) - {"hauptversion", REGISTER_TABLE}
+    unknown = set(document) - {"major", REGISTER_TABLE}
     problems.extend(f"unknown key {key}" for key in sorted(unknown))
     tables = document.get(REGISTER_TABLE, {})
     entries: list[Entry] = []

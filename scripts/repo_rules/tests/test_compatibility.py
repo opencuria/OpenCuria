@@ -31,24 +31,24 @@ def _entry(
     name="old-frames", boundary="runner-broker", since="1.57", removed="2.0", more=""
 ):
     return (
-        f'[{REGISTER_TABLE}.{name}]\ngrenze = "{boundary}"\n'
-        f'veraltet_seit = "{since}"\nentfernen_in = "{removed}"\n{more}'
+        f'[{REGISTER_TABLE}.{name}]\nboundary = "{boundary}"\n'
+        f'replaced_in = "{since}"\nremoved_in = "{removed}"\n{more}'
     )
 
 
 def test_the_register_names_the_major_and_its_entries():
-    register = parse_register("hauptversion = 1\n" + _entry())
+    register = parse_register("major = 1\n" + _entry())
 
     assert register == REGISTERED
     assert register.names == {"old-frames"}
-    assert parse_register("hauptversion = 3") == Register(3, ())
+    assert parse_register("major = 3") == Register(3, ())
 
 
 def test_an_entry_names_what_of_the_contracts_goes_with_it():
     parts = ("contracts/a.json: x", "contracts/b.json: y z")
-    text = _entry(more=f"vertrag = {json.dumps(parts)}\n")
+    text = _entry(more=f"contract = {json.dumps(parts)}\n")
 
-    register = parse_register(f"hauptversion = 1\n{text}")
+    register = parse_register(f"major = 1\n{text}")
 
     assert register.entries == (replace(FRAMES, contract_parts=parts),)
 
@@ -56,23 +56,23 @@ def test_an_entry_names_what_of_the_contracts_goes_with_it():
 @pytest.mark.parametrize(
     ("text", "problem"),
     [
-        ("hauptversion = ", REGISTER),
-        ("", "hauptversion is the number"),
-        ("hauptversion = 0", "hauptversion is the number"),
-        ("hauptversion = true", "hauptversion is the number"),
-        ('hauptversion = "1"', "hauptversion is the number"),
-        ("hauptversion = 1\nmajor = 2", "unknown key major"),
-        (f"hauptversion = 1\n{REGISTER_TABLE} = 2", "one table per entry"),
-        (f"hauptversion = 1\n[{REGISTER_TABLE}]\nx = 2", "x: needs exactly"),
-        ("hauptversion = 1\n" + _entry(name="Old_frames"), "lower case words"),
-        ("hauptversion = 1\n" + _entry(boundary="cloud"), "grenze is one of"),
-        ("hauptversion = 1\n" + _entry(since="1"), "veraltet_seit names a release"),
-        ("hauptversion = 1\n" + _entry(since="1.057"), "veraltet_seit names"),
-        ("hauptversion = 1\n" + _entry(removed="2.1"), "names a major version"),
-        ("hauptversion = 1\n" + _entry(removed="1.0"), "within a major version"),
-        ("hauptversion = 1\n" + _entry(more='note = "x"\n'), "needs exactly"),
+        ("major = ", REGISTER),
+        ("", "major is the number"),
+        ("major = 0", "major is the number"),
+        ("major = true", "major is the number"),
+        ('major = "1"', "major is the number"),
+        ("major = 1\nminor = 2", "unknown key minor"),
+        (f"major = 1\n{REGISTER_TABLE} = 2", "one table per entry"),
+        (f"major = 1\n[{REGISTER_TABLE}]\nx = 2", "x: needs exactly"),
+        ("major = 1\n" + _entry(name="Old_frames"), "lower case words"),
+        ("major = 1\n" + _entry(boundary="cloud"), "boundary is one of"),
+        ("major = 1\n" + _entry(since="1"), "replaced_in names a release"),
+        ("major = 1\n" + _entry(since="1.057"), "replaced_in names"),
+        ("major = 1\n" + _entry(removed="2.1"), "names a major version"),
+        ("major = 1\n" + _entry(removed="1.0"), "within a major version"),
+        ("major = 1\n" + _entry(more='note = "x"\n'), "needs exactly"),
         *(
-            (f"hauptversion = 1\n{_entry(more=f'vertrag = {parts}')}", "vertrag lists")
+            (f"major = 1\n{_entry(more=f'contract = {parts}')}", "contract lists")
             for parts in ("[]", '"contracts/a.json: x"', '["a.json: x"]', "[1]")
         ),
     ],
@@ -205,7 +205,7 @@ def test_only_the_tags_of_main_releases_have_an_age():
 @pytest.fixture
 def checkout(tmp_path, monkeypatch):
     """Replace the repository by the tree above with one registered path."""
-    files = {**TREE, REGISTER: "hauptversion = 1\n" + _entry()}
+    files = {**TREE, REGISTER: "major = 1\n" + _entry()}
     for name, text in files.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -231,7 +231,7 @@ def test_the_command_tries_a_major_version_out(checkout, capsys):
 
 
 def test_the_command_reports_a_broken_register(checkout, capsys):
-    (checkout / REGISTER).write_text("hauptversion = -1")
+    (checkout / REGISTER).write_text("major = -1")
 
     assert compatibility.main([]) == 1
-    assert "hauptversion is the number" in capsys.readouterr().out
+    assert "major is the number" in capsys.readouterr().out

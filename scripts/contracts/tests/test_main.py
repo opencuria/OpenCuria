@@ -104,20 +104,20 @@ def announce(clone: Git, *parts: str, ends: str = "2.0"):
     """Release 1.0 with an entry whose end takes *parts* of the contracts along."""
     entry = (
         f"[{REGISTER_TABLE}.old-way]",
-        'grenze = "runner-broker"',
-        'veraltet_seit = "1.0"',
-        f'entfernen_in = "{ends}"',
-        f"vertrag = {json.dumps(parts)}",
+        'boundary = "runner-broker"',
+        'replaced_in = "1.0"',
+        f'removed_in = "{ends}"',
+        f"contract = {json.dumps(parts)}",
     )
     register = clone.root / REGISTER
-    register.write_text("\n".join(["hauptversion = 1", *entry, ""]))
+    register.write_text("\n".join(["major = 1", *entry, ""]))
     git(clone.root, "commit", "-q", "-a", "-m", "Announce")
     release(clone, "1.0")
 
 
 def next_major(clone: Git):
     """Start the next major version, whose register lacks what expired."""
-    (clone.root / REGISTER).write_text("hauptversion = 2\n")
+    (clone.root / REGISTER).write_text("major = 2\n")
 
 
 def test_a_new_major_version_drops_what_the_last_release_announced(
@@ -197,10 +197,10 @@ def test_every_runner_can_be_updated_by_every_major_version(
 
 def test_a_register_nobody_can_read_fails(clone: Git, capsys: Output):
     release(clone, "1.0")
-    (clone.root / REGISTER).write_text("hauptversion = 0\n")
+    (clone.root / REGISTER).write_text("major = 0\n")
 
     assert command.main([]) == 1
-    assert "::error::compatibility.toml: hauptversion" in capsys.readouterr().out
+    assert "::error::compatibility.toml: major" in capsys.readouterr().out
 
 
 def test_a_new_contract_has_nothing_to_compare_with(clone: Git, capsys: Output):

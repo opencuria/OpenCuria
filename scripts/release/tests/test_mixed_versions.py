@@ -39,7 +39,7 @@ def project(clone, monkeypatch):
     """Return the clone with both projects; the runner's program names its release."""
     monkeypatch.setattr(mixed_versions, "Git", lambda: clone)
     (clone.root / ".gitignore").write_text(".venv\n")
-    (clone.root / "compatibility.toml").write_text("hauptversion = 1\n")
+    (clone.root / "compatibility.toml").write_text("major = 1\n")
     for name in ("backend", "runner"):
         folder = clone.root / name
         (folder / ".venv" / "bin").mkdir(parents=True)

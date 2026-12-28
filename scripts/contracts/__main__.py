@@ -3,7 +3,7 @@
 ``cd scripts && python3 -m contracts`` fails for a change an installation of that
 release cannot live with. A new major version still updates that release, so it may
 only drop what an entry of the release's ``compatibility.toml`` announced for it
-(``vertrag``), and never what stays the same forever. ``--base <revision>`` compares
+(``contract``), and never what stays the same forever. ``--base <revision>`` compares
 with any other commit. It needs oasdiff (pinned in ``.github/actions/oasdiff``).
 """
 

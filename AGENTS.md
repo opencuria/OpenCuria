@@ -70,7 +70,7 @@ Follow SOLID, separation of concerns and DRY. Extend existing structures:
 ## Releases and compatibility
 
 Every green push to `dev` or `main` is released, and installations update while agents
-work, so two versions run side by side. Within a major version (`hauptversion` in
+work, so two versions run side by side. Within a major version (`major` in
 `compatibility.toml`) every release works with every other one at these boundaries:
 backend and runner, two execution workers (database, Redis messages, handover states),
 runner and guest broker, backend and mobile app, push proxy, stored data, runner state,
@@ -96,9 +96,9 @@ installer. Open webapp tabs only need to last until they reload.
   id as a marker, such as `LEGACY(runner-directory)`, into a comment at every place that
   serves it and into a test in the same part of the repository. Away from these
   boundaries change code directly, without old paths.
-- **It goes** with the major version of its entry: raise `hauptversion`, and the check
+- **It goes** with the major version of its entry: raise `major`, and the check
   lists every place to delete (`python3 -m repo_rules.compatibility --major 2` shows them
-  before). What a contract loses with it has to stand in `vertrag` in the last release
+  before). What a contract loses with it has to stand in `contract` in the last release
   before that major version.
 
 What CI refuses, and what to do:
