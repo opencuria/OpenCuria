@@ -176,9 +176,13 @@ class BackgroundGuest:
         (e.g. ``exit 3``) only terminate the subshell and the outer
         shell still writes ``$?`` to the exit file.
 
+        A repeated start echoes the PID that the first one left next to the
+        exit file, which belongs to this one run of the process.
+
         ``credential_env_file`` defaults to the runner guest path; manager
         calls pass the configured ``self._credential_env_file``.
         """
+        pid_path = shlex.quote(f"{exit_path.removesuffix('.exit')}.pid")
         env_assignments = " ".join(
             f"{key}={shlex.quote(value)}"
             for key, value in validated_env(extra_env).items()
@@ -193,9 +197,11 @@ class BackgroundGuest:
             runner_cmd = f"{source}; ( {command} )"
         return (
             f"mkdir -p {shlex.quote(BACKGROUND_PROCESS_DIR)} && "
-            f"rm -f {shlex.quote(exit_path)} && "
+            f"{{ cat {pid_path} 2>/dev/null || "
+            f"{{ rm -f {shlex.quote(exit_path)}; "
             f"setsid bash -c {shlex.quote(runner_cmd + '; echo $? > ' + exit_path)}"
-            f" > {shlex.quote(log_path)} 2>&1 < /dev/null & echo $!"
+            f" > {shlex.quote(log_path)} 2>&1 < /dev/null & "
+            f"echo $! > {pid_path}; echo $!; }}; }}"
         )
 
     async def _is_running(

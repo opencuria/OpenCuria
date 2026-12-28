@@ -146,7 +146,6 @@ class HarnessHandlers(RequestHandlers):
             protocol.HARNESS_PROCESS_START,
             self._on_process_start,
             _refuse_process_start,
-            lambda _: AfterRestart.REFUSE,
         )
         self._on_request(
             protocol.HARNESS_PROCESS_LIST,

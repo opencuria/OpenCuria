@@ -10,11 +10,14 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.runtime.base import GuestCommand
 from src.runtime.guest_paths import guest_control_path
 from src.runtime.managed_process import ProcessLaunch
 from src.services import harness_exec, process_endings
-from tests.support.guest import process_state
+from src.services.sessions.background import guest
+from tests.support.guest import is_running, process_state, run_program
 from tests.support.restarts import Runner
+from tests.support.streams import ManagedProcessRuntime
 from tests.support.waiting import eventually
 
 RESULT = "harness:exec_wait_result"
@@ -247,13 +250,6 @@ async def test_only_what_does_no_harm_runs_again_after_a_restart(
     runner: Runner,
 ) -> None:
     """A copy of a request whose effect nobody knows is answered with that."""
-    start = {
-        "request_id": "start",
-        "command": "sleep 60",
-        "process_id": "p1",
-        "log_path": "/workspace/.opencuria/processes/p1.log",
-        "exit_path": "/workspace/.opencuria/processes/p1.exit",
-    }
     push = {"request_id": "push", "operation": "push", "repo_path": "/workspace/r"}
     diff = {"request_id": "diff", "operation": "working_diff", "repo_path": "/w"}
     runs: list[str] = []
@@ -264,32 +260,67 @@ async def test_only_what_does_no_harm_runs_again_after_a_restart(
         return {}
 
     def hold(runner: Runner) -> None:
-        runner.service.background.start_background_process = hang
         runner.service.git.execute_git_operation = hang
 
     hold(runner)
     asked = [
-        asyncio.create_task(runner.ask("harness:process_start", **start)),
         asyncio.create_task(runner.ask("git:operation", **push)),
         asyncio.create_task(runner.ask("git:operation", **diff)),
     ]
-    await eventually(lambda: len(runs) == 3)
+    await eventually(lambda: len(runs) == 2)
     await runner.restart(runner.kill)
     await asyncio.wait(asked)
     hold(runner)
     runs.clear()
 
-    await runner.ask("harness:process_start", **start)
     await runner.ask("git:operation", **push)
     again = asyncio.create_task(runner.ask("git:operation", **diff))
     await eventually(lambda: bool(runs))
-    [started] = runner.backend.of("harness:process_start_result")
     [pushed] = runner.backend.of("git:operation_result")
-    assert (started["code"], started["process_id"]) == ("interrupted", "p1")
     assert (pushed["code"], pushed["request_id"]) == ("interrupted", "push")
     assert runs == ["working_diff"]
     await runner.ask("harness:cancel", request_id="diff")
     await again
+
+
+async def test_a_background_process_whose_start_was_not_answered_is_found_again(
+    runner: Runner, tmp_path: Path
+) -> None:
+    processes = tmp_path / "processes"
+    start = {
+        "request_id": "start",
+        "command": f"echo $$ >> {tmp_path / 'pids'}; exec sleep 60",
+        "process_id": "p1",
+        "log_path": f"{processes}/p1_r1.log",
+        "exit_path": f"{processes}/p1_r1.exit",
+        "workdir": str(tmp_path),
+    }
+    answered = False
+
+    async def run(_: str, command: GuestCommand) -> tuple[int, str]:
+        code, output, _errors = await run_program(command.argv)
+        if not answered and "setsid" in command.argv[-1]:
+            await asyncio.Event().wait()
+        return code, output
+
+    with (
+        patch.object(guest, "BACKGROUND_PROCESS_DIR", str(processes)),
+        patch.object(ManagedProcessRuntime, "_run_command", staticmethod(run)),
+    ):
+        asked = asyncio.create_task(runner.ask("harness:process_start", **start))
+        await eventually((tmp_path / "pids").exists)
+        await runner.restart(runner.kill)
+        await asyncio.wait({asked})
+        answered = True
+
+        await runner.ask("harness:process_start", **start)
+        [started] = runner.backend.of("harness:process_start_result")
+        assert started["status"] == "running"
+        await runner.ask("harness:process_stop", request_id="stop", process_id="p1")
+    [stopped] = runner.backend.of("harness:process_stop_result")
+    assert stopped["stopped"] is True
+    [pid] = (tmp_path / "pids").read_text().split()
+    assert not is_running(int(pid))
 
 
 async def test_a_backend_that_comes_back_gets_what_happened_meanwhile(

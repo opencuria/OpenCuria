@@ -183,14 +183,15 @@ class QemuGuestExec(QemuSSH):
         command through a Windows command line that mangles quotes and
         backslashes in larger scripts, so Windows guests receive a base64
         payload run through process substitution (stdin stays the command's
-        own) with the GNU tools ahead of System32's find, sort and tar.
+        own) with the GNU tools ahead of System32's find, sort and tar. The full
+        path keeps clear of the bash that WSL puts there.
         Commands beyond the command-line limit are uploaded as a script first.
         """
         if (await self._resolve_guest(instance_id)).name != WINDOWS:
             return cmd_str
         script = f'export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n{cmd_str}\n'
         encoded = base64.b64encode(script.encode()).decode("ascii")
-        wrapped = f"bash <(printf %s {encoded}|base64 -d)"
+        wrapped = f"/bin/bash <(printf %s {encoded}|base64 -d)"
         if len(wrapped) <= _WINDOWS_COMMAND_LIMIT:
             return wrapped
         return await self._guest_script(instance_id, script)
@@ -201,7 +202,9 @@ class QemuGuestExec(QemuSSH):
         ssh = await self._get_ssh(instance_id)
         uploader = base64.b64encode(_UPLOAD_SCRIPT.format(path=path).encode()).decode()
         upload: GuestProcess = await open_channel(
-            ssh.create_process(f"bash <(printf %s {uploader}|base64 -d)", encoding=None)
+            ssh.create_process(
+                f"/bin/bash <(printf %s {uploader}|base64 -d)", encoding=None
+            )
         )
         try:
             upload.stdin.write(f'#!/bin/bash\nrm -f "$0"\n{script}'.encode())

@@ -450,6 +450,11 @@ class StreamHandlers(Connection):
         The guard against a concurrently finishing natural-EOF pump is the
         ``done()`` check on the popped task.
         """
+        starting = self._stream_starts.get(connection_id)
+        if starting and self._service.streams.find_stream(connection_id) is None:
+            # Its start is still being prepared: only then there is what to close.
+            async with starting:
+                pass
         task = self._running_tasks.pop(f"stream:{connection_id}", None)
         if task is not None and not task.done():
             task.cancel()

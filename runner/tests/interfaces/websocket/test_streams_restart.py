@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import sqlite3
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -13,6 +14,7 @@ import pytest
 
 from src.interfaces.websocket import streams
 from src.services.sessions.streams import adoption
+from tests.support.guest import is_running
 from tests.support.restarts import WORKSPACE, Runner
 from tests.support.waiting import eventually
 
@@ -95,6 +97,50 @@ async def test_an_end_nobody_heard_of_is_told_by_the_next_process(
     await eventually(lambda: bool(runner.backend.ends))
     assert runner.backend.ends[0] == {**IDENTITY, "closed": True, "exit_code": 4}
     assert runner.backend.output == b"done\n"
+
+
+async def test_an_end_that_cannot_be_recorded_is_told_all_the_same(
+    runner: Runner,
+) -> None:
+    full = AsyncMock(side_effect=sqlite3.OperationalError("database or disk is full"))
+    intents = runner.service.streams.intent_store
+    with (
+        patch.object(intents, "record_end", full),
+        patch.object(intents, "set_state", full),
+        patch.object(intents, "end_delivered", full),
+    ):
+        await _start_stream(runner, "echo done; exit 4")
+        await eventually(lambda: bool(runner.backend.ends))
+
+    [end] = runner.backend.ends
+    assert (end["exit_code"], end["closed"]) == (4, False)
+    assert runner.backend.output == b"done\n"
+
+
+async def test_a_stream_closed_while_its_start_is_prepared_does_not_go_on(
+    runner: Runner, tmp_path: Path
+) -> None:
+    probe = runner.runtime.probe_managed_token
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def slow_probe(instance_id: str) -> dict[str, str]:
+        asked.set()
+        await answer.wait()
+        return await probe(instance_id)
+
+    script = f"echo $$ > {tmp_path / 'pid'}; exec cat"
+    with patch.object(runner.runtime, "probe_managed_token", slow_probe):
+        starting = asyncio.create_task(_start_stream(runner, script))
+        await asked.wait()
+        closing = asyncio.create_task(runner.ask("workspace:stream_close"))
+        await asyncio.sleep(0.05)
+        answer.set()
+        await starting
+
+    assert (await closing)["closed"] is True
+    assert runner.service.streams.find_stream("c1") is None
+    pid = tmp_path / "pid"
+    assert not (pid.exists() and is_running(int(pid.read_text())))
 
 
 async def test_input_repeated_to_the_next_process_is_applied_once(

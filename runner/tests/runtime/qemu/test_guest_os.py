@@ -439,7 +439,7 @@ def _decoded(wrapped: str) -> str:
     import base64
 
     prefix, rest = wrapped.split("printf %s ", 1)
-    assert prefix == "bash <("
+    assert prefix == "/bin/bash <("
     assert rest.endswith("|base64 -d)")
     return base64.b64decode(rest[: -len("|base64 -d)")]).decode()
 
@@ -448,7 +448,7 @@ async def test_windows_commands_travel_as_base64_with_gnu_tools_first(tmp_path) 
     runtime = bare_runtime(tmp_path)
     runtime._guest_cache["ws"] = WINDOWS
     wrapped = await runtime._guest_command("ws", "find /workspace -name '*.py' \"x\"")
-    assert set(wrapped) <= set("bash <(printf%s|64-d)") | set(
+    assert set(wrapped) <= set("/bin/bash <(printf%s|64-d)") | set(
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
     )
     assert _decoded(wrapped) == (

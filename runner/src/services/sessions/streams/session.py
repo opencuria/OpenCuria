@@ -5,6 +5,7 @@ from __future__ import annotations
 import abc
 import asyncio
 import re
+import sqlite3
 import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Coroutine, Iterable
@@ -439,12 +440,18 @@ class StreamSessions(abc.ABC):
     async def record_end(self, session: StreamSession, end: StreamEnd) -> None:
         """Remember how a stream ended until the backend knows it.
 
-        For a managed stream the runner's next process still knows it.
+        For a managed stream the runner's next process still knows it, unless
+        the disk is full: the backend hears of the end in any case.
         """
         if session.owner is not None:
-            await self._intents().record_end(
-                end.connection_id, end.exit_code, end.error
-            )
+            try:
+                await self._intents().record_end(
+                    end.connection_id, end.exit_code, end.error
+                )
+            except sqlite3.Error:
+                logger.exception(
+                    "stream_end_not_recorded", connection_id=end.connection_id
+                )
             return
         self._ended[end.connection_id] = replace(session, handle=None, closed=True)
         if len(self._ended) > _REMEMBERED_ENDS:

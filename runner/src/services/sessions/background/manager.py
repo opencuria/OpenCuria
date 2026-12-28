@@ -44,7 +44,8 @@ class BackgroundProcessManager(BackgroundRecovery):
 
         ``launch.process_id`` is the backend-assigned unique id; the command
         must be non-empty; ``log_path``/``exit_path`` are backend-assigned
-        files inside the process directory.
+        files inside the process directory, new ones for every run. So a start
+        that is repeated after a restart of the runner finds what runs already.
 
         Returns:
             Dict with ``process_id``, ``pid``, ``log_path``, ``exit_path``.
@@ -73,7 +74,7 @@ class BackgroundProcessManager(BackgroundRecovery):
                 old_entry = self._background_processes.get(workspace_id, {}).get(
                     cleaned_process_id
                 )
-            if old_entry is not None:
+            if old_entry is not None and old_entry.exit_path != exit_path:
                 await self._stop_background_pid_graceful(
                     runtime, info.instance_id, old_entry
                 )
