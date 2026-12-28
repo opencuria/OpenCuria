@@ -109,6 +109,16 @@ def test_a_release_that_brings_a_new_key_is_a_stop(releases, withdrawn, expected
     assert (version, stops) == expected
 
 
+def test_a_way_out_is_a_stop_once_the_new_key_signs_again():
+    """1.1 brought it along and is withdrawn; 1.0 cannot verify 1.2 but 1.3."""
+    releases = {"v1_0": "aar", "v1_1": "rrn", "v1_2": "nrn", "v1_3": "rrn"}
+    signs_again = {**releases, "v1_4": "nrn"}
+
+    for found, stops in ((releases, []), (signs_again, ["1.3"])):
+        names = [name.strip("v").replace("_", ".") for name in found]
+        assert pointer("main", names, ["1.1"], signed(**found))[1] == stops
+
+
 def test_a_stop_of_dev_may_be_a_dev_release_but_one_of_main_never():
     releases = {
         "v1_0": "aar",

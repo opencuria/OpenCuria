@@ -55,8 +55,9 @@ def test_a_release_brings_a_key_the_one_before_lacks(world, rotated):
     assert known.bringing_keys(map(required, ("1.2", "1.0", "1.1"))) == {
         required("1.1")
     }
-    # Without the release that did so first (withdrawn) it is the next one.
-    assert known.bringing_keys(map(required, ("1.0", "1.2"))) == {required("1.2")}
+    # Without the release that did so first (withdrawn) the key is on no way: 1.0 does
+    # not get to 1.2.
+    assert known.bringing_keys(map(required, ("1.0", "1.2"))) == set()
 
 
 def test_the_pointers_lead_over_the_release_with_the_new_key(world, rotated):
@@ -133,6 +134,27 @@ def test_withdrawing_the_release_with_the_new_key_names_who_is_stranded(
     # The way out the warning names.
     world.release("main", key=reserve)
     assert world.pointer("main")["stops"] == []
+
+
+@pytest.mark.parametrize("newer", [False, True], ids=["at once", "a release later"])
+def test_the_way_out_leads_past_what_the_stranded_cannot_verify(
+    world, reserve, capsys, newer
+):
+    """dev.2 brought the new key along and is withdrawn; the key signed dev.3."""
+    world.release("dev")
+    new = world.keys(active=False, new=True)["new"]
+    world.release("dev", key=reserve)
+    world.release("dev", key=new)
+    if newer:
+        world.release("dev", key=new)
+    withdraw(world.project, required("1.0-dev.2"), "Broken")
+    assert "Installations of 1.0-dev.1 and older" in capsys.readouterr().out
+
+    way_out = world.release("dev", key=reserve)
+    assert world.pointer("dev")["stops"] == []
+    world.release("dev", key=new)
+    assert world.pointer("dev")["stops"] == [str(way_out)]
+    assert "::warning::" not in capsys.readouterr().out
 
 
 def test_a_release_no_key_of_its_own_signed_is_an_error(world):

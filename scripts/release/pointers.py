@@ -60,8 +60,19 @@ def compute(
         max(v for v in usable if v.channel == "main" and v.major == major)
         for major in {v.major for v in usable if v.channel == "main"} - {newest.major}
     }
-    # The dev releases that needed one may be gone (prune), their installations not.
-    stops |= {v for v in bringing if v in usable and v.channel == "dev"}
+    # The dev releases that needed one may be gone (prune), their installations not. One
+    # that an older release cannot verify is no stop if that gets to the newest anyway.
+    stops |= {
+        stop
+        for stop in bringing
+        if stop in usable
+        and stop.channel == "dev"
+        and not any(
+            accepts(older, newest) and not accepts(older, stop)
+            for older in published
+            if older < stop
+        )
+    }
     stops |= _key_stops({newest, *stops}, usable, published, accepts)
     listed = [v for v in withdrawn if channel == "dev" or v.channel == "main"]
     document = {
@@ -83,7 +94,8 @@ def _key_stops(
     """Return the stops an installation needs to be able to verify every goal.
 
     Whoever lacks the key that signed a release passes through the first *usable* one
-    after it that has this key. A withdrawn release has installations, too.
+    after it that has this key, and that it can verify if there is such a one. A
+    withdrawn release has installations, too.
     """
     path, open_goals = set(goals), list(goals)
     while open_goals:
@@ -101,8 +113,9 @@ def _key_stops(
         last = max(lacking)
         carrying = [v for v in usable if last < v < goal and accepts(v, goal)]
         if carrying:
-            path.add(min(carrying))
-            open_goals.append(min(carrying))
+            step = min([v for v in carrying if accepts(last, v)] or carrying)
+            path.add(step)
+            open_goals.append(step)
         elif goal.channel == "dev" or any(v.channel == "main" for v in lacking):
             warning(
                 f"Installations of {last} and older cannot verify {goal}: sign the "
