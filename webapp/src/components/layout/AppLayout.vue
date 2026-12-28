@@ -67,7 +67,7 @@ onUnmounted(() => {
         <RouterView />
       </main>
     </SidebarInset>
-    <!-- Globales Settings-Sheet (Schritt 5): einmal hosten, überall öffnen. -->
+    <!-- One settings sheet for the whole app: hosted here, opened from anywhere. -->
     <SettingsSheetHost />
     <ScheduledTaskDialogHost />
     <WorkspaceDraftResumeHost />

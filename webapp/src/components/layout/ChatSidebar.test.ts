@@ -225,7 +225,7 @@ describe('ChatSidebar', () => {
     expect(wrapper.text()).toContain('Alpha')
     expect(wrapper.text()).toContain('All workspaces (2)')
     expect(wrapper.text()).not.toContain('Beta')
-    expect(wrapper.text()).not.toContain('Keine Chats — Enter zum Starten')
+    expect(wrapper.text()).not.toContain('No chats yet')
     expect(wrapper.get('[data-testid="inbox-count"]').text()).toBe('1')
     expect(wrapper.findAll('[data-testid="inbox-result-icon"]')).toHaveLength(1)
     expect(wrapper.findAll('[data-testid="unread-dot"]')).toHaveLength(1)

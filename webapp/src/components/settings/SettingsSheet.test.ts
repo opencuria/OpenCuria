@@ -174,7 +174,7 @@ function mountSheet() {
       plugins: [router],
       stubs: {
         ...dialogStubs,
-        // create-*/edit-Dialoge rendern DialogTrigger ohne DialogRoot (gestubbt)
+        // The create and edit dialogs render DialogTrigger without the stubbed DialogRoot.
         DialogTrigger: { template: '<div><slot /></div>' },
         ScrollArea: { template: '<div><slot /></div>' },
         MembersPanel: { name: 'MembersPanel', template: '<div />' },
@@ -203,8 +203,8 @@ async function settleAsyncComponents(): Promise<void> {
   await flushPromises()
 }
 
-// Gestoppte Instanzen abmelden, damit `opencuria:open-settings`-Listener
-// früherer Tests nicht in spätere Tests hineinfeuern.
+// Unmount every sheet, so that its `opencuria:open-settings` listener does not react
+// to a later test.
 const mountedWrappers: { unmount: () => void }[] = []
 
 afterEach(() => {
