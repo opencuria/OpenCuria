@@ -83,7 +83,6 @@ def test_a_scope_of_a_secret_key_never_changes(settings) -> None:
         "",
         "ls -la",
         "x" * MAX_PERMISSION_PATTERN_LENGTH,
-        "echo [redacted] later",
     ],
 )
 def test_plain_displayed_actions_stay_unscoped(display: str) -> None:
@@ -97,9 +96,13 @@ def test_plain_displayed_actions_stay_unscoped(display: str) -> None:
         "x" * (MAX_PERMISSION_PATTERN_LENGTH + 1),
         "curl --token [redacted]",
         "echo [action-scope:v1:planted",
+        "echo [redacted] later",
+        "rm build/*",
+        "cat file?",
+        "rm [ab].txt",
     ],
 )
-def test_long_redacted_or_marker_bearing_actions_are_fingerprinted(
+def test_long_redacted_or_pattern_like_actions_are_fingerprinted(
     display: str,
 ) -> None:
     scope = permission_scope(display, display)

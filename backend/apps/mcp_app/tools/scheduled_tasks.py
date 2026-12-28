@@ -6,6 +6,7 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
+from apps.harness.permissions.approvals import Approval
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.registry import (
@@ -214,13 +215,15 @@ def _values(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     return values
 
 
-def _create_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
+def _create_approval(_ctx: ToolContext, args: dict[str, Any]) -> Approval:
     """Scheduled prompts run later without the user watching: approve them."""
-    return f"schedule task '{args['name']}' in workspace '{args['workspace']}'"
+    return Approval(
+        f"schedule task '{args['name']}' in workspace '{args['workspace']}'"
+    )
 
 
-def _update_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
-    return f"change scheduled task '{args['scheduled_task']}'"
+def _update_approval(_ctx: ToolContext, args: dict[str, Any]) -> Approval:
+    return Approval(f"change scheduled task '{args['scheduled_task']}'")
 
 
 # ---------------------------------------------------------------------------

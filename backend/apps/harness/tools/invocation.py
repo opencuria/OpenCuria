@@ -23,7 +23,10 @@ from apps.harness.permissions.evaluator import (
     PermissionEvaluator,
     combine_decisions,
 )
-from apps.harness.permissions.scopes import permission_display_action
+from apps.harness.permissions.scopes import (
+    is_permission_scope,
+    permission_display_action,
+)
 from apps.harness.permissions.vocabulary import APPROVAL_ANSWERS
 from apps.harness.providers.base import LLMMessage, ToolSchema
 from apps.harness.todos.service import TodoService
@@ -100,6 +103,8 @@ class PermissionAsk:
     title: str
     call_id: str
     doom_loop: bool = False
+    #: What the answer covers, if the shown action does not tell all of it.
+    scope: str = ""
     #: The worker the run came from asked already; its request counts.
     repeated: bool = False
 
@@ -152,20 +157,6 @@ def _action_for_registered_tool(tool: Tool[Any], tool_name: str) -> str:
     if original and str(tool_name or "").strip().lower().startswith("mcp_"):
         return original
     return ""
-
-
-def approval_action(action: str, reason: str) -> str:
-    """Permission action of a call its tool wants approved: action and reason.
-
-    The reason names what the call does, so a remembered approval only
-    covers calls that do the same thing.
-    """
-    return f"{action}: {reason}" if action else reason
-
-
-def approval_title(title: str, reason: str) -> str:
-    """Permission title of a call its tool wants approved."""
-    return f"{title}: {reason}"[:240]
 
 
 def _detect_external_directory(
@@ -314,7 +305,7 @@ class AuthorizedToolDispatcher:
     async def _resolve_ask(self, ask: PermissionAsk, opts: RunOptions) -> bool:
         """Resolve an ``ask`` gate via ``on_permission`` (True = approved).
 
-        Once-approved ``(tool, action)`` pairs cached on
+        Once-approved ``(tool, scope)`` pairs cached on
         ``opts.once_approved`` return True without a callback. A fresh
         ``once``/``allow``/``yes`` response is cached; ``always`` flows
         through the allowlist/service untouched. Auto-denies when no
@@ -324,7 +315,8 @@ class AuthorizedToolDispatcher:
         its own request, which would stay open otherwise.
         """
         tool_name, action = ask.tool_name, ask.action
-        if (tool_name, action) in opts.once_approved and not ask.repeated:
+        covered = ask.scope or action
+        if (tool_name, covered) in opts.once_approved and not ask.repeated:
             self._log.info(
                 "permission_once_cached",
                 tool=tool_name,
@@ -355,6 +347,7 @@ class AuthorizedToolDispatcher:
             call_id=ask.call_id,
             key="doom_loop" if ask.doom_loop else "permission",
             repeated=ask.repeated,
+            **({"permission_action": covered} if is_permission_scope(covered) else {}),
         )
         timeout = opts.permission_timeout
         try:
@@ -368,7 +361,7 @@ class AuthorizedToolDispatcher:
         normalized = str(response or "").strip().lower()
         approved = normalized in APPROVAL_ANSWERS
         if approved and normalized != "always":
-            opts.once_approved.add((tool_name, action))
+            opts.once_approved.add((tool_name, covered))
         return approved
 
     def _tool_error_outcome(
@@ -447,12 +440,14 @@ class AuthorizedToolDispatcher:
         decision = self._decide(
             scope.agent, call.name, action, scope.mode, reserved=reserved
         )
+        covered = ""
         if decision != DENY and registered is not None:
-            reason = await registered.approval_reason(dict(call.arguments))
-            if reason:
+            approval = await registered.approval(dict(call.arguments))
+            if approval is not None:
                 decision = ASK
-                action = approval_action(action, reason)
-                title = approval_title(title, reason)
+                shown = approval.action(action)
+                covered, action = approval.scope(action, shown), shown
+                title = approval.title(title)
         self._log.debug(
             "permission_decision",
             tool=call.name,
@@ -473,6 +468,7 @@ class AuthorizedToolDispatcher:
             title,
             call.call_id,
             doom_loop=call.doom_loop,
+            scope=covered,
             repeated=call.asked,
         )
         call.asked = True

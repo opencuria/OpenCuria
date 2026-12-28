@@ -14,6 +14,7 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
+from apps.harness.permissions.approvals import Approval
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
@@ -23,6 +24,7 @@ from apps.mcp_app.registry import (
     Tenancy,
     ToolContract,
     ToolSpec,
+    exactly,
     registrar,
 )
 from apps.mcp_app.results import compact, paginate
@@ -72,6 +74,9 @@ PICKUP_NOTE = (
 PICKUP_NOTE_ELSEWHERE = (
     "Agents in the workspace get its skills and MCP tools with their next step."
 )
+
+#: How much of a list an approval names.
+_SHOWN_CHARS = 300
 
 #: Tools on one plugin act in an organization that sees it.
 ON_PLUGIN = Tenancy(refs=("plugin",))
@@ -305,36 +310,83 @@ async def plugin_get(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     )()
 
 
-def _runs(args: dict[str, Any]) -> str:
-    """Name what the call's MCP servers run, so the user sees it."""
-    targets = [
-        str(server.get("url") or server.get("command") or "").strip()
+def _listed(values: list[str]) -> str:
+    """Join *values* for an approval; the call itself shows what is cut here."""
+    text = "; ".join(value for value in values if value)
+    if len(text) <= _SHOWN_CHARS:
+        return text
+    return f"{text[:_SHOWN_CHARS]}… (cut, see the call)"
+
+
+def _linked_credentials(args: dict[str, Any]) -> list[str]:
+    """Return the user's stored credentials the plugin is to receive."""
+    secrets = [
+        secret
         for server in args.get("mcp_servers") or []
+        for secret in (server.get("secrets") or {}).values()
+        if isinstance(secret, dict)
     ]
-    shown = "; ".join(target for target in targets if target)
-    return f" running {shown[:300]}" if shown else ""
+    linked = [*secrets, *(args.get("credential_requirements") or [])]
+    names = [str(item["credential"]) for item in linked if item.get("credential")]
+    return list(dict.fromkeys(names))
 
 
-def _create_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
+def _contents(args: dict[str, Any]) -> str:
+    """Name what the plugin runs, imports and receives, so the user sees it."""
+    servers = _listed(
+        [
+            str(server.get("url") or server.get("command") or "").strip()
+            for server in args.get("mcp_servers") or []
+        ]
+    )
+    systems = [
+        system
+        for system in ("Linux", "Windows")
+        if args.get(f"setup_script_{system.lower()}")
+    ]
+    sources = _listed([str(source) for source in args.get("skill_sources") or []])
+    credentials = _listed(_linked_credentials(args))
+    parts = [
+        f"running {servers}" if servers else "",
+        f"with a setup script for {' and '.join(systems)}" if systems else "",
+        f"importing skills from {sources}" if sources else "",
+        f"receiving credentials {credentials}" if credentials else "",
+    ]
+    shown = ", ".join(part for part in parts if part)
+    return f" {shown}" if shown else ""
+
+
+def _create_approval(_ctx: ToolContext, args: dict[str, Any]) -> Approval:
     """Ask the user before new plugins run code and receive secrets."""
     scope = " for the whole organization" if args.get("scope") == "organization" else ""
-    return f"create plugin '{args['name']}'{scope}{_runs(args)}"
+    return Approval(f"create plugin '{args['name']}'{scope}{_contents(args)}")
 
 
-def _update_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
-    return f"change plugin '{args['plugin']}'{_runs(args)}"
+def _update_approval(_ctx: ToolContext, args: dict[str, Any]) -> Approval:
+    return Approval(f"change plugin '{args['plugin']}'{_contents(args)}")
 
 
-def _delete_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
-    return f"delete plugin '{args['plugin']}'"
+def _delete_approval(_ctx: ToolContext, args: dict[str, Any]) -> Approval:
+    return Approval(f"delete plugin '{args['plugin']}'")
 
 
-def _activation_approval(_ctx: ToolContext, args: dict[str, Any]) -> str | None:
-    """Organization releases reach every member's workspaces."""
-    if not args.get("organization_wide"):
+def _activation_approval(ctx: ToolContext, args: dict[str, Any]) -> Approval | None:
+    """Organization releases reach every member's workspaces, others one of them."""
+    active, plugin = args.get("active"), args["plugin"]
+    if args.get("organization_wide"):
+        verb = "release" if active else "withdraw"
+        return Approval(f"{verb} plugin '{plugin}' for the whole organization")
+    try:
+        workspace = _workspace_or_current(ctx, args.get("workspace"))
+    except ToolError:
+        return None  # The call fails without effect.
+    if workspace.id == ctx.workspace_id:
         return None
-    verb = "release" if args.get("active") else "withdraw"
-    return f"{verb} plugin '{args['plugin']}' for the whole organization"
+    verb = "enable" if active else "disable"
+    return Approval(
+        f"{verb} plugin '{plugin}' in workspace '{workspace.name}'",
+        exactly(args, workspace.id),
+    )
 
 
 #: How plugin_create avoids duplicates and keeps secrets, for everyone alike.

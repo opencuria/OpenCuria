@@ -140,10 +140,12 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
         """Persist only safe exact-action scopes, never raw provider credentials."""
         secrets = tuple(self._secrets())
         display = redact_action(ask.action, secrets)
-        scope = permission_scope(ask.action, display)
+        scope = permission_scope(ask.scope or ask.action, display)
         callback = opts.on_permission
         return await super()._resolve_ask(
-            replace(ask, action=scope, title=redact_title(ask.title, secrets)),
+            replace(
+                ask, action=scope, scope="", title=redact_title(ask.title, secrets)
+            ),
             replace(
                 opts,
                 on_permission=(

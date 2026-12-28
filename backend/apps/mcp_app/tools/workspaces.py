@@ -10,10 +10,18 @@ from typing import Any
 from asgiref.sync import sync_to_async
 
 from apps.credentials.services.credentials import CredentialSvc
+from apps.harness.permissions.approvals import Approval
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
-from apps.mcp_app.registry import Merge, Tenancy, ToolContract, ToolSpec, registrar
+from apps.mcp_app.registry import (
+    Merge,
+    Tenancy,
+    ToolContract,
+    ToolSpec,
+    exactly,
+    registrar,
+)
 from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import OFFSET, enum, integer, limit, obj, string, string_list
 from apps.runners.services.composition import get_runner_service
@@ -213,7 +221,7 @@ def _quoted(names: list[str]) -> str:
     return ", ".join(f"'{name}'" for name in names)
 
 
-def _credentials_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
+def _credentials_approval(ctx: ToolContext, args: dict[str, Any]) -> Approval | None:
     """Attaching credentials a workspace does not have yet needs approval.
 
     They become readable by everything that runs in that workspace.
@@ -221,12 +229,13 @@ def _credentials_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
     refs = list(args.get("credentials") or [])
     if not refs:
         return None
+    target: list[uuid.UUID] = []
     try:
         if "workspace" in args:
             workspace = resolve.workspace(
                 ctx, args["workspace"], access=WorkspaceAccess.OWNER
             )
-            where = f"workspace '{workspace.name}'"
+            where, target = f"workspace '{workspace.name}'", [workspace.id]
             attached = {
                 credential.id
                 for credential in CredentialSvc().list_workspace_credentials(
@@ -242,12 +251,39 @@ def _credentials_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
             for credential in resolve.list_credentials(ctx)
         }
     except ToolError:
-        target = args.get("workspace") or args.get("name")
-        return f"attach credentials {_quoted(refs)} to workspace '{target}'"
-    added = [names[cid] for cid in wanted if cid not in attached]
+        name = args.get("workspace") or args.get("name")
+        return Approval(f"attach credentials {_quoted(refs)} to workspace '{name}'")
+    added = [cid for cid in wanted if cid not in attached]
     if not added:
         return None
-    return f"attach credentials {_quoted(added)} to {where}"
+    return Approval(
+        f"attach credentials {_quoted([names[cid] for cid in added])} to {where}",
+        exactly(args, *target, *added),
+    )
+
+
+def _elsewhere(
+    ctx: ToolContext, args: dict[str, Any]
+) -> resolve.VisibleWorkspace | None:
+    """Return the workspace *args* names unless it is the agent's own."""
+    try:
+        workspace = resolve.workspace(
+            ctx, args["workspace"], access=WorkspaceAccess.MANAGE
+        )
+    except ToolError:
+        return None  # The call fails without effect.
+    return None if workspace.id == ctx.workspace_id else workspace
+
+
+def _plugins_approval(ctx: ToolContext, args: dict[str, Any]) -> Approval | None:
+    """Plugins run code and give tools to the agents of the other workspace."""
+    if "plugins" not in args or (workspace := _elsewhere(ctx, args)) is None:
+        return None
+    chosen = _quoted(list(args["plugins"])) or "none"
+    return Approval(
+        f"set the plugins of workspace '{workspace.name}' to {chosen}",
+        exactly(args, workspace.id),
+    )
 
 
 #: What members may do at each sharing level, as approvals name it.
@@ -258,20 +294,41 @@ _SHARED_FOR = {
 }
 
 
-def _update_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
-    """Sharing a workspace further and attaching new credentials need approval.
-
-    Members then reach what runs in the workspace, its credentials included.
-    """
-    reasons = [_credentials_approval(ctx, args)]
+def _sharing_approval(_ctx: ToolContext, args: dict[str, Any]) -> Approval | None:
+    """Members then reach what runs in the workspace, its credentials included."""
     sharing = args.get("sharing")
-    if sharing in _SHARED_FOR:
-        reasons.append(
-            f"share workspace '{args['workspace']}' with every member of the "
-            f"organization ({_SHARED_FOR[WorkspaceSharing(sharing)]})"
+    if sharing not in _SHARED_FOR:
+        return None
+    return Approval(
+        f"share workspace '{args['workspace']}' with every member of the "
+        f"organization ({_SHARED_FOR[WorkspaceSharing(sharing)]})"
+    )
+
+
+def _update_approval(ctx: ToolContext, args: dict[str, Any]) -> Approval | None:
+    """Credentials, sharing and another workspace's plugins need approval."""
+    rules = (_credentials_approval, _plugins_approval, _sharing_approval)
+    found = [approval for rule in rules if (approval := rule(ctx, args)) is not None]
+    if not found:
+        return None
+    return Approval(
+        " and ".join(approval.reason for approval in found),
+        exactly(args) + "".join(approval.subject for approval in found),
+    )
+
+
+def _delete_approval(ctx: ToolContext, args: dict[str, Any]) -> Approval | None:
+    """Nothing brings a deleted workspace back."""
+    try:
+        workspace = resolve.workspace(
+            ctx, args["workspace"], access=WorkspaceAccess.MANAGE
         )
-    found = [reason for reason in reasons if reason]
-    return " and ".join(found) if found else None
+    except ToolError:
+        return None  # The call fails without effect.
+    return Approval(
+        f"permanently delete workspace '{workspace.name}' with its files and chats",
+        str(workspace.id),
+    )
 
 
 @tool(
@@ -530,6 +587,7 @@ async def workspace_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, An
             tasks go with it. This cannot be undone; confirm with the user first
             unless they asked for it explicitly.
         """,
+        approval=_delete_approval,
         tenancy=ON_WORKSPACE,
     )
 )

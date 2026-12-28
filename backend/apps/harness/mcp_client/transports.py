@@ -133,7 +133,7 @@ async def _open_builtin(
         raise McpServerHealthError(
             f"MCP server {target.desc} could not start ({type(exc).__name__})"
         ) from exc
-    return OpenedTransport(server.streams, server.approval_reason)
+    return OpenedTransport(server.streams, server.approval)
 
 
 def _endpoint(target: TransportTarget) -> HttpEndpoint:

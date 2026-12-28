@@ -25,9 +25,9 @@ from apps.harness.agents.definitions import (
 )
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.shared.shellpolicy import shell_command_is_explore_safe
+from apps.harness.permissions.approvals import Approval
 from apps.harness.permissions.evaluator import (
     ALLOW,
-    ASK,
     DENY,
     PermissionEvaluator,
 )
@@ -39,7 +39,6 @@ from apps.harness.permissions.vocabulary import (
 )
 from apps.harness.redaction import redact_action, redact_title
 from apps.harness.tools.base import ToolRegistry
-from apps.harness.tools.invocation import approval_action, approval_title
 
 from .policy import (
     NATIVE_TOOL_KEYS,
@@ -220,20 +219,14 @@ class PermissionBridge:
         registry_name: str,
         arguments: dict[str, Any],
         decision: str,
-        action: str,
-        title: str,
-    ) -> tuple[str, str, str] | None:
-        """Turn an allowed managed MCP call into an ask when its tool says so.
+    ) -> Approval | None:
+        """Return what an allowed managed MCP call needs approved, if anything.
 
-        Returns ``(decision, action, title)`` for a call that needs the
-        user's approval, else None. Denials stay denials.
+        Denials stay denials.
         """
         if decision == DENY or registry_name not in self.tools:
             return None
-        reason = await self.tools.get(registry_name).approval_reason(dict(arguments))
-        if not reason:
-            return None
-        return ASK, approval_action(action, reason), approval_title(title, reason)
+        return await self.tools.get(registry_name).approval(dict(arguments))
 
     def action_scope(
         self,

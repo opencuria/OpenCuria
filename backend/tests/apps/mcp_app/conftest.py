@@ -109,6 +109,14 @@ async def codex_account(world: World):
     )
 
 
+async def approval_reason(
+    ctx: ToolContext, tool: str, arguments: ToolArgs
+) -> str | None:
+    """Return why *ctx*'s user must approve this call, or None."""
+    approval = await server.required_approval(ctx, tool, arguments)
+    return approval and approval.reason
+
+
 def text_of(result: CallToolResult) -> str:
     """Return the text of a tool result (the dispatcher sends one text item)."""
     (content,) = result.content

@@ -603,7 +603,7 @@ exhaustive = true
 layers = [
   "service",
   "repositories",
-  "requests",
+  "approvals | requests",
   "evaluator | models | scopes | vocabulary",
 ]
 

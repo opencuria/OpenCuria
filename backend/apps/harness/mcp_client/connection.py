@@ -38,6 +38,7 @@ from apps.harness.browser.shared import SharedBrowserError, ensure_shared_browse
 from apps.harness.computer_use.desktop import AgentDesktop, DesktopBusyError, InputTurn
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.computer_use.recordings import is_valid_recording_path
+from apps.harness.permissions.approvals import Approval
 from apps.harness.tools.base import ToolError, ToolResult
 from apps.harness.tools.desktop import observed_through
 
@@ -225,8 +226,8 @@ class McpServerConnection:
             builtin=builtin,
         )
 
-    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
-        """Return why calling *tool* with *arguments* needs the user's approval.
+    async def approval(self, tool: str, arguments: dict[str, Any]) -> Approval | None:
+        """Return what the user must approve before *tool* gets *arguments*.
 
         Only the built-in server declares approvals; a failing check fails
         closed and asks.
@@ -244,7 +245,8 @@ class McpServerConnection:
                 exc_info=True,
                 secret_safe=True,
             )
-            return "OpenCuria could not check this call"
+            # Nobody knows what is approved here, so no answer covers another call.
+            return Approval("OpenCuria could not check this call", str(uuid.uuid4()))
 
     async def open(self, accessor: WorkspaceAccessor) -> list[DiscoveredMcpTool]:
         """Open the transport, initialize the session, discover tools.

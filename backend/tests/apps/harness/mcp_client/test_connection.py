@@ -17,6 +17,7 @@ from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.mcp_client import discovery
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.discovery import DiscoveredMcpTool, McpServerHealthError
+from apps.harness.permissions.approvals import Approval
 from apps.harness.tools.base import ToolError
 from tests.apps.harness.mcp_client.mcp_fixtures import (
     ScriptedAccessor,
@@ -371,21 +372,26 @@ def test_computer_use_calls_extend_their_budget(kind, timeout_ms, budget) -> Non
 
 async def test_approval_checks_fail_closed() -> None:
     connection = stdio_connection("srv", timeout=5)
-    assert await connection.approval_reason("x", {}) is None
+    assert await connection.approval("x", {}) is None
 
-    async def asks(tool: str, arguments: dict[str, Any]) -> str | None:
-        return f"{tool} writes {arguments['path']}"
+    async def asks(tool: str, arguments: dict[str, Any]) -> Approval | None:
+        return Approval(f"{tool} writes {arguments['path']}")
 
-    async def broken(tool: str, arguments: dict[str, Any]) -> str | None:
+    async def broken(tool: str, arguments: dict[str, Any]) -> Approval | None:
         raise RuntimeError("policy store down")
 
     connection._approval_check = asks
-    assert await connection.approval_reason("write", {"path": "a"}) == "write writes a"
+    assert await connection.approval("write", {"path": "a"}) == (
+        Approval("write writes a")
+    )
     connection._approval_check = broken
     with capture_logs() as logs:
-        reason = await connection.approval_reason("write", {})
-    assert reason == "OpenCuria could not check this call"
-    assert [log["event"] for log in logs] == ["mcp_approval_check_failed"]
+        first = await connection.approval("write", {})
+        again = await connection.approval("write", {})
+    assert first is not None
+    assert first.reason == "OpenCuria could not check this call"
+    assert first != again, "a remembered answer must not cover the next call"
+    assert [log["event"] for log in logs] == ["mcp_approval_check_failed"] * 2
 
 
 async def test_check_alive_pings_the_server() -> None:

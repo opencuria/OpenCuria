@@ -13,6 +13,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from apps.harness.computer_use.desktop import AgentDesktop
 from apps.harness.mcp_client.discovery import DiscoveredMcpTool, McpTool
 from apps.harness.mcp_client.results import normalize_call_result
+from apps.harness.permissions.approvals import Approval
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tools.base import ToolError, ToolResult
 from apps.plugins.bundled.computer_use import TOOL_POLICY
@@ -33,7 +34,7 @@ class _Connection:
     def __init__(self, result: ToolResult) -> None:
         self.calls = AsyncMock(return_value=result)
 
-    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
+    async def approval(self, tool: str, arguments: dict[str, Any]) -> Approval | None:
         return None
 
     async def call_tool(self, original_name: str, args: dict[str, Any]) -> ToolResult:

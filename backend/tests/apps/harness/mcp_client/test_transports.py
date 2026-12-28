@@ -19,6 +19,7 @@ from apps.harness.mcp_client.transports import (
     TransportTarget,
     open_transport,
 )
+from apps.harness.permissions.approvals import Approval
 
 WORKSPACE, ORGANIZATION = uuid.uuid4(), uuid.uuid4()
 
@@ -30,7 +31,7 @@ def restore_registration() -> Iterator[None]:
     builtin._registration.opener = previous
 
 
-async def no_approval(_tool: str, _arguments: dict[str, object]) -> str | None:
+async def no_approval(_tool: str, _arguments: dict[str, object]) -> Approval | None:
     return None
 
 
@@ -45,7 +46,7 @@ def target(user_id: str = "") -> TransportTarget:
 async def test_the_builtin_server_opens_for_the_member_who_started_the_run() -> None:
     send_reply, read = anyio.create_memory_object_stream[SessionMessage | Exception]()
     write, receive_request = anyio.create_memory_object_stream[SessionMessage]()
-    server = BuiltinServer(streams=(read, write), approval_reason=no_approval)
+    server = BuiltinServer(streams=(read, write), approval=no_approval)
     calls: list[tuple[uuid.UUID, uuid.UUID, str, str, str]] = []
 
     def opener(

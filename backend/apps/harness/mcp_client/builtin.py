@@ -14,10 +14,12 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from apps.harness.permissions.approvals import Approval
+
 from .streams import SessionStreams
 
-#: ``(tool name, arguments) -> why the call needs the user's approval``.
-ApprovalCheck = Callable[[str, dict[str, Any]], Awaitable[str | None]]
+#: ``(tool name, arguments) -> what the user must approve``, or None.
+ApprovalCheck = Callable[[str, dict[str, Any]], Awaitable[Approval | None]]
 
 
 @dataclass(frozen=True)
@@ -26,8 +28,8 @@ class BuiltinServer:
 
     #: ``(read, write)`` client streams.
     streams: SessionStreams
-    #: Returns a reason when a call must be approved by the user, else None.
-    approval_reason: ApprovalCheck
+    #: Tells which calls the user must approve.
+    approval: ApprovalCheck
 
 
 class BuiltinServerOpener(Protocol):

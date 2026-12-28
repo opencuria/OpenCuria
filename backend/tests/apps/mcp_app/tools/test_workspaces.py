@@ -15,7 +15,6 @@ from asgiref.sync import sync_to_async
 from apps.accounts.models import User
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.credentials.services.credentials import CredentialSvc
-from apps.mcp_app.server import approval_reason
 from apps.mcp_app.tools import workspaces as workspaces_tools
 from apps.runners.models.images import (
     ImageInstance,
@@ -27,7 +26,7 @@ from apps.runners.services.domains.workspace_lifecycle import (
 )
 from common.workspace_lifecycle import WorkspaceStatus
 from common.workspace_sharing import WorkspaceSharing
-from tests.apps.mcp_app.conftest import fails, ok, tools_of
+from tests.apps.mcp_app.conftest import approval_reason, fails, ok, tools_of
 from tests.apps.runners.factories import create_member, make_line
 
 pytestmark = pytest.mark.django_db(transaction=True)

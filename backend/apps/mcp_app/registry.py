@@ -9,12 +9,16 @@ organization a call acts in.
 from __future__ import annotations
 
 import inspect
+import json
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import KW_ONLY, dataclass, field, fields, replace
 from typing import Any
 
 from mcp.types import Tool, ToolAnnotations
 from pydantic import JsonValue
+
+from apps.harness.permissions.approvals import Approval
 
 from .context import ToolContext
 
@@ -34,11 +38,17 @@ ToolResult = dict[str, Any]
 #: JSON-serializable dict; expected failures raise ``ToolError``.
 ToolHandler = Callable[[ToolContext, ToolArgs], Awaitable[ToolResult]]
 
-#: Returns why a call needs the user's approval, or None. Runs synchronously
+#: Returns what the user must approve before a call, or None. Runs synchronously
 #: (it may query the database) before the handler; the harness then asks the
 #: user through its permission flow. Reasons name what the call does with
-#: identifiers and plugin commands, never prompts or secret values.
-ApprovalRule = Callable[[ToolContext, ToolArgs], str | None]
+#: identifiers and plugin commands, never prompts or secret values. Without a
+#: ``subject`` the answer covers calls with these exact arguments alone.
+ApprovalRule = Callable[[ToolContext, ToolArgs], Approval | None]
+
+
+def exactly(args: ToolArgs, *ids: uuid.UUID) -> str:
+    """Return the subject of an approval for *args*, whose names mean *ids* today."""
+    return json.dumps([args, *map(str, ids)], sort_keys=True)
 
 
 @dataclass(frozen=True)

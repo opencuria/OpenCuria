@@ -21,13 +21,14 @@ from asgiref.sync import sync_to_async
 from mcp.shared.memory import create_client_server_memory_streams
 
 from apps.harness.mcp_client.builtin import BuiltinServer
+from apps.harness.permissions.approvals import Approval
 from apps.organizations.services.organizations import OrganizationService
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.domains.workspace_access import workspace_allows
 from common.workspace_sharing import WorkspaceAccess
 
 from .context import ContextError, ToolContext
-from .server import approval_reason, create_mcp_server
+from .server import create_mcp_server, required_approval
 
 
 def agent_context(
@@ -97,8 +98,8 @@ async def connect(
     )
     server = create_mcp_server(ctx)
 
-    async def check(name: str, arguments: dict[str, Any]) -> str | None:
-        return await approval_reason(ctx, name, arguments)
+    async def check(name: str, arguments: dict[str, Any]) -> Approval | None:
+        return await required_approval(ctx, name, arguments)
 
     async with (
         create_client_server_memory_streams() as (client, (read, write)),
@@ -108,6 +109,6 @@ async def connect(
             lambda: server.run(read, write, server.create_initialization_options())
         )
         try:
-            yield BuiltinServer(streams=client, approval_reason=check)
+            yield BuiltinServer(streams=client, approval=check)
         finally:
             task_group.cancel_scope.cancel()

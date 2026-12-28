@@ -15,7 +15,7 @@ from apps.harness.agents.definitions import AgentDefinition
 from apps.harness.contracts.handover import RunPausing
 from apps.harness.engines.shared.shellpolicy import shell_command_is_explore_safe
 from apps.harness.permissions.evaluator import ALLOW, ASK, DENY
-from apps.harness.permissions.scopes import is_permission_scope, permission_scope
+from apps.harness.permissions.scopes import is_permission_scope
 from apps.harness.permissions.vocabulary import (
     DELEGATION_TOOLS,
     EXPLORE_FILE_TOOLS,
@@ -260,19 +260,15 @@ class ClaudeToolHooks:
         )
         if not call.is_mcp:
             return decision
-        gated = await self.bridge.approval_gate(
-            call.registry_source,
-            call.arguments,
-            decision.decision,
-            decision.action,
-            decision.title,
+        approval = await self.bridge.approval_gate(
+            call.registry_source, call.arguments, decision.decision
         )
-        if gated is not None:
-            decision.decision, decision.action, decision.title = gated
+        if approval is not None:
+            decision.decision = ASK
+            decision.title = approval.title(title)
+            decision.action = approval.action(action)
             decision.safe_action = redact_action(decision.action, secrets)
-            decision.permission_action = permission_scope(
-                decision.action, decision.safe_action
-            )
+            decision.permission_action = approval.scope(action, decision.safe_action)
         return decision
 
     def _always_denied(self, call: _ToolCall, agent: AgentDefinition) -> bool:
