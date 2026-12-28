@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import re
+import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import partial
@@ -71,6 +72,9 @@ logger = structlog.get_logger(__name__)
 
 # Match /ws/desktop/<uuid>/<rest>
 _PATH_RE = re.compile(r"^/ws/desktop/(?P<workspace_id>[0-9a-f\-]{36})(?P<rest>/.*)$")
+
+#: Every script tag of a (pinned) viewer page.
+_SCRIPT_TAG_RE = re.compile(rb"<script(?=[\s>])", re.IGNORECASE)
 
 _COOKIE_NAME = "desktop_auth"
 
@@ -171,16 +175,41 @@ def inject_kasm_idle_guard(html: bytes) -> bytes:
     return _KASM_IDLE_GUARD_SCRIPT + html
 
 
+def _page_policy(nonce: str) -> bytes:
+    """Return the policy of a viewer page: only its own scripts run.
+
+    The page has the web app's origin, but shows what the workspace sends. The
+    clients write some of it as HTML, so markup must never run as script there.
+    """
+    framed_by = " ".join(["'self'", *sorted(web_app_origins())])
+    directives = (
+        # The clients load modules, a worker and WebAssembly from their scripts.
+        f"script-src 'nonce-{nonce}' 'strict-dynamic' 'wasm-unsafe-eval'",
+        "worker-src 'self'",
+        "object-src 'none'",
+        "frame-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        f"frame-ancestors {framed_by}",
+    )
+    return "; ".join(directives).encode()
+
+
 def client_file_response(
     file: ClientFile, body: bytes
 ) -> tuple[list[list[bytes]], bytes]:
     """Return headers and body for a verified client file, never upstream's.
 
-    Only vnc.html is patched (idle guard and voice bridge) and never cached,
-    so a reload always picks up the current bridge.
+    Only pages are patched (idle guard, voice bridge and script nonces) and never
+    cached, so a reload always picks up the current bridge.
     """
-    if file.path == "vnc.html":
-        body = inject_kasm_idle_guard(body)
+    policy: list[list[bytes]] = []
+    if file.path.endswith(".html"):
+        nonce = secrets.token_urlsafe(16)
+        body = _SCRIPT_TAG_RE.sub(
+            rb'<script nonce="%s"' % nonce.encode(), inject_kasm_idle_guard(body)
+        )
+        policy = [[b"content-security-policy", _page_policy(nonce)]]
         cache_control = b"no-store"
     else:
         cache_control = b"private, max-age=3600"
@@ -189,6 +218,7 @@ def client_file_response(
         [b"content-length", str(len(body)).encode()],
         [b"cache-control", cache_control],
         [b"x-content-type-options", b"nosniff"],
+        *policy,
     ]
     return headers, body
 
