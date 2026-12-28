@@ -59,6 +59,6 @@ def test_nothing_is_sent_without_keys_or_proxy(device, push_settings):
 
 
 def test_a_message_is_sealed_for_one_device(device, device_keys):
-    payload = DeviceSender.seal(device, {"title": "Geheim"}, 512)
-    assert "Geheim" not in payload
-    assert device_keys.open(payload) == {"title": "Geheim"}
+    payload = DeviceSender.seal(device, {"title": "Secret"}, 512)
+    assert "Secret" not in payload
+    assert device_keys.open(payload) == {"title": "Secret"}

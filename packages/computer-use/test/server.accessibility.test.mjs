@@ -171,9 +171,9 @@ async function bindWindow(js, title) {
 async function saveByAccessibility(js, state, value) {
   const entry = elementId(state, FIELD);
   await js(
-    `await app.typeText(${JSON.stringify(value)},${String(entry)}); await app.typeText(' fertig',${String(entry)});`,
+    `await app.typeText(${JSON.stringify(value)},${String(entry)}); await app.typeText(' done',${String(entry)});`,
   );
-  const expected = `Saved: ${value} fertig`;
+  const expected = `Saved: ${value} done`;
   // Re-read after editing: never carry an element ID across an observation.
   const button = elementId(await readState(js), SAVE);
   await js(`await app.click(${String(button)});`);
@@ -377,7 +377,7 @@ test(
     });
     const state = await bindWindow(js, title);
     await saveByAccessibility(js, state, "Qt äöü ✅ 🧪");
-    assert.equal(await readFile(resultFile, "utf8"), "Qt äöü ✅ 🧪 fertig");
+    assert.equal(await readFile(resultFile, "utf8"), "Qt äöü ✅ 🧪 done");
   },
 );
 

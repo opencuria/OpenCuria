@@ -68,7 +68,7 @@ class ElementTests(unittest.IsolatedAsyncioTestCase):
             # GTK tree views report rows below the view but cannot ScrollTo.
             "/cell": {
                 "role": "table cell",
-                "name": "hallo.txt",
+                "name": "hello.txt",
                 "extents": (10, 900, 100, 20),
             },
         }
@@ -101,11 +101,11 @@ class ElementTests(unittest.IsolatedAsyncioTestCase):
                 "text": "\ufffc\ufffc",
                 "children": ["/p1", "/p2"],
             },
-            "/p1": {"role": "paragraph", "text": "Zeile 1"},
-            "/p2": {"role": "paragraph", "text": "Zeile 2 🚀"},
+            "/p1": {"role": "paragraph", "text": "Line 1"},
+            "/p2": {"role": "paragraph", "text": "Line 2 🚀"},
         }
         driver, _ = driver_for(objects)
         assert (
             driver._text(native.common.Ref(BUS, "/editor", "section", ""))
-            == "Zeile 1\nZeile 2 🚀"
+            == "Line 1\nLine 2 🚀"
         )

@@ -38,7 +38,7 @@ from apps.harness.todos.repositories import TodoRepository
 from tests.apps.harness.support.helpers import finish_run, stored_session
 from tests.support.rendered_logs import SECRET, rendered_logs
 
-SENTENCE = "Login-Fehler und zugehörige Tests korrigieren."
+SENTENCE = "Fix the login error and its tests."
 
 
 class RoleProvider(ProviderAdapter):

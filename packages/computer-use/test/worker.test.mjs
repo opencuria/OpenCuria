@@ -367,16 +367,16 @@ test("emitImage refuses other inputs and image types", async () => {
 
 test("readFile reads files under the workspace roots as text or bytes", async () => {
   const folder = await tmpFolder();
-  await writeFile(`${folder}/text.txt`, "Grüße ✅\nZeile 2");
+  await writeFile(`${folder}/text.txt`, "Grüße ✅\nLine 2");
   const { execute } = worker();
   const file = JSON.stringify(`${folder}/text.txt`);
   const run = await execute(
     `nodeRepl.write(await nodeRepl.readFile(${file})); nodeRepl.write((await nodeRepl.readFile(${file}, { encoding: null })).length, "bytes"); nodeRepl.write(await nodeRepl.readFile(${file}, { encoding: "base64" }), "base64");`,
   );
   assert.deepEqual(texts(run), [
-    ["", "Grüße ✅\nZeile 2"],
-    ["bytes", String(Buffer.byteLength("Grüße ✅\nZeile 2"))],
-    ["base64", Buffer.from("Grüße ✅\nZeile 2").toString("base64")],
+    ["", "Grüße ✅\nLine 2"],
+    ["bytes", String(Buffer.byteLength("Grüße ✅\nLine 2"))],
+    ["base64", Buffer.from("Grüße ✅\nLine 2").toString("base64")],
   ]);
 });
 

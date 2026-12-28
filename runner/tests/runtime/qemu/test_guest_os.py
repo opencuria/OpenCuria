@@ -488,14 +488,14 @@ async def test_clipboard_text_travels_on_stdin_to_the_session_task(tmp_path) -> 
     exec_with_input = AsyncMock(return_value=(0, answer + "\n", ""))
     runtime.exec_with_input = exec_with_input
 
-    text = await runtime.guest_clipboard("ws", "write", "geheim 🧪")
+    text = await runtime.guest_clipboard("ws", "write", "private 🧪")
 
     command, stdin = exec_with_input.call_args.args[1:]
-    assert "geheim" not in command[-1]
+    assert "private" not in command[-1]
     assert "OpenCuria Clipboard" in command[-1]
     request = json.loads(stdin)
     assert request["action"] == "write"
-    assert b64.b64decode(request["text"]).decode() == "geheim 🧪"
+    assert b64.b64decode(request["text"]).decode() == "private 🧪"
     assert text == "zurück\nok"
 
     runtime.exec_with_input = AsyncMock(

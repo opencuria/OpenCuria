@@ -128,9 +128,9 @@ test("getAXState prints changes after the first full tree, and everything on req
   state.nodes = [
     frame,
     keywords,
-    node(3, "entry (settable) Keywords, Value: neu", {
+    node(3, "entry (settable) Keywords, Value: new", {
       parent: 1,
-      value: "neu",
+      value: "new",
       states: ["editable"],
     }),
     save,
@@ -142,7 +142,7 @@ test("getAXState prints changes after the first full tree, and everything on req
   assert.match(full, /^Accessibility source: at_spi\n1 frame Form/);
   const printed = last();
   assert.match(printed, /changes since the previous state/);
-  assert.match(printed, /~ 3 entry \(settable\) Keywords, Value: neu/);
+  assert.match(printed, /~ 3 entry \(settable\) Keywords, Value: new/);
   assert.match(
     printed,
     /\+ 6 dialog Content Rights \(in 1\)\n\t\+ 7 push button Done/,

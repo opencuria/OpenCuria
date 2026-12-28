@@ -140,11 +140,11 @@ describe('HarnessMarkdown', () => {
   })
 
   it.each([
-    'sb-laden-konzept/sb-laden-konzept.pdf',
-    '/workspace/sb-laden-konzept/sb-laden-konzept.pdf',
-    './sb-laden-konzept/../sb-laden-konzept/sb-laden-konzept.pdf?download=1#page=2',
+    'store-concept/store-concept.pdf',
+    '/workspace/store-concept/store-concept.pdf',
+    './store-concept/../store-concept/store-concept.pdf?download=1#page=2',
   ])('opens a PDF editor tab from a formatted file link: %s', async (href) => {
-    const path = '/workspace/sb-laden-konzept/sb-laden-konzept.pdf'
+    const path = '/workspace/store-concept/store-concept.pdf'
     const store = useFileExplorerStore()
     useSidePanelStore().close()
     let resolveLink!: (value: WorkspaceFileLink) => void
@@ -153,10 +153,10 @@ describe('HarnessMarkdown', () => {
         resolveLink = resolve
       }),
     )
-    const wrapper = mountMarkdown(`**[Aktualisierte PDF öffnen](${href})**`)
+    const wrapper = mountMarkdown(`**[Open the updated PDF](${href})**`)
     const viewer = mount(WorkspaceEditor)
 
-    expect(wrapper.get('strong a').text()).toBe('Aktualisierte PDF öffnen')
+    expect(wrapper.get('strong a').text()).toBe('Open the updated PDF')
     expect(wrapper.get('a').attributes('target')).toBeUndefined()
     expect(files.link).not.toHaveBeenCalled()
     expect(click(wrapper.get('strong a').element)).toBe(false)
@@ -168,7 +168,7 @@ describe('HarnessMarkdown', () => {
 
     resolveLink(makeFileLink(path))
     await flushPromises()
-    expect(present(useEditorStore().activeTab).name).toBe('sb-laden-konzept.pdf')
+    expect(present(useEditorStore().activeTab).name).toBe('store-concept.pdf')
     expect(viewer.get('iframe[title="PDF preview"]').attributes('src')).toBe(content(path))
     expect(useEditorStore().closeTab(present(useEditorStore().activeTab).id)).toBe(true)
     await nextTick()

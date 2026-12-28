@@ -56,8 +56,8 @@ class ActionTests(unittest.IsolatedAsyncioTestCase):
             self.objects["/entry"]["text"] = text
 
         self.driver._paste_text = paste
-        result = await self.driver._set_value(self.bound, ref, "neu")
-        assert result == {"value": "neu"}
+        result = await self.driver._set_value(self.bound, ref, "new")
+        assert result == {"value": "new"}
         self.driver._press.assert_any_await(self.bound, "BackSpace")
 
     async def test_mismatching_text_is_an_error_with_the_actual_value(self):
