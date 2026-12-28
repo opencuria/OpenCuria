@@ -1,6 +1,7 @@
 import { AppState, type AppStateStatus } from "react-native";
 import { act, renderHook } from "@testing-library/react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
+import { ConnectionError } from "@opencuria/client/connection";
 import { useDesktopViewer } from "./desktopSession";
 import { fakeClient } from "./desktopClient.fixtures";
 
@@ -189,7 +190,7 @@ describe("useDesktopViewer", () => {
 
   it("starts the desktop once more when the app returns after a start without an answer", async () => {
     const fake = fakeClient();
-    const away = new TypeError("Network request failed");
+    const away = new ConnectionError();
     fake.desktop.start.mockRejectedValueOnce(away);
     fake.desktop.status.mockRejectedValue(away);
     let appState: ((state: AppStateStatus) => void) | null = null;

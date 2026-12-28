@@ -157,7 +157,7 @@ describe("API request cancellation", () => {
     stopped.abort("stop");
     await expect(stopping).rejects.toMatchObject({
       name: "AbortError",
-      message: "Request aborted",
+      message: "The operation was aborted.",
     });
   });
 

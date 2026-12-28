@@ -1,8 +1,9 @@
 import { ApiRequestError } from "../src/api";
+import { ConnectionError } from "../src/connection";
 import { describe, expect, it } from "vitest";
 import { deliveryError, errorMessage, loadFailure } from "../src/failures";
 
-const cut = new TypeError("Network request failed");
+const cut = new ConnectionError();
 const restarting = new ApiRequestError(502, "Bad Gateway");
 const refused = new ApiRequestError(503, "The runner is offline", "runner");
 const SILENT =

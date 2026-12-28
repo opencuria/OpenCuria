@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@opencuria/client/api";
+import { ConnectionError } from "@opencuria/client/connection";
 import { buildScheduledMessage } from "@opencuria/chat-core/harness.fixtures";
 import type {
   ScheduledTask,
@@ -16,7 +17,7 @@ import {
   timeline,
 } from "./chatController.fixtures";
 
-const lost = () => new TypeError("Network request failed");
+const lost = () => new ConnectionError();
 const sent = () => new ApiRequestError(409, "Sent.", "message_already_sent");
 const NINE = new Date("2026-01-02T09:00:00.000Z");
 const TEN = new Date("2026-01-02T10:00:00.000Z");
@@ -106,7 +107,7 @@ describe("scheduling a message in an open chat", () => {
     messages.loseNextAnswer();
     await expect(
       controller.schedule("Check CI", NINE, { skillIds: ["skill-1"] }),
-    ).rejects.toThrow("Network");
+    ).rejects.toThrow(ConnectionError);
     expect(outbox.takeBack("root")).toEqual({
       ...{ text: "Check CI", skillIds: ["skill-1"], arrived: [] },
     });
@@ -124,7 +125,7 @@ describe("scheduling a message in an open chat", () => {
     const { controller, outbox, messages } = server;
     messages.loseNextAnswer();
     await expect(controller.schedule("Check CI", NINE)).rejects.toThrow(
-      "Network",
+      ConnectionError,
     );
     expect(outbox.takeBack("root").text).toBe("Check CI");
     await controller.refresh();
@@ -181,7 +182,7 @@ describe("scheduling a new chat", () => {
     tasks.loseNextAnswer();
     const onNoted = vi.fn();
     await expect(controller.scheduleChat(input, onNoted)).rejects.toThrow(
-      "Network",
+      ConnectionError,
     );
     expect(onNoted).toHaveBeenCalledTimes(1);
     expect(outbox.takeBack("new:workspace-a").text).toBe("Check CI");

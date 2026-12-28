@@ -2,6 +2,7 @@ import { Alert, type AlertButton } from "react-native";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { ApiRequestError } from "@opencuria/client/api";
 import type { Workspace } from "@opencuria/client/types/workspaces";
+import { ConnectionError } from "@opencuria/client/connection";
 import { showToast } from "../ui/toast";
 import { ThemeProvider } from "../ui/theme";
 import { present } from "../platform/expectations.fixtures";
@@ -127,9 +128,7 @@ describe("ScheduledTaskSheet", () => {
   });
 
   async function saveTwiceAfterALostAnswer(client = mockClient()) {
-    client.scheduledTasks.create.mockRejectedValueOnce(
-      new TypeError("Network request failed"),
-    );
+    client.scheduledTasks.create.mockRejectedValueOnce(new ConnectionError());
     const { onSaved } = renderTaskSheet(
       { task: null, workspaces: [billing] },
       client,

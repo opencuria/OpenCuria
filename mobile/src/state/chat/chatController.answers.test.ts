@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@opencuria/client/api";
+import { ConnectionError } from "@opencuria/client/connection";
 import type {
   HarnessPermissionRequest,
   HarnessQuestionRequest,
@@ -30,7 +31,7 @@ const failed = {
   error: "The model did not answer",
 };
 
-const lost = () => new TypeError("Network request failed");
+const lost = () => new ConnectionError();
 const refused = () => new ApiRequestError(403, "Not yours", "forbidden");
 
 /** The chat "root", which waits for an approval and an answer. */

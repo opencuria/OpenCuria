@@ -8,6 +8,7 @@ import {
   isUnreached,
   unlessSent,
 } from "../src/api";
+import { ConnectionError } from "../src/connection";
 import {
   apiSession,
   hangingFetch,
@@ -23,6 +24,11 @@ function badGateway(status = 502): Response {
 
 function networkError(): never {
   throw new TypeError("Failed to fetch");
+}
+
+/** What `fetch` throws in an app of Expo: no `TypeError`. */
+function expoNetworkError(): never {
+  throw new Error("fetch failed: The network connection was lost.");
 }
 
 /** Answers with `first` in turn, then with `{ok: true}`. */
@@ -47,7 +53,7 @@ afterEach(() => {
 
 describe("classification of failures", () => {
   it.each([
-    ["no server", new TypeError("Failed to fetch"), true, true],
+    ["no server", new ConnectionError(), true, true],
     ["a gateway's 502", new ApiRequestError(502, "Unknown error"), true, true],
     ["a gateway's 504", new ApiRequestError(504, "Unknown error"), true, true],
     [
@@ -127,7 +133,7 @@ describe("repeated reads", () => {
     const { api } = apiSession(fetch);
     const answer = api.get("/skills/").catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(6_000);
-    await expect(answer).resolves.toBeInstanceOf(TypeError);
+    await expect(answer).resolves.toBeInstanceOf(ConnectionError);
     expect(calls).toHaveLength(4);
   });
 
@@ -147,6 +153,7 @@ describe("repeated requests", () => {
   it("send the same again until the server answers", async () => {
     const { fetch, calls } = answering(
       networkError,
+      expoNetworkError,
       () => badGateway(),
       // Carried out, but cut off while the server was stopped.
       () => new Response('{"id":"s-', { status: 200 }),
@@ -158,9 +165,9 @@ describe("repeated requests", () => {
       body: MESSAGE,
       repeat: true,
     });
-    await vi.advanceTimersByTimeAsync(7_500);
+    await vi.advanceTimersByTimeAsync(15_500);
     await expect(answer).resolves.toEqual({ ok: true });
-    expect(calls).toHaveLength(5);
+    expect(calls).toHaveLength(6);
     for (const call of calls) expect(call.body).toEqual(MESSAGE);
   });
 

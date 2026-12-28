@@ -20,6 +20,7 @@ import {
 import { STORED_FAMILIES, readStored, storedFamilyKey, writeStored } from '@/lib/browserStorage'
 import { nth } from '@/components/queries.fixtures'
 import { buildProviderModel } from '@opencuria/chat-core/harnessModels.fixtures'
+import { ConnectionError } from '@opencuria/client/connection'
 
 /** Composer draft of `scope` (`<workspace>-<chat>-<engine>`) in browser storage. */
 const chatDraft = (scope: string) => storedFamilyKey(STORED_FAMILIES.chatInput, scope)
@@ -459,7 +460,7 @@ describe('HarnessChatInput', () => {
     })
 
     it('offers to load the models again after they could not be loaded', async () => {
-      nativeModelsMock.mockRejectedValue(new TypeError('Failed to fetch'))
+      nativeModelsMock.mockRejectedValue(new ConnectionError())
       const wrapper = mountInput({ sessionId: 'session-1' })
       await flushPromises()
       await setEditorText(wrapper, 'Refactor auth')

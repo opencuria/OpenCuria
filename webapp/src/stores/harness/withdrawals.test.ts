@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { HarnessSteer } from '@opencuria/chat-core/harness'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 import { newChatOf } from '@opencuria/chat-core/unsentMessages'
+import { ConnectionError } from '@opencuria/client/connection'
 
 import { useUnsentMessageStore } from '../unsentMessages'
 import { createHarnessState } from './state'
@@ -72,9 +73,9 @@ describe('messages that got no answer', () => {
       let sent = ''
       const lost = useUnsentMessageStore().deliver(chat, { prompt: 'Hello' }, (message) => {
         sent = message.id
-        return Promise.reject(new TypeError('Failed to fetch'))
+        return Promise.reject(new ConnectionError())
       })
-      await expect(lost).rejects.toThrow('Failed to fetch')
+      await expect(lost).rejects.toThrow(ConnectionError)
       state.queuedSteers.value = { chat: [{ ...steer('c'), client_message_ids: [sent] }] }
       withdrawals.settleQueues('chat')
       expect(returned(chat)).toBe('')
@@ -85,9 +86,9 @@ describe('messages that got no answer', () => {
     const { withdrawals } = setup()
     const other = newChatOf('ws-2')
     const lost = useUnsentMessageStore().deliver(other, { prompt: 'Hello' }, () =>
-      Promise.reject(new TypeError('Failed to fetch')),
+      Promise.reject(new ConnectionError()),
     )
-    await expect(lost).rejects.toThrow('Failed to fetch')
+    await expect(lost).rejects.toThrow(ConnectionError)
     withdrawals.settleQueues('chat')
     expect(returned(other)).toBe('Hello')
   })

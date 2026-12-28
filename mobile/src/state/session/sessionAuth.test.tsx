@@ -4,6 +4,7 @@ import {
   type OpenCuriaClient,
 } from "@opencuria/client/client";
 import type { AuthUser } from "@opencuria/client/types/account";
+import { ConnectionError } from "@opencuria/client/connection";
 import * as SecureStore from "expo-secure-store";
 import { forgetAccounts } from "../../notifications/forgetAccounts";
 import type { NativeAuthSession } from "../../platform/storage";
@@ -261,12 +262,8 @@ describe("readProfile", () => {
       status: 401,
     });
     const offline = profileClient();
-    mocksOf(offline).me.mockRejectedValueOnce(
-      new TypeError("Network request failed"),
-    );
-    await expect(auth.readProfile(offline, 0)).rejects.toThrow(
-      "Network request failed",
-    );
+    mocksOf(offline).me.mockRejectedValueOnce(new ConnectionError());
+    await expect(auth.readProfile(offline, 0)).rejects.toThrow(ConnectionError);
     expect(mocksOf(offline).refresh).not.toHaveBeenCalled();
     expect(handles.values.user).toBeNull();
   });

@@ -1,6 +1,7 @@
 import type { components } from "@opencuria/chat-core/generated/openapi";
-import type { ApiClient, FetchLike } from "./api";
+import type { ApiClient } from "./api";
 import { ApiRequestError, isUnanswered } from "./api";
+import { abortReason, connect, type FetchLike } from "./connection";
 import { REPEAT_UPLOAD, repeatRequest } from "./repeat";
 import { isRecord } from "@opencuria/chat-core/records";
 import { nonEmpty } from "@opencuria/chat-core/text";
@@ -132,21 +133,13 @@ function toError(error: unknown, fallback: string): Error {
   );
 }
 
-function abortError(signal: AbortSignal): Error {
-  const reason: unknown = signal.reason;
-  if (reason instanceof Error) return reason;
-  const error = new Error("The operation was aborted.");
-  error.name = "AbortError";
-  return error;
-}
-
 /** Settle with the caller's abort without cancelling a shared request. */
 function withSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(abortError(signal));
+  if (signal.aborted) return Promise.reject(abortReason(signal));
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => {
-      reject(abortError(signal));
+      reject(abortReason(signal));
     };
     signal.addEventListener("abort", onAbort, { once: true });
     promise.then(
@@ -247,7 +240,7 @@ function xhrUpload(
       settle();
       reject(
         signal
-          ? abortError(signal)
+          ? abortReason(signal)
           : new FileTransferError("Upload cancelled.", "cancelled"),
       );
     };
@@ -300,7 +293,7 @@ class WorkspaceFiles {
   }
 
   private fetch(input: string, init: RequestInit): Promise<Response> {
-    return (this.fetchImpl ?? fetch)(input, init);
+    return connect(this.fetchImpl ?? fetch, input, init);
   }
 
   /** Signed link and metadata for one workspace path (batched, cached). */
@@ -434,9 +427,9 @@ class WorkspaceFiles {
     const url = await this.signUpload(workspaceId, input, signal);
     const result = await repeatRequest(
       async () => {
-        if (signal?.aborted) throw abortError(signal);
+        if (signal?.aborted) throw abortReason(signal);
         const answer = await put(url).catch((error: unknown) => {
-          if (signal?.aborted) throw abortError(signal);
+          if (signal?.aborted) throw abortReason(signal);
           throw error instanceof FileTransferError ? error : uploadBroken();
         });
         return uploadResult(answer);

@@ -8,6 +8,7 @@ import type {
   AuthUser,
   ProfileUpdateInput,
 } from "@opencuria/client/types/account";
+import { ConnectionError } from "@opencuria/client/connection";
 import * as SecureStore from "expo-secure-store";
 import { AppState, type AppStateStatus } from "react-native";
 import { mockClient } from "../../settings/testUtils";
@@ -57,7 +58,7 @@ jest.mock("../../offline/offlineStore", () => ({
 }));
 
 const SESSION_KEY = "opencuria.auth-session.v2";
-const unreachable = () => new TypeError("Network request failed");
+const unreachable = () => new ConnectionError();
 const answered = (message: string, status: number) =>
   Object.assign(new Error(message), { status });
 

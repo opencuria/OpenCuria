@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@opencuria/client/api";
+import { ConnectionError } from "@opencuria/client/connection";
 import { ChatDraftStore } from "../chatDrafts";
 import { MessageWaits } from "../messageOutbox";
 import { ChatController } from "./chatController";
@@ -125,7 +126,7 @@ describe("ChatController steering and scheduled messages", () => {
     // Signed out before the server answered.
     vi.mocked(client.harness.send).mockImplementationOnce(() => {
       first.dispose();
-      return Promise.reject(new TypeError("Network request failed"));
+      return Promise.reject(new ConnectionError());
     });
     await expect(first.send("Go on")).rejects.toBeInstanceOf(MessageWaits);
     const [, lost] = vi.mocked(client.harness.send).mock.lastCall ?? [];

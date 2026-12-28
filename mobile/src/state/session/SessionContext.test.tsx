@@ -8,6 +8,7 @@ import type {
   OpenCuriaClient,
 } from "@opencuria/client/client";
 import type { AuthUser, TokenPair } from "@opencuria/client/types/account";
+import { ConnectionError } from "@opencuria/client/connection";
 import * as SecureStore from "expo-secure-store";
 import { SessionScope, useSession } from "./SessionContext";
 import { actAsync } from "../../ui/testing.fixtures";
@@ -399,7 +400,7 @@ describe("SessionScope", () => {
     const double = makeClient({
       me: jest
         .fn<Promise<AuthUser>, []>()
-        .mockRejectedValueOnce(new TypeError("Network request failed"))
+        .mockRejectedValueOnce(new ConnectionError())
         .mockResolvedValue(profile),
     });
     clients.push(double);

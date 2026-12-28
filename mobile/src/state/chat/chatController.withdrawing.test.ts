@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@opencuria/client/api";
+import { ConnectionError } from "@opencuria/client/connection";
 import type {
   HarnessMessage,
   HarnessPart,
@@ -35,7 +36,7 @@ const later = buildScheduledMessage({
   created_at: QUEUED_AT,
 });
 
-const lost = () => new TypeError("Network request failed");
+const lost = () => new ConnectionError();
 const gone = () => new ApiRequestError(404, "gone", "not_found");
 
 /** The answer of a run that took the steer `id`. */
@@ -101,7 +102,7 @@ describe("stopping a run", () => {
     const { client, controller, outbox, has } = chat;
     vi.mocked(client.harness.abort).mockRejectedValueOnce(lost());
     vi.mocked(client.harness.timeline).mockRejectedValue(lost());
-    await expect(controller.stop()).rejects.toThrow("Network");
+    await expect(controller.stop()).rejects.toThrow(ConnectionError);
     expect(controller.getSnapshot().error).toMatch(/did not answer/);
     expect(outbox.takeBack("root").text).toBe("");
 
@@ -114,7 +115,7 @@ describe("stopping a run", () => {
   it("leaves the queue as it is when the server never got the request", async () => {
     const { client, controller, outbox, publishSteers, has } = chat;
     vi.mocked(client.harness.abort).mockRejectedValueOnce(lost());
-    await expect(controller.stop()).rejects.toThrow("Network");
+    await expect(controller.stop()).rejects.toThrow(ConnectionError);
     await controller.refresh();
     expect(controller.getSnapshot().steers).toEqual([first, second]);
     expect(outbox.takeBack("root").text).toBe("");
@@ -151,7 +152,7 @@ describe("stopping a run", () => {
       controller.dispose();
       return Promise.reject(lost());
     });
-    await expect(controller.stop()).rejects.toThrow("Network");
+    await expect(controller.stop()).rejects.toThrow(ConnectionError);
     expect(outbox.takeBack("root").text).toBe("First\n\nSecond");
   });
 
@@ -271,7 +272,9 @@ describe("withdrawing a queued message", () => {
   it("follows the queue after a lost answer", async () => {
     const { client, controller, outbox, has, publishSteers } = chat;
     vi.mocked(client.harness.withdraw).mockRejectedValueOnce(lost());
-    await expect(controller.withdrawSteer("b")).rejects.toThrow("Network");
+    await expect(controller.withdrawSteer("b")).rejects.toThrow(
+      ConnectionError,
+    );
     await controller.refresh();
     expect(outbox.takeBack("root").text).toBe("");
 
@@ -329,7 +332,7 @@ describe("withdrawing a queued message", () => {
     const { withdrawScheduledMessage } = client.harness;
     vi.mocked(withdrawScheduledMessage).mockRejectedValueOnce(lost());
     await expect(controller.deleteScheduled("later")).rejects.toThrow(
-      "Network",
+      ConnectionError,
     );
     expect(controller.getSnapshot().scheduled).toEqual([later]);
     // The lost request had deleted it.

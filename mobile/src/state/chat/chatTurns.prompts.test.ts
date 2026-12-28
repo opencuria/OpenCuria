@@ -1,5 +1,6 @@
 import { assert, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@opencuria/client/api";
+import { ConnectionError } from "@opencuria/client/connection";
 import type { HarnessSession } from "@opencuria/chat-core/harness";
 import { ChatDraftStore } from "../chatDrafts";
 import { ChatController } from "./chatController";
@@ -203,7 +204,7 @@ describe("ChatTurns", () => {
     vi.mocked(client.harness.send).mockImplementationOnce(async () => {
       // The app is back and reloads the chat before the request gives up.
       await controller.refresh();
-      throw new TypeError("Network request failed");
+      throw new ConnectionError();
     });
 
     await expect(controller.send("go on")).resolves.toMatchObject({
@@ -221,10 +222,8 @@ describe("ChatTurns", () => {
       outbox: () => outbox,
     });
     await openRoot(controller);
-    vi.mocked(client.harness.send).mockRejectedValueOnce(
-      new TypeError("Network request failed"),
-    );
-    await expect(controller.send("go on")).rejects.toThrow("Network");
+    vi.mocked(client.harness.send).mockRejectedValueOnce(new ConnectionError());
+    await expect(controller.send("go on")).rejects.toThrow(ConnectionError);
     expect(controller.getSnapshot().messages).toEqual([]);
     expect(outbox.takeBack("root").text).toBe("go on");
 

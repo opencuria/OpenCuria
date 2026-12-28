@@ -1,4 +1,10 @@
 import { isRecord } from "@opencuria/chat-core/records";
+import {
+  abortReason,
+  connect,
+  ConnectionError,
+  type FetchLike,
+} from "./connection";
 import type { TokenPair } from "./types/account";
 import {
   READ_TRIES_OFFLINE,
@@ -15,8 +21,6 @@ import {
   type SuccessBody,
   type UntypedCallOptions,
 } from "./restContract";
-
-export type FetchLike = typeof fetch;
 
 export class ApiRequestError extends Error {
   readonly status: number;
@@ -35,11 +39,6 @@ export class ApiRequestError extends Error {
 /** What a gateway answers while the server behind it is away. */
 const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 
-/** `fetch` found no server. (By name: a runtime may have several realms.) */
-function isNetworkError(error: unknown): boolean {
-  return error instanceof Error && error.name === "TypeError";
-}
-
 /**
  * The request got no answer that says what became of it: the server may have
  * carried it out, now or later.
@@ -47,7 +46,7 @@ function isNetworkError(error: unknown): boolean {
 export function isUnanswered(error: unknown): boolean {
   if (error instanceof ApiRequestError)
     return error.code === "timeout" || GATEWAY_STATUSES.has(error.status);
-  return isNetworkError(error);
+  return error instanceof ConnectionError;
 }
 
 /** The answer to a repeated message; null when the server has taken it since. */
@@ -88,13 +87,14 @@ export function isNoActiveRun(error: unknown): boolean {
 export function isUnreached(error: unknown): boolean {
   if (error instanceof ApiRequestError)
     return error.code === "error" && GATEWAY_STATUSES.has(error.status);
-  return isNetworkError(error);
+  return error instanceof ConnectionError;
 }
 
 /** A read is worth another try while the server restarts, not for long offline. */
 function mayReadAgain(error: unknown, tries: number): boolean {
   return (
-    isUnreached(error) && (!isNetworkError(error) || tries < READ_TRIES_OFFLINE)
+    isUnreached(error) &&
+    (!(error instanceof ConnectionError) || tries < READ_TRIES_OFFLINE)
   );
 }
 
@@ -157,15 +157,6 @@ function signsIn(path: string): boolean {
   return SIGN_IN_PATHS.has(path.split("?", 1)[0] ?? path);
 }
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
-
-/** The reason the caller aborted with; an AbortError when it gave none. */
-function abortReason(signal: AbortSignal): Error {
-  const reason: unknown = signal.reason;
-  if (reason instanceof Error) return reason;
-  const error = new Error("Request aborted");
-  error.name = "AbortError";
-  return error;
-}
 
 function assertNotAborted(signal: AbortSignal): void {
   if (signal.aborted) throw abortReason(signal);
@@ -653,13 +644,17 @@ export class ApiClient {
     key: string,
     signal: AbortSignal,
   ): Promise<RefreshOutcome> {
-    const response = await this.fetchImpl(`${context.baseUrl}/auth/refresh/`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: context.refreshToken }),
-      credentials: this.options.credentials ?? "omit",
-      signal,
-    });
+    const response = await connect(
+      this.fetchImpl,
+      `${context.baseUrl}/auth/refresh/`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: context.refreshToken }),
+        credentials: this.options.credentials ?? "omit",
+        signal,
+      },
+    );
     assertNotAborted(signal);
     if (response.status === 401 || response.status === 403) {
       this.rejectedRefreshes.add(key);
@@ -705,7 +700,7 @@ export class ApiClient {
     context: ApiContext,
     signal: AbortSignal,
   ): Promise<Response> {
-    return this.fetchImpl(`${context.baseUrl}${request.path}`, {
+    return connect(this.fetchImpl, `${context.baseUrl}${request.path}`, {
       method: request.method,
       headers: {
         "Content-Type": "application/json",

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
+import { ConnectionError } from "@opencuria/client/connection";
 import type { SavedChat } from "../offline/offlineStore";
 import { ChatNavigator } from "./chatNavigator";
 import { buildConversation, buildSkill } from "./workspaceChat.fixtures";
@@ -101,7 +102,7 @@ describe("WorkspaceOverviewStore", () => {
   it("keeps the lists without a word while the server is away", async () => {
     const source = client();
     const { store, report } = started(source);
-    const away = new TypeError("Network request failed");
+    const away = new ConnectionError();
     source.workspaces.list.mockRejectedValueOnce(away);
     await store.load(context());
     const silent =

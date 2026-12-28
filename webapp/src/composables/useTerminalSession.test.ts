@@ -1,6 +1,7 @@
 import { flushPromises, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiRequestError } from '@opencuria/client/api'
+import { ConnectionError } from '@opencuria/client/connection'
 import { readStored, STORED_FAMILIES, storedFamilyKey, writeStored } from '@/lib/browserStorage'
 import {
   dropConnection,
@@ -148,7 +149,7 @@ describe('a new shell', () => {
 
   it.each([
     ['a gateway', () => new ApiRequestError(502, 'Bad Gateway')],
-    ['the network', () => new TypeError('Failed to fetch')],
+    ['the network', () => new ConnectionError()],
   ])('starts again by itself when %s had no server behind it', async (_name, error) => {
     startTerminal.mockRejectedValueOnce(error())
     const { session } = mountSession()

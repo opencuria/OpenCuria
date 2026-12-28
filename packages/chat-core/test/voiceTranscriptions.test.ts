@@ -38,7 +38,8 @@ function network(initial = true) {
   };
 }
 
-const offline = () => new TypeError("Network request failed");
+const offline = () =>
+  Object.assign(new Error("No answer."), { code: "network" });
 const status = (code: number) =>
   Object.assign(new Error(`HTTP ${String(code)}`), { status: code });
 

@@ -41,14 +41,15 @@ describe("voice input rules", () => {
   });
 
   it("tells a lost connection from a busy service and a refused recording", () => {
-    expect(voiceFailure(new TypeError("Network request failed"))).toEqual({
-      kind: "offline",
-      message: VOICE_OFFLINE_MESSAGE,
-    });
-    // A file transfer without an answer.
+    // A request or a file transfer without an answer.
     expect(
       voiceFailure({ code: "network", message: "The upload failed." }),
     ).toEqual({ kind: "offline", message: VOICE_OFFLINE_MESSAGE });
+    // A mistake of the app is not taken for a lost connection.
+    expect(voiceFailure(new TypeError("clip is undefined"))).toEqual({
+      kind: "rejected",
+      message: "clip is undefined",
+    });
     expect(voiceFailure({ status: 0, code: "timeout" })).toMatchObject({
       kind: "timeout",
       message: VOICE_TIMEOUT_MESSAGE,

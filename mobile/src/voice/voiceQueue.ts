@@ -13,6 +13,7 @@ import {
   type VoiceTranscriptText,
 } from "@opencuria/chat-core/voiceTranscriptions";
 import type { OpenCuriaClient } from "@opencuria/client/client";
+import { ConnectionError } from "@opencuria/client/connection";
 import type {
   ComposerVoiceNotice,
   ComposerVoiceReceiver,
@@ -81,7 +82,7 @@ export class SharedVoiceQueue {
       transcribe: async (clip, signal) => {
         const client = this.client();
         // Without a client the request cannot leave; wait like offline.
-        if (!client) throw new TypeError("Not signed in.");
+        if (!client) throw new ConnectionError(new Error("Not signed in."));
         let audio: string;
         try {
           audio = await new File(await this.files.audioUri(clip)).base64();
@@ -102,7 +103,7 @@ export class SharedVoiceQueue {
       attach: async (clip, transcript, signal) => {
         if (!clip.visual) return transcript;
         const client = this.client();
-        if (!client) throw new TypeError("Not signed in.");
+        if (!client) throw new ConnectionError(new Error("Not signed in."));
         return attachVisualClip(
           { client, files: this.files, clip },
           transcript,

@@ -2,6 +2,7 @@ import type { HarnessPart } from "@opencuria/chat-core/harness";
 import { describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@opencuria/client/api";
 import { createClient } from "@opencuria/client/client";
+import { ConnectionError } from "@opencuria/client/connection";
 import type {
   HarnessPermissionRequest,
   HarnessQuestionRequest,
@@ -405,7 +406,7 @@ describe("ChatSync", () => {
 
   it("names a silent server when there is no chat to show yet", async () => {
     const { client } = makeClient([session("root")]);
-    const away = new TypeError("Network request failed");
+    const away = new ConnectionError();
     vi.mocked(client.harness.timeline).mockRejectedValue(away);
     const controller: ChatSync = new ChatController(client);
     await expect(controller.openWorkspace("workspace-a", "root")).rejects.toBe(

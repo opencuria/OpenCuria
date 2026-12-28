@@ -1,6 +1,7 @@
 /** A phone and a server for tests of messages on their way (Vitest). */
 import { vi } from "vitest";
 import { ApiRequestError } from "@opencuria/client/api";
+import { ConnectionError } from "@opencuria/client/connection";
 import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 import type { SavedDraft } from "../offline/offlineStore";
 import { ChatDraftStore } from "./chatDrafts";
@@ -25,7 +26,7 @@ export function phone(saved: SavedDraft[] = []) {
 type Answer = "answers" | "loses the answer" | "is away" | Error;
 
 /** Like a request the network or the system cut. */
-export const cut = () => new TypeError("Network request failed");
+export const cut = () => new ConnectionError();
 
 /**
  * A server that counts a message with a known id once. `next` says what happens

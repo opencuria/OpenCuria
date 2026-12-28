@@ -4,6 +4,7 @@ import { toast } from 'vue-sonner'
 import { formatSendTime } from '@opencuria/chat-core/sendLater'
 import { newChatOf } from '@opencuria/chat-core/unsentMessages'
 import { ApiRequestError } from '@opencuria/client/api'
+import { ConnectionError } from '@opencuria/client/connection'
 
 import { buildScheduledTask } from '@opencuria/chat-core/scheduledTasks.fixtures'
 
@@ -70,7 +71,7 @@ describe('scheduleNewChat', () => {
   it('is the same chat when it is scheduled again after a lost answer', async () => {
     const draft = buildNewChatDraft()
     const unsent = useUnsentMessageStore()
-    vi.mocked(createScheduledTask).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    vi.mocked(createScheduledTask).mockRejectedValueOnce(new ConnectionError())
     await expect(scheduleNewChat(draft, new Date())).resolves.toBe(false)
     expect(unsent.takeBack(newChatOf('ws-1')).text).toBe('hello')
 

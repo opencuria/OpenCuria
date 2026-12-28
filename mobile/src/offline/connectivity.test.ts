@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConnectionError } from "@opencuria/client/connection";
 
 interface NetworkState {
   isConnected?: boolean;
@@ -22,7 +23,7 @@ const NETWORK_LOSS_GRACE_MS = 2_000;
 
 describe("isUnreachable", () => {
   it("tells missing answers from answers of the server", () => {
-    expect(isUnreachable(new TypeError("Network request failed"))).toBe(true);
+    expect(isUnreachable(new ConnectionError())).toBe(true);
     expect(isUnreachable({ status: 0, code: "timeout" })).toBe(true);
     expect(isUnreachable({ status: 503 })).toBe(true);
     expect(isUnreachable({ status: 401 })).toBe(false);

@@ -169,7 +169,7 @@ describe("token refresh", () => {
               status: 503,
               message: "The server could not confirm your sign-in. Try again.",
             }
-          : { name: "TypeError", message: "offline" },
+          : { name: "ConnectionError" },
       );
       expect(setTokens).not.toHaveBeenCalled();
       expect(onAuthenticationExpired).not.toHaveBeenCalled();

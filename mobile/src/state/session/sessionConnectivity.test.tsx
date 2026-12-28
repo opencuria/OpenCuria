@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react-native";
 import { AppState, type AppStateStatus } from "react-native";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { AuthUser } from "@opencuria/client/types/account";
+import { ConnectionError } from "@opencuria/client/connection";
 import { mockClient } from "../../settings/testUtils";
 import { sessionHandles } from "./session.fixtures";
 import { useConnectivity } from "./sessionConnectivity";
@@ -39,9 +40,7 @@ function liveClient() {
       return () => set.delete(listener);
     }),
   };
-  const me = jest.fn(() =>
-    Promise.reject<AuthUser>(new TypeError("Network request failed")),
-  );
+  const me = jest.fn(() => Promise.reject<AuthUser>(new ConnectionError()));
   const client: OpenCuriaClient = mockClient({ realtime, auth: { me } });
   const emit = (event: RealtimeEvent) => {
     act(() => {
@@ -317,7 +316,7 @@ describe("online watch", () => {
     emit("disconnect");
     await advance(5000);
     enter("background");
-    cut(new TypeError("Network request failed"));
+    cut(new ConnectionError());
     await advance(60_000);
     expect(handles.values.offline).toBe(false);
     enter("active");

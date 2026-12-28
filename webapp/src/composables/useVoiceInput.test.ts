@@ -9,6 +9,7 @@ import { saveVoiceRecording, transcribeVoice } from '@/services/voice.api'
 import { ApiRequestError } from '@opencuria/client/api'
 import { type VoiceTranscript } from '@opencuria/client/types/voice'
 import { buildVoiceTranscript } from '@opencuria/client/types/voice.fixtures'
+import { ConnectionError } from '@opencuria/client/connection'
 import { present } from '@/components/queries.fixtures'
 
 vi.mock('@/lib/voiceAudio', () => ({ monitorVoiceAudio: vi.fn(() => null) }))
@@ -274,7 +275,7 @@ describe('useVoiceInput microphone lifecycle', () => {
     'keeps a recording whose upload failed (browser online: %s) until the network returns',
     async ([onLine, message]) => {
       vi.stubGlobal('navigator', { onLine, mediaDevices: { getUserMedia } })
-      vi.mocked(transcribeVoice).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      vi.mocked(transcribeVoice).mockRejectedValueOnce(new ConnectionError())
       const { voice, onResult } = create()
       await voice.start(options)
       now = 1000
