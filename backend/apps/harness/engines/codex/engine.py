@@ -477,14 +477,17 @@ class CodexEngine(CodexHandover):
         await insist(lease.aclose)
         released = await self._owner_phase(lease, "released")
         process.callback_error = process.callback_error or released
-        await asyncio.wait_for(self.invoker.finish_abandoned(), 3)
-        await asyncio.wait_for(self.projector.finish(), 5)
+        await self.invoker.finish_abandoned()
+        await self.projector.finish()
         return transport_error
 
     async def _owner_phase(self, lease: DesktopLease, phase: str) -> Exception | None:
-        """Publish an owner phase during teardown; return its failure, if any."""
+        """Publish an owner phase during teardown; return its failure, if any.
+
+        The owner limits how long it tries. Less would fail a turn that is done.
+        """
         try:
-            await asyncio.wait_for(self._owner(lease, phase), 5)
+            await self._owner(lease, phase)
         except Exception as exc:
             # Teardown boundary: release continues; the run reports the error.
             log.warning(

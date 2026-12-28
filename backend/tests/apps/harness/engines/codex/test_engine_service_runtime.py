@@ -11,11 +11,13 @@ import contextlib
 import json
 import math
 import shutil
+import time
 import uuid
 from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
+from django.db import OperationalError
 
 from apps.harness import tools as harness_tools
 from apps.harness.contracts.runs import NewSession
@@ -285,6 +287,30 @@ async def test_a_release_confirmed_late_does_not_fail_a_finished_turn(
     assert_settled(data, session, assistant)
     assert (assistant.content, assistant.finish) == ("Done.", "stop")
     assert data.accessor.actions.count("release") == 3
+
+
+async def test_a_database_away_at_the_end_does_not_fail_a_finished_turn(
+    runtime, monkeypatch
+):
+    """The same outage in the middle of a turn does it no harm either."""
+    data = runtime
+    data.provider.script = [Responses.text("Done.")]
+    begin_close = HarnessRunRepository.begin_close_if_owner
+    away_until: list[float] = []
+
+    def away(*owner: uuid.UUID) -> bool:
+        if not away_until:
+            away_until.append(time.monotonic() + 5.5)
+        if time.monotonic() < away_until[0]:
+            raise OperationalError("away")
+        return begin_close(*owner)
+
+    monkeypatch.setattr(HarnessRunRepository, "begin_close_if_owner", away)
+    session = new_session(data)
+    assistant = await finish(data, session)
+    assert away_until
+    assert_settled(data, session, assistant)
+    assert (assistant.content, assistant.finish) == ("Done.", "stop")
 
 
 async def test_unconfirmed_runner_release_stays_closing_and_busy(runtime, monkeypatch):
