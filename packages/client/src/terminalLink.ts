@@ -261,7 +261,6 @@ export class TerminalLink {
     }
     if (this.hasNoWayBack() || !(this.live || this.asking)) return;
     this.pause();
-    this.sentGrid = "";
     const delay =
       RETRY_DELAYS_MS[Math.min(this.attempts, RETRY_DELAYS_MS.length - 1)] ?? 0;
     this.attempts += 1;
@@ -275,6 +274,8 @@ export class TerminalLink {
     this.typedAt = 0;
     this.live = true;
     for (const data of this.input.splice(0)) this.sendInput(data);
+    // The size sent before may be lost or refused.
+    this.sentGrid = "";
     this.sendGrid();
     this.options.onLive(true);
   }

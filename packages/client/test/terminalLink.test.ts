@@ -147,6 +147,18 @@ describe("a shell this connection started", () => {
     expect(screen.text).toBe("one two three");
   });
 
+  it("sends its size again, which a dying connection may have lost", () => {
+    const { socket, link, sent, drop } = setup(STARTED);
+    link.resize(80, 24);
+    link.resize(160, 50);
+    expect(sent("resize")).toHaveLength(2);
+    drop();
+    socket.connect();
+    socket.trigger("terminal:attached", { ...ADDRESS, position: 0 });
+    link.resize(160, 50);
+    expect(sent("resize")).toEqual([{ ...ADDRESS, cols: 160, rows: 50 }]);
+  });
+
   it("tells when the runner no longer keeps what was missed", () => {
     const { socket, screen, drop } = setup(STARTED);
     socket.trigger("terminal:output", output("one ", 0));
