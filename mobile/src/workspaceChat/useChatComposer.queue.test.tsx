@@ -19,6 +19,7 @@ import {
   prompt,
 } from "./useChatComposer.fixtures";
 
+jest.mock("../platform/pickers", () => ({ uploadAttachments: jest.fn() }));
 jest.mock("../ui/toast", () => ({ showToast: jest.fn() }));
 
 beforeEach(() => jest.clearAllMocks());
