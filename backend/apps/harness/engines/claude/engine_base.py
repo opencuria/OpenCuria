@@ -111,12 +111,18 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
     _turns: int
     #: Transcript entries the CLI process started from.
     _begun_entries: int
+    #: What another worker would have to restore of the conversation.
+    _transcript_bytes: int
     #: MCP results of calls that ran while their hook was open.
     _hook_answers: dict[str, dict[str, Any]]
     #: Ends the turn at the CLI's next message.
     _failure: Exception | None
     #: The turn settles; what cannot be delivered now is only logged.
     _ending: bool
+
+    @abc.abstractmethod
+    def _transcript_grew(self, size: int) -> None:
+        """Count *size* more bytes that another worker would have to restore."""
 
     @abc.abstractmethod
     async def _settle_passed_calls(self, calls: list[DeferredCall]) -> None:

@@ -23,14 +23,11 @@ from apps.harness.engines.catalog import (
 from .engine_base import ClaudeEngineBase
 from .errors import ClaudeTranscriptError
 from .runtime_state import (
-    MAX_MANAGED_FILE_BYTES,
+    MAX_RESTORED_TRANSCRIPT_BYTES,
 )
 from .sdk_internals import sanitize_project_path
 from .session_store import is_safe_subpath
-from .transcript import Entry, without_deferral
-
-# A bounded total keeps every restored transcript file within the managed bound.
-MAX_RESTORED_TRANSCRIPT_BYTES = MAX_MANAGED_FILE_BYTES
+from .transcript import Entry, json_line, without_deferral
 
 
 def claude_project_key(cwd: str, guest: GuestPlatform) -> str:
@@ -138,20 +135,29 @@ class ClaudeSessionFiles(ClaudeEngineBase):
         await self._runtime_state.write_managed_file(
             f"{project_dir}/{external_id}.jsonl", transcript
         )
-        if not _implements(store, "list_subkeys"):
-            return
-        subpaths = await store.list_subkeys(
-            {"project_key": project_key, "session_id": external_id}
-        )
         total = len(transcript)
-        for subpath in _store_list(subpaths, "subpaths"):
-            if isinstance(subpath, str) and is_safe_subpath(subpath):
-                total = await self._restore_subagent(
-                    store,
-                    {**key, "subpath": subpath},
-                    f"{project_dir}/{external_id}",
-                    total,
-                )
+        for subpath in await self._subpaths(store, key):
+            total = await self._restore_subagent(
+                store,
+                {**key, "subpath": subpath},
+                f"{project_dir}/{external_id}",
+                total,
+            )
+        self._transcript_grew(total)
+
+    @staticmethod
+    async def _subpaths(store: SessionStore, key: SessionKey) -> list[str]:
+        """Return where the store keeps the conversation's subagent transcripts."""
+        if not _implements(store, "list_subkeys"):
+            return []
+        subpaths = await store.list_subkeys(
+            {"project_key": key["project_key"], "session_id": key["session_id"]}
+        )
+        return [
+            subpath
+            for subpath in _store_list(subpaths, "subpaths")
+            if isinstance(subpath, str) and is_safe_subpath(subpath)
+        ]
 
     async def _restore_subagent(
         self, store: SessionStore, key: SessionKey, session_dir: str, total: int
@@ -193,10 +199,7 @@ class ClaudeSessionFiles(ClaudeEngineBase):
         rows: list[bytes] = []
         total = 0
         for entry in entries:
-            row = (
-                json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode()
-                + b"\n"
-            )
+            row = json_line(entry)
             total += len(row)
             if total > MAX_RESTORED_TRANSCRIPT_BYTES:
                 raise ClaudeTranscriptError("exceeds the restore limit")

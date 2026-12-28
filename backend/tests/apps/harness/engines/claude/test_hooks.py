@@ -341,6 +341,23 @@ async def test_failures_close_the_call_redacted() -> None:
     assert events[-1]["error"] == "Claude tool failed"
 
 
+@pytest.mark.parametrize("agent", ["build", "plan", "general", "explore"])
+async def test_a_structured_answer_needs_no_permission(agent: str) -> None:
+    """The call is the answer; no other tool gets anything from that name."""
+    engine, bridge, _, events = bridge_case(
+        FakeAccessor(),
+        agent=agent,
+        mode="plan" if agent == "plan" else "build",
+        evaluator=PermissionEvaluator(global_rules={"*": "deny"}),
+    )
+    hooks = ClaudeToolHooks(bridge, engine)
+    answer = await _pre(hooks, "StructuredOutput", {"count": 7}, "s1")
+    assert permission_decision(answer) == "allow"
+    assert (events[-1]["type"], events[-1]["call_id"]) == ("tool_started", "s1")
+    for name in ("mcp__opencuria__StructuredOutput", "mcp__notes__StructuredOutput"):
+        assert permission_decision(await _pre(hooks, name, {}, name)) == "deny"
+
+
 class SubagentRecorder:
     def __init__(self, engine: ClaudeEngine, monkeypatch) -> None:
         self.started: list[tuple[str, str, str, str]] = []

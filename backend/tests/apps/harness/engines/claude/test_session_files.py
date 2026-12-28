@@ -18,10 +18,11 @@ from typing_extensions import override
 
 from apps.harness.access.base import RuntimeArtifactDamagedError
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.handover import PauseLevel
 from apps.harness.engines.catalog import (
     CLAUDE_CODE_CLI_VERSION,
 )
-from apps.harness.engines.claude import session_files
+from apps.harness.engines.claude import handover, session_files
 from apps.harness.engines.claude.engine import ClaudeEngine, ClaudeSession
 from apps.harness.engines.claude.errors import ClaudeTranscriptError
 from apps.harness.tools import default_tool_registry
@@ -313,6 +314,26 @@ async def test_restored_transcripts_are_bounded(monkeypatch, where) -> None:
     engine, _, _ = _restoring(store, monkeypatch)
     with pytest.raises(ClaudeTranscriptError, match="restore limit"):
         await engine._restore_transcript(external_id=EXTERNAL, config_dir="/cfg")
+
+
+@pytest.mark.parametrize("stays", [True, False])
+async def test_what_was_restored_counts_for_the_next_move(monkeypatch, stays) -> None:
+    """All of it has to be restored again, the subagents' transcripts as well."""
+    store = SubkeyStore(["subagents/a"])
+    await _seed(store, "", {"t": "x"})
+    await _seed(store, "subagents/a", {"t": "y"}, {"type": "agent_metadata", "n": 1})
+    engine, written, _ = _restoring(store, monkeypatch)
+    await engine._restore_transcript(external_id=EXTERNAL, config_dir="/cfg")
+    size = sum(len(content) for content in written.values())
+    monkeypatch.setattr(handover, "MAX_MOVED_TRANSCRIPT_BYTES", size - stays)
+    engine._options = RunOptions()
+    engine._reset_run_state()
+    await engine._restore_transcript(external_id=EXTERNAL, config_dir="/cfg")
+    pause = engine._options.pause
+    pause.begin()
+    pause.request(PauseLevel.ALWAYS)
+    pause.end()
+    assert engine.safe_point.leaving is not stays
 
 
 @pytest.mark.parametrize("goes_on", [True, False])

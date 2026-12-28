@@ -36,6 +36,9 @@ log = structlog.get_logger(__name__)
 _EXPLORE_DENIED = EXPLORE_FILE_TOOLS | DELEGATION_TOOLS
 #: Native tools that need the CLI's own UI; OpenCuria never allows them.
 _HOST_UI_TOOLS = frozenset({"ExitPlanMode", "AskUserQuestion"})
+#: The CLI gives this tool to an agent that has to answer in a given form. The call
+#: is that answer and touches nothing, so no permission rule covers it.
+_ANSWER_TOOL = "StructuredOutput"
 #: Registry tool that waits for the user and does nothing else.
 _QUESTION_TOOL = "question"
 #: How long the CLI waits for a call's decision (seconds). A person may take
@@ -240,9 +243,13 @@ class ClaudeToolHooks:
         verdict, event_tool, action, title = self.bridge.decide(
             call.policy_source, call.arguments, agent=scope.agent, depth=scope.depth
         )
+        if self._always_denied(call, scope.agent):
+            verdict = DENY
+        elif call.source == _ANSWER_TOOL and not call.is_mcp:
+            verdict = ALLOW
         safe_action = redact_action(action, secrets)
         decision = _Decision(
-            decision=DENY if self._always_denied(call, scope.agent) else verdict,
+            decision=verdict,
             event_tool=event_tool,
             action=action,
             title=title,
@@ -335,7 +342,6 @@ class ClaudeToolHooks:
             ),
             "asked": before is not None and before.asked,
             "started": before is not None and before.started,
-            "deferrals": before.deferrals if before is not None else 0,
         }
         engine.tool_arguments[call.call_id] = dict(call.arguments)
         if early is not None:

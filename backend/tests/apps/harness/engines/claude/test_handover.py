@@ -24,11 +24,13 @@ from apps.harness.contracts.handover import (
     PauseLevel,
 )
 from apps.harness.contracts.steering import SteerEntry, SteeringChannel
+from apps.harness.engines.claude import handover
 from apps.harness.engines.claude.deferred_calls import MAX_DEFERRALS
 from apps.harness.engines.claude.runtime_state import CLI_TOTAL_COST_KEY
 from apps.harness.json_types import JsonObject
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tools import default_tool_registry
+from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
 from tests.apps.harness.engines.claude.claude_fixtures import (
     FixtureSessionStore,
     require_pinned_cli,
@@ -40,6 +42,7 @@ from tests.apps.harness.engines.claude.cli_fixtures import (
     api_final_message,
     run_local_cli_fixture,
 )
+from tests.apps.harness.support.fakes import FakeAccessor
 from tests.apps.harness.support.helpers import TERSE
 
 SESSION = "f0f3dbcf-3a0e-4a52-9b1e-6a1bb7ad5e22"
@@ -397,6 +400,36 @@ async def test_a_call_that_never_gets_to_run_ends_the_turn(tmp_path):
     assert turn.effects == []
 
 
+@pytest.mark.parametrize(
+    "call",
+    [_question("really?"), ("Bash", {"command": "ls . #ask"})],
+    ids=["question", "permission"],
+)
+async def test_a_call_that_waits_for_its_user_may_move_any_number_of_times(
+    tmp_path, call
+):
+    """Each worker took it up; only the user takes long."""
+    turn = _Turn(tmp_path, _Model([[call]]))
+
+    async def wait_and_leave(state: JsonObject | None) -> CliRun:
+        gate = _leaving(PauseLevel.WAITING)
+        wait = _wait_for_user(gate)
+        return await turn.work(
+            pause=gate, question_hook=wait, permission_hook=wait, resume=state
+        )
+
+    first = await wait_and_leave(None)
+    state = json.loads(json.dumps(first.result.handover))
+    state["pending"]["deferrals"] = MAX_DEFERRALS
+    again = await wait_and_leave(state)
+    assert again.result.finish_reason == HANDOVER_FINISH
+    left: Any = again.result.handover
+    assert left["pending"]["deferrals"] == 1, "it counts anew"
+    last = await turn.work()
+    assert last.result.output == "fixture answer"
+    assert turn.shown()[-1] == ("completed", "call-1-0")
+
+
 async def test_a_message_the_cli_had_not_read_moves_with_the_turn(tmp_path):
     """The chat shows it already; the model gets it once, in the next worker."""
     delivered: list[str] = []
@@ -508,6 +541,47 @@ async def test_a_background_task_ends_before_the_turn_leaves(tmp_path):
     turn.model = model
     await turn.work()
     assert turn.effects == ["early", "one", "two"]
+
+
+async def test_a_turn_the_next_worker_could_not_restore_ends_here(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(handover, "MAX_MOVED_TRANSCRIPT_BYTES", 1000)
+    reported = asyncio.Event()
+
+    class Reporting(FixtureSessionStore):
+        async def append(self, key, entries):
+            await super().append(key, entries)
+            if "really?" in json.dumps(entries):
+                reported.set()
+
+    messages = [[_question("really?")], [_bash("one")]]
+    turn = _Turn(tmp_path, _Model(messages), store=Reporting())
+    gate = PauseGate()
+    gate.begin()
+
+    async def ask_to_leave() -> None:
+        await reported.wait()  # The CLI does so some time after its hook.
+        gate.request(PauseLevel.ALWAYS)
+        await gate.rest(asyncio.sleep(0), for_user=True)
+
+    run = await turn.work(pause=gate, question_hook=ask_to_leave)
+    assert (run.result.output, run.result.finish_reason) == ("fixture answer", "stop")
+    assert turn.effects == ["one"]
+
+
+@pytest.mark.parametrize("kind", ["text", "image"])
+async def test_media_that_is_not_stored_does_not_keep_the_turn(monkeypatch, kind):
+    monkeypatch.setattr(handover, "MAX_MOVED_TRANSCRIPT_BYTES", 1000)
+    engine, _, options, _ = bridge_case(FakeAccessor())
+    engine._reset_run_state()
+    source = {"type": "base64", "media_type": "image/png", "data": "A" * 2000}
+    entry = {"message": {"content": [{"type": kind, "source": source}]}}
+    engine._observe_frame({"type": "transcript_mirror", "entries": [entry]})
+    options.pause.begin()
+    options.pause.request(PauseLevel.ALWAYS)
+    options.pause.end()
+    assert engine.safe_point.leaving is (kind == "image")
 
 
 async def test_a_turn_that_ends_by_itself_ends_here(tmp_path):

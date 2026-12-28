@@ -6,6 +6,7 @@ carries the call out before anything else; the call's result settles it.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -14,6 +15,11 @@ from apps.harness.json_types import dict_items, is_object
 _DEFERRED = "hook_deferred_tool"
 
 Entry = Mapping[str, Any]
+
+
+def json_line(entry: Entry) -> bytes:
+    """Return the line of a restored transcript file that holds *entry*."""
+    return json.dumps(entry, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
 
 
 def _blocks(entry: Entry, kind: str) -> list[dict[str, Any]]:

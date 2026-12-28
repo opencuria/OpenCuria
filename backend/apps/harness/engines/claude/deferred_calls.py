@@ -13,7 +13,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from typing import Any
 
-#: How often one call may be put off before the pause counts as failed.
+#: How often in a row one call may be put off before the pause counts as failed.
 MAX_DEFERRALS = 8
 #: What the model words anew each time without meaning another call.
 _REMARKS = frozenset({"description"})
@@ -46,7 +46,8 @@ class DeferredCall:
     asked: bool = False
     #: The call was announced as running; it waits for the user's answers.
     started: bool = False
-    #: Times the call was put off.
+    #: Times the call was put off since a worker took it up last. A call that waits
+    #: for its user was taken up; it may move as often as updates come.
     deferrals: int = 1
 
 

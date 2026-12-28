@@ -775,6 +775,7 @@ class ClaudeEngine(
         self._usage_before = Usage()
         self._turns = 0
         self._begun_entries = 0
+        self._transcript_bytes = 0
         self._hook_answers = {}
         self._failure = None
         self._ending = False

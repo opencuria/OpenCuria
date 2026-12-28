@@ -42,6 +42,9 @@ MAX_SKILL_BODY_BYTES = 64 * 1024
 #: Bytes of all selected skill folders (SKILL.md and files) of one turn.
 MAX_SKILL_TREE_BYTES = 64 * 1024 * 1024
 MAX_MANAGED_FILE_BYTES = 64 * 1024 * 1024
+#: What the transcripts of a conversation and its subagents may take together to be
+#: restored. It keeps each of their files within the managed bound.
+MAX_RESTORED_TRANSCRIPT_BYTES = MAX_MANAGED_FILE_BYTES
 MAX_MANAGED_PROMPT_BYTES = 256 * 1024
 # ``engine_state`` key holding the CLI's cumulative cost after the last turn.
 CLI_TOTAL_COST_KEY = "cli_total_cost_usd"
