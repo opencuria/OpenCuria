@@ -168,10 +168,11 @@ def test_the_failures_come_last_and_only_when_wanted(trial, monkeypatch):
             done.append("failures")
 
     monkeypatch.setattr(module, "Failures", FakeFailures)
+    monkeypatch.setattr(module, "check_backup", lambda *_: done.append("restore"))
     trial._recorder = SimpleNamespace(open=lambda: None)
 
     trial.run(failures=False)
-    assert done == ["_install", "_workspace", "_first_runs", "_update"]
+    assert done == ["_install", "_workspace", "_first_runs", "_update", "restore"]
     trial.run(failures=True)
     assert done[-2:] == [0, "failures"]
 

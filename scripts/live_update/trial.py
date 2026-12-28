@@ -26,6 +26,7 @@ from live_update.load import Load, once, pauses, said, wrong_calls, wrong_words
 from live_update.machine import SERVER, Gauge, Guest, Server, State, memory_in_use
 from live_update.model.script import Call, Script, Step
 from live_update.releases import Workshop
+from live_update.restore import check_backup
 from live_update.screen import Screen
 from live_update.tools import Chance, Stopwatch, ask, expect, wait_for
 from live_update.user import ENGINES, User
@@ -58,6 +59,8 @@ class Trial:
         self._workspace()
         self._first_runs()
         self._update()
+        with self.watch("restore the database backup in isolation"):
+            check_backup(DIRECTORY, self.old, following(self.old))
         if failures:
             parts = (self.workshop, self.installation, self.user, self._load)
             Failures(*parts, self.watch, self.chance).run()
