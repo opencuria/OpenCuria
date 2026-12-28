@@ -213,18 +213,31 @@ class HarnessCommandRepository:
             created_at__gt=command.created_at,
         ).exists()
 
-    @staticmethod
-    def _left_no_message(command: HarnessCommand, code: str) -> bool:
+    @classmethod
+    def _left_no_message(cls, command: HarnessCommand, code: str) -> bool:
         """Whether the message of a request that failed is not in the chat."""
         if code in _REFUSAL_CODES:
             return True
         if command.kind not in ADMISSION_COMMAND_KINDS:
             return False
+        stored = HarnessMessage.objects.filter(session_id=command.session_id)
+        chosen = cls._carried_ids(command)
+        if chosen:
+            return not stored.filter(client_message_ids__contains=chosen).exists()
         ended = command.completed_at or timezone.now()
-        return not HarnessMessage.objects.filter(
-            session_id=command.session_id,
-            created_at__range=(command.claimed_at, ended),
-        ).exists()
+        return not stored.filter(created_at__range=(command.claimed_at, ended)).exists()
+
+    @classmethod
+    def _carried_ids(cls, command: HarnessCommand) -> list[str]:
+        """Return the ids the message of a start or an edit has in the chat."""
+        if command.payload_encrypted:
+            options = cls.decode_payload(command).get("options")
+            chosen = (
+                options.get("client_message_ids") if isinstance(options, dict) else None
+            )
+            return [str(one) for one in chosen] if isinstance(chosen, list) else []
+        # A completed request has only the id it was sent under.
+        return [str(command.client_message_id)] if command.client_message_id else []
 
     @staticmethod
     def get(command_id: uuid.UUID) -> HarnessCommand:

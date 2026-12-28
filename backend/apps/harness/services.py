@@ -206,7 +206,8 @@ class HarnessService:
         engine_connections = seams.get("engine_connections")
         self._engine_registry = engine_registry
         self._engine_connections = engine_connections
-        self._run_service = seams.get("run_service")
+        self._run_service = seams.get("run_service") or HarnessRunService()
+        self._run_service.drives = self.run_registry.drives
         self._provider_turns: ProviderTurnService | None = None
         self.provider_turn_roots: dict[str, dict[str, Any]] = {}
         self.metadata = SessionMetadataService(
@@ -245,8 +246,6 @@ class HarnessService:
 
     def run_service_for_engine(self) -> HarnessRunService:
         """Return the configured or default run ownership service."""
-        if self._run_service is None:
-            self._run_service = HarnessRunService()
         return self._run_service
 
     def resolve_engine_auth(
@@ -300,10 +299,9 @@ class HarnessService:
     async def ensure_run_reconciled(
         self, session: HarnessSession, *, force: bool = False
     ) -> bool:
-        """Reject mutations that could erase a run another worker drives.
+        """Reject mutations that could erase a run that is still driven.
 
-        Call only while no local task drives the session's run. *force* recovers
-        a run that nobody drives any more.
+        *force* recovers one that nobody drives any more.
         """
         run_service = self.run_service_for_engine()
         attempt = await sync_to_async(

@@ -195,6 +195,15 @@ class ScheduledMessageRepository:
         )
 
     @staticmethod
+    def give_back(message_id: uuid.UUID) -> bool:
+        """Let a fenced message wait again: its delivery did not begin."""
+        return bool(
+            HarnessScheduledMessage.objects.filter(
+                pk=message_id, status=Status.SENDING
+            ).update(status=Status.PENDING, claimed_at=None, updated_at=timezone.now())
+        )
+
+    @staticmethod
     def delete(message_id: uuid.UUID) -> bool:
         """Remove a delivered message."""
         deleted, _ = HarnessScheduledMessage.objects.filter(pk=message_id).delete()

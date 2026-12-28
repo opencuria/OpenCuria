@@ -450,6 +450,11 @@ class ScheduledMessageService:
         )
         await self.publish(message.session_id)
 
+    async def give_back(self, message: HarnessScheduledMessage) -> None:
+        """Leave a message whose delivery did not begin to the next worker."""
+        await sync_to_async(self.repository.give_back)(message.id)
+        await self.publish(message.session_id)
+
     @staticmethod
     def delivery_error(exc: BaseException) -> str:
         """Return the user-facing reason recorded for a failed delivery."""

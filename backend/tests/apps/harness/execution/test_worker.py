@@ -26,6 +26,7 @@ from apps.harness.repositories.execution_workers import (
 )
 from apps.harness.services import HarnessService
 from apps.notifications.services.worker import NotificationWorker
+from common.exceptions import ConflictError
 from tests.apps.harness.execution.commands_fixtures import (
     drainable_double,
     failure_code,
@@ -382,6 +383,34 @@ async def test_a_stop_lets_a_launch_and_its_start_finish_before_the_runs_move():
     await asyncio.wait_for(stopping, 5)
     assert order == ["scheduler.stop", "start", "join"]
     assert await _state(worker) is None
+
+
+async def test_a_stop_leaves_what_waited_for_a_moved_run_to_the_next_worker():
+    """Neither the user's stop nor a message ends with the worker that stops."""
+    moved = asyncio.Event()
+
+    async def execute(kind: str, payload: JsonObject) -> None:
+        del kind, payload
+        await moved.wait()
+        raise ConflictError("The run left")
+
+    handover, _asked = _handover()
+    handover.join = AsyncMock(side_effect=moved.set)
+    worker = worker_for(
+        service_double(),
+        handover=handover,
+        settings=fast_settings(stop_handover_seconds=5),
+    )
+    worker.lane.dispatcher.execute = execute
+    await worker.start()
+    await _reach(worker, leading=True)
+    stop = await sync_to_async(Commands.enqueue)(
+        "abort", {"session_id": str(uuid.uuid4())}
+    )
+    await poll_until(lambda: worker.lane.busy)
+    await asyncio.wait_for(worker.stop(), 5)
+    row = await sync_to_async(Commands.get)(stop.id)
+    assert (row.state, row.owner_id) == ("queued", None)
 
 
 async def test_a_stop_does_not_wait_for_a_launch_for_ever():

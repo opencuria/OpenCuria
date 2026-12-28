@@ -15,6 +15,7 @@ from structlog.testing import capture_logs
 from typing_extensions import override
 
 from apps.harness.contracts.commands import CommandResult
+from apps.harness.contracts.steering import STEER_QUEUE_FULL_CODE
 from apps.harness.execution.command_lane import CommandLane
 from apps.harness.execution.commands import HarnessCommandClient
 from apps.harness.json_types import JsonObject
@@ -335,6 +336,60 @@ async def test_a_control_whose_run_moved_goes_back_and_its_new_owner_answers(
     await second._execute(await sync_to_async(claim)(second_owner))
     answered = await sync_to_async(Commands.get)(queued.id)
     assert Commands.decode_result(answered) == {"ok": True, "value": "steered"}
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_what_waits_for_a_run_that_leaves_with_its_worker_goes_to_the_next(
+    harness_workspace,
+):
+    """A stop sent while the worker stops still reaches the run."""
+    session = await sync_to_async(create_session)(harness_workspace)
+    lane = await lane_for(service_double())
+    run = await sync_to_async(running)(session, lane.owner_id)
+    moved = asyncio.Event()
+
+    async def execute(_kind: str, _payload: JsonObject) -> None:
+        await moved.wait()
+        raise ConflictError("The run left")
+
+    lane.dispatcher.execute = execute
+    stop = await sync_to_async(Commands.enqueue)(
+        "abort", {"session_id": str(session.id)}
+    )
+    lane.start()
+    await poll_until(lambda: lane.busy)
+    await sync_to_async(move)(run, await sync_to_async(present)())
+    ending = asyncio.create_task(lane.finish_controls())
+    done, _ = await asyncio.wait({ending}, timeout=0.05)
+    assert not done
+    # Nothing more is claimed meanwhile, or the end of the lane would cut it off.
+    later = await sync_to_async(Commands.enqueue)("delete", {"session_id": ""})
+    await asyncio.sleep(0.02)
+    moved.set()
+    await asyncio.wait_for(ending, 3)
+    await lane.stop()
+    for request in (stop, later):
+        row = await sync_to_async(Commands.get)(request.id)
+        assert (row.state, row.owner_id) == ("queued", None)
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_lane_that_ends_does_not_hold_a_left_message_back(harness_workspace):
+    session = await sync_to_async(create_session)(harness_workspace)
+    lane = await lane_for(service_double())
+    refusal = ConflictError("full", code=STEER_QUEUE_FULL_CODE)
+    lane.dispatcher.execute = AsyncMock(side_effect=refusal)
+    payload: JsonObject = {
+        "session_id": str(session.id),
+        "prompt": "one more thing",
+        "left": True,
+    }
+    queued = await sync_to_async(Commands.enqueue)("steer", payload)
+    lane.start()
+    await poll_until(lambda: lane.dispatcher.execute.await_count == 1)
+    await asyncio.wait_for(lane.finish_controls(), 0.5)
+    row = await sync_to_async(Commands.get)(queued.id)
+    assert (row.kind, row.state) == ("start", "queued")
 
 
 @pytest.mark.django_db(transaction=True)

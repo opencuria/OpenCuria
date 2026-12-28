@@ -224,6 +224,11 @@ class RunRegistry:
         run = self.get(key)
         return run.admission if run is not None else None
 
+    def drives(self, key: object) -> bool:
+        """Tell whether a run goes on or settles here; one being admitted is none."""
+        run = self.get(str(key))
+        return run is not None and (run.task is not None or run.context is not None)
+
     def get_context(self, key: str) -> dict[str, Any]:
         """Read attached timeline data; missing runs yield an untracked empty dict."""
         run = self.get(key)

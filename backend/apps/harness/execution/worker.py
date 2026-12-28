@@ -232,6 +232,7 @@ class ExecutionWorker:
         """Return once every run that can move has left or ended."""
         await self.lane.finish_admissions()
         await self.handover.join()
+        await self.lane.finish_controls()
 
     async def _stop_jobs(self) -> None:
         await self._end(self.notifications.stop())

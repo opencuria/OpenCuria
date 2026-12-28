@@ -9,8 +9,9 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.contracts.handover import RunPausing
+from apps.harness.contracts.runs import EditOptions
 from apps.harness.models.engine_runs import HarnessRun
-from apps.harness.models.sessions import HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.repositories.run_handover import RunHandoverRepository
 from apps.harness.runs.handover import RunHandovers
 from apps.harness.runs.run_tree import RunTree
@@ -414,6 +415,42 @@ async def test_a_control_request_waits_for_a_run_on_its_way_out(
         await abort
     await _control(new, chat, "abort")
     assert (await answer_of(chat)).finish == "aborted"
+
+
+@pytest.mark.parametrize("request_kind", ["start", "edit"])
+async def test_a_message_that_meets_the_adoption_leaves_the_run_alone(
+    office: Office, monkeypatch, request_kind: str
+) -> None:
+    """It was prepared before this worker took the run and sees it afterwards."""
+    old = await office.open()
+    chat = await office.begin(old, "prompt", [question("which?")])
+    asked = await pending_question(chat)
+    first = await HarnessMessage.objects.aget(session=chat, role="user")
+    new = await office.open()
+    await old.send_away()
+    runs = new.service.run_service_for_engine()
+    prepare_session = runs.prepare_session
+
+    async def after_the_adoption(*args):
+        await new.handovers.adopt_ready()
+        return await prepare_session(*args)
+
+    monkeypatch.setattr(runs, "prepare_session", after_the_adoption)
+    message = (
+        new.service.start_run(chat, "another", office.options(chat))
+        if request_kind == "start"
+        else new.service.edit_user_message(
+            chat.id,
+            message_id=first.id,
+            prompt="another",
+            options=EditOptions(user_id=office.workspace.created_by_id),
+        )
+    )
+    with pytest.raises(ConflictError, match="already has an active run"):
+        await message
+    assert (await run_of(chat)).status == "running"
+    await new.reply(asked, "this one")
+    assert (await new.finished(chat)).finish == "stop"
 
 
 async def test_an_adoption_that_fails_leaves_the_run_for_another_try(

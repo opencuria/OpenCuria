@@ -8,6 +8,8 @@ from typing import Any
 import pytest
 
 from apps.harness.contracts.commands import CommandResult, failure
+from apps.harness.contracts.left_messages import left_start
+from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.commands import HarnessCommand
 from apps.harness.models.sessions import HarnessMessageRole
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
@@ -45,9 +47,18 @@ class Chat:
     def control(self, kind: str) -> HarnessCommand:
         return Commands.enqueue(kind, {"session_id": str(self.id)})
 
-    def store_message(self) -> None:
+    def leave(self, *messages: uuid.UUID) -> HarnessCommand:
+        """Leave accepted messages for the next turn, as a turn that ends does."""
+        options = StartRunOptions(client_message_ids=[str(one) for one in messages])
+        payload = left_start(self.id, "hello", options)
+        return Commands.enqueue("start", payload, self.id)
+
+    def store_message(self, *messages: uuid.UUID) -> None:
         HarnessMessageRepository.create(
-            session_id=self.id, role=HarnessMessageRole.USER, content="hello"
+            session_id=self.id,
+            role=HarnessMessageRole.USER,
+            content="hello",
+            client_message_ids=[str(one) for one in messages],
         )
 
     def finish(self, command: HarnessCommand, result: CommandResult = DONE) -> None:
@@ -166,7 +177,7 @@ def test_a_worker_that_died_with_the_message_stored_does_not_repeat_it(
 ) -> None:
     first = chat.send()
     claim(chat.worker)
-    chat.store_message()
+    chat.store_message(chat.message_id)
     Workers.leave(chat.worker)
     assert Commands.interrupt_claimed() == 1
     assert chat.is_taken()
@@ -174,13 +185,47 @@ def test_a_worker_that_died_with_the_message_stored_does_not_repeat_it(
     assert failure_code(chat.send()) == "execution_interrupted"
 
 
-def test_messages_of_earlier_turns_do_not_count_as_this_one(chat: Chat) -> None:
+def test_messages_of_other_turns_do_not_count_as_this_one(chat: Chat) -> None:
     chat.store_message()
     failed = chat.send()
     claim(chat.worker)
+    # Another device was quicker, which is why this one found no provider.
+    chat.store_message(uuid.uuid4())
     chat.finish(failed, failure("execution_failed", "No provider"))
     chat.store_message()
     assert chat.send().id != failed.id
+
+
+@pytest.mark.parametrize("stored", ["nothing", "another", "one of two", "itself"])
+def test_a_left_message_of_a_dead_worker_goes_on_until_the_chat_shows_it(
+    chat: Chat, stored: str
+) -> None:
+    """Nobody would send it again, and a message of somebody else is not it."""
+    one, two = uuid.uuid4(), uuid.uuid4()
+    left = chat.leave(one, two)
+    claim(chat.worker)
+    match stored:
+        case "another":
+            chat.store_message(uuid.uuid4())
+        case "one of two":
+            chat.store_message(one)
+        case "itself":
+            chat.store_message(one, two)
+        case _:
+            pass
+    Workers.leave(chat.worker)
+    Commands.interrupt_claimed()
+    state = Commands.get(left.id).state
+    assert state == ("completed" if stored == "itself" else "queued")
+
+
+def test_a_request_without_ids_is_known_by_the_time_of_its_message(chat: Chat) -> None:
+    left = chat.leave()
+    claim(chat.worker)
+    chat.store_message()
+    Workers.leave(chat.worker)
+    Commands.interrupt_claimed()
+    assert Commands.get(left.id).state == "completed"
 
 
 def test_a_steer_whose_worker_died_is_not_sent_again(chat: Chat) -> None:

@@ -169,6 +169,8 @@ class HarnessRunService:
         self.heartbeat_grace = heartbeat_grace
         #: The execution worker of this process; None outside of one.
         self.worker_id: uuid.UUID | None = None
+        #: Whether this process drives a run of the session right now.
+        self.drives: Callable[[uuid.UUID], bool] = lambda _session_id: False
 
     def create_attempt(
         self,
@@ -196,10 +198,9 @@ class HarnessRunService:
     ) -> bool:
         """Recover an abandoned run of the session, or raise while it is driven.
 
-        Call only while this process drives no run of the session itself: a run
-        of this worker is then left over from a cleanup that failed. A persisted
-        runner lease must be released and confirmed before its assistant turn
-        can be marked interrupted.
+        A run of this worker that it does not drive is left over from a cleanup
+        that failed. A persisted runner lease must be released and confirmed
+        before its assistant turn can be marked interrupted.
         """
         row = await sync_to_async(
             self.repository.get_open_for_session, thread_sensitive=True
@@ -209,7 +210,9 @@ class HarnessRunService:
         abandoned = await sync_to_async(
             self.repository.is_abandoned, thread_sensitive=True
         )(row, by=self.worker_id, overdue=self._overdue())
-        if not abandoned:
+        # Asked after the read: a run that this worker adopts meanwhile is driven
+        # here before its row says that it is ours.
+        if not abandoned or self.drives(session_id):
             raise ConflictError("Harness session already has an active run")
         await self.recover(row, accessor)
         return True

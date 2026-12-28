@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
+from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 import structlog
@@ -92,6 +93,8 @@ class CommandLane:
         self._wake = Wake()
         #: Held from a claim until its request is among the commands.
         self._claiming = asyncio.Lock()
+        #: Set when the worker is about to stop: no message is held back any more.
+        self._ending = asyncio.Event()
 
     @property
     def busy(self) -> bool:
@@ -114,21 +117,35 @@ class CommandLane:
 
         Nothing can hand over a run that is only being admitted.
         """
+        await self._finish(ADMISSION_COMMAND_KINDS)
+
+    async def finish_controls(self) -> None:
+        """Claim nothing more; return once every other request has its answer.
+
+        One that waited for a run on its way out goes back to the queue instead:
+        it belongs to the run's next worker.
+        """
+        await self._end_claims()
+        self._ending.set()
+        await self._finish(CONTROL_COMMAND_KINDS)
+
+    async def _finish(self, kinds: Collection[str]) -> None:
         async with self._claiming:
             pass  # A claim that has just committed is among the commands now.
-        while admissions := [
-            task
-            for task, row in self._commands.items()
-            if row.kind in ADMISSION_COMMAND_KINDS
+        while claimed := [
+            task for task, row in self._commands.items() if row.kind in kinds
         ]:
-            await asyncio.wait(admissions)
+            await asyncio.wait(claimed)
 
     async def stop(self) -> None:
         """Claim nothing more and settle every claimed request."""
+        await self._end_claims()
+        await self.interrupt()
+
+    async def _end_claims(self) -> None:
         poller, self._poller = self._poller, None
         if poller is not None:
             await end_task(poller)
-        await self.interrupt()
 
     async def interrupt(self) -> None:
         """Cancel and join every request in progress."""
@@ -263,9 +280,10 @@ class CommandLane:
                 )
         if row.kind == "steer" and result["ok"] is False and is_left(payload):
             # What was accepted before the pause is not lost by a stop during it.
-            with contextlib.suppress(asyncio.CancelledError):
+            with contextlib.suppress(asyncio.CancelledError, TimeoutError):
                 age = timezone.now() - row.created_at
-                await asyncio.sleep(pause_before_next(age.total_seconds()))
+                async with asyncio.timeout(pause_before_next(age.total_seconds())):
+                    await self._ending.wait()
         await self._complete(row, result)
 
     async def _put_back(self, row: HarnessCommand) -> bool:
