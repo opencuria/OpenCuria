@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import secrets
 import threading
@@ -45,6 +46,9 @@ class Realtime:
         self.gaps: list[Gap] = []
         self.failures: list[str] = []
         self._socket: WebSocket | None = None
+        #: What waits for the answer to an event, by the number of the event.
+        self._unanswered: dict[int, Callable[[], None]] = {}
+        self._numbers = itertools.count(1)
         self._sending = threading.Lock()
         self._over = threading.Event()
         self._thread = threading.Thread(target=self._hold, daemon=True)
@@ -65,13 +69,22 @@ class Realtime:
             self._socket.close()
         self._thread.join(_HANDSHAKE)
 
-    def emit(self, event: str, data: Json) -> bool:
-        """Send an event; False without a connection that takes it."""
+    def emit(
+        self, event: str, data: Json, answered: Callable[[], None] | None = None
+    ) -> bool:
+        """Send an event; False without a connection that takes it.
+
+        ``answered`` is called when the server has handled the event.
+        """
         connection = self._socket
         if connection is None:
             return False
+        number: int | str = ""
+        if answered is not None:
+            number = next(self._numbers)
+            self._unanswered[number] = answered
         try:
-            self._put(connection, f"42{_NAMESPACE},{json.dumps([event, data])}")
+            self._put(connection, f"42{_NAMESPACE},{number}{json.dumps([event, data])}")
         except OSError:
             return False
         return True
@@ -93,6 +106,7 @@ class Realtime:
                 continue
             if reason:
                 self.gaps.append(Gap(lost_at, time.time() - lost_at, reason))
+            self._unanswered.clear()
             tries, self._socket = 0, connection
             self._on_connect()
             reason = self._listen(connection, patience)
@@ -141,3 +155,6 @@ class Realtime:
                 if event == "server:restarting":
                     restarting = "the server restarts"
                 self._on_event(event, cast("Json", data[0] if data else {}))
+            elif packet.startswith(f"43{_NAMESPACE},"):
+                number = packet[len(_NAMESPACE) + 3 :].partition("[")[0]
+                self._unanswered.pop(int(number))()

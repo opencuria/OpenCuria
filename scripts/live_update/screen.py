@@ -20,6 +20,11 @@ from live_update.tools import CheckError, expect, wait_for
 
 #: The parts whose text the timeline holds.
 _SPOKEN = "text"
+#: What stands for the chat itself among the names of its parts.
+_CHAT = ""
+#: Seconds the apps wait for the events of a workspace before they read its chats, and
+#: how long they still read them again when the events come.
+_PATIENCE = (5, 60)
 
 
 @dataclass
@@ -66,15 +71,29 @@ class Chat:
     status: str = ""
     #: When something new appeared.
     seen_at: list[float] = field(default_factory=list[float])
+    #: Which event told a state last, by its place in ``seen_at``.
+    _told: dict[str, int] = field(default_factory=dict[str, int])
 
-    def show(self, timeline: Mapping[str, object]) -> list[str]:
-        """Take over what the server has; returns what contradicts the screen."""
+    def show(
+        self, timeline: Mapping[str, object], asked_at: int | None = None
+    ) -> list[str]:
+        """Take over what the server has; returns what contradicts the screen.
+
+        ``asked_at`` is the length of ``seen_at`` when the server was asked: states
+        told by later events are newer than this copy.
+        """
+
+        def is_news(name: str) -> bool:
+            return asked_at is None or self._told.get(name, 0) <= asked_at
+
         problems: list[str] = []
         session = cast("Json", timeline["session"])
-        self.status = str(session["status"])
+        if is_news(_CHAT):
+            self.status = str(session["status"])
         for part in parts_of(timeline):
             name = str(part["id"])
-            self.states[name] = str(part["state"])
+            if is_news(name):
+                self.states[name] = str(part["state"])
             if part["type"] == _SPOKEN:
                 text = self.texts.setdefault(name, Streamed())
                 problems.append(text.whole(str(part["output"])))
@@ -95,8 +114,13 @@ class Chat:
             return text.piece(int(cast("int", start)), str(delta[_SPOKEN]))
         for key, state in _ENDS.items():
             if key in delta:
-                self.states[name] = state
+                self.states[name], self._told[name] = state, len(self.seen_at)
         return ""
+
+    def turn(self, status: str) -> None:
+        """Take over that the chat works or does not any more."""
+        self.seen_at.append(time.time())
+        self.status, self._told[_CHAT] = status, len(self.seen_at)
 
 
 _ENDS = {
@@ -167,11 +191,22 @@ class Screen:
 
     def _connected(self) -> None:
         """Subscribe, go on with the terminal and read the chats again."""
+        subscribed = threading.Event()
         self.connection.emit(
-            "frontend:subscribe_workspace", {"workspace_id": self.workspace}
+            "frontend:subscribe_workspace",
+            {"workspace_id": self.workspace},
+            subscribed.set,
         )
         self._attach()
-        threading.Thread(target=self._reload, daemon=True).start()
+        threading.Thread(target=self._catch_up, args=(subscribed,), daemon=True).start()
+
+    def _catch_up(self, subscribed: threading.Event) -> None:
+        """Read the chats once their events come, and before when that takes long."""
+        for patience in _PATIENCE:
+            events_come = subscribed.wait(patience)
+            self._reload()
+            if events_come:
+                return
 
     def _reload(self) -> None:
         for session in list(self.chats):
@@ -182,10 +217,12 @@ class Screen:
 
     def reload(self, session: str) -> Json:
         """Read a chat from the server and return it."""
-        timeline = self.api.get(f"/harness/sessions/{session}/timeline")
         with self._lock:
             chat = self.chats.setdefault(session, Chat())
-            self._note(session, *chat.show(timeline))
+            asked_at = len(chat.seen_at)
+        timeline = self.api.get(f"/harness/sessions/{session}/timeline")
+        with self._lock:
+            self._note(session, *chat.show(timeline, asked_at))
         return timeline
 
     def _note(self, session: str, *problems: str) -> None:
@@ -198,9 +235,7 @@ class Screen:
                 chat = self.chats.setdefault(session, Chat())
                 self._note(session, chat.update(data))
             elif name == "harness.session_status":
-                chat = self.chats.setdefault(session, Chat())
-                chat.status = str(data["status"])
-                chat.seen_at.append(time.time())
+                self.chats.setdefault(session, Chat()).turn(str(data["status"]))
             elif name in {"harness.permission_required", "harness.question_required"}:
                 if (
                     "decision" not in data

@@ -1,11 +1,13 @@
 """Tests for the copy of what a user sees."""
 
 import base64
+import threading
 
 import pytest
 
 from live_update.api import RefusedError
 from live_update.screen import Chat, Screen, Streamed, Terminal, parts_of
+from live_update.tools import wait_for
 
 
 def test_pieces_and_copies_make_one_text_in_any_order():
@@ -89,6 +91,23 @@ def test_a_chat_shows_the_server_and_what_came_since():
     assert [p["id"] for p in parts_of(stored)] == ["t", "c"]
 
 
+def test_what_an_event_told_since_is_newer_than_the_copy_asked_for_before():
+    chat = Chat()
+    chat.update({"part_id": "old", "delta": {"tool_started": "bash"}})
+    chat.turn("busy")
+    asked_at = len(chat.seen_at)
+    chat.update({"part_id": "new", "delta": {"tool_completed": "bash"}})
+    chat.turn("idle")
+
+    copy = timeline(part("old", "tool"), part("new", "tool", state="running"))
+    assert chat.show(copy, asked_at) == []
+
+    assert chat.states == {"old": "completed", "new": "completed"}
+    assert chat.status == "idle"
+    assert chat.show(copy, len(chat.seen_at)) == []
+    assert (chat.states["new"], chat.status) == ("running", "busy")
+
+
 def test_a_piece_without_its_place_is_a_finding():
     piece = {"part_id": "t", "delta": {"text": "two"}}
 
@@ -111,11 +130,15 @@ class Quiet(Screen):
         super().__init__(api, "w")
         self.sent = []
 
-        def emit(event, data):
+        def emit(event, data, answered=None):
             self.sent.append((event, data))
+            if answered is not None:
+                self.answers.append(answered)
             return True
 
         self.connection.emit = emit
+        #: What the server calls once it has handled an event.
+        self.answers = []
 
 
 @pytest.fixture
@@ -162,12 +185,42 @@ def test_a_new_connection_reads_the_chats_again_and_goes_on_with_the_terminal(
     screen.terminal = Terminal("t", 5)
 
     screen._connected()
-    screen._reload()
+    assert web.asked == []
+    screen.answers[0]()
+    wait_for("the chat", lambda: "p" in screen.chats["s"].texts, 10)
 
     assert screen.chats["s"].texts["p"].text == "whole"
     subscribed, attached = screen.sent
     assert subscribed == ("frontend:subscribe_workspace", {"workspace_id": "w"})
     assert attached[1] == {"workspace_id": "w", "terminal_id": "t", "position": 5}
+
+
+def test_chats_are_read_without_their_events_and_again_with_them(screen, monkeypatch):
+    subscribed, read = threading.Event(), []
+    monkeypatch.setattr("live_update.screen._PATIENCE", (0.01, 60))
+
+    def reload():
+        read.append(subscribed.is_set())
+        subscribed.set()
+
+    monkeypatch.setattr(screen, "_reload", reload)
+    screen._catch_up(subscribed)
+
+    assert read == [False, True]
+
+
+def test_a_chat_that_ends_while_it_is_read_is_over(screen, monkeypatch):
+    ended = {"session_id": "s", "status": "idle"}
+
+    def get(_path):
+        screen._event("harness.session_status", ended)
+        return timeline()
+
+    monkeypatch.setattr(screen.api, "get", get)
+
+    screen.reload("s")
+
+    assert screen.chats["s"].status == "idle"
 
 
 def test_a_chat_that_cannot_be_read_is_a_finding(screen, web):

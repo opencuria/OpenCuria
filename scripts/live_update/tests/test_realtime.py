@@ -68,6 +68,21 @@ def test_it_signs_in_hands_on_events_and_sends_some(app):
     )
 
 
+def test_it_tells_when_the_server_has_handled_an_event(app):
+    connection, _, peer, _ = app
+    handled = queue.Queue()
+
+    connection.emit("one", {}, lambda: handled.put("one"))
+    connection.emit("two", {}, lambda: handled.put("two"))
+
+    assert peer.receive() == (1, '42/frontend,1["one", {}]')
+    assert peer.receive() == (1, '42/frontend,2["two", {}]')
+    peer.send("43/frontend,2[]")
+    assert handled.get(timeout=10) == "two"
+    peer.send("43/frontend,1[]")
+    assert handled.get(timeout=10) == "one"
+
+
 def test_it_comes_back_after_a_restart_and_remembers_the_gap(app):
     connection, server, peer, told = app
     peer.send(event("server:restarting", {}))
