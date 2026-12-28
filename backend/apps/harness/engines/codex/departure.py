@@ -6,9 +6,9 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
 
+from .home import OpenCalls
 from .protocol import CodexProtocol, CodexProtocolError, Message
 from .safe_point import SafePoint
-from .session_store import OpenCalls
 
 #: Seconds until an interrupted turn has to end.
 _END_SECONDS = 15.0

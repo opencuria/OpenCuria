@@ -27,7 +27,7 @@ from apps.harness.models.sessions import (
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.providers.base import LLMMessage
 from apps.harness.repositories.engine_runs import HarnessRunRepository
-from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+from apps.harness.repositories.engine_turns import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService

@@ -149,20 +149,6 @@ async def test_the_list_of_the_cli_counts():
         await point.clearance()
 
 
-async def test_a_turn_that_stays_goes_on_until_it_ends():
-    gate, point = _turn()
-    gate.request(PauseLevel.ALWAYS)
-    point.stay()
-    with point.hook(main=True):
-        await point.clearance()
-        await gate.rest(asyncio.sleep(0), for_user=True)
-    assert not point.leaving
-    point.close()
-    point.stay()
-    gate.end()
-    assert point.leaving, "the rest of the tree is not held"
-
-
 async def test_a_turn_whose_cli_is_gone_rests_no_more():
     """Its run settles it here; hooks that end late change nothing."""
     gate, point = _turn()

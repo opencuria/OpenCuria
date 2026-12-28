@@ -6,7 +6,6 @@ import asyncio
 import base64
 import json
 import shlex
-import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -20,7 +19,6 @@ from apps.harness.engines.claude.message_projector import CONTROL_CHANNEL_REFUSA
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.tools import default_tool_registry
-from tests.apps.harness.engines.claude.claude_fixtures import FixtureSessionStore
 from tests.apps.harness.engines.claude.claude_fixtures import (
     require_pinned_cli as _require_pinned_cli,
 )
@@ -99,7 +97,6 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
     """Native history resumes without adding OpenCuria-composed project context."""
     await _require_pinned_cli()
     session_id = "c391aac1-8040-46ce-bcac-ff26a7f66324"
-    store = FixtureSessionStore()
     context_path = tmp_path / "workspace" / "AGENTS.md"
     context_path.parent.mkdir(parents=True, exist_ok=True)
     context_path.write_text("BUILD_CONTEXT_MARKER: original project rules\n")
@@ -110,13 +107,9 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
         tool_arguments={},
         tools=default_tool_registry(),
         prompt="Remember the build-history marker: ORIGINAL_USER_TURN.",
-        store=store,
         session_id=session_id,
         cwd="/workspace",
     )
-    external_id = str(build.result.metadata["external_session_id"])
-    assert external_id
-    uuid.UUID(external_id)
     _assert_cli_permission_mode(build.accessor, "build")
     assert not any(
         "BUILD_CONTEXT_MARKER" in system_text(item) for item in build.requests
@@ -136,14 +129,12 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
         },
         tools=default_tool_registry(),
         prompt="Continue the build-history marker and execute the scoped check.",
-        store=store,
         session_id=session_id,
-        external_session_id=external_id,
+        engine_state=build.states[-1],
         cwd="/workspace",
         mode="plan",
     )
 
-    assert plan.result.metadata["external_session_id"] == external_id
     _assert_cli_permission_mode(plan.accessor, "plan")
     assert plan.permissions == []
     assert plan.accessor.guest_path(f"/workspace/{plan_target}").read_text() == (
@@ -156,27 +147,14 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
     ]
     assert len(plan_bash) == 1
     assert "resumed plan command output" in plan_bash[0]["output"]
-    _assert_resumed_from_one_store(build, plan, store, external_id, session_id)
+    _assert_resumed_in_place(build, plan, session_id)
     _assert_plan_resume_prompt(build, plan)
 
 
-def _assert_resumed_from_one_store(
-    build: CliRun,
-    plan: CliRun,
-    store: FixtureSessionStore,
-    external_id: str,
-    session_id: str,
-) -> None:
-    """The plan turn resumed the build turn's transcript from the same store."""
-    assert build.store is store
-    assert plan.store is store
-    assert f"--resume={external_id}" in plan.accessor.opened[0]["argv"]
-    assert store.load_calls == [("-workspace", external_id, "")]
-    assert any(
-        key[1] == external_id
-        and any("ORIGINAL_USER_TURN" in json.dumps(entry) for entry in rows)
-        for key, rows in store.entries.items()
-    )
+def _assert_resumed_in_place(build: CliRun, plan: CliRun, session_id: str) -> None:
+    """The plan turn went on where the build turn wrote down its transcript."""
+    assert plan.binding == build.binding
+    assert f"--resume={build.binding.id}" in plan.accessor.opened[0]["argv"]
     managed_session_root = f"/harness/claude/{session_id}/"
     assert managed_session_root in " ".join(build.accessor.opened[0]["argv"])
     assert managed_session_root in " ".join(plan.accessor.opened[0]["argv"])
@@ -218,7 +196,7 @@ async def test_real_cli_explicit_bash_deny_blocks_without_approval_or_execution(
         _questions,
         _requests,
         permissions,
-        _store,
+        _states,
         accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -257,7 +235,7 @@ async def test_real_cli_explicit_bash_ask_calls_back_and_honors_response(
         _questions,
         _requests,
         permissions,
-        _store,
+        _states,
         accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -319,7 +297,7 @@ async def test_real_cli_root_plan_write_still_requires_explicit_approval(
         _questions,
         _requests,
         permissions,
-        _store,
+        _states,
         accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -533,7 +511,7 @@ async def test_real_cli_ultracode_projects_each_workflow_agent_as_scoped_child(
         _questions,
         requests,
         _permissions,
-        _store,
+        _states,
         accessor,
     ) = await run_local_cli_fixture(
         tmp_path,

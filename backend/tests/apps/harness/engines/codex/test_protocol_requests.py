@@ -154,3 +154,39 @@ async def test_a_call_waits_for_what_codex_said_before_it():
         assert (await stream.output.get())["id"] == 1
     finally:
         await rpc.close()
+
+
+async def test_rpc_cancellation_fails_other_requests_and_drains_tasks():
+    stream = QueueStream()
+    started, cancelled = asyncio.Event(), asyncio.Event()
+
+    async def handler(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+        return {}
+
+    rpc = CodexProtocol(stream, handler)
+    await stream.input.put(
+        b'{"id":"managed-task","method":"item/tool/call","params":{}}\n'
+    )
+    following = asyncio.create_task(rpc.event())
+    await asyncio.wait_for(started.wait(), 1)
+    first = asyncio.create_task(rpc.request("turn/start", {}))
+    second = asyncio.create_task(rpc.request("account/read", {}))
+    await stream.output.get()
+    await stream.output.get()
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    with pytest.raises(CodexProtocolError, match="acceptance unknown"):
+        await second
+    await asyncio.wait_for(cancelled.wait(), 1)
+    with pytest.raises(CodexProtocolError, match="acceptance unknown"):
+        await following
+    await rpc.close()
+    assert rpc.reader.done()
+    assert not rpc.pending
+    assert not rpc.handlers

@@ -30,12 +30,12 @@ class ScriptedCli:
     remembers: bool = True
     #: The state that went from one engine to the next.
     carried: list[object] = field(default_factory=list[object])
-    #: The external session each engine was to go on with.
+    #: The session of its CLI each engine was to go on with.
     sessions: list[str] = field(default_factory=list[str])
 
     def create(self, _harness_id: str, **ports: Any) -> _ScriptedRun:
         """Build the engine of one run in one worker."""
-        self.sessions.append(ports["external_session_id"])
+        self.sessions.append(ports["binding"].id)
         return _ScriptedRun(self, ports)
 
 
@@ -59,8 +59,8 @@ class _ScriptedRun:
             await self.ports["on_owner"](lease, "released")
 
     async def _work(self, opts: RunOptions) -> RunResult:
-        external_id = self.ports["external_session_id"] or str(uuid.uuid4())
-        await self.ports["on_binding"](external_id, {"harness_id": "claude"})
+        session = {"id": self.ports["binding"].id or str(uuid.uuid4()), "open": True}
+        await self.ports["on_binding"]({"session": session})
         state = opts.resume or {}
         said = str(state.get("said", ""))
         answered = said.count(".")

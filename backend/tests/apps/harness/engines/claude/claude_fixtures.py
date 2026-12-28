@@ -10,13 +10,6 @@ from pathlib import Path
 from typing import Any
 
 import claude_agent_sdk
-from claude_agent_sdk import project_key_for_directory
-from claude_agent_sdk.types import (
-    SessionKey,
-    SessionListSubkeysKey,
-    SessionStore,
-    SessionStoreEntry,
-)
 from typing_extensions import override
 
 from apps.harness.access.base import (
@@ -30,6 +23,7 @@ from apps.harness.engines.catalog import (
     CLAUDE_CODE_CLI_VERSION,
 )
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.apps.harness.support.local_guest import run_in_guest
 
 BUNDLED_CLAUDE = Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude"
 
@@ -92,18 +86,8 @@ class LocalProcessStream(WorkspaceByteStream):
 class FakeProcessStream(LocalProcessStream):
     """Workspace-byte-stream adapter for a local bundled Claude CLI process."""
 
-    def __init__(
-        self,
-        process: asyncio.subprocess.Process,
-        *,
-        guest_root: Path,
-        remote_config_dir: str,
-        local_config_dir: str,
-    ) -> None:
+    def __init__(self, process: asyncio.subprocess.Process) -> None:
         super().__init__(process)
-        self.guest_workspace = str(guest_root / "workspace").encode()
-        self.guest_config = local_config_dir.encode()
-        self.remote_config = remote_config_dir.encode()
         self.stderr = b""
         self.frames: list[dict[str, Any]] = []
         self._stderr = asyncio.create_task(self._drain_stderr())
@@ -118,55 +102,13 @@ class FakeProcessStream(LocalProcessStream):
         line = await self.process.stdout.readline()
         if not line:
             return b""
-        frame = json.loads(line)
-        self.frames.append(frame)
-        if frame.get("type") == "transcript_mirror":
-            path = str(frame.get("filePath") or "")
-            local = self.guest_config.decode()
-            if path.startswith(local + "/"):
-                frame["filePath"] = self.remote_config.decode() + path[len(local) :]
-        return json.dumps(frame, ensure_ascii=False).encode() + b"\n"
+        self.frames.append(json.loads(line))
+        return line
 
     @override
     async def aclose(self) -> None:
         await super().aclose()
         await self._stderr
-
-
-class FixtureSessionStore(SessionStore):
-    """In-memory transcript mirror used by real CLI fresh/resume tests."""
-
-    # Optional operations stay absent: the SDK detects the Protocol defaults.
-    list_sessions = SessionStore.list_sessions
-    list_session_summaries = SessionStore.list_session_summaries
-    delete = SessionStore.delete
-
-    def __init__(self) -> None:
-        self.entries: dict[tuple[str, str, str], list[SessionStoreEntry]] = {}
-        self.load_calls: list[tuple[str, str, str]] = []
-
-    @staticmethod
-    def _key(key: SessionKey) -> tuple[str, str, str]:
-        return (
-            str(key.get("project_key") or ""),
-            str(key.get("session_id") or ""),
-            str(key.get("subpath") or ""),
-        )
-
-    @override
-    async def append(self, key: SessionKey, entries: list[SessionStoreEntry]) -> None:
-        self.entries.setdefault(self._key(key), []).extend(entries)
-
-    @override
-    async def load(self, key: SessionKey) -> list[SessionStoreEntry] | None:
-        normalized = self._key(key)
-        self.load_calls.append(normalized)
-        entries = self.entries.get(normalized)
-        return list(entries) if entries is not None else None
-
-    @override
-    async def list_subkeys(self, key: SessionListSubkeysKey) -> list[str]:
-        return []
 
 
 class LocalSseWorkspaceAccessor(FakeAccessor):
@@ -176,11 +118,9 @@ class LocalSseWorkspaceAccessor(FakeAccessor):
         super().__init__(str(uuid.uuid4()))
         self.root = root
         self.base_env = dict(base_env)
-        self.commands: list[list[str]] = []
         self.opened: list[dict[str, Any]] = []
         self.lease_epoch = str(uuid.uuid4())
         self._files: dict[str, bytes] = {}
-        self.project_key = ""
         self._remote_files: dict[str, bytes] = {}
         self.managed_processes: list[dict[str, Any]] = []
 
@@ -205,27 +145,7 @@ class LocalSseWorkspaceAccessor(FakeAccessor):
         timeout: float | None = None,
     ) -> ExecResult:
         assert isinstance(command, list)
-        argv = [str(item) for item in command]
-        self.commands.append(argv)
-        if argv[:2] == ["mkdir", "-p"]:
-            self.guest_path(argv[2]).mkdir(parents=True, exist_ok=True)
-            return ExecResult(exit_code=0)
-        if len(argv) >= 5 and argv[:2] == ["python3", "-c"]:
-            return ExecResult(exit_code=self._safe_mkdir(argv[-2], argv[-1]))
-        raise AssertionError(f"Unexpected fixture command: {argv!r}")
-
-    def _safe_mkdir(self, root: str, path: str) -> int:
-        """Emulate the managed mkdir program: 2 outside root, 3 on a symlink."""
-        base, target = self.guest_path(root), self.guest_path(path)
-        if target != base and base not in target.parents:
-            return 2
-        for component in target.relative_to(base).parts:
-            base = base / component
-            if base.is_symlink():
-                return 3
-            base.mkdir(mode=0o700, parents=True, exist_ok=True)
-            base.chmod(0o700)
-        return 0
+        return await run_in_guest(self.guest_path("/workspace"), command)
 
     def real_path(self, path: str) -> Path:
         return self.guest_path(path)
@@ -347,15 +267,13 @@ class LocalSseWorkspaceAccessor(FakeAccessor):
             stderr=asyncio.subprocess.PIPE,
             limit=16 * 1024 * 1024,
         )
-        return FakeProcessStream(
-            process, guest_root=self.root, remote_config_dir="", local_config_dir=""
-        )
+        return FakeProcessStream(process)
 
     def _cli_env(self, env: dict[str, str] | None, workdir: str) -> dict[str, str]:
         """Return the local CLI environment for a guest launch environment."""
         remote_env = {**self.base_env, **(env or {})}
         remote_env["TMPDIR"] = str(self.root / "tmp")
-        # Mirror and restore retain the guest project key despite the local cwd.
+        # The transcript lies where that of a real workspace does.
         remote_env["CLAUDE_CODE_PROJECT_DIR_NAME"] = "-workspace"
         Path(remote_env["TMPDIR"]).mkdir(parents=True, exist_ok=True)
         guest_cwd = str(self.guest_path(workdir))
@@ -382,14 +300,9 @@ class LocalSseWorkspaceAccessor(FakeAccessor):
             else item
             for item in argv
         ]
-        guest_config = str(
-            {**self.base_env, **(env or {})}.get("CLAUDE_CONFIG_DIR") or ""
-        )
         remote_env = self._cli_env(env, workdir)
         cwd = self.guest_path(workdir)
         cwd.mkdir(parents=True, exist_ok=True)
-        if not self.project_key:
-            self.project_key = project_key_for_directory(str(cwd))
         self.opened.append(
             {
                 "argv": argv,
@@ -408,11 +321,5 @@ class LocalSseWorkspaceAccessor(FakeAccessor):
             stderr=asyncio.subprocess.PIPE,
             limit=16 * 1024 * 1024,
         )
-        stream = FakeProcessStream(
-            process,
-            guest_root=self.root,
-            remote_config_dir=guest_config,
-            local_config_dir=str(self.guest_path(guest_config)),
-        )
-        self.opened[-1]["stream"] = stream
+        stream = self.opened[-1]["stream"] = FakeProcessStream(process)
         return stream

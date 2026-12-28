@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import codecs
 import json
-import posixpath
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from typing import Any
 
@@ -23,7 +22,6 @@ from apps.harness.access.base import (
     WorkspaceAccessor,
     WorkspaceByteStream,
 )
-from apps.harness.access.guest import guest_of
 from apps.harness.access.process_launch import ProcessStreamLaunch
 
 log = structlog.get_logger(__name__)
@@ -117,7 +115,7 @@ class ClaudeWorkspaceTransport(Transport):
                     continue
                 if self.on_message is not None:
                     self.on_message(value)
-                yield self._workspace_paths(value)
+                yield value
             exit_code = await asyncio.wait_for(
                 stream.wait_closed(), timeout=self.CLOSE_TIMEOUT_S
             )
@@ -149,22 +147,6 @@ class ClaudeWorkspaceTransport(Transport):
         pending += decoder.decode(b"", final=True)
         if pending.strip():
             yield pending
-
-    def _workspace_paths(self, message: dict[str, Any]) -> dict[str, Any]:
-        r"""Give the SDK workspace paths where native guests report their own.
-
-        The SDK keys mirrored transcripts by ``filePath`` relative to the POSIX
-        ``CLAUDE_CONFIG_DIR/projects``; a native Windows CLI reports
-        ``C:\\workspace\\...`` there. Paths outside the workspace stay as
-        reported, so the SDK drops those frames.
-        """
-        path = message.get("filePath")
-        if message.get("type") != "transcript_mirror" or not isinstance(path, str):
-            return message
-        mapped = guest_of(self._accessor).to_workspace_path(path)
-        if mapped is None or mapped == path:
-            return message
-        return {**message, "filePath": posixpath.normpath(mapped)}
 
     @staticmethod
     def _parse_line(line: str) -> dict[str, Any] | None:

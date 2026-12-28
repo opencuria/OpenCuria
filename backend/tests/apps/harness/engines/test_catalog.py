@@ -1,4 +1,4 @@
-"""Tests for Claude model catalog validation and engine state storage."""
+"""Tests for Claude model catalog validation."""
 
 from __future__ import annotations
 
@@ -14,8 +14,6 @@ from apps.harness.engines.catalog import (
     normalize_claude_model,
     resolve_claude_sdk_model,
 )
-from apps.harness.models.sessions import HarnessSession
-from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 
 
 def test_claude_catalog_is_separate_and_constrained() -> None:
@@ -52,24 +50,3 @@ def test_claude_catalog_is_separate_and_constrained() -> None:
     for bad in ("", "ultra"):
         with pytest.raises(ValueError, match="Invalid Claude reasoning effort"):
             normalize_claude_effort(bad)
-
-
-def test_repo_validates_external_session_id_and_subpath(harness_workspace) -> None:
-    session = HarnessSession.objects.create(
-        workspace=harness_workspace,
-        organization_id=harness_workspace.organization_id,
-    )
-    with pytest.raises(ValueError, match="external_session_id"):
-        HarnessEngineRepository.append_transcript_entries(
-            session.id,
-            external_session_id="",
-            subpath="",
-            entries=[{"type": "message"}],
-        )
-    with pytest.raises(ValueError, match="subpath"):
-        HarnessEngineRepository.append_transcript_entries(
-            session.id,
-            external_session_id="external",
-            subpath="x" * 256,
-            entries=[{"type": "message"}],
-        )

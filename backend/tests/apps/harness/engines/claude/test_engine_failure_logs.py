@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.contracts.engine import EventNotStoredError
 from apps.harness.engines.claude import engine as claude_engine
 from apps.harness.engines.claude.engine import ClaudeEngine
@@ -73,7 +74,8 @@ async def test_an_unconfirmed_cleanup_after_a_run_error_is_logged_without_text(
 
     with rendered_logs() as logs:
         await engine._release_process(
-            claude_engine._RunProcess(), RuntimeError("run failed")
+            claude_engine._RunProcess(DesktopLease(engine.accessor, kind="agent")),
+            RuntimeError("run failed"),
         )
 
     logs.assert_secret_safe("claude_process_cleanup_unconfirmed")

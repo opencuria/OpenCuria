@@ -5,8 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Required, TypedDict, Unpack
 
-from claude_agent_sdk.types import SessionStore
-
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.contracts.engine import HarnessEngine
 from apps.harness.native.provider_steps import ModelBinding, ModelResolver
@@ -18,7 +16,6 @@ from apps.harness.tools.base import ToolRegistry
 from .claude.engine import ClaudeEngine, ClaudeSession
 from .codex.auth import AuthRefresh, CodexAuthConfiguration
 from .codex.engine import CodexEngine
-from .codex.session_store import CheckpointStore
 from .codex.turn import CodexSession
 from .shared.observers import (
     BindingCallback,
@@ -27,6 +24,7 @@ from .shared.observers import (
     EngineObservers,
     OwnerCallback,
 )
+from .shared.session import SessionBinding
 
 EngineFactory = Callable[..., HarnessEngine]
 
@@ -52,15 +50,15 @@ class NativeEngineOptions(_EngineOptions, total=False):
 
 
 class _ExternalEngineOptions(_EngineOptions, total=False):
-    """Options of the CLI engines that continue an external transcript."""
+    """Options of the engines that go on in a session of their own program."""
 
     #: Workspace the CLI runs in (required).
     accessor: Required[WorkspaceAccessor]
-    #: Transcript to continue; absent: "" (a new one).
-    external_session_id: str
+    #: The session to go on with; absent: none (a new one).
+    binding: SessionBinding
     #: Saved engine state; absent: None.
     engine_state: Mapping[str, object] | None
-    #: Receives the new transcript binding; absent: None.
+    #: Receives the engine state to save; absent: None.
     on_binding: BindingCallback | None
     #: Receives subagent events; absent: None.
     on_child_event: ChildEventCallback | None
@@ -77,8 +75,6 @@ class ClaudeEngineOptions(_ExternalEngineOptions, total=False):
 
     #: Credential environment of the CLI; absent or None: {}.
     auth_env: Mapping[str, str] | None
-    #: Transcript store; absent: None.
-    session_store: SessionStore | None
 
 
 class CodexEngineOptions(_ExternalEngineOptions, total=False):
@@ -88,8 +84,6 @@ class CodexEngineOptions(_ExternalEngineOptions, total=False):
     auth: Required[CodexAuthConfiguration]
     #: Refreshes rejected credentials; absent: None.
     refresh_auth: AuthRefresh | None
-    #: Checkpoint store; absent: None.
-    session_store: CheckpointStore | None
 
 
 def _observers(options: _ExternalEngineOptions) -> EngineObservers:
@@ -121,8 +115,7 @@ def _create_claude_engine(**options: Unpack[ClaudeEngineOptions]) -> HarnessEngi
         accessor=options["accessor"],
         session=ClaudeSession(
             auth_env=options.get("auth_env") or {},
-            external_session_id=options.get("external_session_id", ""),
-            session_store=options.get("session_store"),
+            binding=options.get("binding") or SessionBinding(),
             engine_state=options.get("engine_state"),
             effort=options.get("effort", "high"),
         ),
@@ -139,9 +132,8 @@ def _create_codex_engine(**options: Unpack[CodexEngineOptions]) -> HarnessEngine
         session=CodexSession(
             auth=options["auth"],
             refresh_auth=options.get("refresh_auth"),
-            external_session_id=options.get("external_session_id", ""),
+            binding=options.get("binding") or SessionBinding(),
             engine_state=options.get("engine_state"),
-            session_store=options.get("session_store"),
             effort=options.get("effort", "low"),
         ),
         observers=_observers(options),

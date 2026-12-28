@@ -42,9 +42,6 @@ MAX_SKILL_BODY_BYTES = 64 * 1024
 #: Bytes of all selected skill folders (SKILL.md and files) of one turn.
 MAX_SKILL_TREE_BYTES = 64 * 1024 * 1024
 MAX_MANAGED_FILE_BYTES = 64 * 1024 * 1024
-#: What the transcripts of a conversation and its subagents may take together to be
-#: restored. It keeps each of their files within the managed bound.
-MAX_RESTORED_TRANSCRIPT_BYTES = MAX_MANAGED_FILE_BYTES
 MAX_MANAGED_PROMPT_BYTES = 256 * 1024
 # ``engine_state`` key holding the CLI's cumulative cost after the last turn.
 CLI_TOTAL_COST_KEY = "cli_total_cost_usd"
@@ -255,10 +252,9 @@ class CliLaunch:
     effort: str
     permission_mode: str
     native_tools: list[str]
-    #: Transcript to resume ("" starts *fresh_session_id* instead).
-    external_session_id: str
-    fresh_session_id: str
-    has_session_store: bool
+    #: The session the CLI resumes, or begins under this id.
+    session: str
+    resumes: bool
     #: In-process MCP servers, by name.
     mcp_servers: tuple[str, ...]
     plugin_dir: str | None = None
@@ -462,14 +458,6 @@ class ClaudeRuntimeState:
         return {"mcpServers": {name: {"type": "sdk", "name": name} for name in servers}}
 
     @staticmethod
-    def valid_external_session_id(value: str) -> str:
-        """Require Claude external transcript identifiers to be UUIDs."""
-        try:
-            return str(uuid.UUID((value or "").strip()))
-        except (ValueError, AttributeError):
-            raise ValueError("Claude external session id must be a UUID") from None
-
-    @staticmethod
     def sdk_system_prompt() -> SystemPromptPreset:
         """Retain Claude Code's native preset while SDK applies its options."""
         return {"type": "preset", "preset": "claude_code", "snapshot": False}
@@ -481,17 +469,14 @@ class ClaudeRuntimeState:
         return {
             "permissions": {"deny": ["ExitPlanMode", "AskUserQuestion"]},
             "autoMemoryEnabled": False,
+            # The records of a chat stay as long as the chat, not for 30 days.
+            "cleanupPeriodDays": 36_500,
             "env": {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"},
         }
 
     def build_command(self, launch: CliLaunch) -> list[str]:
         """Build bounded CLI arguments while preserving the SDK's session mode."""
-        external_session_id = launch.external_session_id
-        session_id = (
-            self.valid_external_session_id(external_session_id)
-            if external_session_id
-            else ""
-        )
+        session = uuid.UUID(launch.session)
         argv = [
             launch.binary,
             "--output-format",
@@ -520,14 +505,11 @@ class ClaudeRuntimeState:
         argv.extend(["--tools", ",".join(launch.native_tools)])
         if launch.effort:
             argv.extend(["--effort", launch.effort])
-        if external_session_id:
+        if launch.resumes:
             # A call to continue with needs the hooks of the initialize request.
-            argv.extend([f"--resume={session_id}", "--await-initialize"])
+            argv.extend([f"--resume={session}", "--await-initialize"])
         else:
-            fresh_id = self.valid_external_session_id(launch.fresh_session_id)
-            argv.append(f"--session-id={fresh_id}")
-        if launch.has_session_store:
-            argv.append("--session-mirror")
+            argv.append(f"--session-id={session}")
         if launch.plugin_dir:
             argv.extend(["--plugin-dir", launch.plugin_dir])
         if launch.settings_path:

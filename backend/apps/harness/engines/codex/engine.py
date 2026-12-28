@@ -16,7 +16,9 @@ from apps.harness.access.guest import guest_of
 from apps.harness.agents.definitions import AgentDefinition, get_agent
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.contracts.engine import RunOptions, RunResult
-from apps.harness.contracts.handover import HANDOVER_FINISH
+from apps.harness.contracts.handover import HANDOVER_FINISH, HandoverFailedError
+from apps.harness.engines.shared.session import SessionRefusedError
+from apps.harness.engines.shared.session_files import SessionFiles
 from apps.harness.engines.shared.tasks import (
     cancel_current_task,
     finish_shielded,
@@ -29,11 +31,11 @@ from .app_server import CodexAppServer
 from .carry import open_turn
 from .catalog import CODEX_VERSION, codex_provider
 from .configuration import config_file, runtime_argv, runtime_settings
-from .continuation import NOTE_NAME, told
+from .continuation import NOTE_NAME
 from .departure import TurnDeparture
-from .engine_base import FORGOTTEN
 from .errors import BROKEN_OFF, NOT_BEGUN, CodexRecoveryError
 from .handover import CodexHandover
+from .home import THREADS, home_action
 from .media import user_input
 from .protocol import (
     CodexEventBufferError,
@@ -42,7 +44,7 @@ from .protocol import (
     CodexRPCError,
     Message,
 )
-from .session_store import ThreadCheckpoint, home_for, prepare_home, state_action
+from .skills import materialize_skills
 from .steers import SteerFeed
 from .tools import CodexToolPlan, plan_tools
 from .turn import TurnLaunch, TurnProcess, validated_binary
@@ -61,7 +63,7 @@ class CodexEngine(CodexHandover):
         mode: str = "build",
         opts: RunOptions | None = None,
     ) -> RunResult:
-        """Run one non-overlapping turn, preserving resumable checkpoint identity."""
+        """Run one turn at a time in the thread of the chat."""
         if self._running:
             raise RuntimeError("Codex engine already running")
         self._running = True
@@ -73,12 +75,11 @@ class CodexEngine(CodexHandover):
     async def _run(
         self, prompt: str, agent_name: str, model: str, mode: str, opts: RunOptions
     ) -> RunResult:
-        """Compose context, launch/resume, execute, and fence checkpoint cleanup."""
+        """Compose context, launch or resume, execute, and fence the cleanup."""
         provider = self._start_turn(prompt, get_agent(agent_name), model, mode, opts)
-        launch = await self._prepare_launch(prompt, provider)
         process = self._open_process()
         try:
-            result = process.result = await self._execute(launch, process)
+            result = process.result = await self._execute(prompt, provider, process)
         except BaseException as exc:
             process.error = exc
             await self._abort(exc, process)
@@ -86,7 +87,7 @@ class CodexEngine(CodexHandover):
         finally:
             try:
                 await finish_shielded(
-                    self._cleanup(launch, process),
+                    self._cleanup(process),
                     propagate_cancel=process.error is None,
                 )
             except BaseException:
@@ -113,12 +114,8 @@ class CodexEngine(CodexHandover):
         provider = codex_provider(model, self.engine_state)
         if provider != self.auth.provider_id:
             raise ValueError("Codex account and model provider mismatch")
-        if self._broke_off():
-            # Nobody knows how far its thread came: the chat begins a new one.
-            self.external_session_id = self.thread_id = ""
-            self.engine_state.update(FORGOTTEN)
         self._resumed = resumed = (
-            open_turn(opts.resume, self.external_session_id) if opts.resume else None
+            open_turn(opts.resume, self.session.id) if opts.resume else None
         )
         opts.once_approved = set(resumed.once_approved) if resumed else set()
         self.terminal = asyncio.Event()
@@ -129,17 +126,13 @@ class CodexEngine(CodexHandover):
         self.invoker.begin_turn(resumed.put_off if resumed else ())
         return provider
 
-    def _broke_off(self) -> bool:
-        """Return whether the last turn of the session ended without a checkpoint."""
-        return bool(self.engine_state.get("codex_dirty"))
-
     def _plan_tools(self) -> CodexToolPlan:
         """Plan the turn's dynamic and relayed tools and remember who owns calls."""
         plan = plan_tools(
             self.tools,
             self.invoker.schemas(),
             engine_state=self.engine_state,
-            resumed=bool(self.external_session_id),
+            resumed=bool(self.session.id),
             session_id=self.opts.session_id,
         )
         self.allowed = plan.allowed
@@ -162,9 +155,13 @@ class CodexEngine(CodexHandover):
         )
 
     async def _prepare_launch(self, prompt: str, provider: str) -> TurnLaunch:
-        """Build the turn's tools, settings, instructions, input and binary."""
+        """Find the thread; build the turn's tools, settings, input and binary."""
         opts = self.opts
-        home = home_for(opts.session_id)
+        await self.session.locate(
+            SessionFiles(self.accessor, THREADS, opts.session_id),
+            adopted=self._resumed is not None,
+        )
+        self.thread_id = self.session.id
         cwd = sanitize_exec_workdir(opts.cwd)
         guest = guest_of(self.accessor)
         # JSON-RPC payloads reach native Codex unconverted: send its own cwd.
@@ -190,7 +187,6 @@ class CodexEngine(CodexHandover):
         )
         return TurnLaunch(
             provider=provider,
-            home=home,
             cwd=cwd,
             native_cwd=native_cwd,
             plan=plan,
@@ -206,20 +202,17 @@ class CodexEngine(CodexHandover):
     async def _turn_input(self, prompt: str) -> list[dict[str, Any]]:
         """Return the prompt, or what the model did not read of an adopted turn."""
         opts, resumed = self.opts, self._resumed
-        if not self.external_session_id:
-            opts = replace(
-                opts, history=told(opts.history, broke_off=self._broke_off())
-            )
         self._image_history = list(opts.history)
         if resumed is not None:
             messages = [await self._message_input(entry) for entry in resumed.unread]
             return [part for message in messages for part in message]
         self._image_history.append(LLMMessage(role="user", content=prompt))
+        told = self.session.told(opts.history)
         return await user_input(
             prompt,
             accessor=self.accessor,
-            opts=opts,
-            include_history=not self.external_session_id,
+            opts=replace(opts, history=told) if told else opts,
+            include_history=bool(told),
         )
 
     def _open_process(self) -> TurnProcess:
@@ -237,15 +230,17 @@ class CodexEngine(CodexHandover):
         self.projector = self._create_projector()
         if self._resumed is not None:
             self.projector.children.update(self._resumed.subagents)
-        # Later snapshots are absolute thread totals: resumed history is the
-        # turn's usage baseline.
-        self.stream = self._create_stream(
-            self.engine_state.get("codex_usage_total") or {}
-        )
+        self.stream = self._create_stream()
         return process
 
-    async def _execute(self, launch: TurnLaunch, process: TurnProcess) -> RunResult:
+    async def _execute(
+        self, prompt: str, provider: str, process: TurnProcess
+    ) -> RunResult:
         """Launch or resume the thread, run one turn and return its result."""
+        # Nobody else works with the files of the chat from here on.
+        await process.lease.reserve()
+        await self._owner(process.lease, "reserved")
+        launch = await self._prepare_launch(prompt, provider)
         rpc = process.rpc = await self._launch(launch, process)
         await self._open_thread(launch, rpc)
         steers = process.steers = SteerFeed(
@@ -285,16 +280,13 @@ class CodexEngine(CodexHandover):
             params["additionalContext"] = {
                 NOTE_NAME: {"value": self._resumed.note, "kind": "application"}
             }
-        broke_off = self._broke_off()
-        if broke_off:
-            # A session never exchanges one thread for another.
-            await self._forget_thread(broke_off=True)
-        # From here on the thread is ahead of its checkpoint.
-        await self._bind(
-            provider_id=launch.provider,
-            codex_dirty=True,
-            codex_tools=launch.plan.fingerprint,
-            codex_dynamic_tools=launch.plan.thread_dynamic,
+        await self.session.begin(
+            self.thread_id,
+            {
+                "provider_id": launch.provider,
+                "codex_tools": launch.plan.fingerprint,
+                "codex_dynamic_tools": launch.plan.thread_dynamic,
+            },
         )
         self._begun = True
         try:
@@ -302,10 +294,7 @@ class CodexEngine(CodexHandover):
         except CodexRPCError:
             # Codex carried nothing out.
             self._begun = False
-            if self.external_session_id:
-                await self._bind(codex_dirty=False)
-            else:
-                await self._forget_thread(broke_off=broke_off)
+            await self.session.withdraw(self.engine_state)
             raise
         self.turn_id = response["turn"]["id"]
 
@@ -331,41 +320,38 @@ class CodexEngine(CodexHandover):
         return gate.leaving and self.status != "completed"
 
     async def _launch(self, launch: TurnLaunch, process: TurnProcess) -> CodexProtocol:
-        """Reserve the lease, prepare the managed home and start the app-server."""
-        lease = process.lease
-        await lease.reserve()
-        await self._owner(lease, "reserved")
-        await prepare_home(
-            self.accessor,
-            launch.home,
-            ThreadCheckpoint(
-                store=self.session_store,
-                external_id=self.external_session_id,
-                generation=self.engine_state.get("codex_generation"),
-            ),
-            self.opts.skills,
-            adopted=self._resumed is not None,
-        )
+        """Prepare the home and start the app-server.
+
+        A turn that goes on keeps the skills it began with.
+        """
+        home = self.session.home
+        if self._resumed is None:
+            await materialize_skills(self.accessor, home, self.opts.skills)
         launch.settings.update(
             await process.server.start_relays(
                 launch.plan, self._invoke_managed_mcp, launch.cwd
             )
         )
-        await state_action(
+        await home_action(
             self.accessor,
             "config",
-            launch.home,
+            home,
             base64.b64encode(config_file(launch.settings).encode()).decode(),
         )
         return await process.server.launch(
             runtime_argv(launch.binary, launch.settings),
             launch.cwd,
-            {"CODEX_HOME": launch.home, **self.auth.secret_env},
+            {"CODEX_HOME": home, **self.auth.secret_env},
             self.auth,
         )
 
     async def _open_thread(self, launch: TurnLaunch, rpc: CodexProtocol) -> None:
-        """Resume the bound thread or start a new one with its dynamic tools."""
+        """Resume the bound thread or start a new one with its dynamic tools.
+
+        Raises:
+            HandoverFailedError: When Codex refuses the thread of an adopted turn.
+            SessionRefusedError: When it refuses that of the chat.
+        """
         params: Message = {
             "model": launch.wire_model,
             "modelProvider": launch.provider_name,
@@ -376,10 +362,16 @@ class CodexEngine(CodexHandover):
             "developerInstructions": launch.instructions,
             "runtimeWorkspaceRoots": [launch.native_cwd],
         }
-        if self.external_session_id:
-            response = await rpc.request(
-                "thread/resume", {**params, "threadId": self.external_session_id}
-            )
+        if self.session.id:
+            # With its turns the answer holds every image of the chat in one line.
+            params |= {"threadId": self.session.id, "excludeTurns": True}
+            try:
+                response = await rpc.request("thread/resume", params)
+            except CodexRPCError as exc:
+                if self._resumed is not None:
+                    raise HandoverFailedError("Codex refused its thread") from exc
+                await self.session.forget(self.engine_state)
+                raise SessionRefusedError("Codex") from exc
         else:
             response = await rpc.request(
                 "thread/start",
@@ -426,60 +418,56 @@ class CodexEngine(CodexHandover):
             # Best effort while stopping: cleanup still fences the process tree.
             log.info("codex_interrupt_unconfirmed", exc_info=True, secret_safe=True)
 
-    async def _cleanup(self, launch: TurnLaunch, process: TurnProcess) -> None:
-        """Fence process death before taking and publishing a checkpoint."""
+    async def _cleanup(self, process: TurnProcess) -> None:
+        """Fence process death before the turn counts as over."""
         if process.departure:
             await process.departure.stop()
         if process.steers:
             await process.steers.abandon()
         if process.result and process.result.finish_reason == HANDOVER_FINISH:
-            await self._store_departed(launch, process)
+            await self._end_departed(process)
             return
-        # Capture protocol health before close deliberately marks it failed.
-        interrupted = self._interrupted_cleanly(process)
-        transport_error = await self._release(process)
+        # Closing marks the protocol as failed.
+        over = self._saw_the_end(process)
+        await self._release(process)
         error, callback_error = process.error, process.callback_error
         if callback_error and error is None:
             raise callback_error
-        if (error is None and process.result is not None) or (
-            interrupted and callback_error is None and transport_error is None
-        ):
-            await self._checkpoint(launch.home)
-            if error is None:
-                # A cancelled turn keeps its cancellation and invents no usage.
-                await self._send(self.stream.step_finish_event())
-        elif transport_error and error is None:
-            raise RuntimeError("Codex process cleanup unconfirmed")
+        if over and callback_error is None:
+            await self.session.settle()
+        if error is None:
+            # A cancelled turn keeps its cancellation and invents no usage.
+            await self._send(self.stream.step_finish_event())
 
-    def _interrupted_cleanly(self, process: TurnProcess) -> bool:
-        """Return whether a stopped turn was fully observed and may checkpoint.
+    def _saw_the_end(self, process: TurnProcess) -> bool:
+        """Return whether Codex reported how the turn ended, whatever way that was.
 
-        An uncertain RPC (including an in-flight steer) cannot certify a fully
-        observed turn, even if a terminal arrived earlier.
+        An uncertain RPC (including an in-flight steer) leaves something of an
+        unfinished turn open, even if its end was reported earlier.
         """
-        rpc = process.server.rpc
-        healthy = rpc is not None and rpc.failure is None and process.lease.healthy
+        if process.result is not None:
+            return True
+        rpc = process.rpc
         return (
-            isinstance(process.error, asyncio.CancelledError)
-            and self.terminal.is_set()
-            and self.status in {"interrupted", "completed"}
-            and healthy
+            self.terminal.is_set()
+            and rpc is not None
+            and rpc.failure is None
+            and process.lease.healthy
         )
 
-    async def _release(self, process: TurnProcess) -> Exception | None:
-        """Close the app-server and release the lease; return a transport error."""
+    async def _release(self, process: TurnProcess) -> None:
+        """Close the app-server and release the lease."""
         lease = process.lease
         process.callback_error = await self._owner_phase(lease, "closing")
-        transport_error = await process.server.close()
+        await process.server.close()
         # Runner release confirms all tree members dead even if EOF or
-        # stream close itself failed. No snapshot precedes this fence, and a
-        # runner that is slow or away for a moment must not cost the turn.
+        # stream close itself failed. A runner that is slow or away for a moment
+        # must not cost the turn.
         await insist(lease.aclose)
         released = await self._owner_phase(lease, "released")
         process.callback_error = process.callback_error or released
         await self.invoker.finish_abandoned()
         await self.projector.finish()
-        return transport_error
 
     async def _owner_phase(self, lease: DesktopLease, phase: str) -> Exception | None:
         """Publish an owner phase during teardown; return its failure, if any.

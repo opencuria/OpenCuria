@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
-import hashlib
 import json
 import os
-import shutil
 import signal
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
@@ -21,7 +18,6 @@ from aiohttp import web
 from typing_extensions import override
 
 from apps.harness.access.base import (
-    ExecResult,
     RunnerAccessorError,
     WorkspaceAccessor,
     WorkspaceByteStream,
@@ -34,10 +30,6 @@ from apps.harness.contracts.runs import NewSession
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
 from apps.harness.engines.codex.engine import CodexEngine
-from apps.harness.engines.codex.session_store import (
-    home_for,
-    validate_snapshot,
-)
 from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.engines.shared.observers import (
     BindingCallback,
@@ -45,6 +37,7 @@ from apps.harness.engines.shared.observers import (
     EmitCallback,
     EngineObservers,
 )
+from apps.harness.engines.shared.session import SessionBinding, read_binding
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
 from apps.harness.tools import default_tool_registry
@@ -52,6 +45,7 @@ from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.files import WriteTool
 from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.support.fakes import FakeAccessor
+from tests.apps.harness.support.local_guest import LocalGuest
 
 PINNED = Path(
     os.environ.get(
@@ -176,6 +170,10 @@ class ByteStream(WorkspaceByteStream):
                 members.append(int(status.parent.name))
         return members
 
+    def kill(self) -> None:
+        """End the program at once, in the middle of whatever it does."""
+        os.killpg(self.process.pid, signal.SIGKILL)
+
     @override
     async def aclose(self) -> None:
         """End the program and, like a guest, everything that it started.
@@ -194,43 +192,14 @@ class ByteStream(WorkspaceByteStream):
         await self.stderr
 
 
-def _snapshot_chunks(parent: Path, home: str) -> str:
-    """Rewrite snapshot chunks with the guest home; return their checksum line."""
-    chunks = sorted(
-        parent.glob("snapshot-*.part"),
-        key=lambda path: int(path.stem.split("-")[-1]),
-    )
-    record = json.loads(b"".join(chunk.read_bytes() for chunk in chunks))
-    record["home"] = home
-    data = json.dumps(record, separators=(",", ":")).encode()
-    for chunk in chunks:
-        chunk.unlink()
-    size = 4 * 1024 * 1024
-    for index, offset in enumerate(range(0, len(data), size)):
-        (parent / f"snapshot-{index}.part").write_bytes(data[offset : offset + size])
-    count = (len(data) + size - 1) // size
-    return hashlib.sha256(data).hexdigest() + ":" + str(count)
-
-
-class LocalAccessor(FakeAccessor):
+class LocalAccessor(LocalGuest):
     """The workspace as a local directory; processes run as local subprocesses."""
 
     def __init__(self, root: Path) -> None:
-        super().__init__()
-        self.root = root
+        super().__init__(root)
         self.streams: list[ByteStream] = []
         self.opened: list[list[str]] = []
         self.actions: list[str] = []
-        self.root.mkdir(parents=True)
-
-    def path(self, path: str) -> Path:
-        return (
-            self.root / path.removeprefix("/workspace/")
-            if path.startswith("/workspace/")
-            else self.root
-            if path == "/workspace"
-            else Path(path)
-        )
 
     @override
     async def read_file(self, path: str, max_size: int | None = None) -> FileContent:
@@ -256,38 +225,6 @@ class LocalAccessor(FakeAccessor):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(content)
         p.chmod(mode)
-
-    @override
-    async def exec_wait(
-        self,
-        command: list[str] | str,
-        workdir: str = "/workspace",
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-    ) -> ExecResult:
-        assert isinstance(command, list)
-        # Local fixture emulates guest absolute path, preserving it in snapshots.
-        argv = [x.replace("/workspace", str(self.root)) for x in command]
-        if command[0] == "python3" and "restore" in command:
-            home = self.path(command[5])
-            target = home.parent / "restore.json"
-            data = json.loads(target.read_bytes())
-            data["home"] = str(home)
-            target.write_text(json.dumps(data))
-        process = await asyncio.create_subprocess_exec(
-            *argv,
-            cwd=self.root,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        out, err = await process.communicate()
-        assert process.returncode == 0, err.decode()
-        stdout = out.replace(str(self.root).encode(), b"/workspace").decode()
-        if command[0] == "python3" and "snapshot" in command:
-            stdout = _snapshot_chunks(self.path(command[-1]).parent, command[-1])
-        return ExecResult(
-            exit_code=process.returncode, stdout=stdout, stderr=err.decode()
-        )
 
     @override
     async def ensure_runtime_artifact(
@@ -364,29 +301,6 @@ class LocalAccessor(FakeAccessor):
         return {"ok": True, "epoch": "test", "lease_state": "reserved"}
 
 
-class MemoryStore:
-    """An in-memory checkpoint store with the production validation."""
-
-    def __init__(self, *, fail_save: bool = False) -> None:
-        self.entry: dict[str, Any] = {}
-        self.fail_save = fail_save
-
-    async def save(
-        self, external_id: str, generation: str, snapshot: dict[str, Any]
-    ) -> None:
-        if self.fail_save:
-            raise RuntimeError("Checkpoint storage unavailable")
-        self.entry = {
-            "uuid": generation,
-            "generation": generation,
-            "snapshot": snapshot,
-        }
-
-    async def load(self, external_id: str, home: str) -> dict[str, Any]:
-        validate_snapshot(self.entry["snapshot"], home)
-        return self.entry
-
-
 class FixtureOptions(TypedDict, total=False):
     """What one pinned-runtime fixture run does (all optional)."""
 
@@ -401,7 +315,6 @@ class FixtureOptions(TypedDict, total=False):
     evaluator: PermissionEvaluator | None
     resume: bool
     resume_modes: Sequence[tuple[str, str]]
-    fail_checkpoint: bool
     fixture_files: dict[str, bytes]
     skills: Sequence[SkillPackage]
     #: Skills of the first prompt; resumed prompts select none.
@@ -525,11 +438,9 @@ class _FixtureRun:
     def __init__(self, accessor: LocalAccessor, port: int, options: FixtureOptions):
         self.accessor = accessor
         self.options = options
-        self.store = MemoryStore(fail_save=options.get("fail_checkpoint", False))
         self.state: dict[str, Any] = {}
         self.events: list[dict[str, Any]] = []
         self.permissions: list[dict[str, Any]] = []
-        self.external = ""
         self.cancel_on_native = False
         self.owner: asyncio.Task[RunResult] | None = None
         self.session = str(uuid.uuid4())
@@ -540,9 +451,8 @@ class _FixtureRun:
             base_url=f"http://127.0.0.1:{port}/v1",
         )
 
-    async def binding(self, external_id: str, metadata: dict[str, Any]) -> None:
-        self.external = external_id
-        self.state.update(metadata)
+    async def binding(self, state: dict[str, Any]) -> None:
+        self.state = state
 
     async def emit(self, event: dict[str, Any]) -> None:
         self.events.append(event)
@@ -564,8 +474,7 @@ class _FixtureRun:
             self.accessor,
             session=CodexSession(
                 auth=self.auth,
-                session_store=self.store,
-                external_session_id=self.external if resumed else "",
+                binding=read_binding(self.state, "") if resumed else SessionBinding(),
                 engine_state=self.state if resumed else None,
             ),
             emit=self.emit,
@@ -608,31 +517,27 @@ class _FixtureRun:
         engine, owner = self._start()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(owner, 35)
-        self._assert_cancelled_checkpoint(engine)
+        self._assert_cancelled(engine)
 
     def resumes(self) -> Sequence[tuple[str, str]]:
-        """Return the (agent, mode) of every cold resume after the first run."""
+        """Return the (agent, mode) of every resume after the first run."""
         if self.options.get("resume"):
             return [
                 (self.options.get("agent", "build"), self.options.get("mode", "build"))
             ]
         return self.options.get("resume_modes", ())
 
-    def _assert_cancelled_checkpoint(self, engine: CodexEngine) -> None:
+    def _assert_cancelled(self, engine: CodexEngine) -> None:
         # The owner lease was released: every Codex process tree is gone.
         assert all(s.process.returncode is not None for s in self.accessor.streams)
         confirmed = engine.terminal.is_set() and engine.status in {
             "interrupted",
             "completed",
         }
-        checkpointed = confirmed and not self.options.get("fail_checkpoint", False)
-        assert self.state["codex_dirty"] is not checkpointed
-        assert bool(self.store.entry) is checkpointed
-        assert engine.engine_state["codex_dirty"] == self.state["codex_dirty"]
+        assert self.state["session"]["open"] is not confirmed
         assert not any(e["type"] == "step_finish" for e in self.events)
 
     async def resume(self, agent: str, mode: str) -> RunResult:
-        shutil.rmtree(self.accessor.path(home_for(self.session)))
         engine = self.engine(extension_registry(), resumed=True)
         history = [
             *self.options.get("history", []),
@@ -747,21 +652,6 @@ def auth(provider="chatgpt", connection=None):
             "api_key": "local-fake-only",
         },
     )
-
-
-def snapshot(session: object) -> dict[str, Any]:
-    data = b'{"type":"session_meta"}\n'
-    return {
-        "version": 1,
-        "home": home_for(str(session)),
-        "files": [
-            {
-                "path": "sessions/2026/10/20/rollout-example.jsonl",
-                "data": base64.b64encode(data).decode(),
-                "sha256": hashlib.sha256(data).hexdigest(),
-            }
-        ],
-    }
 
 
 def create_codex_session(data, **kwargs):

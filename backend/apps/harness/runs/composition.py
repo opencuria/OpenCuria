@@ -42,6 +42,7 @@ from apps.harness.runs.state import RunRegistry
 from apps.harness.runs.steering import SteeringPorts, SteeringService
 from apps.harness.runs.timeline import RunTimeline
 from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.engine_folders import EngineFolders
 from apps.harness.sessions.events import ConversationEvents
 from apps.harness.sessions.history import ProviderHistoryService
 from apps.harness.sessions.lifecycle import SessionLifecycle, SessionLifecyclePorts
@@ -399,9 +400,15 @@ class HarnessCollaborators:
                 sessions=s.sessions,
                 skills=s.skills,
                 start_run=s.start_run,
+                sweep_engine_folders=self.engine_folders().sweep,
                 workspace_admission=s.workspace_admission,
             )
         )
+
+    def engine_folders(self) -> EngineFolders:
+        """Cleanup of what external engines keep of deleted chats."""
+        s = self._service
+        return EngineFolders(s.sessions, s.accessor_factory, s.spawn_background)
 
     def steering(self) -> SteeringService:
         """Live steers queued into running turns."""
@@ -576,6 +583,7 @@ class HarnessCollaborators:
             provider_turn_revocation_message=providers.revocation_message,
             run_subagent_tool=s.run_subagent_tool,
             settle_stream=s.timeline.settle_stream,
+            sweep_engine_folders=self.engine_folders().sweep,
             user_abort_requested=s.user_abort_requested,
             interactions=s.interactions,
             messages=s.messages,

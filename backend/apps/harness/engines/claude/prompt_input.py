@@ -46,6 +46,7 @@ class ClaudePromptInput(ClaudeEngineBase):
         A turn that goes on from another worker has its prompt already; only
         the steers the CLI there had not read yet are sent again.
         """
+        await self._bound.wait()
         if self._resumed is None:
             yield _user_message(await self._prompt_with_history(prompt))
         else:
@@ -80,25 +81,24 @@ class ClaudePromptInput(ClaudeEngineBase):
         yield _user_message(content, uuid=item.uuid, priority="next")
 
     async def _prompt_with_history(self, prompt: str) -> str | list[dict[str, Any]]:
-        """Hydrate current prompt and non-resumed history into Claude blocks."""
+        """Hydrate the prompt and what the session has to hear of the chat."""
         options = self._options
+        history = options.history if options is not None else []
+        told = self.session.told(history)
         skills = options.message_skills if options is not None else NO_MESSAGE_SKILLS
         context = await deliver_message_skills(self.accessor, skills)
         content = await build_user_content(
             LLMMessage(role="user", content=prompt, skill_context=context),
             accessor=self.accessor,
-            history=options.history if options is not None else None,
-            include_history=not bool(self.external_session_id),
+            history=told or history,
+            include_history=bool(told),
             authorize_read=(
                 options.authorize_file_read
                 if options is not None and options.authorize_file_read is not None
                 else self._authorize_media_read
             ),
         )
-        self._image_history = [
-            *(options.history if options is not None else []),
-            LLMMessage(role="user", content=prompt),
-        ]
+        self._image_history = [*history, LLMMessage(role="user", content=prompt)]
         return content
 
     async def _steer_content(self, entry: SteerEntry) -> str | list[dict[str, Any]]:

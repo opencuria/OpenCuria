@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any, NotRequired, TypedDict, Unpack
 
@@ -26,7 +26,7 @@ from apps.harness.models.sessions import (
     HarnessSessionStatus,
 )
 from apps.harness.permissions.models import PermissionRequest
-from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+from apps.harness.repositories.engine_turns import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from common.workspace_sharing import chat_recipient
 from common.write_fence import fenced_write, hold_write_fence
@@ -63,8 +63,6 @@ class ForkFields(TypedDict):
     harness_id: NotRequired[str]
     #: Creator; absent: None.
     created_by_id: NotRequired[int | None]
-    #: External engine transcript id; absent: "".
-    external_session_id: NotRequired[str]
     #: External engine state; absent or None: {}.
     engine_state: NotRequired[dict[str, Any] | None]
 
@@ -90,7 +88,6 @@ def _session_columns(fields: ForkFields) -> dict[str, object]:
         "reasoning_effort": fields.get("reasoning_effort") or "",
         "harness_id": (fields.get("harness_id") or "native").strip(),
         "created_by_id": fields.get("created_by_id"),
-        "external_session_id": (fields.get("external_session_id") or "").strip(),
         "engine_state": dict(fields.get("engine_state") or {}),
         "last_message_at": timezone.now(),
     }
@@ -273,6 +270,16 @@ class HarnessSessionRepository:
             seen.update(level)
             ids.extend(level)
         return ids
+
+    @staticmethod
+    def existing_ids(
+        workspace_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> set[uuid.UUID]:
+        """Return which of *session_ids* the workspace still has."""
+        chats = HarnessSession.objects.filter(
+            workspace_id=workspace_id, id__in=session_ids
+        )
+        return set(chats.values_list("id", flat=True))
 
     @staticmethod
     def list_by_ids(session_ids: list[uuid.UUID]) -> list[HarnessSession]:
@@ -494,7 +501,7 @@ class HarnessSessionRepository:
                 "updated_at": now,
             }
             if session.harness_id != "native":
-                HarnessEngineRepository.clear_transcript(session.id)
+                HarnessEngineRepository.drop_session_copies(session.id)
                 updates.update(
                     external_session_id="", engine_state=dict(options.engine_state)
                 )

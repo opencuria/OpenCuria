@@ -1,9 +1,8 @@
 """Keep tool media bytes in the workspace and only path references at rest.
 
 Tool images and PDFs are written once, content-addressed, below
-``TOOL_MEDIA_DIR``. Persisted parts, engine transcripts and checkpoints keep a
-path reference or a short notice instead of base64, so conversation storage
-stays small and restores stay within their limits.
+``TOOL_MEDIA_DIR``. Persisted parts keep a path reference or a short notice
+instead of base64, so conversation storage stays small.
 """
 
 from __future__ import annotations
@@ -32,12 +31,6 @@ log = structlog.get_logger(__name__)
 
 #: Workspace directory holding content-addressed tool images and PDFs.
 TOOL_MEDIA_DIR = f"{HARNESS_WORKSPACE_ROOT}/.opencuria/tool-media"
-
-#: Replaces inline media in stored engine transcripts and checkpoints.
-OMITTED_MEDIA_NOTICE = (
-    "[Media omitted from stored history. Read the file again or capture a new "
-    "screenshot if you need to see it.]"
-)
 
 _EXTENSIONS = {
     "image/png": "png",

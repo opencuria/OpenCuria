@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
@@ -30,6 +31,7 @@ from apps.harness.engines.external_runtime import (
     prepare_external_runtime,
 )
 from apps.harness.engines.runs import RunOwnership
+from apps.harness.engines.shared.session import SessionBinding, read_binding
 from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client import runtime as mcp_runtime_module
 from apps.harness.mcp_client.reload import PluginReloader
@@ -39,11 +41,7 @@ from apps.harness.models.sessions import HarnessSession, HarnessSessionStatus
 from apps.harness.permissions.service import PermissionService
 from apps.harness.plugin_setup import settle_setups
 from apps.harness.providers.base import Usage
-from apps.harness.repositories.engine_transcripts import (
-    ExternalBinding,
-    HarnessEngineRepository,
-    TurnOutcome,
-)
+from apps.harness.repositories.engine_turns import HarnessEngineRepository, TurnOutcome
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.runs.departure import RunDeparture, RunRecordings
 from apps.harness.runs.run_tree import TreeBrokenError
@@ -101,6 +99,8 @@ class ExternalExecutionPorts:
     provider_turn_revocation_message: Callable[..., Any]
     run_subagent_tool: Callable[..., Any]
     settle_stream: Callable[[HarnessSession], Awaitable[None]]
+    #: Removes what engines keep of deleted chats in a workspace.
+    sweep_engine_folders: Callable[[uuid.UUID], None]
     user_abort_requested: Callable[..., Any]
     interactions: InteractionService
     messages: type[HarnessMessageRepository]
@@ -268,7 +268,6 @@ class _ExternalRun:
             session=self.session,
             organization_id=self.organization_id,
             context=self.context,
-            ownership=ownership,
             ensure_current=self.ensure_current,
         )
         self.runtime = runtime
@@ -384,9 +383,8 @@ class _ExternalRun:
             accessor=accessor,
             emit=self._emit,
             **runtime.engine_options,
-            external_session_id=self.session.external_session_id or "",
+            binding=self._binding(),
             engine_state=dict(self.session.engine_state or {}),
-            session_store=runtime.session_store,
             on_binding=self._on_binding,
             on_child_event=self._on_child_event,
             on_owner=self._on_owner,
@@ -468,16 +466,12 @@ class _ExternalRun:
         # Streamed text needs an owner that may still write.
         await self.ports.settle_stream(self.session)
         if self.engine_id == "codex":
-            # Checkpoint persistence follows runner-confirmed shutdown.
+            # Its last events follow once the runner confirmed the shutdown.
             # Preserve this owner's finalization authority, not tool use.
             self.context["engine_closing"] = True
         self._unconfirm_cleanup()
         if not await ownership.begin_close():
             raise ConflictError(f"{self.label} runner lease ownership was superseded")
-        if self.engine_id == "codex" and (
-            await self.ports.provider_turn_revocation_message(self.session)
-        ):
-            raise ConflictError("Codex checkpoint authorization was revoked")
 
     async def _owner_released(self, _owner: dict[str, str]) -> None:
         self.cleanup_confirmed = True
@@ -487,33 +481,32 @@ class _ExternalRun:
         self.cleanup_confirmed = False
         self.context["cleanup_confirmed"] = False
 
-    async def _on_binding(self, external_id: str, metadata: dict[str, Any]) -> None:
-        if (
-            self.engine_id == "codex"
-            and metadata.get("codex_dirty") is False
-            and (await self.ports.provider_turn_revocation_message(self.session))
-        ):
-            raise ConflictError("Codex checkpoint authorization was revoked")
+    def _binding(self) -> SessionBinding:
+        session = self.session
+        return read_binding(session.engine_state or {}, session.external_session_id)
+
+    async def _on_binding(self, engine_state: dict[str, Any]) -> None:
+        """Store the engine state of the chat, which names the engine's session."""
         ownership = self._owner()
-        bound = await outlast_outage_sync(
+        before = self._binding()
+        stored = await outlast_outage_sync(
             partial(
-                HarnessEngineRepository.bind_external_session_if_owner,
+                HarnessEngineRepository.store_engine_state_if_owner,
                 ownership.run_id,
                 ownership.owner_token,
                 self.session.id,
-                ExternalBinding(external_id, dict(metadata or {})),
+                engine_state,
                 codex_provider=codex_provider,
             )
         )
-        if not bound:
+        if not stored:
             raise ConflictError(
                 f"{self.label} session binding ownership was superseded"
             )
-        self.session.external_session_id = external_id
-        self.session.engine_state = {
-            **(self.session.engine_state or {}),
-            **(metadata or {}),
-        }
+        self.session.external_session_id = ""
+        self.session.engine_state = engine_state
+        if self._binding().id not in ("", before.id):
+            self.ports.sweep_engine_folders(self.session.workspace_id)
 
     async def _emit(self, event: dict[str, Any]) -> None:
         # Text is checked when it is stored: several deltas share one write.

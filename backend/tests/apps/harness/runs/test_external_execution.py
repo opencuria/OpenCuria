@@ -14,13 +14,13 @@ from structlog.testing import capture_logs
 
 from apps.harness.access.base import RunnerAccessorError, RuntimeArtifactDamagedError
 from apps.harness.contracts.handover import HandoverFailedError
-from apps.harness.engines.claude.errors import ClaudeTranscriptError
-from apps.harness.engines.claude.session_store import HarnessClaudeSessionStore
 from apps.harness.engines.connections import AuthConfiguration
 from apps.harness.engines.external_runtime import ExternalRuntime
+from apps.harness.engines.shared.session import SessionRefusedError
 from apps.harness.mcp_client.runtime import McpRuntime
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.repositories.engine_turns import HarnessEngineRepository
 from apps.harness.repositories.run_handover import RunHandoverRepository
 from apps.harness.runs import external_execution
 from apps.harness.runs.external_execution import (
@@ -62,9 +62,6 @@ def _ports(**overrides: Any) -> ExternalExecutionPorts:
 def _runtime() -> ExternalRuntime:
     runtime = ExternalRuntime(
         auth=AuthConfiguration(auth_type="oauth", token=SECRET),
-        session_store=HarnessClaudeSessionStore(
-            session_id=uuid.uuid4(), external_session_id="", project_key=""
-        ),
         default_model="sonnet",
         engine_options={},
     )
@@ -183,15 +180,14 @@ async def test_public_recovery_errors_are_kept_for_the_chat(
     monkeypatch.setattr(
         external_execution._ExternalRun,
         "run",
-        _failing_engine(ClaudeTranscriptError("Fork the conversation")),
+        _failing_engine(SessionRefusedError("Codex")),
     )
 
     with capture_logs():
         await _execute(_ports())
 
     [(public, recovery)] = seen
-    assert public == recovery
-    assert "Fork the conversation" in public
+    assert public == recovery == str(SessionRefusedError("Codex"))
 
 
 @pytest.mark.parametrize(
@@ -307,6 +303,35 @@ async def test_streamed_text_is_checked_at_its_write_not_per_token() -> None:
     assert ownership.is_current_owner.await_count == 2
 
 
+async def test_folders_are_swept_when_another_session_begins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What the workspace lacked access to when a chat was deleted goes then."""
+    store = Mock(return_value=True)
+    monkeypatch.setattr(HarnessEngineRepository, "store_engine_state_if_owner", store)
+    sweep = Mock()
+    run = _owned_run(_ports(sweep_engine_folders=sweep), AsyncMock())
+    first, second = ({"id": str(uuid.uuid4()), "open": True} for _ in range(2))
+
+    await run._on_binding({"session": first})
+    await run._on_binding({"session": {**first, "open": False}})
+    await run._on_binding({})
+    sweep.assert_called_once_with(run.session.workspace_id)
+    await run._on_binding({"session": second})
+    assert sweep.call_count == 2
+
+
+async def test_a_run_that_lost_its_chat_binds_no_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = Mock(return_value=False)
+    monkeypatch.setattr(HarnessEngineRepository, "store_engine_state_if_owner", store)
+    run = _owned_run(_ports(), AsyncMock())
+    with pytest.raises(ConflictError, match="superseded"):
+        await run._on_binding({"session": {"id": "s", "open": True}})
+    assert run.session.engine_state == {}
+
+
 async def test_buffered_text_is_stored_before_the_run_gives_up_its_writes() -> None:
     """Closing fences the run's writes, so its last text must come first."""
     order: list[str] = []
@@ -360,7 +385,8 @@ def _idle_events(worker: Worker, chat: HarnessSession) -> int:
 async def test_an_external_run_goes_on_in_the_next_worker(office: Office) -> None:
     script = employ(office, "which?", "and then?")
     old, chat, first = await _asked(office)
-    session = (await HarnessSession.objects.aget(id=chat.id)).external_session_id
+    stored = await HarnessSession.objects.aget(id=chat.id)
+    session = stored.engine_state["session"]["id"]
     new = await office.open()
     await old.send_away()
 

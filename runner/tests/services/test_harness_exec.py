@@ -245,9 +245,11 @@ async def test_real_wrapper_preserves_large_streams_and_exit(
 
 
 async def test_the_guest_keeps_a_result_until_it_is_settled(
-    service: HarnessExecService, tmp_path: Path
+    service: HarnessExecService, runtime: ManagedProcessRuntime, tmp_path: Path
 ) -> None:
     await service.exec_harness_command(WORKSPACE, _command("echo hello", tmp_path))
+    await service.detach()
+    service = _service_of_a_new_process(tmp_path, runtime)
     [record] = await service.adopt_commands()
     assert (record.request_id, record.ending) == ("r1", False)
     resumed = await service.resume_command(WORKSPACE, record)
@@ -424,6 +426,7 @@ async def test_a_command_without_its_broker_is_over(
     """What it did stays unknown, and nothing of it runs on."""
     command = _command("echo $$ > started; sleep 600", tmp_path)
     running = asyncio.create_task(service.exec_harness_command(WORKSPACE, command))
+    await eventually(lambda: "r1" in service._running)
     await eventually((tmp_path / "started").exists)
     kill(pid_of(Path(guest_control_path("command:r1"))))
 

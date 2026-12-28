@@ -89,3 +89,10 @@ removed_in = "2.0"
 boundary = "backend-mobile"
 replaced_in = "1.0"
 removed_in = "2.0"
+
+# Sessions of Claude Code and Codex that a column of the chat names, that were copied
+# into rows, and that Claude Code kept in a folder of its own for each resume.
+[legacy.engine-session-copies]
+boundary = "stored-data"
+replaced_in = "1.0"
+removed_in = "2.0"

@@ -15,7 +15,6 @@ from apps.harness.models.engine_runs import HarnessRun
 from apps.harness.models.sessions import HarnessPart
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.repositories.commands import SteeringSnapshotRepository
-from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from apps.harness.repositories.interactions import QuestionRequestRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
@@ -175,21 +174,6 @@ def _permission_answer(turn: Turn) -> object:
 @_write
 def _question(turn: Turn) -> object:
     return QuestionRequestRepository.create(**turn.question_fields())
-
-
-@_write
-def _transcript(turn: Turn) -> object:
-    return HarnessEngineRepository.append_transcript_entries(
-        turn.session.id,
-        external_session_id="ext-1",
-        subpath="",
-        entries=[{"uuid": str(uuid.uuid4()), "type": "user"}],
-    )
-
-
-@_write
-def _transcript_reset(turn: Turn) -> object:
-    return HarnessEngineRepository.clear_transcript(turn.session.id)
 
 
 @_write

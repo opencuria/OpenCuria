@@ -18,14 +18,12 @@ from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkil
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.claude.engine import ClaudeEngine, ClaudeSession
 from apps.harness.engines.shared.observers import EngineObservers
+from apps.harness.engines.shared.session import SessionBinding, read_binding
 from apps.harness.json_types import JsonObject
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
 from apps.harness.tools.base import ToolRegistry
-from tests.apps.harness.engines.claude.claude_fixtures import (
-    FixtureSessionStore,
-    LocalSseWorkspaceAccessor,
-)
+from tests.apps.harness.engines.claude.claude_fixtures import LocalSseWorkspaceAccessor
 
 
 def sse(event_type: str, payload: dict[str, Any]) -> bytes:
@@ -129,11 +127,13 @@ class CliFixtureOptions(TypedDict, total=False):
     evaluator: PermissionEvaluator | None
     mode: str
     prompt: str
-    store: FixtureSessionStore
     session_id: str
-    external_session_id: str
     #: What earlier turns stored about the conversation.
     engine_state: dict[str, Any]
+    #: Collects what this run stores about it, even if it fails.
+    states: list[dict[str, Any]]
+    #: Collects the processes of the CLI with how they were started.
+    opened: list[dict[str, Any]]
     cwd: str
     fixture_files: dict[str, bytes]
     permission_response: str
@@ -166,8 +166,14 @@ class CliRun(NamedTuple):
     #: Model requests the CLI sent to the local endpoint.
     requests: list[dict[str, Any]]
     permissions: list[dict[str, Any]]
-    store: FixtureSessionStore
+    #: What the run stored about the conversation, in order.
+    states: list[dict[str, Any]]
     accessor: LocalSseWorkspaceAccessor
+
+    @property
+    def binding(self) -> SessionBinding:
+        """The session the chat goes on with after the run."""
+        return read_binding(self.states[-1], "")
 
 
 class FakeAnthropic:
@@ -229,6 +235,10 @@ class _CliObservers:
         self.emitted: list[dict[str, Any]] = []
         self.questions: list[str] = []
         self.permissions: list[dict[str, Any]] = []
+        self.states = options.get("states", [])
+
+    async def on_binding(self, engine_state: dict[str, Any]) -> None:
+        self.states.append(engine_state)
 
     async def emit(self, event: dict[str, Any]) -> None:
         self.emitted.append(event)
@@ -260,7 +270,7 @@ async def _pinned_cli_artifact(*_args: object) -> dict[str, Any]:
 
 
 def _cli_workspace(
-    tmp_path: Path, port: int, files: dict[str, bytes]
+    tmp_path: Path, port: int, options: CliFixtureOptions
 ) -> LocalSseWorkspaceAccessor:
     """Return the fixture workspace with its CLI environment and files."""
     (tmp_path / "workspace").mkdir(parents=True, exist_ok=True)
@@ -269,12 +279,12 @@ def _cli_workspace(
         {
             "HOME": str(tmp_path),
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "CLAUDE_CONFIG_DIR": f"/workspace/.opencuria/harness/claude/{uuid.uuid4()}/config",
             "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}",
             "MCP_TIMEOUT": "20000",
         },
     )
-    for relative, content in files.items():
+    accessor.opened = options.get("opened", [])
+    for relative, content in options.get("fixture_files", {}).items():
         target = accessor.guest_path(f"/workspace/{relative}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
@@ -293,21 +303,21 @@ async def run_local_cli_fixture(
     """Run the actual pinned SDK CLI against an in-process local SSE endpoint."""
     model = FakeAnthropic(tool_name, tool_arguments, options)
     server, port = await model.serve()
-    accessor = _cli_workspace(tmp_path, port, options.get("fixture_files", {}))
+    accessor = _cli_workspace(tmp_path, port, options)
     observers = _CliObservers(options)
-    store = options.get("store") or FixtureSessionStore()
     engine = ClaudeEngine(
         tools=tools,
         accessor=accessor,
         observers=EngineObservers(
-            emit=observers.emit, on_child_event=observers.on_child_event
+            emit=observers.emit,
+            on_child_event=observers.on_child_event,
+            on_binding=observers.on_binding,
         ),
         evaluator=options.get("evaluator"),
         session=ClaudeSession(
             auth_env={"ANTHROPIC_API_KEY": "sk-ant-test-fixture-only"},
-            external_session_id=options.get("external_session_id", ""),
+            binding=read_binding(options.get("engine_state", {}), ""),
             engine_state=options.get("engine_state"),
-            session_store=store,
             effort=options.get("effort", "high"),
             artifact_ensurer=_pinned_cli_artifact,
         ),
@@ -345,7 +355,7 @@ async def run_local_cli_fixture(
         observers.questions,
         model.requests,
         observers.permissions,
-        store,
+        observers.states,
         accessor,
     )
 

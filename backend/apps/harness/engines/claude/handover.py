@@ -16,7 +16,7 @@ from claude_agent_sdk import ClaudeSDKClient, ResultMessage
 from typing_extensions import override
 
 from apps.harness.contracts.handover import SKIPPED_CALL_OUTPUT, HandoverFailedError
-from apps.harness.json_types import JsonObject, dict_items
+from apps.harness.json_types import JsonObject
 from apps.harness.providers.base import Usage
 from apps.harness.redaction import redact_text
 
@@ -28,17 +28,9 @@ from .deferred_calls import (
 )
 from .engine_base import ClaudeEngineBase
 from .events import QueuedCall, SentMessage, StepState
-from .runtime_state import MAX_RESTORED_TRANSCRIPT_BYTES
 from .sdk_internals import cancel_queued_message
-from .transcript import is_complete, json_line
-from .transcript_media import strip_transcript_media
 
 log = structlog.get_logger(__name__)
-
-#: Up to this size of its transcripts a turn moves. The rest of what can be restored
-#: is for what the CLI has yet to report: it does so some time after it wrote an
-#: entry, and the calls it puts off add more.
-MAX_MOVED_TRANSCRIPT_BYTES = MAX_RESTORED_TRANSCRIPT_BYTES - 4 * 1024 * 1024
 
 #: States of a user message the model has or gets with the next result.
 _TAKEN = frozenset({"started", "completed"})
@@ -54,9 +46,7 @@ class ClaudeHandover(ClaudeEngineBase):
     def _observe_frame(self, frame: Mapping[str, Any]) -> None:
         """Read a line of the CLI before the SDK acts on it."""
         self.safe_point.observe(frame)
-        if frame.get("type") == "transcript_mirror":
-            entries = map(strip_transcript_media, dict_items(frame.get("entries")))
-            self._transcript_grew(sum(len(json_line(entry)) for entry in entries))
+        self._observe_end(frame)
         if frame.get("type") == "command_lifecycle" and frame.get("state") in _TAKEN:
             self._sent_messages = [
                 item
@@ -65,14 +55,6 @@ class ClaudeHandover(ClaudeEngineBase):
             ]
 
     # -- Pausing ---------------------------------------------------------------
-
-    @override
-    def _transcript_grew(self, size: int) -> None:
-        before = self._transcript_bytes
-        self._transcript_bytes += size
-        if before <= MAX_MOVED_TRANSCRIPT_BYTES < self._transcript_bytes:
-            log.warning("claude_transcript_too_large_to_move")
-            self.safe_point.stay()
 
     @override
     async def put_off(self, call_id: str, wire: str, identity: str) -> None:
@@ -154,9 +136,6 @@ class ClaudeHandover(ClaudeEngineBase):
         pending = self.deferred.take(deferred.id) if deferred is not None else None
         if pending is None or not self.safe_point.leaving:
             raise HandoverFailedError("Claude Code paused at an unknown call")
-        transcript = str(terminal.session_id or "")
-        if not await self._is_transcript_complete(transcript, pending.id):
-            raise HandoverFailedError("its transcript is incomplete")
         root = self.step_states[""]
         finished = root.finished_usage
         for scope, step in list(self.step_states.items()):
@@ -166,7 +145,7 @@ class ClaudeHandover(ClaudeEngineBase):
                 finished = finished.merge(step.finished_usage)
         options = self._options
         state = ClaudeState(
-            transcript=transcript,
+            transcript=terminal.session_id,
             pending=pending,
             step=root.step,
             message_id=root.current_message_id,
@@ -182,16 +161,6 @@ class ClaudeHandover(ClaudeEngineBase):
         )
         return pack_turn(state)
 
-    async def _is_transcript_complete(self, transcript: str, call_id: str) -> bool:
-        """Read back what the next worker will restore the CLI from."""
-        store = self.session_store
-        if store is None or not transcript:
-            return False
-        entries = await store.load(
-            {"project_key": self._project_key, "session_id": transcript}
-        )
-        return bool(entries) and is_complete(entries, self._begun_entries, call_id)
-
     # -- Continuing ------------------------------------------------------------
 
     def _continue_turn(self) -> None:
@@ -199,10 +168,9 @@ class ClaudeHandover(ClaudeEngineBase):
         options = self._options
         if options is None or options.resume is None:
             return
-        state = self._resumed = open_turn(options.resume, self.external_session_id)
+        state = self._resumed = open_turn(options.resume, self.session.id)
         options.once_approved = set(state.once_approved)
         self._steps = state.step
-        self._cost_baseline = state.cli_cost
         self._usage_before = state.usage
         self._turns = state.turns
         self.step_states[""] = StepState(

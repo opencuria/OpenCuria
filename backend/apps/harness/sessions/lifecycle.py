@@ -77,6 +77,8 @@ class SessionLifecyclePorts:
     sessions: type[HarnessSessionRepository]
     skills: PluginSkillService
     start_run: Callable[..., Awaitable[HarnessMessage]]
+    #: Removes what engines keep of deleted chats in a workspace.
+    sweep_engine_folders: Callable[[uuid.UUID], None]
     workspace_admission: WorkspaceAdmissionService
 
 
@@ -200,7 +202,6 @@ class SessionLifecycle:
             self._require_engine_account(draft, engine_id)
             columns.update(
                 harness_id=engine_id,
-                external_session_id="",
                 engine_state={"provider_id": engine.codex_provider}
                 if engine.codex_provider
                 else {},
@@ -524,6 +525,8 @@ class SessionLifecycle:
         ports.forget_run(str(session_id))
         # Deleted chats (and cascaded subagents) keep no Computer Use REPL.
         await session_hosts.close_sessions(deleted_ids, reason="chat_deleted")
+        if session.harness_id in _EXTERNAL_ENGINES:
+            ports.sweep_engine_folders(session.workspace_id)
         if session.parent_id is None:
             await ports.conversation_events.emit(session.workspace_id)
         if recipient_id is not None:

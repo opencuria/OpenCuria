@@ -1,12 +1,11 @@
 """The private API of the pinned Claude Agent SDK that the engine relies on.
 
-The SDK has no public API for four things the engine needs: an MCP server
+The SDK has no public API for three things the engine needs: an MCP server
 whose tool list changes mid-run (plugins enabled while an agent works), adding
-such a server to a connected CLI, taking back a user message the CLI has not
-read yet, and the project key of a Windows guest's native working directory.
-These parts of the SDK are used here and nowhere else, against the version
-pinned in ``catalog.CLAUDE_AGENT_SDK_VERSION`` (``session_files`` refuses any
-other) and covered by real-CLI tests.
+such a server to a connected CLI, and taking back a user message the CLI has not
+read yet. These parts of the SDK are used here and nowhere else, against the
+version pinned in ``catalog.CLAUDE_AGENT_SDK_VERSION`` (``installation`` refuses
+any other) and covered by real-CLI tests.
 """
 
 from __future__ import annotations
@@ -24,9 +23,6 @@ from claude_agent_sdk import (
 from claude_agent_sdk._internal._mcp_compat import build_tool_server
 from claude_agent_sdk._internal.query import Query
 from claude_agent_sdk._internal.sdk_mcp_bridge import SdkMcpBridge
-from claude_agent_sdk._internal.sessions import (
-    _sanitize_path,  # pyright: ignore[reportPrivateUsage] -- the CLI's project key of a native cwd, no public equivalent
-)
 from mcp.server import Server
 from mcp.types import CallToolResult
 
@@ -37,7 +33,6 @@ __all__ = [
     "build_tool_server",
     "cancel_queued_message",
     "convert_tool_content",
-    "sanitize_project_path",
     "set_mcp_servers",
     "tool_error_result",
 ]
@@ -61,11 +56,6 @@ def convert_tool_content(content: list[dict[str, Any]]) -> list[Any]:
 def tool_error_result(message: str) -> CallToolResult:
     """Return the SDK's error result for a failed tool call."""
     return _tool_error_result(message)
-
-
-def sanitize_project_path(path: str) -> str:
-    """Return the SDK's project-directory name of a native path."""
-    return _sanitize_path(path)
 
 
 def _connected_query(client: ClaudeSDKClient) -> Query:

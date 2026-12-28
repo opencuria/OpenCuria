@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import uuid
 from contextvars import ContextVar
 from dataclasses import replace
 from functools import partial
@@ -16,6 +15,7 @@ from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.contracts.engine import RunOptions, RunResult
 from apps.harness.contracts.steering import SteerEntry
 from apps.harness.engines.shared.observers import EngineObservers
+from apps.harness.engines.shared.session import EngineSession
 from apps.harness.mcp_client.scopes import close_desktop_agent_scope
 from apps.harness.media.context import mcp_content_blocks
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -31,13 +31,9 @@ from .events import CodexEventProjector
 from .mcp_bridge import ManagedMcpCalls
 from .media import image_attachments, user_input
 from .protocol import CodexRefusedRequestError, Message
-from .session_store import capture
 from .tools import ManagedToolInvoker, NativeRelayTool, ToolCallScope
 from .turn import CodexSession
 from .turn_stream import CodexTurnStream, token_usage
-
-#: What is known of a thread that is not used again.
-FORGOTTEN: dict[str, object] = {"codex_generation": "", "codex_usage_total": {}}
 
 
 def _accepts(
@@ -62,16 +58,14 @@ class CodexEngineBase:
         observers: EngineObservers | None = None,
         evaluator: PermissionEvaluator | None = None,
     ) -> None:
-        """Configure authorized tools, checkpoint storage and ownership callbacks."""
+        """Configure authorized tools, the thread and ownership callbacks."""
         observers = observers or EngineObservers()
         self.tools, self.accessor, self.emit = tools, accessor, observers.emit
         self.auth, self.refresh_auth = session.auth, session.refresh_auth
-        self.external_session_id = str(session.external_session_id or "")
-        if self.external_session_id:
-            uuid.UUID(self.external_session_id)
+        self.session = EngineSession(session.binding, observers.on_binding)
+        #: What the turns before this one stored with the chat.
         self.engine_state: dict[str, Any] = dict(session.engine_state or {})
-        self.session_store = session.session_store
-        self.on_binding, self.on_owner = observers.on_binding, observers.on_owner
+        self.on_owner = observers.on_owner
         self.on_child_event = observers.on_child_event
         self.evaluator, self.effort = evaluator, session.effort
         self.opts = RunOptions()
@@ -88,7 +82,7 @@ class CodexEngineBase:
         self._begun = False
         self.turn_id = ""
         self.status: str | None = None
-        self.thread_id = self.external_session_id
+        self.thread_id = self.session.id
         self._image_history: list[LLMMessage] = []
         #: Where another worker left the turn, if this one goes on with it.
         self._resumed: CodexState | None = None
@@ -131,15 +125,12 @@ class CodexEngineBase:
             to_workspace_path=guest_of(self.accessor).to_workspace_path,
         )
 
-    def _create_stream(
-        self, usage_total: dict[str, Any] | None = None
-    ) -> CodexTurnStream:
+    def _create_stream(self) -> CodexTurnStream:
         """Start a root turn's stream on the current projector."""
         return CodexTurnStream(
             send=self._send,
             projector=self.projector,
             secret_values=self.secret_values,
-            usage_total=usage_total,
             resumed=self._resumed,
         )
 
@@ -170,29 +161,6 @@ class CodexEngineBase:
             # The root sink admits/persists the child before its first managed
             # call can publish events into that child's timeline.
             self.mcp_calls.scope_started(str(event["subtask_id"]))
-
-    async def _bind(self, **state: object) -> None:
-        """Publish what is known of the thread through the execution owner fence."""
-        await self._publish_binding(self.thread_id, state)
-
-    async def _forget_thread(self, *, broke_off: bool = False) -> None:
-        """Let the next message begin a new thread, unless a checkpoint binds this one.
-
-        The conversation goes on from the chat then, whatever happened here. After a
-        turn that *broke_off* the model is told so.
-        """
-        await self._publish_binding("", {**FORGOTTEN, "codex_dirty": broke_off})
-
-    async def _publish_binding(self, thread: str, state: dict[str, object]) -> None:
-        metadata = {**self.engine_state, **state}
-        if self.on_binding is None:
-            if self.session_store is not None:
-                raise RuntimeError(
-                    "Durable Codex requires an owner-fenced binding callback"
-                )
-        else:
-            await self.on_binding(thread, metadata)
-        self.engine_state = metadata
 
     async def _owner(self, lease: DesktopLease, phase: str) -> None:
         """Publish a workspace-owner lifecycle transition."""
@@ -351,16 +319,3 @@ class CodexEngineBase:
                 "context_truncated": False,
             },
         )
-
-    async def _checkpoint(self, home: str) -> None:
-        """Store the managed home's state and bind the clean generation."""
-        generation = str(uuid.uuid4())
-        if self.session_store is not None:
-            snapshot = await capture(self.accessor, home)
-            await self.session_store.save(self.thread_id, generation, snapshot)
-        await self._bind(
-            codex_dirty=False,
-            codex_generation=generation,
-            codex_usage_total=self.stream.usage_total,
-        )
-        self.external_session_id = self.thread_id

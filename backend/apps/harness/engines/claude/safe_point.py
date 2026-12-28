@@ -32,11 +32,9 @@ class SafePoint:
         #: The main agent's calls the CLI carries out.
         self._running: set[str] = set()
         self._tasks: set[str] = set()
-        #: No other worker could go on with the turn.
-        self._stays = False
         self._resting = False
         self._closed = False
-        gate.anchor(lambda: self._stays or bool(self._tasks), firm=True)
+        gate.anchor(lambda: bool(self._tasks), firm=True)
 
     @property
     def leaving(self) -> bool:
@@ -77,13 +75,8 @@ class SafePoint:
     def close(self) -> None:
         """Rest no more: the CLI is gone, the run settles its turn itself."""
         self._closed = True
-        self._stays = False
         self._tasks.clear()
         self._balance()
-
-    def stay(self) -> None:
-        """Let the turn end here: no other worker could go on with it."""
-        self._stays = not self._closed
 
     def observe(self, frame: Mapping[str, Any]) -> None:
         """Follow the background tasks in the order in which the CLI reports them.

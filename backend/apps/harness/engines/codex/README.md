@@ -10,17 +10,20 @@ contracts. Setup and tests: [backend README](../../../../README.md#tests).
 | `auth.py` | Resolves the provider account through organization/user ACLs; secrets never become public state. |
 | `configuration.py` | Startup/thread overrides and provider wire mapping. |
 | `protocol.py` | Bounded JSON-RPC stdio, request deadlines, server requests, transport failure. |
-| `engine.py`, `engine_base.py` | Thread/turn loop, owner lifecycle, streaming, cancellation, checkpoints. |
+| `engine.py`, `engine_base.py` | Thread/turn loop, owner lifecycle, streaming, cancellation. |
 | `steers.py` | Delivers messages sent during a turn and knows which ones the model has read. |
 | `safe_point.py`, `hold.py`, `activity.py` | Bring a turn to rest: what runs in it, and hooks in front of its next step. |
 | `handover.py`, `departure.py`, `carry.py`, `continuation.py` | Take a turn that rests out of its worker, what travels with it, and what the model is told when work goes on. |
 | `tools.py` | OpenCuria extension tools, dispatched through shared permissions. |
 | `events.py` | Native tool projection, attachments and child timelines. |
 | `media.py` | Image hydration and isolated, bounded PDF text extraction (`pypdf`). |
-| `session_store.py`, `state_io.py` | Encrypted, owner-fenced checkpoints and guest snapshot/restore. |
+| `home.py`, `skills.py` | The thread's folder in the workspace, and the selected skills in it. |
 
-Shared plumbing lives in `engines/external_runtime.py` (auth, refresh, state) and
-`engines/runs.py` (run ownership and recovery). The runner only provisions
+Which session a chat goes on with is decided in `engines/shared/`, the same for Codex
+and Claude Code: `session.py` (go on, begin anew, a turn that broke off),
+`session_files.py` (where the records lie) and `retelling.py` (what the model is told
+that it does not know). Shared plumbing lives in `engines/external_runtime.py` (auth,
+refresh) and `engines/runs.py` (run ownership and recovery). The runner only provisions
 and transports; it makes no model, prompt, tool or permission decisions.
 
 ## Invariants
@@ -32,13 +35,15 @@ and transports; it makes no model, prompt, tool or permission decisions.
 - No refresh token reaches the workspace. ChatGPT tokens are refreshed centrally
   (`provider_accounts/chatgpt_credentials.py`) and passed over stdio; the OpenRouter key goes
   only into the runner's private stdin environment preamble.
-- Checkpoint writes require the exact session, run, owner token and thread. Missing
-  or mismatched state never falls back to an older checkpoint.
-- `codex_dirty` says that nobody saw how the last turn ended: its worker was killed or
-  Codex failed. The next message leaves that thread and begins a new one with the
-  chat's history, which tells the model that the turn broke off. Clear it only after
-  terminal state, confirmed process-tree closure and a persisted checkpoint, or when
-  Codex refused to begin the turn.
+- The rollout Codex writes in the workspace is the only record of a thread. It lies in
+  the chat's folder, `/workspace/.opencuria/harness/codex/<chat>`, is copied nowhere and
+  may grow without a limit; the folder goes with the chat (`sessions/engine_folders.py`).
+- The chat stores the thread's id and whether a turn is `open` in it. Only the run that
+  owns the chat writes both. `open` is cleared after the turn's end was seen and the
+  process tree has ended, or when Codex refused to begin the turn. A turn that stays
+  open broke off: the next message goes on in the same thread and tells the model so.
+- A thread whose rollout is gone (the workspace was reset) or that Codex refuses is
+  replaced by a new one that is told of the chat's history.
 - Two app-servers never work in one chat. A run stores its lease before it touches the
   managed home, and the next run is admitted only after the runner confirmed that
   everything in the last one's lease has ended (`engines/runs.py`).
@@ -47,10 +52,7 @@ and transports; it makes no model, prompt, tool or permission decisions.
   (Codex's own `PreModelRequest` and `PreToolUse` hooks, installed only for this)
   first keeps new steps from beginning. Commands in the background and working
   subagents live in the app-server process: such a turn ends in its worker, and so
-  does one whose thread is too large for a checkpoint or cannot be read.
-- Before the interrupt the session forgets its thread and the checkpoint binds it
-  again. A worker that dies in between leaves a session that starts a new thread with
-  the chat's history, never one that refuses to run.
+  does one whose rollout cannot be read.
 - The next worker resumes the thread with a note in `additionalContext`, which no
   chat, history or title shows. It lists the calls to make again and those that were
   carried out, because Codex records both as aborted. It speaks only for the calls

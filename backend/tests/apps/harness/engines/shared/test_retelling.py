@@ -1,4 +1,4 @@
-"""What a new thread is told of a chat, however long the chat is."""
+"""What a session is told of its chat, however long the chat is."""
 
 from __future__ import annotations
 
@@ -7,7 +7,13 @@ from typing import Any
 
 import pytest
 
-from apps.harness.engines.codex.continuation import BROKE_OFF, SHORTENED, told
+from apps.harness.engines.shared.retelling import (
+    BROKE_OFF,
+    SHORTENED,
+    UNANSWERED,
+    recall,
+    retell,
+)
 from apps.harness.media.context import build_user_content
 from apps.harness.providers.base import LLMMessage
 from tests.apps.harness.support.fakes import FakeAccessor
@@ -49,12 +55,24 @@ async def _length(messages: list[LLMMessage]) -> int:
 
 def test_a_chat_that_fits_is_told_as_it_is():
     chat = [_user("Hello.", "A skill"), *_call("a", "x" * 60_000, command="ls")]
-    assert told([], broke_off=False) == []
-    assert told(chat, broke_off=False) == chat
-    assert told(chat, broke_off=True) == [
+    assert retell([], broke_off=False) == []
+    assert retell(chat, broke_off=False) == chat
+    assert retell(chat, broke_off=True) == [
         *chat,
         LLMMessage(role="system", content=BROKE_OFF),
     ]
+
+
+def test_a_session_whose_turn_broke_off_hears_the_message_it_may_have_missed():
+    """Its program may have ended before it wrote the message down."""
+    chat = [_user("Hello."), *_call("a", "x"), _user("Go on.", "s" * 400_000)]
+    chat += _call("b", "")
+    shortened, asked, note = recall(chat)
+    assert shortened.content == SHORTENED
+    assert (asked.role, asked.content) == ("user", "Go on.")
+    assert "[cut]" in asked.skill_context
+    assert note.content == f"{BROKE_OFF} {UNANSWERED}"
+    assert [message.content for message in recall([])] == [BROKE_OFF]
 
 
 async def test_a_long_chat_keeps_its_words_and_its_latest_calls():
@@ -64,7 +82,7 @@ async def test_a_long_chat_keeps_its_words_and_its_latest_calls():
         chat += _call(f"call_{number}", "x" * 50_000, command="y" * 500)
     chat += [LLMMessage(role="assistant", content="So far."), *_call("open", "")]
 
-    first, task, look, *kept, last = told(chat, broke_off=True)
+    first, task, look, *kept, last = retell(chat, broke_off=True)
     assert (first.content, last.content) == (SHORTENED, BROKE_OFF)
     assert (task, look.content, look.tool_calls) == (chat[0], "First I look.", [])
     calls = _called(kept)
@@ -76,7 +94,7 @@ async def test_a_long_chat_keeps_its_words_and_its_latest_calls():
         False
     ]
     assert "So far." in [message.content for message in kept]
-    assert 250_000 < await _length(told(chat, broke_off=True)) < CODEX_LIMIT / 2
+    assert 250_000 < await _length(retell(chat, broke_off=True)) < CODEX_LIMIT / 2
 
 
 @pytest.mark.parametrize(
@@ -91,7 +109,7 @@ async def test_a_long_chat_keeps_its_words_and_its_latest_calls():
     ids=["message", "skills", "arguments", "messages", "calls"],
 )
 async def test_no_chat_is_too_long_for_codex(chat: list[LLMMessage]):
-    messages = told(chat, broke_off=False)
+    messages = retell(chat, broke_off=False)
     assert messages[0].content == SHORTENED
     assert await _length(messages) < CODEX_LIMIT
     assert len(messages) > 1
@@ -101,7 +119,7 @@ def test_long_texts_are_cut_before_short_ones():
     """What the user said is told in full beside a skill or a text that is long."""
     asked = "Fix the bug, but leave the tests alone."
     chat = [_user(asked, "s" * 200_000), _user("t" * 200_000)]
-    _, first, second = told(chat, broke_off=False)
+    _, first, second = retell(chat, broke_off=False)
     assert first.content == asked
     assert "[cut]" in first.skill_context
     assert "[cut]" in str(second.content)
@@ -111,7 +129,7 @@ def test_the_pictures_of_a_long_chat_stay_with_their_results():
     image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
     result = [{"type": "text", "text": "r" * 400_000}, image]
     chat = [_user("Look."), *_call("shot", result)]
-    *_, message = told(chat, broke_off=False)
+    *_, message = retell(chat, broke_off=False)
     assert isinstance(message.content, list)
     text, picture = message.content
     assert "[cut]" in text["text"]

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -18,8 +17,7 @@ from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.engines.shared.observers import EngineObservers
 from apps.harness.tools.base import ToolRegistry
 from apps.plugins.services.skill_documents import SkillPackage
-from common.exceptions import ConflictError
-from tests.apps.harness.engines.codex.codex_fixtures import MemoryStore, auth
+from tests.apps.harness.engines.codex.codex_fixtures import auth
 from tests.apps.harness.support.fakes import FakeAccessor
 from tests.apps.harness.support.helpers import TERSE, queued_message
 
@@ -74,32 +72,6 @@ async def test_codex_gets_no_approval_and_asks_the_user_through_the_managed_tool
     assert asked == {"decision": "decline"}
     with pytest.raises(CodexRefusedRequestError, match="managed tool"):
         await engine._server_request("item/tool/requestUserInput", where)
-
-
-async def test_a_forgotten_thread_leaves_nothing_the_next_message_goes_on_from():
-    bound = AsyncMock()
-    engine = _engine(on_binding=bound)
-    await engine._bind(codex_dirty=True, codex_generation="g", codex_usage_total={})
-    dirty = {"codex_dirty": True, "codex_generation": "g", "codex_usage_total": {}}
-    bound.assert_awaited_once_with("thread", dirty)
-    await engine._forget_thread()
-    clean = {"codex_dirty": False, "codex_generation": "", "codex_usage_total": {}}
-    bound.assert_awaited_with("", clean)
-    assert engine.engine_state == clean
-    assert engine.thread_id == "thread", "the turn itself goes on"
-
-
-async def test_a_binding_that_is_refused_is_not_believed():
-    engine = _engine(on_binding=AsyncMock(side_effect=ConflictError("superseded")))
-    with pytest.raises(ConflictError):
-        await engine._bind(codex_dirty=True)
-    assert engine.engine_state == {}
-
-
-async def test_a_durable_conversation_needs_a_binding():
-    engine = _engine(CodexSession(auth=auth(), session_store=MemoryStore()))
-    with pytest.raises(RuntimeError, match="owner-fenced"):
-        await engine._bind(codex_dirty=True)
 
 
 async def test_a_message_of_the_running_turn_carries_only_its_own_skills():

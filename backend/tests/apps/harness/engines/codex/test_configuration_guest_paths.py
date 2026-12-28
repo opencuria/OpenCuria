@@ -16,7 +16,7 @@ from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.guest import LINUX_GUEST, WINDOWS_GUEST, GuestPlatform
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.contracts.engine import RunOptions
-from apps.harness.engines.codex import app_server, session_store
+from apps.harness.engines.codex import app_server
 from apps.harness.engines.codex import engine as codex_engine_module
 from apps.harness.engines.codex.configuration import CodexSettings, runtime_settings
 from apps.harness.engines.codex.events import CodexEventProjector
@@ -141,7 +141,7 @@ def _patch_launch(
     requests: list[tuple[str, dict[str, Any]]] = []
     configs: list[str] = []
 
-    async def state_action(accessor: object, action: str, home: str, *args: str) -> str:
+    async def home_action(accessor: object, action: str, home: str, *args: str) -> str:
         if action == "config":
             configs.append(base64.b64decode(args[0]).decode())
         return ""
@@ -153,9 +153,8 @@ def _patch_launch(
         app_server, "CodexProtocol", partial(_ScriptedProtocol, requests=requests)
     )
     monkeypatch.setattr(codex_engine_module, "DesktopLease", _Lease)
-    monkeypatch.setattr(codex_engine_module, "state_action", state_action)
-    monkeypatch.setattr(session_store, "state_action", state_action)
-    monkeypatch.setattr(session_store, "materialize_skills", materialize_skills)
+    monkeypatch.setattr(codex_engine_module, "home_action", home_action)
+    monkeypatch.setattr(codex_engine_module, "materialize_skills", materialize_skills)
     return requests, configs
 
 

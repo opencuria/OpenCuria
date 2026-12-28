@@ -4,10 +4,6 @@ from __future__ import annotations
 
 import base64
 import json
-import shutil
-import sqlite3
-import uuid
-from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -21,13 +17,6 @@ from apps.harness.engines.codex.configuration import runtime_settings
 from apps.harness.engines.codex.engine import CodexEngine
 from apps.harness.engines.codex.events import CodexEventProjector
 from apps.harness.engines.codex.media import image_attachments
-from apps.harness.engines.codex.session_store import (
-    capture,
-    home_for,
-    materialize_skills,
-    restore_snapshot,
-    state_action,
-)
 from apps.harness.engines.codex.tools import ManagedToolInvoker
 from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -35,7 +24,6 @@ from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.tools import default_tool_registry
 from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.engines.codex.codex_fixtures import (
-    LocalAccessor,
     auth,
     codex_engine,
     drop_event,
@@ -269,59 +257,6 @@ async def test_image_generation_enriches_prompt_and_uses_authorized_no_follow_me
     )
 
 
-@pytest.mark.parametrize("memory_root", ["memories", "memories_v2"])
-async def test_memory_files_and_selected_skills_survive_cold_restore(
-    tmp_path, memory_root
-):
-    accessor = LocalAccessor(tmp_path / "workspace")
-    home = home_for(str(uuid.uuid4()))
-    await state_action(accessor, "fresh", home)
-    await accessor.write_file(home + "/sessions/2026/10/22/rollout-test.jsonl", b"{}\n")
-    await accessor.write_file(home + f"/{memory_root}/MEMORY.md", b"Project decisions")
-    await accessor.write_file(
-        home + f"/{memory_root}/skills/testing/SKILL.md", b"Testing notes"
-    )
-    await accessor.write_file(home + f"/{memory_root}/.git/config", b"excluded")
-    await accessor.write_file(home + "/auth.json", b"excluded")
-    await materialize_skills(accessor, home, ["A selected skill"])
-    assert (
-        "A selected skill"
-        in accessor.path(home + "/skills/opencuria-skill-001/SKILL.md").read_text()
-    )
-    database = accessor.path(home + f"/{memory_root}_1.sqlite")
-    # Committed WAL data must be included by SQLite backup, not just file copies.
-    with closing(sqlite3.connect(database)) as connection:
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("CREATE TABLE memory (content TEXT)")
-        connection.execute("INSERT INTO memory VALUES ('Remembered decision')")
-        connection.commit()
-        assert database.with_suffix(".sqlite-wal").exists()
-        record = await capture(accessor, home)
-    paths = {x["path"] for x in record["files"]}
-    assert "auth.json" not in paths
-    assert f"{memory_root}/.git/config" not in paths
-    assert f"{memory_root}/skills/testing/SKILL.md" in paths
-    assert f"{memory_root}_1.sqlite" in paths
-    shutil.rmtree(accessor.path(home))
-    await restore_snapshot(accessor, home, record)
-    assert (
-        accessor.path(home + f"/{memory_root}/MEMORY.md").read_text()
-        == "Project decisions"
-    )
-    assert (
-        accessor.path(home + f"/{memory_root}/skills/testing/SKILL.md").read_text()
-        == "Testing notes"
-    )
-    with closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("SELECT content FROM memory").fetchone() == (
-            "Remembered decision",
-        )
-    await materialize_skills(accessor, home, [])
-    assert not accessor.path(home + "/skills/opencuria-skill-001").exists()
-    with pytest.raises(ValueError, match="skill"):
-        await materialize_skills(accessor, home, ["x" * 65537])
-
-
 async def test_native_child_dynamic_tools_use_child_policy_and_timeline():
     root, child = [], []
 
@@ -364,22 +299,6 @@ async def test_native_child_dynamic_tools_use_child_policy_and_timeline():
         await engine._server_request(
             "item/tool/call", {"threadId": "child", "turnId": "child-turn"}
         )
-
-
-@pytest.mark.parametrize("memory_root", ["memories", "memories_v2"])
-async def test_memory_checkpoint_rejects_symlinked_subtrees(tmp_path, memory_root):
-    accessor = LocalAccessor(tmp_path / "workspace")
-    home = home_for(str(uuid.uuid4()))
-    await state_action(accessor, "fresh", home)
-    await accessor.write_file(home + "/sessions/2026/10/22/rollout-test.jsonl", b"{}\n")
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "MEMORY.md").write_text("private")
-    accessor.path(home + f"/{memory_root}").symlink_to(
-        outside, target_is_directory=True
-    )
-    with pytest.raises(AssertionError):
-        await capture(accessor, home)
 
 
 async def test_real_runtime_loads_workspace_native_mcp_docs_and_plugin_skills(

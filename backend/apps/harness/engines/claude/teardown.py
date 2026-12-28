@@ -1,15 +1,16 @@
-"""Release the Claude CLI process and close projection state on run exit."""
+"""See how a Claude turn ends, release its process and close projection state."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Mapping
 from typing import Any
 
 import anyio
 import structlog
 from claude_agent_sdk import ClaudeSDKClient
+from typing_extensions import override
 
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.engines.shared.tasks import insist
@@ -19,7 +20,7 @@ from .transport import ClaudeWorkspaceTransport
 
 log = structlog.get_logger(__name__)
 
-CANCEL_CLEANUP_TIMEOUT_S = 3.0
+CANCEL_CLEANUP_TIMEOUT_S = 4.0
 
 
 def _retrieve_result(task: asyncio.Task[Any]) -> None:
@@ -29,7 +30,19 @@ def _retrieve_result(task: asyncio.Task[Any]) -> None:
 
 
 class ClaudeRunTeardown(ClaudeEngineBase):
-    """CLI disconnect, lease release and bounded cancel cleanup."""
+    """End of the turn, CLI disconnect, lease release and bounded cancel cleanup."""
+
+    @override
+    def _observe_end(self, frame: Mapping[str, Any]) -> None:
+        kind = frame.get("type")
+        if kind in {"assistant", "stream_event"}:
+            # A background task may wake the agent after the result.
+            self._over.clear()
+        elif kind == "result":
+            if frame.get("startup_failure_reason") == "resume_target_not_found":
+                self._refused = True
+            else:
+                self._over.set()
 
     async def _close_run_process(
         self,
@@ -160,27 +173,34 @@ class ClaudeRunTeardown(ClaudeEngineBase):
         """Interrupt the CLI and close events, each step within its budget share."""
         budget = CANCEL_CLEANUP_TIMEOUT_S
         if client is not None:
-            await self._bounded(client.interrupt(), deadline, reserve=budget * 0.85)
+            await self._bounded(
+                self._interrupt(client), deadline, reserve=budget * 0.64
+            )
         await self._bounded(
-            self.flush_stream_redactors(), deadline, reserve=budget * 0.6
+            self.flush_stream_redactors(), deadline, reserve=budget * 0.45
         )
         await self._bounded(
             self._finalize_abandoned_tools("Claude run was cancelled"),
             deadline,
-            reserve=budget * 0.4,
+            reserve=budget * 0.3,
         )
         # Preserve the cancellation signal even if a step-finish observer
         # stalls; step closure remains a bounded best-effort terminal event.
         await self._bounded(
             self._send({"type": "aborted", "reason": "cancelled"}),
             deadline,
-            reserve=budget * 0.2,
+            reserve=budget * 0.15,
         )
         for scope, state in list(self.step_states.items()):
             if state.started:
                 await self._bounded(
                     self._finish_step(scope, flush_redactors=False), deadline
                 )
+
+    async def _interrupt(self, client: ClaudeSDKClient) -> None:
+        """Interrupt the CLI and wait until it has written down how the turn ended."""
+        await client.interrupt()
+        await self._over.wait()
 
     @staticmethod
     async def _bounded(

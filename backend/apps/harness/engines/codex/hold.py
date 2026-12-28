@@ -20,8 +20,8 @@ from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.access.guest import guest_of
 from apps.harness.json_types import dict_items
 
+from .home import home_action
 from .protocol import CodexRPCError, Message
-from .session_store import state_action
 
 log = structlog.get_logger(__name__)
 
@@ -128,7 +128,7 @@ class TurnHold:
         if not steps:
             return
         self._number += 1
-        await state_action(self._accessor, "hold", self._home, str(self._number))
+        await home_action(self._accessor, "hold", self._home, str(self._number))
         self.placed = steps
         self._token = f"OpenCuria moves this turn ({self._number})"
         try:
@@ -153,7 +153,7 @@ class TurnHold:
             self.refused = True
         while True:
             try:
-                await state_action(
+                await home_action(
                     self._accessor, "release", self._home, str(self._number)
                 )
             except Exception:

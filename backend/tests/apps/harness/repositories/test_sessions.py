@@ -13,7 +13,6 @@ from django.test.utils import CaptureQueriesContext
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
-from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository as Messages
 from apps.harness.repositories.parts import HarnessPartRepository as Parts
 from apps.harness.repositories.sessions import EditedRunOptions
@@ -67,13 +66,12 @@ def test_new_sessions_get_normalized_columns(tree) -> None:
 
     session = tree.session(
         harness_id="  codex ",
-        external_session_id=" ext-1 ",
         engine_state=state,
     )
     state["thread"] = "changed"
 
     stored = _stored(session)
-    assert (stored.harness_id, stored.external_session_id) == ("codex", "ext-1")
+    assert stored.harness_id == "codex"
     assert stored.engine_state == {"thread": "t-1"}
     assert (stored.mode, stored.agent_name, stored.title) == ("build", "build", "")
     assert _stored(tree.session()).harness_id == "native"
@@ -456,9 +454,8 @@ def test_an_admitted_edit_replaces_the_suffix_and_rejects_its_gates(tree) -> Non
 
 
 def test_an_edit_of_an_external_session_restarts_its_engine(tree) -> None:
-    session = tree.session(harness_id="claude", external_session_id="ext-1")
-    HarnessEngineRepository.append_transcript_entries(
-        session.id, external_session_id="ext-1", subpath="", entries=[{"type": "x"}]
+    session = tree.session(
+        harness_id="claude", engine_state={"session": {"id": "s", "open": False}}
     )
 
     Sessions.commit_message_edit(
@@ -470,18 +467,11 @@ def test_an_edit_of_an_external_session_restarts_its_engine(tree) -> None:
         ),
     )
 
-    stored = _stored(session)
-    assert (stored.external_session_id, stored.engine_state) == ("", {"provider": "p"})
-    assert (
-        HarnessEngineRepository.list_transcript_entries(
-            session.id, external_session_id="ext-1"
-        )
-        == []
-    )
+    assert _stored(session).engine_state == {"provider": "p"}
 
 
 def test_a_native_edit_keeps_its_engine_fields(tree) -> None:
-    session = tree.session(external_session_id="kept", engine_state={"a": 1})
+    session = tree.session(engine_state={"a": 1})
 
     Sessions.commit_message_edit(
         session,
@@ -490,8 +480,7 @@ def test_a_native_edit_keeps_its_engine_fields(tree) -> None:
         options=EditedRunOptions(model="m", reasoning_effort="", engine_state={}),
     )
 
-    stored = _stored(session)
-    assert (stored.external_session_id, stored.engine_state) == ("kept", {"a": 1})
+    assert _stored(session).engine_state == {"a": 1}
 
 
 def test_delete_removes_the_session(tree) -> None:

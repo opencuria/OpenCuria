@@ -11,10 +11,10 @@ import pytest
 from apps.harness.engines.codex.activity import EndedAction, EndedAgent, TurnActivity
 from apps.harness.engines.codex.carry import PutOffCall
 from apps.harness.engines.codex.continuation import continuation_note
-from apps.harness.engines.codex.session_store import OpenCalls
+from apps.harness.engines.codex.home import OpenCalls
 
 NOW = datetime(2026, 12, 26, 5, 0, tzinfo=UTC)
-NOTHING_OPEN = OpenCalls(calls={}, scripts=0, carried_out=[], fits=True)
+NOTHING_OPEN = OpenCalls(calls={}, scripts=0, carried_out=[])
 
 
 def _activity(rounds: int, *ended: EndedAction | EndedAgent) -> TurnActivity:
@@ -86,7 +86,7 @@ def test_what_ended_in_the_open_round_was_carried_out():
 
 def test_what_a_script_did_in_earlier_rounds_is_listed_too():
     activity = _activity(3, _action("first", 1, 1), _action("other", 1, 1))
-    found = OpenCalls(calls={"s": "exec"}, scripts=1, carried_out=["first"], fits=True)
+    found = OpenCalls(calls={"s": "exec"}, scripts=1, carried_out=["first"])
     note = _note(activity, found)
     assert "$ first" in note
     assert "$ other" not in note
@@ -118,7 +118,7 @@ def test_a_note_only_speaks_for_the_calls_it_knows_of():
 
 def test_all_that_was_carried_out_is_listed_before_the_rest_is_denied():
     activity = _activity(3, _action("fast", 1, 1), _action("slow", 1, 2))
-    found = OpenCalls({"s": "exec"}, 1, ["fast", "slow"], fits=True)
+    found = OpenCalls({"s": "exec"}, 1, ["fast", "slow"])
     note = _note(activity, found)
     listed = max(note.index("- $ fast"), note.index("- $ slow"))
     assert listed < note.index("Every other call")

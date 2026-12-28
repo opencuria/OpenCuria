@@ -23,7 +23,9 @@ from apps.harness.engines.codex.carry import open_turn
 from apps.harness.engines.codex.errors import NOT_BEGUN, CodexRecoveryError
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexRPCError
 from apps.harness.engines.shared import tasks
-from common.exceptions import ConflictError
+from apps.harness.engines.shared.retelling import BROKE_OFF
+from apps.harness.engines.shared.session import SessionBinding
+from tests.apps.harness.engines.codex.codex_fixtures import LocalAccessor
 from tests.apps.harness.engines.codex.handover_fixtures import (
     UNTIL_HELD,
     Call,
@@ -93,7 +95,7 @@ async def test_a_turn_moves_between_two_steps(tmp_path):
     assert second.result.usage.total_tokens == 45, "three answers of the model"
     assert [e["type"] for e in turn.events].count("step_start") == 1
     assert [e["type"] for e in turn.events].count("step_finish") == 1
-    assert turn.state["codex_dirty"] is False
+    assert not turn.binding.open
 
 
 async def test_a_turn_moves_again_and_again(tmp_path):
@@ -324,7 +326,7 @@ async def test_a_withdrawn_request_lets_the_turn_go_on_here(tmp_path):
         assert await calling_off == 1, "the next request is held"
     assert run.result.finish_reason == "stop"
     assert turn.effects == ["one", "two"]
-    assert len(turn.bindings) == 2, "the thread was never let go"
+    assert [bound.open for bound in turn.bindings] == [True, False]
 
 
 async def test_a_background_terminal_keeps_the_turn(tmp_path):
@@ -357,7 +359,7 @@ async def test_a_turn_that_ends_by_itself_ends_here(tmp_path):
     async with MovingTurn(tmp_path, model) as turn:
         run = await turn.work(pause=gate)
         assert (run.result.output, run.result.handover) == ("Done.", None)
-        assert turn.state["codex_dirty"] is False
+        assert not turn.binding.open
         again = await turn.work(prompt="And more.")
     assert again.result.output == "Done."
 
@@ -392,17 +394,17 @@ async def test_a_cancelled_turn_does_not_leave(tmp_path):
         running.cancel()
         with pytest.raises(asyncio.CancelledError):
             await running
-        assert turn.state["codex_dirty"] is False
+        assert not turn.binding.open
         second = await turn.work(prompt="Go on.", mode="plan")
     assert second.result.output == "Done."
     assert not (turn.accessor.root / "a.txt").exists()
 
 
-@pytest.mark.parametrize("moment", ["interrupt", "checkpoint"])
-async def test_a_turn_that_cannot_be_stored_leaves_a_usable_session(
+@pytest.mark.parametrize("moment", ["interrupt", "release"])
+async def test_a_turn_that_cannot_leave_ends_in_a_usable_session(
     tmp_path, monkeypatch, moment
 ):
-    """It ends with a clear error; the next message begins a new thread."""
+    """It ends with a clear error; the next message goes on in its thread."""
     monkeypatch.setattr(tasks, "PATIENCE_SECONDS", 0.2)
     monkeypatch.setattr(tasks, "RETRY_SECONDS", 0.1)
     gate = working()
@@ -410,8 +412,10 @@ async def test_a_turn_that_cannot_be_stored_leaves_a_usable_session(
         [[bash("one", UNTIL_HELD)], [bash("two")]], before=_leave_at(1, gate)
     )
     async with MovingTurn(tmp_path, model) as turn:
-        if moment == "checkpoint":
-            turn.store.fail_save = True
+        if moment == "release":
+            monkeypatch.setattr(
+                turn.accessor, "desktop_action", _fail_to_release(turn.accessor)
+            )
         else:
             monkeypatch.setattr(
                 departure.TurnDeparture, "finish", _fail_to_interrupt, raising=True
@@ -419,37 +423,29 @@ async def test_a_turn_that_cannot_be_stored_leaves_a_usable_session(
         with pytest.raises(HandoverFailedError, match="Send another message"):
             await turn.work(pause=gate)
         assert turn.effects == ["one"]
-        assert (turn.thread, turn.state["codex_dirty"]) == ("", False)
+        broken = turn.binding
+        assert broken.open is (moment == "release"), "else Codex told the end"
         monkeypatch.undo()
-        turn.store.fail_save = False
         second = await turn.work(prompt="Go on.")
+        assert turn.binding == SessionBinding(broken.id)
     assert second.result.output == "Done."
     assert turn.effects == ["one", "two"]
-    assert "trusted_hash" not in _inputs(model.requests[-1]), "a new thread"
+    assert (BROKE_OFF in _inputs(model.requests[-1])) is broken.open
+
+
+def _fail_to_release(accessor: LocalAccessor) -> Callable[..., Awaitable[Any]]:
+    act = accessor.desktop_action
+
+    async def desktop_action(action: str, *args: Any, **options: Any) -> Any:
+        if action == "release":
+            raise ConnectionError("The runner is away")
+        return await act(action, *args, **options)
+
+    return desktop_action
 
 
 async def _fail_to_interrupt(_departure: object) -> None:
     raise RuntimeError("Codex did not end its turn")
-
-
-async def test_a_thread_that_is_not_forgotten_moves_all_the_same(tmp_path, monkeypatch):
-    """Forgetting it is only for a worker that dies before the checkpoint."""
-    gate = working()
-    model = ScriptedModel(
-        [[bash("one", UNTIL_HELD)], [bash("two")]], before=_leave_at(1, gate)
-    )
-    async with MovingTurn(tmp_path, model) as turn:
-        bind = turn._bind
-
-        async def refuse(thread: str, state: dict[str, Any]) -> None:
-            if not thread:
-                raise ConflictError("The binding was refused")
-            await bind(thread, state)
-
-        monkeypatch.setattr(turn, "_bind", refuse)
-        assert moved(await turn.work(pause=gate))
-        assert (await turn.work()).result.output == "Done."
-    assert turn.effects == ["one", "two"]
 
 
 async def test_a_turn_codex_refuses_to_begin_changes_nothing(tmp_path, monkeypatch):
@@ -465,29 +461,28 @@ async def test_a_turn_codex_refuses_to_begin_changes_nothing(tmp_path, monkeypat
     async with MovingTurn(tmp_path, ScriptedModel([[bash("one")]])) as turn:
         with pytest.raises(CodexRecoveryError, match=NOT_BEGUN):
             await turn.work()
-        assert (turn.thread, turn.state["codex_dirty"]) == ("", False)
+        assert turn.binding == SessionBinding()
         refused = False
         await turn.work(prompt="Do the work.")
-        thread, generation = turn.thread, turn.state["codex_generation"]
+        before, thread = turn.state, turn.binding
         refused = True
         with pytest.raises(CodexRecoveryError, match=NOT_BEGUN):
             await turn.work(prompt="Go on.")
-        assert (turn.thread, turn.state["codex_dirty"]) == (thread, False)
-        assert turn.state["codex_generation"] == generation
+        assert turn.state == before
         refused = False
         assert (await turn.work(prompt="Go on.")).result.output == "Done."
-        assert turn.thread == thread
+        assert turn.binding == thread
     assert turn.effects == ["one"]
 
 
 async def test_an_unreadable_state_starts_nothing(tmp_path):
     async with MovingTurn(tmp_path, ScriptedModel([[bash("one", UNTIL_HELD)]])) as turn:
         await turn.work(pause=leaving())
-        begun = len(turn.accessor.streams)
+        begun, before = len(turn.accessor.streams), turn.state
         with pytest.raises(HandoverStateError):
-            await turn.work(resume={"thread": turn.thread})
+            await turn.work(resume={"thread": turn.binding.id})
         assert len(turn.accessor.streams) == begun
-        assert turn.state["codex_dirty"] is False
+        assert turn.state == before
 
 
 async def test_a_workspace_that_is_away_only_delays_the_turn(tmp_path, monkeypatch):
@@ -538,7 +533,7 @@ async def test_a_subagent_finishes_before_the_turn_leaves(tmp_path):
         first = await turn.work(pause=gate)
         assert moved(first)
         assert turn.effects == ["two", "three"]
-        state = open_turn(first.result.handover or {}, turn.thread)
+        state = open_turn(first.result.handover or {}, turn.binding.id)
         assert [agent["finished"] for agent in state.subagents.values()] == [True]
         second = await turn.work()
     assert second.result.output == "Done."

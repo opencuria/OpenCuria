@@ -19,7 +19,6 @@ from apps.harness.runs.timeline import RunTimeline
 from apps.harness.tools import default_tool_registry
 from common.generated import realtime_frontend as frontend_events
 from tests.apps.harness.engines.claude.claude_fixtures import (
-    FixtureSessionStore,
     require_pinned_cli,
 )
 from tests.apps.harness.engines.claude.cli_fixtures import (
@@ -119,17 +118,15 @@ async def test_real_cli_stores_and_publishes_its_own_todo_list(
 async def test_real_cli_restores_its_todo_list_on_resume(
     tmp_path: Path, harness_session: HarnessSession
 ) -> None:
-    store = FixtureSessionStore()
-    options: CliFixtureOptions = {"store": store, "session_id": str(harness_session.id)}
+    options: CliFixtureOptions = {"session_id": str(harness_session.id)}
     first = [_todo("Read", "completed"), _todo("Edit", "in_progress")]
     run = await _write_todos(tmp_path, first, options)
     assert _tool_output(run)["oldTodos"] == []
     await _record(harness_session, run)
 
     second = [_todo("Edit", "completed"), _todo("Test", "pending")]
-    external_id = str(run.result.metadata["external_session_id"])
     resumed = await _write_todos(
-        tmp_path, second, {**options, "external_session_id": external_id}
+        tmp_path, second, {**options, "engine_state": run.states[-1]}
     )
     # The CLI itself still knows the list of the previous turn.
     assert _tool_output(resumed)["oldTodos"] == first

@@ -15,7 +15,6 @@ from apps.harness.engines.claude.message_projector import (
     CONTROL_CHANNEL_REFUSAL,
     UNHOOKED_REFUSAL_ERROR,
 )
-from apps.harness.engines.claude.runtime_state import CLI_TOTAL_COST_KEY
 from apps.harness.providers.base import Usage
 from apps.harness.tools.base import ToolResult
 
@@ -154,70 +153,6 @@ async def test_failed_results_raise_their_redacted_errors(engine_events) -> None
     assert "rejected; retry later" in str(raised.value)
     with pytest.raises(RuntimeError, match="answer"):
         await engine.handle_message(failed)
-
-
-class Bindings:
-    def __init__(self, engine) -> None:
-        self.bound: list[tuple[str, dict[str, Any]]] = []
-
-        async def bind(external_id: str, state: dict[str, Any]) -> None:
-            self.bound.append((external_id, state))
-
-        engine.on_binding = bind
-
-
-async def test_results_and_session_frames_bind_the_transcript_once(
-    engine_events,
-) -> None:
-    engine, _ = engine_events
-    bindings = Bindings(engine)
-    engine._cost_baseline = 0.75
-    await engine.handle_message(_result(session_id=SESSION))
-    await engine.handle_message(
-        parse_message(
-            {
-                "type": "system",
-                "subtype": "init",
-                "session_id": SESSION,
-                "data": {"session_id": SESSION},
-            }
-        )
-    )
-    assert [row[0] for row in bindings.bound] == [SESSION]
-    state = bindings.bound[0][1]
-    assert state["harness_id"] == "claude"
-    assert state[CLI_TOTAL_COST_KEY] == 0.75
-
-
-async def test_a_moved_turn_binds_the_cost_the_conversation_began_it_with(
-    engine_events,
-) -> None:
-    """The next turn's baseline must not depend on how often this one moved."""
-    engine, _ = engine_events
-    bindings = Bindings(engine)
-    engine._cost_baseline = 1.25
-    engine._usage_before = Usage(1, 1, 2, 0.5)
-    await engine.bind_external_session(SESSION)
-    assert bindings.bound[0][1][CLI_TOTAL_COST_KEY] == 0.75
-
-
-async def test_invalid_transcript_ids_are_never_bound(engine_events) -> None:
-    engine, _ = engine_events
-    await engine.bind_external_session(SESSION)
-    bindings = Bindings(engine)
-    await engine.bind_external_session("../not-a-uuid")
-    assert bindings.bound == []
-    await engine.bind_external_session(SESSION)
-    assert CLI_TOTAL_COST_KEY not in bindings.bound[0][1]
-
-
-async def test_a_failed_session_mirror_stops_the_run(engine_events) -> None:
-    engine, _ = engine_events
-    engine.auth_env = {"API_TOKEN": SECRET}
-    with pytest.raises(RuntimeError, match="transcript mirror failed"):
-        await engine.handle_task_updated(
-            SimpleNamespace(subtype="mirror_error", data={"error": SECRET})
-        )
 
 
 async def test_lagging_hooks_are_completed_from_tool_results(engine_events) -> None:
@@ -376,14 +311,6 @@ async def test_only_aborts_revise_a_finished_subtask(engine_events) -> None:
     await engine.revise_subtask_terminal_status("task-1", "parent-call", "aborted")
     assert events[-1]["status"] == "aborted"
     assert engine._subtask_terminal_status["task-1"] == "aborted"
-
-
-async def test_init_frames_bind_the_transcript(engine_events) -> None:
-    engine, _ = engine_events
-    bindings = Bindings(engine)
-    init = {"type": "system", "subtype": "init", "data": {"session_id": SESSION}}
-    await engine.handle_message(parse_message({**init, "session_id": SESSION}))
-    assert [row[0] for row in bindings.bound] == [SESSION]
 
 
 async def test_agents_belong_to_their_own_workflow(engine_events) -> None:
