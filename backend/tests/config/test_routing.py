@@ -26,11 +26,20 @@ from apps.mobile_apps.services.backends import SESSION_SALT
 from apps.runners.services import reply_routing
 from apps.workspace_files.realtime.file_links import PREFIX as FILES_PREFIX
 from apps.workspace_files.services import tokens
+from common.server_end import ServerEnd
 from common.tickets import DESKTOP_TICKETS, EntryGrant
 from config import routing
 from tests.support.database_outage import take_database_away
 
 Recorded = list[tuple[str, str]]
+
+
+@pytest.fixture
+def server_end(monkeypatch: pytest.MonkeyPatch) -> ServerEnd:
+    """Give the test a process of its own that serves."""
+    fresh = ServerEnd()
+    monkeypatch.setattr(routing, "server_end", fresh)
+    return fresh
 
 
 def _recorder(name: str, calls: Recorded) -> Callable[..., Awaitable[None]]:
@@ -275,6 +284,56 @@ async def test_a_begun_answer_and_any_other_failure_are_left_to_the_server(
         await routing.application(_http(f"{FILES_PREFIX}x"), _receive, send)
 
     assert [call.args[0] for call in send.await_args_list] == messages
+
+
+async def _cut_off(
+    monkeypatch: pytest.MonkeyPatch, *messages: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Cancel a request after its app sent *messages*; return what was sent."""
+    is_waiting = asyncio.Event()
+
+    async def app(_scope: Any, _receive: Any, send: Any) -> None:
+        for message in messages:
+            await send(message)
+        is_waiting.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(routing, "ROUTES", (((FILES_PREFIX,), app),))
+    send = AsyncMock()
+    request = asyncio.create_task(
+        routing.application(_http(f"{FILES_PREFIX}x"), _receive, send)
+    )
+    await is_waiting.wait()
+    request.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+    return [call.args[0] for call in send.await_args_list]
+
+
+async def test_a_request_that_the_end_of_the_server_cuts_off_can_be_repeated(
+    monkeypatch: pytest.MonkeyPatch, server_end: ServerEnd
+) -> None:
+    """Uvicorn would answer 500, which clients take for a refusal."""
+    server_end.begin()
+
+    start, body = await _cut_off(monkeypatch)
+
+    assert start["status"] == 503
+    assert dict(start["headers"])[b"retry-after"] == b"5"
+    assert json.loads(body["body"]) == {
+        "detail": "The server is restarting. Try again.",
+        "code": "server_restarting",
+    }
+
+
+async def test_a_begun_answer_and_a_server_that_stays_are_left_alone(
+    monkeypatch: pytest.MonkeyPatch, server_end: ServerEnd
+) -> None:
+    assert await _cut_off(monkeypatch) == []
+
+    server_end.begin()
+    start = {"type": "http.response.start", "status": 200, "headers": []}
+    assert await _cut_off(monkeypatch, start) == [start]
 
 
 async def _lifespan(messages: list[ASGIReceiveEvent]) -> list[ASGISendEvent]:

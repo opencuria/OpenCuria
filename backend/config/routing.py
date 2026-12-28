@@ -9,6 +9,7 @@ needs a configured Django (``config.asgi`` sets it up first).
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from typing import cast
@@ -23,7 +24,12 @@ from asgiref.typing import (
 )
 from django.core.asgi import get_asgi_application
 
-from apps.gateway.proxy import DATABASE_AWAY_ERROR, ASGISend, send_error
+from apps.gateway.proxy import (
+    DATABASE_AWAY_ERROR,
+    SERVER_RESTARTING_ERROR,
+    ASGISend,
+    send_error,
+)
 from apps.mcp_app.http import MCP_PATHS, PublicMcpEndpoint
 from apps.mobile_apps.gateway_protocol import GATEWAY_PREFIX
 from apps.mobile_apps.realtime.gateway import app_backend_gateway
@@ -36,7 +42,7 @@ from apps.workspace_files.realtime.file_links import PREFIX as FILES_PREFIX
 from apps.workspace_files.realtime.file_links import workspace_files_app
 from common import realtime
 from common.database_outages import DATABASE_AWAY
-from common.server_end import EndingEventStreams, announce_end
+from common.server_end import EndingEventStreams, announce_end, server_end
 from common.wake_signals import wake_signals
 
 log = structlog.get_logger(__name__)
@@ -103,7 +109,8 @@ async def application(
     """Route API traffic; only transport infrastructure shares this lifetime.
 
     Without the database every app answers 503, as the REST API does: clients try
-    again. Once an answer has begun, only the server can break it off.
+    again. So they do with a request that takes longer than the end of the server.
+    Once an answer has begun, only the server can break it off.
     """
     if scope["type"] == "lifespan":
         await _lifespan(receive, send)
@@ -122,3 +129,10 @@ async def application(
             raise
         log.exception("request_database_away", secret_safe=True)
         await send_error(dict(scope), cast("ASGISend", send), DATABASE_AWAY_ERROR)
+    except asyncio.CancelledError:
+        if server_end.has_begun and scope["type"] == "http" and not has_begun:
+            log.warning("request_cut_off_by_the_end", secret_safe=True)
+            await send_error(
+                dict(scope), cast("ASGISend", send), SERVER_RESTARTING_ERROR
+            )
+        raise

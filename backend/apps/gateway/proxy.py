@@ -249,6 +249,12 @@ DATABASE_AWAY_ERROR = GatewayError(
 )
 
 
+#: The answer to a request that the end of the server cuts off.
+SERVER_RESTARTING_ERROR = GatewayError(
+    503, "The server is restarting. Try again.", "server_restarting", AWAY_RETRY_AFTER
+)
+
+
 async def send_error(
     scope: ASGIMessage,
     send: ASGISend,
