@@ -8,6 +8,7 @@ import {
   GIT_AUTO_FETCH_THROTTLE_MS,
   GIT_DETAILS_POLL_MS,
   GIT_POLL_INTERVAL_MS,
+  keepLoadedGitHistory,
   normalizeRepoSnapshot,
   normalizeRepoSummary,
 } from "./gitModel";
@@ -20,6 +21,15 @@ import {
   type GitTransport,
 } from "./gitSnapshot";
 import type { GitRepo, GitRepoSummary } from "./gitTypes";
+import { isRecord } from "./records";
+import { shareEqual } from "./structuralSharing";
+
+/** Commits, changes, refs and repositories compare by their identity. */
+function gitItemKey(item: unknown): unknown {
+  return isRecord(item)
+    ? (item["hash"] ?? item["path"] ?? item["name"])
+    : undefined;
+}
 
 export function gitErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message || "Unknown error";
@@ -122,7 +132,7 @@ export abstract class GitRepoState {
     if (selected) this.rememberSelection(selected.path);
     const changed = selectedRepoId !== this.snapshot.selectedRepoId;
     this.set({
-      repos: next,
+      repos: shareEqual(this.snapshot.repos, next, gitItemKey),
       loaded: true,
       repoDetails: detailsAtSummaries(this.snapshot.repoDetails, next),
       selectedRepoId,
@@ -178,9 +188,17 @@ export abstract class GitRepoState {
     const repos = [...this.snapshot.repos];
     if (index === -1) repos.push(summary);
     else repos[index] = summary;
+    // Polls mostly return what is shown: keep it, so nothing re-renders.
+    const previous = this.snapshot.repoDetails[repo.path];
+    const details = previous
+      ? shareEqual(previous, keepLoadedGitHistory(previous, repo), gitItemKey)
+      : repo;
     this.set({
-      repos,
-      repoDetails: { ...this.snapshot.repoDetails, [repo.path]: repo },
+      repos: shareEqual(this.snapshot.repos, repos, gitItemKey),
+      repoDetails:
+        details === previous
+          ? this.snapshot.repoDetails
+          : { ...this.snapshot.repoDetails, [repo.path]: details },
       selectedRepoId: this.snapshot.selectedRepoId || repo.id,
     });
   }

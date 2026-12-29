@@ -9,6 +9,7 @@ import com.facebook.react.modules.websocket.WebSocketModule
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
+import okhttp3.OkHttpClient
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -21,7 +22,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * expo/fetch, images) runs [interceptor], which rewrites only those hosts to
  * `<gateway>/<process>/<port>/<path>` on the OpenCuria server and adds the
  * app session token. Other hosts go out unchanged. The token stays in native
- * code; the app's JavaScript never sees it.
+ * code; the app's JavaScript never sees it, and neither does the server a
+ * process redirects to ([redirectGuard]).
  */
 object AppGateway {
   /** Where the backend requests of one open app go. */
@@ -66,17 +68,22 @@ object AppGateway {
     // file interceptor after the open app's file policy.
     OkHttpClientProvider.setOkHttpClientFactory(
       OkHttpClientFactory {
-        OkHttpClientProvider.createClientBuilder()
-          .addInterceptor(interceptor)
+        routed(OkHttpClientProvider.createClientBuilder())
           .addInterceptor(AppFileAccess.fileUrlGuard)
           .build()
       }
     )
     // Per request too, for clients created before this factory existed.
-    val perRequest = CustomClientBuilder { builder -> builder.addInterceptor(interceptor) }
-    NetworkingModule.setCustomClientBuilder(perRequest)
-    WebSocketModule.setCustomClientBuilder(perRequest)
+    NetworkingModule.setCustomClientBuilder(CustomClientBuilder { routed(it) })
+    // A WebSocket's redirect passes no network interceptor; browsers follow none.
+    WebSocketModule.setCustomClientBuilder(
+      CustomClientBuilder { routed(it).followRedirects(false) }
+    )
   }
+
+  /** Let the clients of [builder] reach the workspace of the open app. */
+  internal fun routed(builder: OkHttpClient.Builder): OkHttpClient.Builder =
+    builder.addInterceptor(interceptor).addNetworkInterceptor(redirectGuard)
 
   /** The process label of [host] when it is `<label>.<domain>`, else null. */
   internal fun label(host: String, domain: String): String? {
@@ -94,7 +101,7 @@ object AppGateway {
       .encodedQuery(url.encodedQuery)
       .build()
 
-  internal val interceptor = Interceptor { chain ->
+  private val interceptor = Interceptor { chain ->
     val request = chain.request()
     val session = current
     val domain = session?.domain ?: "opencuria.local"
@@ -105,7 +112,9 @@ object AppGateway {
       )
     }
     val routed = route(request.url, label, session)
-    val builder = request.newBuilder().url(routed).header(SESSION_HEADER, session.token)
+    val builder = request.newBuilder().url(routed)
+      .header(SESSION_HEADER, session.token)
+      .tag(Session::class.java, session)
     // React Native's WebSocket client skips the cookie jar and only sends
     // cookies of the original URL; the backend's cookies belong to the gateway.
     if (request.header("Upgrade").equals("websocket", ignoreCase = true) &&
@@ -114,6 +123,21 @@ object AppGateway {
       gatewayCookies(routed)?.let { builder.header("Cookie", it) }
     }
     chain.proceed(builder.build())
+  }
+
+  /**
+   * Keep the token from other servers: OkHttp follows a redirect with the
+   * headers of the request before, and only knows to drop `Authorization`.
+   */
+  private val redirectGuard = Interceptor { chain ->
+    val request = chain.request()
+    val gateway = request.tag(Session::class.java)?.url
+    val url = request.url
+    val stays = gateway == null ||
+      (url.scheme == gateway.scheme && url.host == gateway.host && url.port == gateway.port)
+    chain.proceed(
+      if (stays) request else request.newBuilder().removeHeader(SESSION_HEADER).build()
+    )
   }
 
   private fun gatewayCookies(url: HttpUrl): String? = try {

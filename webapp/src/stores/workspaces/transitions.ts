@@ -8,7 +8,10 @@
 import type { Workspace } from '@opencuria/client/types/workspaces'
 import type { WorkspaceOperation, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import * as workspacesApi from '@/services/workspaces.api'
-import { isWorkspaceReadyForChat } from '@opencuria/chat-core/workspaceReadiness'
+import {
+  isWorkspaceReadyForChat,
+  isWorkspaceRunning,
+} from '@opencuria/chat-core/workspaceReadiness'
 import {
   isWorkspaceLifecycleBusy,
   workspaceOperationLabel,
@@ -231,6 +234,14 @@ export function createTransitions(state: WorkspaceState) {
     )
   }
 
+  /** Like `canUseWorkspace`, but also while the runner is away. */
+  function workspaceRuns(workspaceId: string): boolean {
+    const workspace = findWorkspace(workspaceId)
+    return Boolean(
+      workspace && isWorkspaceRunning(workspace, isWorkspaceTransitioning(workspaceId)),
+    )
+  }
+
   function getWorkspaceTransitionLabel(workspaceId: string): string | null {
     const workspace = findWorkspace(workspaceId)
     if (workspace?.intervention_required) return 'Checking state'
@@ -245,6 +256,7 @@ export function createTransitions(state: WorkspaceState) {
     ...fences,
     ...createCaptureFence(state, isWorkspaceTransitioning),
     canUseWorkspace,
+    workspaceRuns,
     isWorkspaceTransitioning,
     getWorkspaceTransitionLabel,
   }

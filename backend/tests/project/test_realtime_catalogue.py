@@ -137,7 +137,8 @@ def test_no_socketio_call_spells_an_event_name_out() -> None:
     }
     senders = {
         *("emit", "call", "on", "_on", "_send", "_call_ack"),
-        *("emit_to_frontend", "emit_to_runner", "forward_to_frontend"),
+        *("emit_to_frontend", "emit_to_rooms", "emit_to_runner", "call_runner"),
+        *("forward_to_frontend", "forward_to_users"),
     }
     literal_events = [
         f"{path.relative_to(BACKEND)}:{node.lineno} {node.args[0].value}"

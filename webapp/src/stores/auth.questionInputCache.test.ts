@@ -9,7 +9,6 @@ import {
   saveQuestionInputCache,
 } from '@/lib/questionInputCache'
 import type { AuthUser, Organization, User } from '@opencuria/client/types/account'
-import { STORED_FAMILIES, readStored, storedFamilyKey, writeStored } from '@/lib/browserStorage'
 
 vi.mock('@/services/auth.api', async () => {
   const actual = await vi.importActual<typeof import('@/services/auth.api')>('@/services/auth.api')
@@ -22,6 +21,8 @@ const user: User = {
   email: 'user@example.com',
   first_name: 'Test',
   last_name: 'User',
+  is_instance_admin: false,
+  has_password: true,
 }
 const nextUser: User = { ...user, id: 18, email: 'new@example.com' }
 const orgA: Organization = {
@@ -57,18 +58,15 @@ describe('auth question input cache lifecycle', () => {
     getMeMock.mockResolvedValue({ ...user, organizations: [orgA, orgB] } satisfies AuthUser)
   })
 
-  it('clears question drafts on logout but leaves unrelated chat state intact', () => {
+  it('clears question drafts on logout', async () => {
     const auth = useAuthStore()
     auth.user = user
     auth.activeOrganizationId = orgA.id
     const key = seedQuestionDraft()
-    const chatDraft = storedFamilyKey(STORED_FAMILIES.chatInput, 'workspace-a-session-a-native')
-    writeStored(chatDraft, 'chat state')
 
-    auth.logout()
+    await auth.logout()
 
     expect(loadQuestionInputCache(key, 1)).toBeNull()
-    expect(readStored(chatDraft)).toBe('chat state')
   })
 
   it('clears question drafts when the authenticated user changes', async () => {

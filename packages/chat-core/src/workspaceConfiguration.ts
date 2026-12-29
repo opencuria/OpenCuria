@@ -65,14 +65,31 @@ export function isCredentialConnected(
   );
 }
 
-/** Toggle a credential, keeping at most one selected credential per service. */
+/**
+ * Website logins are all of one service; a workspace may hold several, since
+ * each names its own site and account.
+ */
+function allowsSeveralPerWorkspace(
+  credential: Partial<Pick<WorkspaceCredentialInput, "credential_type">>,
+): boolean {
+  return credential.credential_type === "website_login";
+}
+
+/**
+ * Toggle a credential, keeping at most one selected credential per service
+ * (website logins excepted).
+ */
 export function toggleWorkspaceCredentialSelection(
   selectedIds: string[],
-  nextCredential: Pick<WorkspaceCredentialInput, "id" | "service_id">,
+  nextCredential: Pick<WorkspaceCredentialInput, "id" | "service_id"> &
+    Partial<Pick<WorkspaceCredentialInput, "credential_type">>,
   allCredentials: Pick<WorkspaceCredentialInput, "id" | "service_id">[],
 ): string[] {
   if (selectedIds.includes(nextCredential.id)) {
     return selectedIds.filter((id) => id !== nextCredential.id);
+  }
+  if (allowsSeveralPerWorkspace(nextCredential)) {
+    return [...selectedIds, nextCredential.id];
   }
 
   const credentialsById = new Map(
@@ -144,6 +161,7 @@ export function evaluateWorkspacePluginSelection<
   );
   const counts = new Map<string, number>();
   for (const credential of selectedCredentials) {
+    if (allowsSeveralPerWorkspace(credential)) continue;
     counts.set(
       credential.service_id,
       (counts.get(credential.service_id) ?? 0) + 1,

@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { getTheme } from "../../ui/theme";
 import { actAsync } from "../../ui/testing.fixtures";
-import { getTerminalSession, releaseTerminalSessions } from "./terminalSession";
-import { base64, fakeClient, started, type Fake } from "./terminal.fixtures";
+import { getTerminalSession } from "./terminalSession";
+import { base64, fakeClient, releaseFakes, started } from "./terminal.fixtures";
 import { buildGhosttyThemeConfig, terminalThemeFor } from "./terminalTheme";
 import { TerminalSurface } from "./TerminalSurface";
 
@@ -28,7 +28,6 @@ jest.mock("./nativeTerminalModule", () => {
   return { resolveNativeTerminalSurfaceView: () => NativeView };
 });
 
-const clients: Fake["client"][] = [];
 const theme = terminalThemeFor(getTheme("dark"));
 
 interface SurfaceOptions {
@@ -38,11 +37,10 @@ interface SurfaceOptions {
 
 async function surface(options: SurfaceOptions = {}) {
   const fake = fakeClient();
-  clients.push(fake.client);
   const session = getTerminalSession(fake.client, "ws");
   session.start();
   await actAsync(() => undefined);
-  started(fake);
+  await started(fake);
   const onInput = jest.fn();
   const onResize = jest.fn();
   const onCapture = jest.fn();
@@ -86,7 +84,7 @@ beforeEach(() => {
   mockWrites.length = 0;
 });
 afterEach(() => {
-  for (const client of clients.splice(0)) releaseTerminalSessions(client);
+  releaseFakes();
 });
 
 describe("TerminalSurface: libghostty view", () => {

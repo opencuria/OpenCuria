@@ -20,8 +20,15 @@ def session_for(workspace, *, parent=None):
     """Create a persisted chat without starting a provider."""
     return HarnessSessionRepository.create(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         parent_id=parent.id if parent else None,
+    )
+
+
+def reserve(session, *, scheduled=False):
+    """Admit a run of *session* that stores nothing else."""
+    return bool(
+        HarnessService().reserve_run(session, lambda: True, scheduled=scheduled)
     )
 
 
@@ -35,10 +42,10 @@ def test_capture_blocks_all_run_reservations(harness_workspace, child, scheduled
         active_operation="capturing_image"
     )
     if scheduled:
-        assert not HarnessService().reserve_run(session, scheduled=True)
+        assert not reserve(session, scheduled=True)
     else:
         with pytest.raises(ConflictError, match="capturing image"):
-            HarnessService().reserve_run(session)
+            reserve(session)
     session.refresh_from_db()
     assert session.status == "idle"
 
@@ -49,7 +56,7 @@ def test_manual_roots_and_children_remain_concurrent(harness_workspace):
     child = session_for(harness_workspace, parent=root)
     second = session_for(harness_workspace)
     for session in (root, child, second):
-        assert HarnessService().reserve_run(session)
+        assert reserve(session)
 
 
 @pytest.mark.django_db
@@ -83,7 +90,7 @@ def test_saved_history_and_navigation_allowed_during_capture(harness_workspace):
     )
     service = ConversationService()
     assert service.get_session(session.id).id == session.id
-    assert service.list_timeline_messages(session.id)[0].timeline_content == "saved"
+    assert service.read_timeline(session.id)[0][0].timeline_content == "saved"
     assert service.list_sessions(harness_workspace.id)
     ConversationService().mark_session_read(session.id)
 
@@ -123,7 +130,7 @@ def test_reservation_uses_runner_then_workspace_lock(harness_workspace, monkeypa
 
     monkeypatch.setattr(workspace_operations, "lock_runner", capture_at_lock)
     with pytest.raises(ConflictError):
-        HarnessService().reserve_run(session)
+        reserve(session)
     assert HarnessSession.objects.get(id=session.id).status == "idle"
 
 
@@ -141,7 +148,7 @@ def test_unresolved_fence_blocks_reservation(harness_workspace, scheduled):
     )
     Workspace.objects.filter(id=harness_workspace.id).update(current_task=task)
     with pytest.raises(ConflictError, match="recovery is waiting"):
-        HarnessService().reserve_run(session, scheduled=scheduled)
+        reserve(session, scheduled=scheduled)
     assert HarnessSession.objects.get(id=session.id).status == "idle"
 
 
@@ -357,13 +364,12 @@ def test_scheduled_run_admission_rejects_active_workspace_lifecycle_operation(
     workspace = harness_workspace
     session = HarnessSessionRepository.create(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
     )
     workspace.active_operation = WorkspaceOperation.STOPPING
     workspace.save(update_fields=["active_operation"])
 
-    reserved = HarnessService().reserve_run(session, scheduled=True)
-    assert not reserved
+    assert not reserve(session, scheduled=True)
     session.refresh_from_db()
     assert session.status == HarnessSessionStatus.IDLE
 
@@ -372,9 +378,9 @@ def test_scheduled_run_admission_accepts_idle_running_workspace(harness_workspac
     workspace = harness_workspace
     session = HarnessSessionRepository.create(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
     )
 
-    assert HarnessService().reserve_run(session, scheduled=True)
+    assert reserve(session, scheduled=True)
     session.refresh_from_db()
     assert session.status == HarnessSessionStatus.BUSY

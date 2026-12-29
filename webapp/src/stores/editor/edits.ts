@@ -5,7 +5,7 @@ import { runGitOperation } from '@/services/git.api'
 import { buildMonacoChangePatch, type MonacoChangeRange } from '@/lib/monacoChanges'
 import { refreshWorkspaceFiles } from './loads'
 import {
-  errorMessage,
+  fileErrorMessage,
   isDirty,
   isStaleDocument,
   utf8Size,
@@ -85,7 +85,7 @@ async function runSave(state: EditorState, request: SaveRequest): Promise<boolea
     document.conflict = isStaleDocument(error)
     document.error = document.conflict
       ? 'The file changed on disk. Reload it before saving to avoid overwriting those changes.'
-      : errorMessage(error)
+      : fileErrorMessage(error)
     return false
   } finally {
     if (state.documents.value.get(key) === document) {
@@ -160,7 +160,7 @@ async function runPatch(
     tab.conflict = isStaleDocument(error)
     tab.error = tab.conflict
       ? 'The file or Git state changed. Reload the diff before trying again.'
-      : errorMessage(error)
+      : fileErrorMessage(error)
     return false
   } finally {
     tab.busy = false

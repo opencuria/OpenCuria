@@ -73,9 +73,9 @@ License**. The source of the MPL-licensed files is the archive itself and
 ## Claude Agent SDK for Python
 
 The backend depends on the unmodified `claude-agent-sdk` Python distribution,
-pinned to **0.2.180** in `backend/requirements.txt`. The SDK is authored and
+pinned to **0.2.201** in `backend/requirements.txt`. The SDK is authored and
 copyrighted by Anthropic, PBC and is distributed under the **MIT License**.
-Its installed distribution contains `claude_agent_sdk-0.2.180.dist-info/licenses/LICENSE`;
+Its installed distribution contains `claude_agent_sdk-0.2.201.dist-info/licenses/LICENSE`;
 the upstream source and license are available at
 [anthropics/claude-agent-sdk-python](https://github.com/anthropics/claude-agent-sdk-python).
 The SDK package bundles the separate Claude Code CLI binary; that binary is
@@ -163,6 +163,37 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+## Integration logos (plugin catalog)
+
+`backend/apps/plugins/bundled/icons/` holds the logos of the catalog
+integrations, written by `manage.py sync_mcp_catalog` (`catalog.lock.json`
+records each file's source):
+
+- Logos from **Simple Icons** ([upstream](https://github.com/simple-icons/simple-icons))
+  are released under **CC0 1.0**; Simple Icons asks users to respect the brand
+  guidelines of each brand.
+- Logos from a server's **MCP Registry** entry are published by that server's
+  vendor.
+- Logos from a vendor's **website** (its site icon) are published by that
+  vendor.
+
+All brand names and logos belong to their owners. OpenCuria shows them only to
+identify an integration; they imply no partnership or endorsement.
+
+## Agent skills (plugin catalog)
+
+`backend/apps/plugins/bundled/skills/` holds skill folders of catalog plugins,
+copied unchanged at pinned commits by `manage.py sync_mcp_catalog` (each file
+name gains the suffix `.vendored`; `catalog.lock.json` records repository,
+commit and license of each):
+
+- `anthropics-skills/`: the docx, xlsx, pptx and pdf skills of
+  [anthropics/skills](https://github.com/anthropics/skills), © Anthropic, PBC,
+  under the **Apache License 2.0**; each folder keeps its `LICENSE.txt`.
+- `getsentry-plugin-claude/`: the skills of
+  [getsentry/plugin-claude](https://github.com/getsentry/plugin-claude), © Sentry,
+  under the **MIT License**; its `LICENSE` lies next to them.
 
 ## Mobile application (Expo / React Native)
 
@@ -329,13 +360,13 @@ inlined by `mobile/scripts/generate-file-icons.mjs` into
 
 ## OpenAI Codex
 
-OpenCuria integrates the unmodified official **Codex 0.166.0** standalone
+OpenCuria integrates the unmodified official **Codex 0.179.0** standalone
 app-server package, released by **OpenAI**, **Copyright 2025 OpenAI**, under the
 **Apache License, Version 2.0**. Source and release:
-https://github.com/openai/codex/releases/tag/rust-v0.166.0.
+https://github.com/openai/codex/releases/tag/rust-v0.179.0.
 
-- Full upstream license: [codex-0.166.0-LICENSE.txt](licenses/codex-0.166.0-LICENSE.txt).
-- Upstream attribution notice: [codex-0.166.0-NOTICE.txt](licenses/codex-0.166.0-NOTICE.txt).
+- Full upstream license: [codex-0.179.0-LICENSE.txt](licenses/codex-0.179.0-LICENSE.txt).
+- Upstream attribution notice: [codex-0.179.0-NOTICE.txt](licenses/codex-0.179.0-NOTICE.txt).
 - The notice identifies code derived from **Ratatui** (MIT): Copyright (c)
   2016–2022 Florian Dehau; Copyright (c) 2023–2025 The Ratatui Developers.
 

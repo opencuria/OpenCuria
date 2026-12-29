@@ -1,4 +1,8 @@
-"""Image lines: one version model for captured images and definition builds."""
+"""Image lines: one version model for captured images and definition builds.
+
+Reads leave out ``build_log`` (up to 200,000 characters per build): workspace and
+image lists ask for lines on every load.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +15,7 @@ from typing import Literal
 from django.db import transaction
 from django.db.models import (
     OuterRef,
+    Prefetch,
     Q,
     QuerySet,
     Subquery,
@@ -66,7 +71,10 @@ class ImageLineRepository:
     ) -> dict[uuid.UUID, ImageLine]:
         """Resolve version line identities without a query for each image."""
         prefetch_related_objects(
-            images, "captured_image", "build_job__image_definition"
+            images,
+            "captured_image",
+            Prefetch("build_job", ImageBuildJob.objects.defer("build_log")),
+            "build_job__image_definition",
         )
         return {image.id: ImageLineRepository.line_of(image) for image in images}
 
@@ -123,12 +131,16 @@ class ImageLineRepository:
                 if image.captured_image_id is not None:
                     selected_by_key[("captured", image.captured_image_id)] = image
         if definitions:
-            jobs = ImageBuildJob.objects.filter(
-                pk__in=definitions,
-                status__in=ACTIVE_JOB_STATUSES,
-                image_definition__status="active",
-                current_generation__status="ready",
-            ).select_related("current_generation")
+            jobs = (
+                ImageBuildJob.objects.filter(
+                    pk__in=definitions,
+                    status__in=ACTIVE_JOB_STATUSES,
+                    image_definition__status="active",
+                    current_generation__status="ready",
+                )
+                .select_related("current_generation")
+                .defer("build_log")
+            )
             for job in jobs:
                 selected_by_key[("definition", job.id)] = job.current_generation
         return {line: selected_by_key.get((line.kind, line.id)) for line in lines}
@@ -275,6 +287,7 @@ class ImageLineRepository:
                 "build_job__runner",
                 "build_job__image_definition",
             )
+            .defer("build_job__build_log")
         )
 
     @staticmethod
@@ -311,8 +324,8 @@ class RetentionRepository:
     """Read retention inputs; workflow and deletion decisions live in the service."""
 
     @staticmethod
-    def lines() -> list[tuple[ImageLine, uuid.UUID]]:
-        """All live lines with their organization id."""
+    def lines() -> list[tuple[ImageLine, uuid.UUID | None]]:
+        """All live lines with their owner (``None``: the instance's lines)."""
         captured = [
             (
                 ImageLine("captured", line.id, line.name, line.runner_id),
@@ -327,15 +340,35 @@ class RetentionRepository:
                 ImageLine(
                     "definition", job.id, job.image_definition.name, job.runner_id
                 ),
-                job.runner.organization_id,
+                job.owner_organization_id,
             )
             for job in ImageBuildJob.objects.exclude(status__in=INACTIVE_JOB_STATUSES)
             .select_related("runner", "image_definition")
             .only(
-                "id", "runner_id", "runner__organization_id", "image_definition__name"
+                "id",
+                "runner_id",
+                "runner__organization_id",
+                "image_definition__name",
+                "image_definition__organization_id",
             )
         ]
         return [*captured, *built]
+
+    @staticmethod
+    def owner_of(line: ImageLine) -> uuid.UUID | None:
+        """Return the owner of a line; ``None``: the instance (or a missing line)."""
+        if line.kind == "captured":
+            return (
+                CapturedImage.objects.filter(pk=line.id)
+                .values_list("organization_id", flat=True)
+                .first()
+            )
+        job = (
+            ImageBuildJob.objects.select_related("runner", "image_definition")
+            .filter(pk=line.id)
+            .first()
+        )
+        return job.owner_organization_id if job is not None else None
 
     @staticmethod
     def configured_keep(org_id: uuid.UUID) -> int | None:

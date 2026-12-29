@@ -146,7 +146,7 @@ async def test_the_answers_return_with_the_questions_asked() -> None:
         },
         {"header": "You", "question": "Name?", "options": [], "multiple": False},
     ]
-    assert asked == [{"questions": payload, "call_id": "call-7"}]
+    assert asked == [{"questions": payload, "call_id": "call-7", "repeated": False}]
     assert json.loads(result.output) == {"answers": ["Go, Rust", "Ada"]}
     assert result.metadata == {"answers": ["Go, Rust", "Ada"], "questions": payload}
 

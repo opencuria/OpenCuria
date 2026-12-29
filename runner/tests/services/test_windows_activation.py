@@ -72,7 +72,7 @@ class _Runtime(FakeRuntime):
         self.delay = 0.0
 
     @override
-    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+    async def _extract_archive(self, instance_id: str, path: str, data: bytes) -> None:
         self.archives.append((path, data))
 
     @override

@@ -11,11 +11,12 @@ from unittest.mock import AsyncMock, Mock
 import anyio
 import pytest
 from asgiref.sync import sync_to_async
+from django.db import OperationalError
 from structlog.testing import capture_logs
 from typing_extensions import override
 
+from apps.harness.engines.runs import RunOwnership
 from apps.harness.media.tool_media import ToolMediaStore
-from apps.harness.models.engine_runs import HarnessRunStatus
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.repositories.messages import HarnessMessageRepository
@@ -26,6 +27,8 @@ from apps.harness.runs.finalization import RunFinalization, RunFinalizationPorts
 from apps.harness.runs.state import RunRegistry
 from apps.harness.runs.timeline import RunTimeline
 from apps.harness.sessions.events import ConversationEvents
+from common.database_outages import outlast_outage
+from tests.apps.harness.execution.commands_fixtures import move, present, running
 from tests.support.rendered_logs import SECRET, rendered_logs
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -72,11 +75,15 @@ class Setup:
     def __init__(self, session: HarnessSession) -> None:
         self.session = session
         self.key = str(session.id)
-        self.assistant = HarnessMessageRepository.create(
-            session_id=session.id, role="assistant", model="m-1"
-        )
+        self.run = running(session, present())
+        self.assistant = self.run.assistant_message
+        self.assistant.model = "m-1"
+        self.assistant.save(update_fields=["model"])
         self.registry = RunRegistry()
-        self.context: dict[str, Any] = {"session_id": self.key}
+        self.context: dict[str, Any] = {
+            "session_id": self.key,
+            "ownership": RunOwnership(self.run),
+        }
         self.registry.attach_context(self.key, self.context)
         self.emitted: list[tuple[Any, dict[str, Any], str]] = []
         self.feeds: list[str] = []
@@ -113,7 +120,6 @@ class Setup:
                 "status": status,
                 "model": extra["model"],
             },
-            sessions=HarnessSessionRepository,
             spawn_background=self._spawn,
             timeline=self.timeline,
             user_abort_requested=lambda _session: self.user_abort,
@@ -370,54 +376,99 @@ async def test_an_interruption_is_recorded_with_its_cause(
     assert [(log["event"], log["phase"]) for log in logs] == expected
 
 
-class Ownership:
-    def __init__(self, *, finalized: bool) -> None:
-        self.finalized = finalized
-        self.calls: list[dict[str, Any]] = []
-
-    async def finalize_turn(self, **fields_: Any) -> bool:
-        self.calls.append(fields_)
-        return self.finalized
-
-
-@pytest.mark.parametrize("finalized", [True, False])
-async def test_an_unstarted_owned_run_is_fenced_with_its_attempt(
-    setup, finalized
+@pytest.mark.parametrize(
+    ("user_abort", "finish", "error", "status"),
+    [
+        (True, "aborted", "aborted by user", "interrupted"),
+        (False, "error", "Run interrupted unexpectedly", "interrupted"),
+    ],
+)
+async def test_an_unstarted_run_ends_with_its_answer(
+    setup, user_abort, finish, error, status
 ) -> None:
-    ownership = Ownership(finalized=finalized)
-    setup.context["ownership"] = ownership
+    setup.user_abort = user_abort
     await sync_to_async(HarnessMessageRepository.append_content)(
         setup.assistant, "partial"
     )
 
     await setup.finalization.finalize_unstarted(setup.session, setup.assistant)
 
-    assert ownership.calls == [
-        {
-            "status": HarnessRunStatus.INTERRUPTED,
-            "finish": "error",
-            "error": "Run interrupted unexpectedly",
-            "assistant_content": "partial",
-        }
-    ]
-    if finalized:
-        assert setup.statuses() == ["idle"]
-        setup.drop_run_tracking.assert_not_called()
-    else:
-        assert setup.statuses() == []
-        setup.drop_run_tracking.assert_called_once_with(setup.key)
-
-
-async def test_an_unstarted_run_without_ownership_is_interrupted_then_settled(
-    setup,
-) -> None:
-    setup.user_abort = True
-
-    await setup.finalization.finalize_unstarted(setup.session, setup.assistant)
-
     stored = await HarnessMessage.objects.aget(id=setup.assistant.id)
-    assert (stored.finish, stored.error) == ("aborted", "aborted by user")
+    assert (stored.finish, stored.error) == (finish, error)
+    assert stored.content == "partial"
+    await setup.run.arefresh_from_db()
+    assert setup.run.status == status
     assert setup.statuses() == ["idle"]
+
+
+@pytest.mark.parametrize("settle", ["finalize", "finalize_unstarted"])
+async def test_a_run_of_another_worker_is_neither_ended_nor_published(
+    setup, settle
+) -> None:
+    """Whoever took it over tells the clients; this process only forgets it."""
+    setup.context["provider_turn_id"] = TURN
+    setup.leftovers = ["steer"]
+    await sync_to_async(move)(setup.run, await sync_to_async(present)(state="draining"))
+
+    with capture_logs() as logs:
+        await getattr(setup.finalization, settle)(setup.session, setup.assistant)
+    await setup.settle_background()
+
+    await setup.run.arefresh_from_db()
+    assert (setup.run.status, setup.run.completed_at) == ("running", None)
+    stored = await HarnessMessage.objects.aget(id=setup.assistant.id)
+    assert stored.completed_at is None
+    assert setup.emitted == []
+    assert setup.feeds == []
+    setup.forget_provider_turn.assert_called_once_with(setup.context)
+    setup.finish_provider_turn.assert_not_awaited()
+    setup.schedule_steer_followup.assert_not_called()
+    setup.forget_run.assert_called_once_with(setup.key)
+    assert setup.registry.get(setup.key) is None
+    assert "harness_run_left_to_its_owner" in [log["event"] for log in logs]
+
+
+async def test_a_run_that_ends_during_a_database_outage_is_still_settled(
+    setup, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        outlast_outage, "__kwdefaults__", {"seconds": 5.0, "interval": 0.001}
+    )
+    away = OperationalError("the database system is starting up")
+    repository = setup.context["ownership"].repository
+    finish = Mock(side_effect=[away, away, repository.finish_if_owner])
+    monkeypatch.setattr(
+        repository, "finish_if_owner", lambda *owner: finish(*owner)(*owner)
+    )
+    await setup.finalization.finalize(setup.session, setup.assistant)
+    await setup.run.arefresh_from_db()
+    assert setup.run.completed_at is not None
+    assert setup.statuses() == ["idle"]
+
+
+async def test_a_database_restart_after_the_end_still_publishes_idle(
+    setup, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        outlast_outage, "__kwdefaults__", {"seconds": 5.0, "interval": 0.001}
+    )
+    away = OperationalError("server closed the connection unexpectedly")
+    setup.context["provider_turn_id"] = TURN
+    setup.metadata.is_enabled.side_effect = [away, True]
+    setup.turns.add_hold.side_effect = [away, True]
+    setup.turns.get.side_effect = [
+        away,
+        _turn(cancel_requested=True),
+        _turn(active=False),
+    ]
+    setup.turns.clear_monitor_required.side_effect = [away, None]
+
+    await setup.finalization.finalize(setup.session, setup.assistant)
+    await setup.settle_background()
+
+    assert setup.statuses() == ["idle"]
+    setup.metadata.generate_summary.assert_awaited_once()
+    setup.maybe_finish_provider_monitor.assert_awaited_once_with(setup.context)
 
 
 async def test_session_processes_are_stopped_with_their_ids(setup) -> None:

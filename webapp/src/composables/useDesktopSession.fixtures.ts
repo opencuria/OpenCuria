@@ -64,6 +64,8 @@ export function status(id: string, state = 'held', epoch = 'epoch-1') {
     proxy_url: `/ws/desktop/${id}/`,
     viewer_held: true,
     computer_use_active: false,
+    user_control: false,
+    own_control: false,
     mcp_active: true,
     holder_count: 2,
     viewer_lease_state: state,

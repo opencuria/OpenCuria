@@ -7,7 +7,10 @@ import json
 from typing import Any
 
 import pytest
+from asgiref.sync import sync_to_async
 
+from apps.harness.contracts.runs import StartRunOptions
+from apps.harness.models.engine_runs import HarnessRun
 from apps.harness.providers.base import Delta
 from apps.harness.runs import cancellation as service_module
 from apps.harness.runs.subagent_coordinator import SubagentCoordinator
@@ -31,6 +34,7 @@ from tests.apps.harness.support.subagents import (
     task_parts,
     tree,
 )
+from tests.apps.runners.factories import create_member
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -221,3 +225,24 @@ async def test_root_stop_ends_parallel_children_and_grandchild(
     assert len(finished) == 3
     assert {e["status"] for e in finished} == {"aborted"}
     assert all(str(row.id) not in service.run_registry.records for row in sessions)
+
+
+async def test_subagents_act_for_whoever_started_the_run(harness_workspace) -> None:
+    """In a shared chat that need not be the member who started the chat."""
+    member = await sync_to_async(create_member)(harness_workspace.organization)
+    provider = NestedProvider()
+    provider.release.set()
+    service, _, _ = recording_service(provider)
+    root = await subagent_session(harness_workspace)
+    root.created_by_id = harness_workspace.created_by_id
+    await sync_to_async(root.save)()
+    await service.start_run(root, "parent", StartRunOptions(user_id=member.id))
+    await finish(run_task(service, root))
+    runs = await sync_to_async(
+        lambda: list(
+            HarnessRun.objects.filter(session__in=tree(root)).values_list(
+                "initiated_by_id", flat=True
+            )
+        )
+    )()
+    assert runs == [member.id] * 3

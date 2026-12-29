@@ -1,10 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { consecutivePairs, firstAndLast, itemAt, lastItem } from "../src/lists";
+import {
+  consecutivePairs,
+  findLastItem,
+  firstAndLast,
+  itemAt,
+  lastItem,
+} from "../src/lists";
 
 describe("checked list access", () => {
   it("reads the last item of a list, if any", () => {
     expect(lastItem([3, 4])).toBe(4);
     expect(lastItem<number>([])).toBeUndefined();
+  });
+
+  it("finds the last match without looking at the items before it", () => {
+    const seen: number[] = [];
+    const even = (item: number) => {
+      seen.push(item);
+      return item % 2 === 0;
+    };
+    expect(findLastItem([2, 4, 5], even)).toBe(4);
+    expect(seen).toEqual([5, 4]);
+    expect(findLastItem([1, 3], even)).toBeUndefined();
   });
 
   it("returns present items and throws for missing ones", () => {

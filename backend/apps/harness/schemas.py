@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from ninja import Schema
 from pydantic import ConfigDict, Field
@@ -28,6 +28,31 @@ if TYPE_CHECKING:
 TIMELINE_MAX_LIMIT = 500
 
 
+#: The client's own id of a message. It sends the message again with the same id when
+#: no answer came (network errors, 502, 503, 504); the message still counts once.
+ClientMessageId = Annotated[
+    uuid.UUID | None,
+    Field(
+        description=(
+            "The client's own id of the message, unique in the chat. A repeat with "
+            "the same id gets the answer of the first request and sends nothing twice."
+        )
+    ),
+]
+
+#: Which messages of a client the server's copy stands for: usually one, several when
+#: messages that came too late for a turn went on together.
+ClientMessageIds = Annotated[
+    list[str],
+    Field(
+        description=(
+            "Ids under which the messages this one stands for were sent: each the "
+            "client's own, or for one without that of its queue entry."
+        )
+    ),
+]
+
+
 class HarnessSessionCreateIn(Schema):
     """Request schema for starting a harness session."""
 
@@ -39,6 +64,7 @@ class HarnessSessionCreateIn(Schema):
     model: str = ""
     reasoning_effort: str = ""
     skill_ids: list[str] = []
+    client_message_id: ClientMessageId = None
 
 
 class HarnessSessionPatchIn(Schema):
@@ -76,12 +102,15 @@ class HarnessMessageIn(Schema):
     model: str = ""
     reasoning_effort: str = ""
     skill_ids: list[str] = []
+    client_message_id: ClientMessageId = None
 
 
 class HarnessSteerIn(Schema):
     """Request schema for a message sent into a running turn."""
 
     prompt: str
+    skill_ids: list[str] = []
+    client_message_id: ClientMessageId = None
 
 
 class HarnessSteerOut(Schema):
@@ -89,6 +118,8 @@ class HarnessSteerOut(Schema):
 
     id: uuid.UUID
     content: str
+    skill_ids: list[str] = []
+    client_message_ids: ClientMessageIds = []
     created_at: datetime
 
 
@@ -105,6 +136,7 @@ class HarnessScheduledMessageIn(Schema):
     model: str = ""
     reasoning_effort: str = ""
     skill_ids: list[str] = []
+    client_message_id: ClientMessageId = None
 
 
 class HarnessScheduledMessagePatchIn(Schema):
@@ -123,6 +155,7 @@ class HarnessScheduledMessageOut(Schema):
     status: Literal["pending", "sending", "failed"]
     error: str = ""
     skill_ids: list[str] = []
+    client_message_ids: ClientMessageIds = []
     created_at: datetime
 
 
@@ -133,13 +166,17 @@ class HarnessForkIn(Schema):
 
 
 class HarnessMessageEditIn(Schema):
-    """Request schema for editing a user message and rerunning."""
+    """Request schema for editing a user message and rerunning.
+
+    Without ``skill_ids`` the message keeps the skills it was sent with.
+    """
 
     prompt: str
     mode: str = ""
     model: str = ""
     reasoning_effort: str = ""
     skill_ids: list[str] = []
+    client_message_id: ClientMessageId = None
 
 
 class HarnessModeIn(Schema):
@@ -186,6 +223,7 @@ class HarnessSessionOut(Schema):
     status: HarnessSessionStatus
     cost: float
     tokens: dict[str, int] = {}
+    #: Always empty: skills belong to messages. Released mobile apps copy it.
     skill_ids: list[str] = []
     unread: bool = False
     manual_unread: bool = False
@@ -209,6 +247,7 @@ class HarnessMessageOut(Schema):
     finish: str
     error: str
     skill_ids: list[str] = []
+    client_message_ids: ClientMessageIds = []
     notice_dismissed_at: datetime | None = None
     position: int = 0
     message_position: int = 0
@@ -428,3 +467,93 @@ class TimelineWindowIn(Schema):
     limit: int | None = Field(None, ge=1, le=TIMELINE_MAX_LIMIT)
     before: int | None = Field(None, ge=0)
     since: int | None = Field(None, ge=0)
+
+
+# ---------------------------------------------------------------------------
+# Test logins and the desktop login menu
+# ---------------------------------------------------------------------------
+
+
+class TestLoginOut(Schema):
+    """A test account of the user's app: test data the user sees and copies."""
+
+    __test__ = False  # Not a pytest test class.
+
+    name: str
+    #: Local origin (``http://localhost:<port>``) the login belongs to.
+    origin: str
+    username: str
+    password: str
+    note: str = ""
+
+
+class TestLoginFileOut(Schema):
+    """One repository's ``.opencuria/test-logins.json``."""
+
+    __test__ = False  # Not a pytest test class.
+
+    #: Absolute path of the file in the workspace.
+    path: str
+    logins: list[TestLoginOut]
+    #: Entries that were skipped, and why (never their values).
+    errors: list[str]
+
+
+class TestLoginsOut(Schema):
+    """Test-login files of a workspace, or those for one local origin."""
+
+    __test__ = False  # Not a pytest test class.
+
+    #: The local origin the logins were picked for; None: every login.
+    origin: str | None = None
+    files: list[TestLoginFileOut]
+
+
+class DesktopWebsiteLoginOut(Schema):
+    """A website login the desktop menu fills; its password is never shown."""
+
+    id: uuid.UUID
+    name: str
+    username: str
+
+
+class DesktopLoginsOut(Schema):
+    """The logins that fit the active tab of the shared workspace browser."""
+
+    #: Origin of the active tab; None while the browser has no tab.
+    origin: str | None
+    #: Test-login files of the tab's local app, with its origin's logins.
+    test_logins: list[TestLoginFileOut]
+    website_logins: list[DesktopWebsiteLoginOut]
+
+
+class DesktopLoginFillIn(Schema):
+    """A login to fill into the active tab: one test or one website login."""
+
+    viewer_client_id: uuid.UUID
+    #: The tab origin the menu showed; a tab that changed since is not filled.
+    origin: str = Field(max_length=2048)
+    #: Name of a test login of the tab's origin.
+    test_login: str = Field(default="", max_length=1024)
+    #: A website login attached to the workspace.
+    credential_id: uuid.UUID | None = None
+
+
+DesktopLoginFillStatus = Literal[
+    "filled",
+    "origin_not_allowed",
+    "no_login_form",
+    "origin_changed",
+    "login_not_found",
+    "browser_unavailable",
+    "failed",
+]
+
+
+class DesktopLoginFillOut(Schema):
+    """What filling did; never a value."""
+
+    status: DesktopLoginFillStatus
+    origin: str
+    #: Kinds of the filled fields (``username``, ``password``, ``totp``).
+    filled: list[str]

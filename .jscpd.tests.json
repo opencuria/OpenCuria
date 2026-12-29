@@ -26,6 +26,7 @@
     "runner/src/runtime/assets/**",
     "mobile/modules/*/Vendor/**",
     "packages/computer-use/third_party/**",
-    "webapp/src/assets/file-icons/**"
+    "webapp/src/assets/file-icons/**",
+    "backend/apps/plugins/bundled/skills/**"
   ]
 }

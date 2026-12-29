@@ -9,6 +9,25 @@ import { buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtur
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 
 vi.mock('@/services/runners.api', () => ({ getRunnerMetricsLatest: vi.fn() }))
+vi.mock('@/services/plugins.api', () => ({
+  workspaceSetups: vi.fn().mockResolvedValue([
+    {
+      plugin_id: 'p-docs',
+      plugin_name: 'Documents',
+      icon_url: null,
+      status: 'running',
+      current: true,
+      log: '',
+      exit_code: null,
+      started_at: null,
+      finished_at: null,
+    },
+  ]),
+  rerunWorkspaceSetup: vi.fn(),
+}))
+vi.mock('@/services/logins.api', () => ({
+  workspaceTestLogins: vi.fn().mockResolvedValue({ origin: null, files: [] }),
+}))
 
 const GIB = 1024 ** 3
 const latest = vi.mocked(getRunnerMetricsLatest)
@@ -155,5 +174,25 @@ describe('WorkspaceStatusPanel', () => {
     const linux = mountPanel(makeWorkspace({ guest_os: 'linux' }))
     await flushPromises()
     expect(linux.find('[data-testid="workspace-status-system"]').exists()).toBe(false)
+  })
+
+  it('shows the plugin setups to the owner only', async () => {
+    const own = mountPanel(makeWorkspace({ access: 'owner' }))
+    const shared = mountPanel(makeWorkspace({ access: 'use' }))
+    await flushPromises()
+
+    expect(own.find('[data-testid="workspace-plugin-setups"]').text()).toContain('Setting up…')
+    expect(shared.find('[data-testid="workspace-plugin-setups"]').exists()).toBe(false)
+  })
+
+  it('lists the test logins of a running workspace only', async () => {
+    const running = mountPanel(makeWorkspace())
+    const offline = mountPanel(makeWorkspace(), true)
+    const stopped = mountPanel(makeWorkspace({ status: 'stopped' }))
+    await flushPromises()
+
+    expect(running.find('[data-testid="workspace-test-logins"]').exists()).toBe(true)
+    expect(offline.find('[data-testid="workspace-test-logins"]').exists()).toBe(false)
+    expect(stopped.find('[data-testid="workspace-test-logins"]').exists()).toBe(false)
   })
 })

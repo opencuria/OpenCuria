@@ -30,6 +30,7 @@ from apps.plugins.services.plugins import (
     PluginPermissionError,
     PluginService,
 )
+from apps.plugins.services.skill_documents import SkillPackage
 from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.services.workspace_configuration import (
     WorkspaceChanges,
@@ -240,7 +241,7 @@ def test_personal_plugin_runs_in_owner_workspace_without_release(client: Client)
         (plugin["id"], "personal")
     ]
     assert snapshot.plugin_skills == [
-        (
+        SkillPackage(
             "---\n"
             "name: guide\n"
             'description: "Use for \\"Acme\\" API calls."\n'

@@ -10,15 +10,16 @@ from ninja import Schema
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from apps.licensing.models import WindowsActivationStatus, WindowsLicenseKind
+from apps.plugins.schemas import PluginSettingOut
 from apps.runners.domain.desktop import (
     DEFAULT_DESKTOP_HEIGHT,
     DEFAULT_DESKTOP_WIDTH,
     validate_desktop_dimension,
 )
-from apps.runners.domain.provisioning import validate_repository_urls
 from apps.runners.enums import ProcessKind, ProcessStatus, TaskStatus, TaskType
 from common.guest_os import GuestOs
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess, WorkspaceSharing
 
 
 class ImageVersionRefOut(Schema):
@@ -70,6 +71,12 @@ class WorkspaceOut(Schema):
     desktop_width: int = DEFAULT_DESKTOP_WIDTH
     desktop_height: int = DEFAULT_DESKTOP_HEIGHT
     created_by_id: int
+    #: How far the owner shares the workspace with the organization's members.
+    sharing: WorkspaceSharing = WorkspaceSharing.PRIVATE
+    #: What the requesting user may do in it; each level includes the ones before.
+    access: WorkspaceAccess = WorkspaceAccess.OWNER
+    #: The owner's display name (never an email).
+    owner_label: str = ""
     last_activity_at: datetime
     auto_stop_timeout_minutes: int | None = None
     auto_stop_at: datetime | None = None
@@ -89,7 +96,6 @@ class WorkspaceOut(Schema):
     base_image: ImageVersionRefOut | None = None
     pending_base_image: ImageVersionRefOut | None = None
     guest_os: GuestOs = "linux"
-    repos: list[str] = []
     windows_license: WorkspaceWindowsLicenseOut | None = None
 
 
@@ -111,7 +117,6 @@ class WorkspaceCreateIn(Schema):
     """Request schema for creating a workspace."""
 
     name: str
-    repos: list[str] = []
     credential_ids: list[uuid.UUID] = []
     plugin_ids: list[uuid.UUID] = []
     runner_id: uuid.UUID | None = None
@@ -121,11 +126,6 @@ class WorkspaceCreateIn(Schema):
     desktop_width: int = DEFAULT_DESKTOP_WIDTH
     desktop_height: int = DEFAULT_DESKTOP_HEIGHT
     image_instance_id: uuid.UUID
-
-    @field_validator("repos")
-    @classmethod
-    def _validate_repos(cls, value: list[str]) -> list[str]:
-        return validate_repository_urls(value)
 
     @field_validator("desktop_width")
     @classmethod
@@ -149,6 +149,8 @@ class WorkspaceUpdateIn(Schema):
     qemu_disk_size_gb: int | None = None
     desktop_width: int | None = None
     desktop_height: int | None = None
+    #: Only the owner shares a workspace.
+    sharing: WorkspaceSharing | None = None
 
     @field_validator("desktop_width")
     @classmethod
@@ -186,6 +188,7 @@ class WorkspaceUpdateOut(Schema):
     qemu_disk_size_gb: int
     desktop_width: int = DEFAULT_DESKTOP_WIDTH
     desktop_height: int = DEFAULT_DESKTOP_HEIGHT
+    sharing: WorkspaceSharing = WorkspaceSharing.PRIVATE
 
 
 class WorkspaceCreateOut(Schema):
@@ -224,6 +227,9 @@ class ProcessOut(Schema):
     exit_code: int | None = None
     run_count: int = 0
     kind: ProcessKind = ProcessKind.PERSISTENT
+    #: Web preview of a persistent process (``PREVIEW_DOMAIN``/``PREVIEW_PORTS``);
+    #: opening it needs the owner's login.
+    preview_url: str | None = None
     started_at: datetime
     ended_at: datetime | None = None
     updated_at: datetime
@@ -238,8 +244,9 @@ class TerminalStartIn(Schema):
         default=None,
         max_length=128,
         description=(
-            "Socket.IO connection id of the client that uses the terminal. "
-            "The terminal closes when that connection ends."
+            "Socket.IO connection id of the client that receives the terminal "
+            "at once. Without it every connection of the user that watches the "
+            "workspace does."
         ),
     )
 
@@ -296,12 +303,23 @@ class DesktopStatusOut(Schema):
     viewer_lease_state: str = "unknown"
     revision: int | None = None
     epoch: str | None = None
+    #: A user controls the desktop input; agents' desktop actions wait.
+    user_control: bool = False
+    #: This client's viewer is the one in control.
+    own_control: bool = False
 
 
-class DesktopTakeControlOut(Schema):
-    """Response schema after taking control of the desktop from computer-use."""
+class DesktopViewerIn(Schema):
+    """The authenticated user's viewer tab."""
 
-    aborted_session_ids: list[uuid.UUID]
+    viewer_client_id: uuid.UUID
+
+
+class DesktopControlOut(Schema):
+    """Who controls the desktop input after taking it or giving it back."""
+
+    user_control: bool
+    own_control: bool
 
 
 class DesktopClipboardWriteIn(Schema):
@@ -329,3 +347,42 @@ class DesktopClipboardReadOut(Schema):
     """Response schema for reading plain text from the VM clipboard."""
 
     text: str
+
+
+class WorkspacePluginSetupOut(Schema):
+    """A plugin's setup in a workspace.
+
+    ``current``: the state belongs to the plugin's current script, settings
+    and image (otherwise it runs again). ``log`` is the tail of the output.
+    """
+
+    plugin_id: uuid.UUID
+    plugin_name: str
+    icon_url: str | None = None
+    status: Literal["pending", "running", "ready", "failed"]
+    current: bool = True
+    log: str = ""
+    exit_code: int | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class WorkspacePluginSettingsOut(Schema):
+    """An enabled plugin's settings and their values in a workspace.
+
+    ``values`` holds every setting (defaults where none was given);
+    ``missing`` names required settings without a value -- the plugin
+    waits for them.
+    """
+
+    plugin_id: uuid.UUID
+    plugin_name: str
+    settings: list[PluginSettingOut]
+    values: dict[str, str]
+    missing: list[str] = []
+
+
+class WorkspacePluginSettingsIn(Schema):
+    """The values of an enabled plugin's settings, by key (never secrets)."""
+
+    values: dict[str, str]

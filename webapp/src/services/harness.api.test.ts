@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { STORED, writeStored } from '@/lib/browserStorage'
 import { ApiRequestError } from '@opencuria/client/api'
-import { createHarnessSession, listHarnessParts, sendHarnessMessage } from './harness.api'
+import {
+  createHarnessSession,
+  listHarnessEngines,
+  listHarnessParts,
+  notifyProviderAccountsChanged,
+  sendHarnessMessage,
+} from './harness.api'
 
 const config = vi.hoisted(() => ({ apiBaseUrl: '/api/v1' }))
 vi.mock('./config', () => ({ getConfig: () => config }))
@@ -77,5 +83,43 @@ describe('web bindings for the shared harness API', () => {
       code: 'workspace_busy',
       message: 'Workspace is transitioning',
     })
+  })
+
+  it('shares the engine list between concurrent callers until a connection changes', async () => {
+    const answers: ((response: Response) => void)[] = []
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+    const engines = (connected: boolean) =>
+      new Response(JSON.stringify([{ id: 'codex', connected }]))
+    const first = listHarnessEngines()
+    const second = listHarnessEngines()
+    notifyProviderAccountsChanged()
+    const afterChange = listHarnessEngines()
+    await vi.waitFor(() => {
+      expect(fetch).toHaveBeenCalledTimes(2)
+    })
+    answers[0]?.(engines(false))
+    await expect(first).resolves.toEqual([{ id: 'codex', connected: false }])
+    await expect(second).resolves.toEqual([{ id: 'codex', connected: false }])
+    // The settled older request does not end the sharing of the newer one.
+    const whileLoading = listHarnessEngines()
+    answers[1]?.(engines(true))
+    await expect(afterChange).resolves.toEqual([{ id: 'codex', connected: true }])
+    await expect(whileLoading).resolves.toEqual([{ id: 'codex', connected: true }])
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('asks for the engines again after an answer or a failure', async () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(() =>
+        Promise.resolve(new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 })),
+      )
+      .mockImplementation(() => Promise.resolve(new Response('[]')))
+    await expect(listHarnessEngines()).rejects.toMatchObject({ status: 404 })
+    await expect(listHarnessEngines()).resolves.toEqual([])
+    await expect(listHarnessEngines()).resolves.toEqual([])
+    expect(fetch).toHaveBeenCalledTimes(3)
   })
 })

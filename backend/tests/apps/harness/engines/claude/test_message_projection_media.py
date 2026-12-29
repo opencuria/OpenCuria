@@ -116,7 +116,10 @@ async def test_workspace_markdown_image_is_hydrated_and_translated_for_claude(
     payload = TINY_PNG
     accessor.files["/workspace/screenshot.png"] = payload
     content = await build_user_content(
-        "Inspect ![screen](/workspace/screenshot.png) please.", accessor=accessor
+        LLMMessage(
+            role="user", content="Inspect ![screen](/workspace/screenshot.png) please."
+        ),
+        accessor=accessor,
     )
     assert isinstance(content, list)
     image = next(block for block in content if block["type"] == "image")
@@ -149,7 +152,9 @@ async def test_history_image_parts_are_preserved_but_resume_omits_duplicate_hist
             ],
         )
     ]
-    content = await build_user_content("Current", accessor=accessor, history=history)
+    content = await build_user_content(
+        LLMMessage(role="user", content="Current"), accessor=accessor, history=history
+    )
     assert isinstance(content, list)
     assert any(block.get("text") == "Earlier" for block in content)
     image = next(block for block in content if block["type"] == "image")
@@ -157,7 +162,10 @@ async def test_history_image_parts_are_preserved_but_resume_omits_duplicate_hist
     assert base64.b64decode(image["source"]["data"]) == payload
     assert (
         await build_user_content(
-            "Current", accessor=accessor, history=history, include_history=False
+            LLMMessage(role="user", content="Current"),
+            accessor=accessor,
+            history=history,
+            include_history=False,
         )
         == "Current"
     )
@@ -177,7 +185,7 @@ async def test_local_sse_real_cli_receives_workspace_image_without_provider_netw
         _questions,
         requests,
         _permissions,
-        _store,
+        _states,
         _accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -288,17 +296,15 @@ _VALID_PNG = base64.b64decode(
 )
 
 
-def _managed_root() -> str:
-    return "/workspace/.opencuria/harness/claude/" + ClaudeEngine._bounded_session_dir(
-        "test"
-    )
+#: The folder of a chat, where its engine keeps what it gives to the model.
+_MANAGED_ROOT = f"/workspace/.opencuria/harness/claude/{uuid.UUID(int=1)}"
 
 
 async def test_mcp_image_result_uses_sdk_image_block_and_pdf_stages_privately(
     tmp_path: Path,
 ) -> None:
     accessor = MediaAccessor(tmp_path)
-    root = _managed_root()
+    root = _MANAGED_ROOT
     image_bytes = b"\x89PNG\r\n\x1a\nimage"
     attachments = [
         {
@@ -345,7 +351,7 @@ async def test_mcp_handler_returns_live_image_and_staged_pdf_notice(
     )
     registry.register(pdf_tool)
     engine, bridge, _options, _events = bridge_case(accessor, registry=registry)
-    engine._managed_root = _managed_root()
+    engine._managed_root = _MANAGED_ROOT
     engine._model, engine.cwd = "sonnet", "/workspace"
     arguments = {"label": "pdf"}
     engine.tool_arguments["approved-pdf-call"] = arguments

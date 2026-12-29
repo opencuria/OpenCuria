@@ -254,9 +254,13 @@ function gateSheets(gates: ChatComposerProps["gates"]) {
   };
 }
 
-/** Queued steers and scheduled messages, for the sheet stack. */
+/** Outgoing messages, for the sheet stack. */
 function queueSheets(queue: ChatComposerProps["queue"]) {
-  return { queue: queue?.steers ?? [], scheduled: queue?.scheduled ?? [] };
+  return {
+    queue: queue?.steers ?? [],
+    sending: [...(queue?.sending ?? [])],
+    scheduled: queue?.scheduled ?? [],
+  };
 }
 
 /** The time picker of "Send later" and of rescheduling a queued message. */
@@ -293,15 +297,16 @@ function ComposerTimePicker({
 /** Sending and scheduling, with their failure messages. */
 function useComposerSubmits(
   props: ChatComposerProps,
-  deps: Omit<SubmitDeps, "state"> & {
+  deps: Omit<SubmitDeps, "state" | "setSkillIds"> & {
     inputRef: React.RefObject<TextInput | null>;
   },
 ) {
-  const { editing, onSend, onSchedule } = props;
+  const { editing, onSend, onSchedule, onSelectedSkillIdsChange } = props;
   const flags = composerFlags(props);
   const { steering } = flags;
   const submit = useSubmit({
     ...deps,
+    setSkillIds: (ids) => onSelectedSkillIdsChange?.(ids),
     state: { ...flags, selectedSkillIds: props.selectedSkillIds ?? NO_SKILLS },
   });
   const { inputRef } = deps;
@@ -319,18 +324,12 @@ function useComposerSubmits(
           report(y);
         });
       });
-    return submit(
-      onSend,
-      "Your message could not be sent. Your draft is still here. Please try again.",
-    );
+    return submit(onSend);
   }, [editingMessage, inputRef, onSend, steering, submit]);
   const schedule = useCallback(
     (sendAt: Date) => {
       if (!onSchedule) return;
-      void submit(
-        (value) => onSchedule(value, sendAt),
-        "Your message could not be scheduled. Your draft is still here. Please try again.",
-      );
+      void submit((value) => onSchedule(value, sendAt));
     },
     [onSchedule, submit],
   );
@@ -359,7 +358,6 @@ function useChatComposer(props: ChatComposerProps) {
     ...props,
     skills: props.skills ?? NO_SKILL_LIST,
     selectedSkillIds: props.selectedSkillIds ?? NO_SKILLS,
-    steering: props.steering ?? false,
     editingId: props.editing?.id,
     clearError: () => {
       setError(null);

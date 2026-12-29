@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-import io
 import json
+import re
 import tarfile
 import uuid
 from collections.abc import Mapping
@@ -18,7 +18,7 @@ import structlog
 
 from src.runtime.base import COMMAND_OUTPUT_LIMIT, RuntimeBackend
 from src.runtime.fencing import live_interaction
-from src.runtime.guest_paths import GUEST_TMP, guest_temp_path
+from src.runtime.guest_paths import guest_temp_path
 from src.runtime.json_values import is_dict
 
 from . import codex_artifact, computer_use_artifact
@@ -27,8 +27,11 @@ from .spec import (
     CLAUDE_PLATFORM_PINS,
     CLAUDE_RELEASES,
     CLAUDE_VERSION,
+    GUEST_EXIT_DAMAGED,
     GUEST_INSTALLER,
     GUEST_VERIFY,
+    INVALID_INSTALLATION_REASONS,
+    ArtifactDamagedError,
     ArtifactProvisionError,
     ArtifactRequestError,
     claude_binary_name,
@@ -70,6 +73,17 @@ class _Pin:
 
 
 @dataclass(frozen=True)
+class _GuestInstall:
+    """An uploaded package's installer command and the files it may report."""
+
+    #: Guest path of the uploaded package.
+    source: str
+    command: list[str]
+    #: Package files the installer may name, mapped to their pinned hashes.
+    expected: Mapping[str, str]
+
+
+@dataclass(frozen=True)
 class _ComputerUsePackage:
     """What the Computer Use guest installer verifies and installs."""
 
@@ -92,6 +106,51 @@ class _ComputerUsePackage:
             self.bundle_digest,
             json.dumps(self.hashes, sort_keys=True),
         ]
+
+
+#: Seconds a guest has to check or to install an agent runtime: a busy workspace takes
+#: long to read its up to 240 MB, and a first launch can wait for an antivirus scan
+#: (Windows guests).
+_NATIVE_COMMAND_LIMIT = 180
+
+#: ``invalid <reason> <file> <found sha256>``; ``-`` names no file or hash.
+_INVALID_REPORT = re.compile(r"invalid ([a-z_]+) ([A-Za-z0-9._/-]+) (-|[0-9a-f]{64})")
+
+
+@dataclass(frozen=True)
+class _SetAside:
+    """An invalid installation a guest installer renamed aside."""
+
+    reason: str
+    #: The package file the reason concerns, if the installer named one.
+    file: str | None
+    expected_sha256: str | None
+    found_sha256: str | None
+
+
+def _installer_output(
+    output: str, expected: Mapping[str, str]
+) -> tuple[_SetAside | None, str]:
+    """Split an installer's ``invalid`` report from the rest of its output.
+
+    The report names a fixed reason, a package file of *expected* (file to
+    pinned hash) or ``-``, and a SHA-256 or ``-``. Anything else is no report,
+    so guest text never reaches a log field.
+    """
+    first, _, rest = output.partition("\n")
+    report = _INVALID_REPORT.fullmatch(first)
+    if report is None:
+        return None, output.strip()
+    reason, file, found = report.groups()
+    if reason not in INVALID_INSTALLATION_REASONS or file not in {"-", *expected}:
+        return None, output.strip()
+    set_aside = _SetAside(
+        reason,
+        None if file == "-" else file,
+        expected.get(file),
+        None if found == "-" else found,
+    )
+    return set_aside, rest.strip()
 
 
 def _is_sha256(value: object) -> TypeGuard[str]:
@@ -134,19 +193,6 @@ def _native_pin(
     return pin
 
 
-def _upload_archive(entries: list[tuple[str, Path]]) -> bytes:
-    """Build a TAR of owner-only files named by their guest upload names."""
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w") as archive:
-        for name, path in entries:
-            entry = tarfile.TarInfo(name)
-            entry.size = path.stat().st_size
-            entry.mode = 0o600
-            with path.open("rb") as stream:
-                archive.addfile(entry, stream)
-    return buffer.getvalue()
-
-
 def _node_hash(node: Path, platform: str) -> str:
     """Hash the Node interpreter inside its official archive."""
     with tarfile.open(node, "r:xz") as archive:
@@ -163,6 +209,41 @@ def _node_hash(node: Path, platform: str) -> str:
 
 class RuntimeArtifactManager(ArtifactTransfers):
     """Ensure manifest-whitelisted native tools inside a guest workspace."""
+
+    @staticmethod
+    def _installed(
+        target: _Target,
+        artifact: tuple[str, str],
+        result: tuple[int, str],
+        expected: Mapping[str, str],
+    ) -> bool:
+        """Log what the installer replaced; return whether it confirmed *artifact*.
+
+        A damaged runtime the installer could not replace raises
+        :class:`ArtifactDamagedError`.
+        """
+        (artifact_id, version), (code, output) = artifact, result
+        set_aside, rest = _installer_output(output, expected)
+        fields: dict[str, str | None] = {
+            "workspace_id": str(target.workspace_id),
+            "artifact_id": artifact_id,
+            "version": version,
+            "platform": target.platform,
+        }
+        if set_aside is not None:
+            fields.update(
+                reason=set_aside.reason,
+                file=set_aside.file,
+                expected_sha256=set_aside.expected_sha256,
+                found_sha256=set_aside.found_sha256,
+            )
+        if code == GUEST_EXIT_DAMAGED:
+            logger.warning("runtime_artifact_replace_failed", **fields)
+            raise ArtifactDamagedError
+        installed = code == 0 and rest == version
+        if installed and set_aside is not None:
+            logger.warning("runtime_artifact_replaced", **fields)
+        return installed
 
     async def _target(self, workspace_id: uuid.UUID) -> _Target:
         """Return the workspace's active guest and its platform."""
@@ -232,14 +313,28 @@ class RuntimeArtifactManager(ArtifactTransfers):
             raise ArtifactProvisionError("Computer Use bundle integrity check failed")
         return bundle_spec["sha256"]
 
+    async def _node_digest(
+        self, platform: str, spec: computer_use_artifact.PlatformPackage
+    ) -> str:
+        """Return the interpreter's hash; its pinned archive is unpacked once."""
+        hashes = self._package_hashes.get(spec["sha256"])
+        if hashes is None:
+            node = await self._cached_node(platform, spec)
+            hashes = {"node": await asyncio.to_thread(_node_hash, node, platform)}
+            self._package_hashes[spec["sha256"]] = hashes
+        return hashes["node"]
+
     async def _computer_use_package(
-        self, platform: str, node: Path, final: Path
+        self,
+        platform: str,
+        spec: computer_use_artifact.PlatformPackage,
+        final: Path,
     ) -> _ComputerUsePackage:
         """Hash every file the guest must end up with; name unique uploads."""
         package = computer_use_artifact
         bundle_digest = await self._bundle_digest()
         hashes = await asyncio.to_thread(package.inspect_bundle, package.ASSET)
-        hashes["node"] = await asyncio.to_thread(_node_hash, node, platform)
+        hashes["node"] = await self._node_digest(platform, spec)
         hashes["opencuria-cua"] = hashlib.sha256(package.launcher(final)).hexdigest()
         token = uuid.uuid4().hex
         sources = (
@@ -261,22 +356,20 @@ class RuntimeArtifactManager(ArtifactTransfers):
         self, target: _Target, node: Path, package: _ComputerUsePackage
     ) -> None:
         """Upload Node and the bundle, run the installer, then drop the uploads."""
-        entries = [
-            (Path(package.sources[0]).name, node),
-            (Path(package.sources[1]).name, computer_use_artifact.ASSET),
-        ]
-        payload = await asyncio.to_thread(_upload_archive, entries)
+        files = {
+            Path(package.sources[0]).name: node,
+            Path(package.sources[1]).name: computer_use_artifact.ASSET,
+        }
         upload = asyncio.create_task(
-            asyncio.wait_for(
-                target.runtime.put_archive(target.instance_id, GUEST_TMP, payload), 600
-            )
+            self._put_files(target.runtime, target.instance_id, files)
         )
         try:
             await asyncio.shield(upload)
-            code, output = await self._settled_guest_command(
+            result = await self._settled_guest_command(
                 target, package.argv("install", self._guest_runtime_root), 660
             )
-            if code != 0 or output.strip() != computer_use_artifact.VERSION:
+            artifact = ("computer-use", computer_use_artifact.VERSION)
+            if not self._installed(target, artifact, result, package.hashes):
                 raise ArtifactProvisionError("Computer Use provisioning failed")
         finally:
 
@@ -303,17 +396,24 @@ class RuntimeArtifactManager(ArtifactTransfers):
         spec = computer_use_artifact.manifest_entry()["platforms"].get(target.platform)
         if spec is None:
             raise ArtifactRequestError("Computer Use requires Linux glibc x64 or arm64")
-        async with self._locked(("computer-use", version, target.platform)):
-            node = await self._cached_node(target.platform, spec)
+        cache = ("computer-use", version, target.platform)
+        async with self._provisioning(workspace_id, "computer-use"):
             final = Path(self._guest_runtime_root) / "computer-use" / version
-            package = await self._computer_use_package(target.platform, node, final)
+            async with self._locked(cache):
+                package = await self._computer_use_package(target.platform, spec, final)
             # A complete verified installation needs no guest upload or
             # package-manager work.
-            if not await self._computer_use_verified(target, package):
+            if await self._computer_use_verified(target, package):
+                self._check_unchanged(target)
+            else:
+                async with self._locked(cache):
+                    node = await self._cached_node(target.platform, spec)
                 await self._install_computer_use(target, node, package)
-            self._check_unchanged(target)
-            if not await self._computer_use_verified(target, package):
-                raise ArtifactProvisionError("Computer Use runtime verification failed")
+                self._check_unchanged(target)
+                if not await self._computer_use_verified(target, package):
+                    raise ArtifactProvisionError(
+                        "Computer Use runtime verification failed"
+                    )
             return {
                 "ok": True,
                 "path": str(final / "opencuria-cua"),
@@ -353,7 +453,7 @@ class RuntimeArtifactManager(ArtifactTransfers):
         if not is_dict(spec):
             raise ArtifactRequestError("Unsupported workspace platform")
         pin = _native_pin(artifact_id, version, spec, target.platform)
-        async with self._locked((artifact_id, version, target.platform)):
+        async with self._provisioning(workspace_id, artifact_id):
             try:
                 return await self._provision_native(target, pin)
             except (ArtifactRequestError, ArtifactProvisionError):
@@ -388,28 +488,28 @@ class RuntimeArtifactManager(ArtifactTransfers):
             raise ArtifactProvisionError("Artifact cache size mismatch")
         return binary
 
-    async def _codex_hashes(
-        self, binary: Path, pin: _Pin, platform: str
-    ) -> dict[str, str]:
-        """Rehash the Codex package and inspect every file it carries."""
-        if await asyncio.to_thread(self._hash_file, binary) != pin.sha256:
-            raise ArtifactProvisionError("Artifact checksum mismatch")
-        return await asyncio.to_thread(
-            codex_artifact.inspect_package,
-            binary,
-            codex_artifact.target_for_platform(platform),
-        )
+    async def _codex_hashes(self, target: _Target, pin: _Pin) -> dict[str, str]:
+        """Return the hash of every file in the pinned Codex package.
+
+        The package is unpacked once; its digest fixes the result.
+        """
+        hashes = self._package_hashes.get(pin.sha256)
+        if hashes is None:
+            package = await self._cached_native(target, pin)
+            hashes = await asyncio.to_thread(
+                codex_artifact.inspect_package,
+                package,
+                codex_artifact.target_for_platform(target.platform),
+            )
+            self._package_hashes[pin.sha256] = hashes
+        return hashes
 
     async def _upload_native(self, target: _Target, pin: _Pin, binary: Path) -> str:
         """Upload the cached download under a unique guest name; return it."""
         archive_name = f"opencuria-{pin.artifact_id}-{pin.sha256}-{uuid.uuid4().hex}"
-        archive = await asyncio.to_thread(self._make_archive, binary, archive_name)
         source = guest_temp_path(archive_name)
         upload = asyncio.create_task(
-            asyncio.wait_for(
-                target.runtime.put_archive(target.instance_id, GUEST_TMP, archive),
-                timeout=600,
-            )
+            self._put_files(target.runtime, target.instance_id, {archive_name: binary})
         )
         try:
             await asyncio.shield(upload)
@@ -453,57 +553,72 @@ class RuntimeArtifactManager(ArtifactTransfers):
         ]
 
     async def _install_native(
-        self, target: _Target, pin: _Pin, source: str, command: list[str]
+        self, target: _Target, pin: _Pin, install: _GuestInstall
     ) -> None:
         """Run the installer; remove the upload when it fails."""
         try:
-            # A first launch of a large native binary can wait for an
-            # antivirus scan (Windows guests), so both share one bound.
-            code, output = await self._settled_guest_command(target, command, 180)
-            if code != 0 or output.strip() != pin.version:
+            result = await self._settled_guest_command(
+                target, install.command, _NATIVE_COMMAND_LIMIT
+            )
+            if not self._installed(
+                target, (pin.artifact_id, pin.version), result, install.expected
+            ):
                 raise ArtifactProvisionError("Runtime artifact provisioning failed")
         except ArtifactProvisionError:
             await self._cleanup_guest_archive(
-                target.runtime, target.instance_id, source
+                target.runtime, target.instance_id, install.source
             )
             raise
         except Exception as exc:
             await self._cleanup_guest_archive(
-                target.runtime, target.instance_id, source
+                target.runtime, target.instance_id, install.source
             )
             raise ArtifactProvisionError(
                 "Runtime artifact provisioning failed"
             ) from exc
 
     async def _provision_native(self, target: _Target, pin: _Pin) -> dict[str, Any]:
-        """Cache, upload, install, fence and reverify one native artifact."""
-        binary = await self._cached_native(target, pin)
-        hashes = (
-            await self._codex_hashes(binary, pin, target.platform)
-            if pin.is_codex
-            else {}
-        )
-        source = await self._upload_native(target, pin, binary)
+        """Keep a verified installation, else cache, upload, install and reverify."""
+        cache = (pin.artifact_id, pin.version, target.platform)
+        hashes: dict[str, str] = {}
+        if pin.is_codex:
+            async with self._locked(cache):
+                hashes = await self._codex_hashes(target, pin)
 
-        def command(action: str) -> list[str]:
+        def command(action: str, source: str) -> list[str]:
             if pin.is_codex:
                 return self._codex_guest_command(
                     action, source, pin.sha256, target.platform, hashes
                 )
             return self._native_command(action, target, pin, source)
 
-        await self._install_native(target, pin, source, command("install"))
+        async def verified() -> bool:
+            result = await self._guest_command(
+                target, command("verify", "-"), _NATIVE_COMMAND_LIMIT
+            )
+            return result[0] == 0 and result[1].strip() == pin.version
+
+        # A check that takes too long fails: it does not say that the runtime is missing,
+        # and an upload would keep a guest that is too busy for it even busier.
+        if await verified():
+            self._check_unchanged(target)
+            return self._native_result(target, pin)
+        async with self._locked(cache):
+            binary = await self._cached_native(target, pin)
+        source = await self._upload_native(target, pin, binary)
+        expected = hashes or {claude_binary_name(target.platform): pin.sha256}
+        await self._install_native(
+            target, pin, _GuestInstall(source, command("install", source), expected)
+        )
         self._check_unchanged(target)
-        try:
-            # Verification is deliberately rerun after the install command and
-            # the workspace-identity fence.
-            code, output = await self._guest_command(target, command("verify"), 30)
-        except Exception as exc:
-            raise ArtifactProvisionError(
-                "Runtime artifact provisioning failed"
-            ) from exc
-        if code != 0 or output.strip() != pin.version:
+        # Verification is deliberately rerun after the install command and
+        # the workspace-identity fence.
+        if not await verified():
             raise ArtifactProvisionError("Runtime artifact provisioning failed")
+        return self._native_result(target, pin)
+
+    def _native_result(self, target: _Target, pin: _Pin) -> dict[str, Any]:
+        """Describe the installed native artifact to the backend."""
         entrypoint = (
             codex_artifact.target_spec(
                 codex_artifact.target_for_platform(target.platform)

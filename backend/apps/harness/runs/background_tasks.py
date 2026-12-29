@@ -7,7 +7,10 @@ import contextvars
 from collections.abc import Awaitable, Callable, Coroutine
 
 import structlog
-from asgiref.sync import ThreadSensitiveContext
+
+from apps.harness.repositories.run_fence import RunOwnershipLostError
+from common.postgresql.threads import database_thread
+from common.write_fence import current_write_fence, write_fence
 
 log = structlog.get_logger(__name__)
 
@@ -29,6 +32,11 @@ class BackgroundTaskSupervisor:
         """Admission stays closed after shutdown begins, including after drain."""
         return self._shutdown is not None
 
+    @property
+    def busy(self) -> bool:
+        """Whether supervised work is still in progress."""
+        return bool(self._tasks)
+
     def spawn(self, coro: Awaitable[None]) -> asyncio.Task[None]:
         """Start and track *coro* detached from the request's asgiref executor.
 
@@ -36,16 +44,19 @@ class BackgroundTaskSupervisor:
         via contextvars. When the response is sent that executor is marked
         broken, so a fire-and-forget run would fail with
         ``CurrentThreadExecutor already quit or is broken``. A fresh
-        context plus ``ThreadSensitiveContext`` gives the task its own
-        ORM thread for the rest of the run.
+        context plus ``database_thread`` gives the task its own
+        ORM thread for the rest of the run. Only the write fence of the run
+        that starts the task carries over: its work writes for that run.
         """
         entered = False
+        fence = current_write_fence()
 
         async def owned() -> None:
             nonlocal entered
             entered = True
-            async with ThreadSensitiveContext():
-                await coro
+            with write_fence(fence):
+                async with database_thread():
+                    await coro
 
         task = asyncio.create_task(owned(), context=contextvars.Context())
 
@@ -64,8 +75,12 @@ class BackgroundTaskSupervisor:
 
     def _finished(self, task: asyncio.Task[object]) -> None:
         self._tasks.discard(task)
-        if not task.cancelled() and task.exception() is not None:
-            log.error("harness_supervised_task_failed", error=str(task.exception()))
+        error = None if task.cancelled() else task.exception()
+        if isinstance(error, RunOwnershipLostError):
+            # Its run was deleted or moved on: nothing is left to do for it here.
+            log.info("harness_supervised_task_superseded")
+        elif error is not None:
+            log.error("harness_supervised_task_failed", error=str(error))
 
     async def shutdown(self, settle: Callable[[], Awaitable[None]]) -> None:
         """Join one shutdown even when its caller receives another cancellation."""

@@ -5,7 +5,17 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useAuthStore } from '@/stores/auth'
 import SettingsRow from '@/components/settings/SettingsRow.vue'
-import { KeyRound, Clock, Eye, Pencil, Trash2, RefreshCw, Unplug } from '@lucide/vue'
+import {
+  KeyRound,
+  Clock,
+  Eye,
+  Globe,
+  History,
+  Pencil,
+  Trash2,
+  RefreshCw,
+  Unplug,
+} from '@lucide/vue'
 import { formatRelativeTime } from '@/lib/utils'
 
 const props = defineProps<{
@@ -19,11 +29,13 @@ const emit = defineEmits<{
   viewPublicKey: [credential: Credential]
   reconnect: [credential: Credential]
   disconnect: [credential: Credential]
+  usage: [credential: Credential]
 }>()
 
 const authStore = useAuthStore()
 
 const isOAuth = computed(() => props.credential.credential_type === 'mcp_oauth')
+const isWebsiteLogin = computed(() => props.credential.credential_type === 'website_login')
 
 const canEdit = computed(() => {
   if (props.credential.scope === 'personal') {
@@ -34,6 +46,7 @@ const canEdit = computed(() => {
 
 const typeLabel = computed(() => {
   if (isOAuth.value) return 'OAuth'
+  if (isWebsiteLogin.value) return 'Website login'
   if (props.credential.credential_type === 'ssh_key') return 'SSH Key'
   if (props.credential.credential_type === 'file') return 'File'
   return 'ENV'
@@ -43,7 +56,8 @@ const typeLabel = computed(() => {
 <template>
   <SettingsRow :data-testid="`${isOAuth ? 'oauth-credential' : 'credential'}-${credential.id}`">
     <template #icon>
-      <KeyRound :size="16" />
+      <Globe v-if="isWebsiteLogin" :size="16" />
+      <KeyRound v-else :size="16" />
     </template>
     <div class="min-w-0 space-y-1">
       <div class="flex flex-wrap items-center gap-2">
@@ -72,12 +86,27 @@ const typeLabel = computed(() => {
       <p v-if="credential.target_path" class="font-mono text-xs text-muted-foreground break-all">
         {{ credential.target_path }}
       </p>
+      <p v-if="isWebsiteLogin" class="text-xs text-muted-foreground break-all">
+        <span v-if="credential.username" class="font-mono">{{ credential.username }} · </span>
+        {{ credential.allowed_origins.join(', ') }}
+      </p>
       <p class="flex items-center gap-1.5 text-xs text-muted-foreground">
         <Clock :size="12" />
         Created {{ formatRelativeTime(credential.created_at) }}
       </p>
     </div>
     <template #actions>
+      <Button
+        v-if="isWebsiteLogin"
+        variant="ghost"
+        size="icon-sm"
+        title="Usage"
+        aria-label="Usage"
+        :data-testid="`credential-usage-${credential.id}`"
+        @click="emit('usage', credential)"
+      >
+        <History />
+      </Button>
       <Button
         v-if="credential.has_public_key"
         variant="ghost"

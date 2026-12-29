@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from apps.harness.agents.definitions import get_agent
 from apps.harness.engines.claude import tool_surface
+from apps.harness.engines.claude.deferred_calls import DeferredCall
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.sdk_server import DynamicSdkServer
 from apps.harness.engines.claude.servers import SERVER_NAME
@@ -27,7 +28,7 @@ from apps.harness.tools.base import (
     ToolRegistry,
     ToolResult,
 )
-from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
+from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case, continued
 from tests.apps.harness.support.fakes import FakeAccessor
 from tests.support.rendered_logs import SECRET as LOGGED_SECRET
 from tests.support.rendered_logs import rendered_logs
@@ -75,8 +76,8 @@ def _names(schemas: list[dict[str, Any]]) -> set[str]:
 def test_only_registry_executed_tools_are_offered() -> None:
     engine, _ = _engine()
     names = _names(engine._schemas(get_agent("build"), "build", 0, 2))
-    assert {"question", "todowrite", NoteTool.name} <= names
-    assert not {"task", "read", "bash", "edit"} & names
+    assert {"question", NoteTool.name} <= names
+    assert not {"task", "read", "bash", "edit", "todowrite"} & names
     assert any(name.startswith("process_") for name in names)
     explore = _names(engine._schemas(get_agent("explore"), "build", 1, 2))
     assert NoteTool.name not in explore
@@ -131,7 +132,7 @@ def test_prompt_tools_and_claude_names() -> None:
     assert (prompt.name, prompt.description) == ("mcp__opencuria__add", "add")
     engine._sdk_server_tools = {"opencuria-plugins": {NoteTool.name: "add"}}
     assert engine._claude_tool_name(NoteTool.name) == "mcp__opencuria-plugins__add"
-    assert engine._claude_tool_name("todowrite") == "todowrite"
+    assert engine._claude_tool_name("question") == "question"
 
 
 async def test_plugin_changes_need_an_active_client(monkeypatch) -> None:
@@ -213,15 +214,12 @@ async def test_attachment_directories_stay_below_the_run_root(monkeypatch) -> No
 
 
 def _approve(
-    engine: ClaudeEngine,
-    call_id: str,
-    decision: str = "allow",
-    parent: str | None = "parent-call",
+    engine: ClaudeEngine, call_id: str, parent: str | None = "parent-call"
 ) -> None:
     assert engine._bridge is not None
     engine._bridge.queue_mcp_call(NoteTool.name, {"text": "hi"}, call_id)
     engine.tool_events[call_id] = {
-        "permission_decision": decision,
+        "permission_decision": "allow",
         "agent_name": "build",
         "depth": 0,
         "started": True,
@@ -247,7 +245,7 @@ async def test_approved_calls_run_through_the_registry() -> None:
 
 
 async def test_unapproved_or_inactive_calls_are_refused() -> None:
-    engine, events = _engine()
+    engine, _events = _engine()
     idle = ClaudeEngine(tools=default_tool_registry(), accessor=FakeAccessor())
     outside = await idle._run_mcp_tool(NoteTool.name, {})
     assert "outside an active run" in _text(outside)
@@ -257,10 +255,6 @@ async def test_unapproved_or_inactive_calls_are_refused() -> None:
     del engine.tool_events["gone"]
     result = await engine._run_mcp_tool(NoteTool.name, {"text": "hi"})
     assert "no longer active" in _text(result)
-    _approve(engine, "asked", decision="ask", parent=None)
-    result = await engine._run_mcp_tool(NoteTool.name, {"text": "hi"})
-    assert "requires OpenCuria approval" in _text(result)
-    assert events[-1]["type"] == "tool_error"
 
 
 @pytest.mark.parametrize(
@@ -353,3 +347,83 @@ async def test_permission_requests_need_an_active_bridge() -> None:
     context = ToolPermissionContext(signal=None, suggestions=[])
     result = await engine._can_use_tool("Read", {}, context)
     assert isinstance(result, PermissionResultDeny)
+
+
+def _pending(wire: str) -> DeferredCall:
+    return DeferredCall("a", "a", wire, "identity", "tool", 1, queued=True)
+
+
+def _goes_on(wire: str) -> ClaudeEngine:
+    """Return an engine that serves its tools and goes on with a call of *wire*."""
+    engine, _ = _engine()
+    continued(engine, pending=_pending(wire))
+    engine._serve_tools([{"name": "add"}])
+    return engine
+
+
+def _served(engine: ClaudeEngine) -> list[str]:
+    """Return the MCP tools the CLI is offered, by their full names."""
+    return [
+        f"mcp__{server.name}__{name}"
+        for server in (engine._sdk_server, engine._plugin_server)
+        if server is not None
+        for name in server.tool_names
+    ]
+
+
+def test_a_turn_goes_on_with_a_tool_that_is_still_there() -> None:
+    engine = _goes_on("mcp__opencuria__add")
+    assert _served(engine) == ["mcp__opencuria__add"]
+    assert engine._with_pending_tool(["Bash"]) == ["Bash"]
+
+
+def test_a_tool_of_a_plugin_enabled_mid_run_stays_on_its_server() -> None:
+    """The CLI knows the deferred call by the server's name."""
+    engine = _goes_on("mcp__opencuria_plugins__add")
+    assert _served(engine) == ["mcp__opencuria__add", "mcp__opencuria_plugins__add"]
+    assert set(engine._sdk_server_tools) == {"opencuria", "opencuria_plugins"}
+
+
+@pytest.mark.parametrize("server", ["opencuria", "opencuria_plugins"])
+async def test_a_tool_that_is_gone_is_offered_to_be_refused(server) -> None:
+    """The CLI gives the turn up when it does not know the tool of its call."""
+    engine = _goes_on(f"mcp__{server}__removed")
+    assert f"mcp__{server}__removed" in _served(engine)
+    assert "mcp__opencuria__add" in _served(engine)
+    result = await engine._gone({})
+    assert (result["is_error"], _text(result)) == (
+        True,
+        "This tool is no longer available",
+    )
+
+
+def test_a_native_tool_the_agent_lost_is_offered_for_its_call_only() -> None:
+    engine = _goes_on("WebFetch")
+    assert _served(engine) == ["mcp__opencuria__add"]
+    assert engine._with_pending_tool(["Bash"]) == ["Bash", "WebFetch"]
+    assert engine._with_pending_tool(["WebFetch"]) == ["WebFetch"]
+    fresh, _ = _engine()
+    assert fresh._with_pending_tool(["Bash"]) == ["Bash"]
+
+
+async def test_a_question_is_asked_in_its_hook_and_answered_once() -> None:
+    """The MCP call that follows gets the answers; it does not ask again."""
+    tool = NoteTool(ToolResult(output="yes"))
+    engine, _ = _engine(tool)
+    _approve(engine, "c1")
+    engine.tool_events["c1"]["registry_tool"] = NoteTool.name
+    engine.tool_arguments["c1"] = {"text": "really?"}
+    engine._public_ids["c1"] = "c0"
+    await engine.ask_in_hook("c1", repeated=True)
+    (context,) = tool.contexts
+    assert (context.call_id, context.repeated) == ("c0", True)
+    result = await engine._run_mcp_tool(NoteTool.name, {"text": "hi"})
+    assert _text(result) == "yes"
+    assert len(tool.contexts) == 1
+    assert engine._hook_answers == {}
+
+
+async def test_a_question_needs_an_active_run() -> None:
+    idle = ClaudeEngine(tools=default_tool_registry(), accessor=FakeAccessor())
+    with pytest.raises(RuntimeError, match="outside an active run"):
+        await idle.ask_in_hook("c1", repeated=False)

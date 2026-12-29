@@ -26,6 +26,7 @@ from src.runtime.json_values import JsonObject
 from src.services.capture_fence import CaptureFence
 from src.services.workspace_helpers import KeyedLockMap
 
+from .cleanup_pauses import CleanupPauses
 from .lease_store import DesktopLeaseStore
 
 logger = structlog.get_logger(__name__)
@@ -49,6 +50,11 @@ DESKTOP_STOP_COMMAND = (
 
 DESKTOP_SESSION_COMMAND = (
     Path(__file__).with_name("desktop_session.sh").read_text(encoding="utf-8")
+)
+
+#: The shared workspace browser launcher, installed on every desktop start.
+WORKSPACE_BROWSER_COMMAND = (
+    Path(__file__).with_name("workspace_browser.sh").read_text(encoding="utf-8")
 )
 
 #: Exit 0 once the exact :1 Xvnc display is gone (bounded ~5 s after SIGTERM).
@@ -163,11 +169,12 @@ class DesktopProcesses:
         self._get_cached = get_cached
         self._get_runtime = get_runtime
         self._desktop_sessions: dict[uuid.UUID, DesktopSession] = {}
-        # Keep the last incarnation number after stop so generations remain
-        # monotonic for this runner epoch and can fence delayed stop events.
+        # Keep the last incarnation number after a stop, and in the lease store
+        # after a restart: within an epoch, generations fence delayed events.
         self._desktop_generations: dict[uuid.UUID, int] = {}
+        self._adopted_workspaces: set[uuid.UUID] = set()
         self._maintenance_locks: dict[uuid.UUID, asyncio.Lock] = {}
-        self._maintenance_offsets: dict[uuid.UUID, int] = {}
+        self._cleanup_pauses: dict[uuid.UUID, CleanupPauses] = {}
         self._recording_waiters: dict[str, asyncio.Task[int]] = {}
         self._recording_handles: dict[str, tuple[RuntimeBackend, ProcessHandle]] = {}
         # Serialises concurrent viewer/computer-use lifecycle ops per
@@ -315,8 +322,9 @@ class DesktopProcesses:
     def _desktop_start_command(width: int, height: int) -> str:
         """Return the shell used to start Xvnc at a fixed geometry.
 
-        The runner writes the managed session script on every start, so
-        images need no baked copy. Readiness requires X11, Kasm websocket port
+        The runner writes the managed session script and the shared browser
+        launcher on every start, so images need no baked copy. Readiness
+        requires X11, Kasm websocket port
         6901, and accessibility activation on the session bus before XFCE
         launches user applications.
         Baked or user-edited xstartup files are retained for standalone VNC use.
@@ -340,6 +348,11 @@ class DesktopProcesses:
             + DESKTOP_SESSION_COMMAND
             + "OPENCURIA_DESKTOP_SESSION\n"
             "chmod +x /root/.vnc/opencuria-session\n"
+            "cat >/usr/local/bin/opencuria-browser <<'OPENCURIA_WORKSPACE_BROWSER'\n"
+            + WORKSPACE_BROWSER_COMMAND
+            + "OPENCURIA_WORKSPACE_BROWSER\n"
+            "chmod 755 /usr/local/bin/opencuria-browser\n"
+            "/usr/local/bin/opencuria-browser --install\n"
             # Per-start marker: clearing it here guarantees the session runs
             # again after every Xvnc (re)start. It must not persist across
             # starts, otherwise a restarted Xvnc would show an empty desktop.
@@ -383,6 +396,14 @@ class DesktopProcesses:
             session.generation if session is not None else 0,
             self._desktop_generations.get(workspace_id, 0),
         )
+
+    async def _next_generation(self, workspace_id: uuid.UUID) -> int:
+        """Count a desktop incarnation durably, before anyone learns of it."""
+        generation = self.get_desktop_generation(workspace_id) + 1
+        if self._lease_store is not None:
+            await self._lease_store.record_generation(str(workspace_id), generation)
+        self._desktop_generations[workspace_id] = generation
+        return generation
 
     def _tracked(self, workspace_id: uuid.UUID) -> tuple[None, bool, int]:
         """Report no payload, whether a session is tracked, and the generation."""
@@ -498,11 +519,11 @@ class DesktopProcesses:
         preserved_runs = (
             set(existing.computeruse_run_ids) if existing is not None else set[str]()
         )
-        preserved_generation = max(
-            existing.generation if existing is not None else 0,
-            self._desktop_generations.get(workspace_id, 0),
-        )
         if existing is not None:
+            # A replacement keeps counting from the session it replaces.
+            self._desktop_generations[workspace_id] = self.get_desktop_generation(
+                workspace_id
+            )
             if await self._is_desktop_session_live(workspace_id):
                 logger.info("desktop_already_running", workspace_id=str(workspace_id))
                 return existing
@@ -525,10 +546,9 @@ class DesktopProcesses:
                 instance_id=self._get_cached(workspace_id).instance_id,
                 viewer_held=preserved_viewer,
                 computeruse_run_ids=preserved_runs,
-                generation=preserved_generation + 1,
+                generation=await self._next_generation(workspace_id),
             )
             self._desktop_sessions[workspace_id] = recovered
-            self._desktop_generations[workspace_id] = recovered.generation
             logger.info(
                 "desktop_session_recovered_on_start",
                 workspace_id=str(workspace_id),
@@ -570,10 +590,9 @@ class DesktopProcesses:
             instance_id=info.instance_id,
             viewer_held=preserved_viewer,
             computeruse_run_ids=preserved_runs,
-            generation=preserved_generation + 1,
+            generation=await self._next_generation(workspace_id),
         )
         self._desktop_sessions[workspace_id] = session
-        self._desktop_generations[workspace_id] = session.generation
         log.info("desktop_started", port=session.port, generation=session.generation)
         return session
 

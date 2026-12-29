@@ -18,6 +18,13 @@ export type WorkspaceStatus =
   | "deleted"
   | "delete_failed";
 /**
+ * How far the owner shares a workspace with its organization's members (REST WorkspaceSharing).
+ *
+ * This interface was referenced by `FrontendProtocol`'s JSON-Schema
+ * via the `definition` "WorkspaceSharing".
+ */
+export type WorkspaceSharing = "private" | "previews" | "use" | "manage";
+/**
  * Blocking lifecycle operation running against a workspace (REST WorkspaceOperation).
  *
  * This interface was referenced by `FrontendProtocol`'s JSON-Schema
@@ -73,21 +80,26 @@ export interface FrontendProtocol {
  * Events the backend emits to clients of the /frontend namespace.
  */
 export interface ServerEvents {
+  "server:restarting": ServerRestarting;
   "workspace:status_changed": WorkspaceStatusChanged;
+  "workspace:sharing_changed": WorkspaceSharingChanged;
   "workspace:operation_changed": WorkspaceOperationChanged;
   "workspace:disk_usage_changed": WorkspaceDiskUsageChanged;
   "workspace:error": WorkspaceError;
   "runner:online": RunnerConnectivity;
   "runner:offline": RunnerConnectivity;
+  "runner:update_changed": RunnerUpdateChanged;
   "process:status_changed": ProcessStatusChanged;
   "process:removed": ProcessRemoved;
   "terminal:started": TerminalStarted;
+  "terminal:attached": TerminalAttached;
   "terminal:output": TerminalOutput;
   "terminal:closed": TerminalClosed;
   "terminal:error": TerminalError;
   "desktop:started": DesktopStarted;
   "desktop:stopped": DesktopStopped;
   "desktop:viewer_released": DesktopViewerReleased;
+  "desktop:control": DesktopControl;
   "files:list_result": FilesListResult;
   "files:find_result": FilesFindResult;
   "harness.part_updated": HarnessPartUpdated;
@@ -103,6 +115,13 @@ export interface ServerEvents {
   "harness.subtask_finished": HarnessSubtaskFinished;
 }
 /**
+ * The API server is about to end this connection. Connect again at once; another one answers.
+ *
+ * This interface was referenced by `FrontendProtocol`'s JSON-Schema
+ * via the `definition` "ServerRestarting".
+ */
+export interface ServerRestarting {}
+/**
  * A workspace changed its lifecycle status.
  *
  * This interface was referenced by `FrontendProtocol`'s JSON-Schema
@@ -113,6 +132,16 @@ export interface WorkspaceStatusChanged {
   status: WorkspaceStatus;
   credentials_present?: boolean;
   task_id?: string;
+}
+/**
+ * The owner changed how far a workspace is shared; clients reload it and their access to it.
+ *
+ * This interface was referenced by `FrontendProtocol`'s JSON-Schema
+ * via the `definition` "WorkspaceSharingChanged".
+ */
+export interface WorkspaceSharingChanged {
+  workspace_id: string;
+  sharing: WorkspaceSharing;
 }
 /**
  * The running lifecycle operation of a workspace changed.
@@ -173,6 +202,15 @@ export interface RunnerConnectivity {
   runner_id: string;
 }
 /**
+ * The version, update or setting of a runner the user manages changed; read the runner again.
+ *
+ * This interface was referenced by `FrontendProtocol`'s JSON-Schema
+ * via the `definition` "RunnerUpdateChanged".
+ */
+export interface RunnerUpdateChanged {
+  runner_id: string;
+}
+/**
  * A background process changed its status.
  *
  * This interface was referenced by `FrontendProtocol`'s JSON-Schema
@@ -198,7 +236,7 @@ export interface ProcessRemoved {
   process_id: string;
 }
 /**
- * A terminal started.
+ * A terminal of the user started. The connection that asked for it receives its output; any other one attaches first.
  *
  * This interface was referenced by `FrontendProtocol`'s JSON-Schema
  * via the `definition` "TerminalStarted".
@@ -207,6 +245,24 @@ export interface TerminalStarted {
   workspace_id: string;
   terminal_id: string;
   task_id: string;
+  /**
+   * Offset of the next output byte; missing for runners before 1.0.
+   */
+  position?: number;
+}
+/**
+ * The connection receives the terminal's output from now on.
+ *
+ * This interface was referenced by `FrontendProtocol`'s JSON-Schema
+ * via the `definition` "TerminalAttached".
+ */
+export interface TerminalAttached {
+  workspace_id: string;
+  terminal_id: string;
+  /**
+   * Offset of the next output byte. Higher than the requested one when the output in between is lost.
+   */
+  position: number;
 }
 /**
  * Terminal output.
@@ -221,9 +277,13 @@ export interface TerminalOutput {
    * Base64 encoded bytes.
    */
   data: string;
+  /**
+   * Offset of the first byte of data in the terminal's output; missing for runners before 1.0. Output may arrive again: skip what is known already, and attach again when bytes before it are missing.
+   */
+  position?: number;
 }
 /**
- * A terminal ended: idle, evicted, detached, closed or exited.
+ * A terminal ended: idle, evicted, detached, closed or exited; unknown: it is gone or not the user's.
  *
  * This interface was referenced by `FrontendProtocol`'s JSON-Schema
  * via the `definition` "TerminalClosed".
@@ -234,7 +294,7 @@ export interface TerminalClosed {
   reason?: string;
 }
 /**
- * A terminal command was refused (for example while the workspace is busy).
+ * A terminal command was refused for now (the workspace is busy or its runner away).
  *
  * This interface was referenced by `FrontendProtocol`'s JSON-Schema
  * via the `definition` "TerminalError".
@@ -292,6 +352,16 @@ export interface DesktopViewerReleased {
   holder_count: number;
   generation?: number;
   epoch?: string;
+}
+/**
+ * A user took the desktop input or gave it back; agents wait while a user controls it.
+ *
+ * This interface was referenced by `FrontendProtocol`'s JSON-Schema
+ * via the `definition` "DesktopControl".
+ */
+export interface DesktopControl {
+  workspace_id: string;
+  user_control: boolean;
 }
 /**
  * Directory listing; error and code are set when the request failed.
@@ -361,6 +431,10 @@ export interface HarnessPartUpdated {
   step?: number;
   part_id?: string | null;
   part_position?: number;
+  /**
+   * Where the delta's text or reasoning starts in the part's output, in UTF-16 code units.
+   */
+  text_offset?: number;
 }
 /**
  * What changed in a part (one key per emit, plus title/call_id/state/display).
@@ -389,6 +463,11 @@ export interface HarnessPartDelta {
   compaction?: boolean;
   steer?: string;
   steer_id?: string;
+  skill_ids?: string[];
+  /**
+   * The clients' own ids of the messages this one stands for.
+   */
+  client_message_ids?: string[];
   state?: HarnessPartState;
   display?: HarnessPartDisplay;
   retry_scheduled?: number | null;
@@ -415,6 +494,11 @@ export interface HarnessPartDisplay {
   step?: number;
   auto?: boolean;
   overflow?: boolean;
+  skill_ids?: string[];
+  /**
+   * The clients' own ids of the messages this one stands for.
+   */
+  client_message_ids?: string[];
   [k: string]:
     | JsonValue
     | string
@@ -422,6 +506,7 @@ export interface HarnessPartDisplay {
     | number
     | HarnessQuestionPreviewRow[]
     | boolean
+    | string[]
     | undefined;
 }
 /**
@@ -595,6 +680,11 @@ export interface HarnessSteerQueue {
 export interface HarnessSteer {
   id: string;
   content: string;
+  skill_ids: string[];
+  /**
+   * The clients' own ids of the messages this one stands for.
+   */
+  client_message_ids: string[];
   created_at: string;
 }
 /**
@@ -622,6 +712,10 @@ export interface HarnessScheduledMessage {
   status: "pending" | "sending" | "failed";
   error: string;
   skill_ids: string[];
+  /**
+   * The clients' own ids of the messages this one stands for.
+   */
+  client_message_ids: string[];
   created_at: string;
 }
 /**
@@ -691,6 +785,7 @@ export interface HarnessSubtaskFinished {
 export interface ClientEvents {
   "frontend:subscribe_workspace": WorkspaceSubscription;
   "frontend:unsubscribe_workspace": WorkspaceSubscription;
+  "frontend:terminal_attach": TerminalAttach;
   "frontend:terminal_input": TerminalInput;
   "frontend:terminal_resize": TerminalResize;
   "frontend:terminal_close": TerminalClose;
@@ -705,6 +800,20 @@ export interface ClientEvents {
  */
 export interface WorkspaceSubscription {
   workspace_id: string;
+}
+/**
+ * Go on with a terminal of the user, on a new connection or after a gap in its output. Answered by terminal:attached, terminal:closed (reason unknown: it is gone or not the user's) or terminal:error (not possible at the moment: try again).
+ *
+ * This interface was referenced by `FrontendProtocol`'s JSON-Schema
+ * via the `definition` "TerminalAttach".
+ */
+export interface TerminalAttach {
+  workspace_id: string;
+  terminal_id: string;
+  /**
+   * Next output byte the client needs; null: everything still kept.
+   */
+  position?: number | null;
 }
 /**
  * Keyboard input for a terminal.
@@ -733,7 +842,7 @@ export interface TerminalResize {
   rows?: number;
 }
 /**
- * Close a terminal.
+ * Close a terminal of the user.
  *
  * This interface was referenced by `FrontendProtocol`'s JSON-Schema
  * via the `definition` "TerminalClose".
@@ -781,21 +890,26 @@ export interface DesktopSummary {
 
 /** Every server to client event name of the catalogue. */
 export const SERVER_EVENT_NAMES = [
+  "server:restarting",
   "workspace:status_changed",
+  "workspace:sharing_changed",
   "workspace:operation_changed",
   "workspace:disk_usage_changed",
   "workspace:error",
   "runner:online",
   "runner:offline",
+  "runner:update_changed",
   "process:status_changed",
   "process:removed",
   "terminal:started",
+  "terminal:attached",
   "terminal:output",
   "terminal:closed",
   "terminal:error",
   "desktop:started",
   "desktop:stopped",
   "desktop:viewer_released",
+  "desktop:control",
   "files:list_result",
   "files:find_result",
   "harness.part_updated",
@@ -815,6 +929,7 @@ export const SERVER_EVENT_NAMES = [
 export const CLIENT_EVENT_NAMES = [
   "frontend:subscribe_workspace",
   "frontend:unsubscribe_workspace",
+  "frontend:terminal_attach",
   "frontend:terminal_input",
   "frontend:terminal_resize",
   "frontend:terminal_close",

@@ -9,6 +9,8 @@ import type {
   PluginCredentialRequirement,
   PluginCredentialRequirementIn,
   PluginMcpServerIn,
+  PluginSetting,
+  PluginSettingIn,
   PluginSkillIn,
   PluginUpdateIn,
 } from "./plugins";
@@ -23,6 +25,7 @@ import {
   type PluginFormModel,
   type PluginMcpForm,
   type PluginRequirementForm,
+  type PluginSettingForm,
   type PluginSkillForm,
   type VariableRow,
 } from "./pluginForms";
@@ -94,6 +97,40 @@ function mcpToForm(
   };
 }
 
+type PluginSkill = Plugin["skills"][number];
+
+function skillToForm(skill: PluginSkill): PluginSkillForm {
+  return {
+    uid: newUid("skill"),
+    id: skill.id,
+    name: skill.name,
+    description: skill.description,
+    body: skill.body,
+    files: [...skill.files],
+    meta: {
+      license: skill.license,
+      compatibility: skill.compatibility,
+      metadata: { ...skill.metadata },
+      allowedTools: skill.allowed_tools,
+      sourceUrl: skill.source_url,
+    },
+  };
+}
+
+/** An editable setting row from a stored or imported setting. */
+export function settingToForm(setting: PluginSetting): PluginSettingForm {
+  return {
+    uid: newUid("setting"),
+    key: setting.key,
+    label: setting.label,
+    description: setting.description,
+    type: setting.type,
+    required: setting.required,
+    defaultValue: setting.default,
+    options: [...setting.options],
+  };
+}
+
 /** Build an editable form from an existing plugin. */
 export function pluginToForm(plugin: Plugin): PluginFormModel {
   const requirements = new Map(
@@ -101,19 +138,22 @@ export function pluginToForm(plugin: Plugin): PluginFormModel {
   );
   const bound = boundRequirementKeys(plugin);
   return {
+    // Imports set it; stored plugins keep their source unless re-imported.
+    source: undefined,
     name: plugin.name,
     description: plugin.description,
     scope: plugin.scope === "organization" ? "organization" : "personal",
     skills: [...plugin.skills]
       .sort((a, b) => a.position - b.position)
-      .map((skill) => ({
-        uid: newUid("skill"),
-        id: skill.id,
-        name: skill.name,
-        description: skill.description,
-        body: skill.body,
-      })),
+      .map(skillToForm),
     mcps: plugin.mcp_servers.map((server) => mcpToForm(server, requirements)),
+    category: plugin.category,
+    settings: plugin.settings.map(settingToForm),
+    setup: {
+      linux: plugin.setup_script_linux,
+      windows: plugin.setup_script_windows,
+      timeoutSeconds: plugin.setup_timeout_seconds,
+    },
     requirements: plugin.credential_requirements
       .filter((r) => !bound.has(r.key))
       .map((r) => ({
@@ -175,6 +215,7 @@ function secretRequirement(
 }
 
 function skillToIn(skill: PluginSkillForm, index: number): PluginSkillIn {
+  const meta = skill.meta;
   return {
     ...(skill.id ? { id: skill.id } : {}),
     name: skill.name.trim(),
@@ -182,6 +223,39 @@ function skillToIn(skill: PluginSkillForm, index: number): PluginSkillIn {
     description: skill.description.trim(),
     body: skill.body,
     position: index,
+    ...(meta
+      ? {
+          license: meta.license,
+          compatibility: meta.compatibility,
+          metadata: meta.metadata,
+          allowed_tools: meta.allowedTools,
+          source_url: meta.sourceUrl,
+        }
+      : {}),
+    ...(skill.files
+      ? {
+          files: skill.files.map((file) => ({
+            path: file.path,
+            sha256: file.sha256,
+            executable: file.executable,
+          })),
+        }
+      : {}),
+  };
+}
+
+function settingToIn(setting: PluginSettingForm): PluginSettingIn {
+  return {
+    key: setting.key.trim(),
+    label: setting.label.trim(),
+    description: setting.description.trim(),
+    type: setting.type,
+    required: setting.required,
+    default: setting.defaultValue.trim(),
+    options:
+      setting.type === "select"
+        ? setting.options.map((option) => option.trim()).filter(Boolean)
+        : [],
   };
 }
 
@@ -260,6 +334,7 @@ function formRequirements(
 
 /** The fields a create and an update payload share. */
 function formPayload(form: PluginFormModel) {
+  const source = form.source;
   return {
     name: form.name.trim(),
     slug: "",
@@ -267,15 +342,39 @@ function formPayload(form: PluginFormModel) {
     skills: form.skills.map(skillToIn),
     mcp_servers: form.mcps.map(mcpToIn),
     credential_requirements: formRequirements(form),
+    ...(form.category !== undefined ? { category: form.category } : {}),
+    ...(form.settings ? { settings: form.settings.map(settingToIn) } : {}),
+    ...(form.setup
+      ? {
+          setup_script_linux: form.setup.linux,
+          setup_script_windows: form.setup.windows,
+          setup_timeout_seconds: form.setup.timeoutSeconds,
+        }
+      : {}),
+    ...(source
+      ? {
+          registry_name: source.registryName,
+          registry_version: source.registryVersion,
+          website_url: source.websiteUrl,
+          repository_url: source.repositoryUrl,
+        }
+      : {}),
   };
 }
 
 /** Normalize the form into a create payload. */
 export function formToCreateIn(form: PluginFormModel): PluginCreateIn {
-  return { ...formPayload(form), scope: form.scope };
+  const icon = form.source?.icon;
+  return { ...formPayload(form), scope: form.scope, ...(icon ? { icon } : {}) };
 }
 
-/** Normalize the form into an update payload (lists replace fully). */
+/**
+ * Normalize the form into an update payload (lists replace fully). A
+ * registry import also replaces the icon; without one it is removed.
+ */
 export function formToUpdateIn(form: PluginFormModel): PluginUpdateIn {
-  return formPayload(form);
+  return {
+    ...formPayload(form),
+    ...(form.source ? { icon: form.source.icon ?? "" } : {}),
+  };
 }

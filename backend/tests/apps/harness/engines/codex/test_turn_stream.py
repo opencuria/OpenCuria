@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from apps.harness.engines.codex import turn_stream
+from apps.harness.engines.codex.carry import CodexState
 from apps.harness.engines.codex.events import CodexEventProjector
 from apps.harness.engines.codex.turn_stream import CodexTurnStream, token_usage
 from apps.harness.providers.base import Usage
@@ -39,7 +40,7 @@ class Recorder:
 
 
 def _stream(
-    recorder: Recorder, usage_total: dict[str, Any] | None = None
+    recorder: Recorder, *, resumed: CodexState | None = None
 ) -> CodexTurnStream:
     projector = CodexEventProjector(
         emit=recorder.emit,
@@ -51,7 +52,7 @@ def _stream(
         send=recorder.send,
         projector=projector,
         secret_values=[SECRET],
-        usage_total=usage_total,
+        resumed=resumed,
     )
 
 
@@ -215,7 +216,8 @@ async def test_tool_items_reach_the_projector_until_the_item_limit(
 
 async def test_turn_usage_is_the_difference_to_the_thread_baseline() -> None:
     recorder = Recorder()
-    stream = _stream(recorder, usage_total=_snapshot(100, 10, 110))
+    stream = _stream(recorder)
+    stream.count_from(_snapshot(100, 10, 110))
     await stream.notification(
         "thread/tokenUsage/updated",
         {"tokenUsage": {"total": _snapshot(130, 25, 155)}},
@@ -223,7 +225,6 @@ async def test_turn_usage_is_the_difference_to_the_thread_baseline() -> None:
     assert stream.usage == Usage(
         prompt_tokens=30, completion_tokens=15, total_tokens=45
     )
-    assert stream.usage_total == _snapshot(130, 25, 155)
     assert recorder.sent == []
     await stream.notification(
         "thread/tokenUsage/updated", {"tokenUsage": {"total": _snapshot(5, 5, 10)}}
@@ -267,31 +268,94 @@ async def test_the_native_plan_becomes_the_todo_list() -> None:
                 {"step": "Read", "status": "completed"},
                 {"step": "Edit", "status": "inProgress"},
                 {"step": "Test", "status": "unknown"},
+                "not a step",
             ]
         }
     )
     assert recorder.sent == [
         {
             "type": "todo_updated",
+            "step": 1,
+            "native": True,
             "todos": [
-                {
-                    "content": "Read",
-                    "status": "completed",
-                    "priority": "medium",
-                    "order": 0,
-                },
-                {
-                    "content": "Edit",
-                    "status": "in_progress",
-                    "priority": "medium",
-                    "order": 1,
-                },
-                {
-                    "content": "Test",
-                    "status": "pending",
-                    "priority": "medium",
-                    "order": 2,
-                },
+                {"content": "Read", "status": "completed"},
+                {"content": "Edit", "status": "in_progress"},
+                {"content": "Test", "status": "pending"},
+                {},
             ],
         }
     ]
+
+
+async def test_only_a_plan_without_steps_clears_the_todo_list() -> None:
+    recorder = Recorder()
+    stream = _stream(recorder)
+    await stream.plan({})
+    await stream.plan({"plan": None})
+    assert recorder.sent == []
+    await stream.plan({"plan": []})
+    assert recorder.sent == [
+        {"type": "todo_updated", "step": 1, "native": True, "todos": []}
+    ]
+
+
+async def test_a_turn_from_another_worker_goes_on_with_its_text_and_usage() -> None:
+    recorder = Recorder()
+    before = CodexState("thread", "note", Usage(10, 5, 15, 0.0), output="Before. ")
+    stream = _stream(recorder, resumed=before)
+    stream.count_from(_snapshot(110, 55, 165))
+    assert stream.output() == "Before. "
+    assert stream.usage == before.usage
+    await stream.notification(
+        "item/completed",
+        {"item": {"id": "m", "type": "agentMessage", "text": "After."}},
+    )
+    await stream.notification(
+        "thread/tokenUsage/updated", {"tokenUsage": {"total": _snapshot(120, 60, 180)}}
+    )
+    assert stream.output() == "Before. After."
+    assert recorder.deltas("text") == "After."
+    assert stream.usage == Usage(20, 10, 30, 0.0)
+
+
+async def test_the_total_a_thread_was_resumed_with_is_not_used_again() -> None:
+    """It lacks what Codex did not report before the interrupt."""
+    before = CodexState("thread", "note", Usage(20, 10, 30, 0.0))
+    stream = _stream(Recorder(), resumed=before)
+    stream.count_from(_snapshot(100, 50, 150))
+    assert stream.usage == before.usage
+    await stream.notification(
+        "thread/tokenUsage/updated", {"tokenUsage": {"total": _snapshot(110, 55, 165)}}
+    )
+    assert stream.usage == Usage(30, 15, 45, 0.0)
+
+
+async def test_a_response_counts_once_when_the_turn_leaves() -> None:
+    """Codex may report its total although it was interrupted, or not."""
+    stream = _stream(Recorder())
+    total = {"tokenUsage": {"total": _snapshot(10, 5, 15)}}
+    await stream.notification("thread/tokenUsage/updated", total)
+    stream.leave([Usage(20, 10, 30), Usage(1, 1, 2)])
+    late = {"tokenUsage": {"total": _snapshot(31, 16, 47)}}
+    await stream.notification("thread/tokenUsage/updated", late)
+    assert stream.usage == Usage(31, 16, 47)
+
+
+async def test_a_turn_that_leaves_shows_no_text_it_does_not_finish() -> None:
+    """The model writes it again in the next worker."""
+    recorder = Recorder()
+    stream = _stream(recorder)
+    await stream.notification(
+        "item/agentMessage/delta", {"itemId": "m", "delta": "Finished "}
+    )
+    stream.whole_text_only = True
+    await stream.notification("item/agentMessage/delta", {"itemId": "m", "delta": "te"})
+    await stream.notification("item/agentMessage/delta", {"itemId": "n", "delta": "Un"})
+    # The end of what is streamed is held back in case a secret begins there.
+    assert recorder.deltas("text") == "Finished"
+    await stream.notification(
+        "item/completed",
+        {"item": {"id": "m", "type": "agentMessage", "text": "Finished text."}},
+    )
+    assert recorder.deltas("text") == "Finished text."
+    assert stream.output() == "Finished text."

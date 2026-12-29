@@ -3,7 +3,7 @@ import type { SelectableSkill } from "@opencuria/chat-core/plugins";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { OfflineAccount } from "../offline/offlineStore";
-import { errorMessage } from "../state/errors";
+import { loadFailure } from "@opencuria/client/failures";
 import { ExternalStore } from "../state/externalStore";
 import type { ChatNavigator } from "./chatNavigator";
 import {
@@ -117,13 +117,14 @@ export class WorkspaceOverviewStore extends ExternalStore<OverviewState> {
   }
 
   private fail(cause: unknown): void {
-    this.parts.report(errorMessage(cause, "Could not load workspace data."));
-    this.set({
-      workspacesError: errorMessage(
-        cause,
-        "Check your connection and try again.",
-      ),
-    });
+    const failure = loadFailure(
+      cause,
+      "Could not load workspace data.",
+      this.getSnapshot().workspaces.length > 0,
+    );
+    if (failure === null) return;
+    this.parts.report(failure);
+    this.set({ workspacesError: failure });
   }
 
   /** Offline: the saved lists, and the chat opened last when none is open. */

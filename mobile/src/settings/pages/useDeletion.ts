@@ -10,7 +10,7 @@ import type {
   DeletionRequest,
   DeletionTarget,
 } from "@opencuria/client/types/runners";
-import { errorMessage } from "../../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 import { useSettings } from "../SettingsContext";
 import { showSuccess } from "../feedback";
 

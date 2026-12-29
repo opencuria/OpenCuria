@@ -42,12 +42,12 @@ from apps.harness.access.base import (
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from common import stream_diagnostics
 
-from .streams import ByteStream, SessionStreams
+from .streams import MAX_MESSAGE_BYTES, ByteStream, SessionStreams
 
 logger = structlog.get_logger(__name__)
 
 #: Max bytes for one JSON-RPC line and for the undecoded tail buffer.
-MAX_STDIO_LINE_BYTES = 8 * 1024 * 1024
+MAX_STDIO_LINE_BYTES = MAX_MESSAGE_BYTES
 
 _STDIO_TRANSPORT_ERROR = "MCP stdio transport error (8MiB limit)"
 _LINE_PARSE_ERROR = "MCP stdio line parse error"

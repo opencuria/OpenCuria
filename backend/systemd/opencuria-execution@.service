@@ -1,0 +1,24 @@
+# One unit per release: install-recovery-service.sh renders this file as
+# opencuria-execution@<release>.service, so that the worker of the version before keeps
+# its own code and settings while it finishes its runs.
+[Unit]
+Description=OpenCuria agent execution worker, release %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=__WORKING_DIR__
+Environment=OPENCURIA_RELEASE=%i
+EnvironmentFile=__ENV_FILE__
+ExecStart="__BACKEND_DIR__/.venv/bin/python" manage.py execute_harness
+KillMode=mixed
+# A stopped worker brings its runs to a point where the next one continues them. One
+# that finished its work after an update exits with 0 and stays down.
+TimeoutStopSec=150
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

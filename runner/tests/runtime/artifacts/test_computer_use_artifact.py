@@ -11,14 +11,16 @@ import tarfile
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+import structlog
 from typing_extensions import override
 
 from src.runtime.artifacts import computer_use_artifact as package
+from src.runtime.artifacts import manager as artifact_manager
 from src.runtime.artifacts.manager import RuntimeArtifactManager
-from src.runtime.artifacts.spec import ArtifactProvisionError, ArtifactRequestError
+from src.runtime.artifacts.spec import ArtifactRequestError
 from src.runtime.base import GuestCommand
 from tests.support.runtime import FakeRuntime, running, runtime_of
 
@@ -76,7 +78,7 @@ class _PlatformGuest(FakeRuntime):
         return 0, self.platform + "\n"
 
     @override
-    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+    async def _extract_archive(self, instance_id: str, path: str, data: bytes) -> None:
         self.archives.append(path)
 
 
@@ -100,6 +102,41 @@ async def test_windows_guests_are_refused_before_any_download(tmp_path):
     download.assert_not_awaited()
     assert runtime.archives == []
     assert not (tmp_path / "state").exists()
+
+
+async def test_an_intact_runtime_costs_one_guest_check_and_no_host_work(
+    tmp_path, monkeypatch
+):
+    """The pinned Node archive is unpacked once per runner, not per start."""
+
+    class Guest(_PlatformGuest):
+        @override
+        async def _run_command(
+            self, instance_id: str, command: GuestCommand
+        ) -> tuple[int, str]:
+            probe = await super()._run_command(instance_id, command)
+            return probe if "uname -s" in command.argv[2] else (0, package.VERSION)
+
+    runtime = Guest("linux-x64")
+    manager = RuntimeArtifactManager(
+        running("guest"), runtime_of(runtime), tmp_path / "state"
+    )
+    cached_node = AsyncMock(return_value=tmp_path / "node.tar.xz")
+    node_hash = Mock(return_value="a" * 64)
+    monkeypatch.setattr(manager, "_cached_node", cached_node)
+    monkeypatch.setattr(artifact_manager, "_node_hash", node_hash)
+
+    for _ in range(3):
+        result = await manager.ensure_runtime_artifact(
+            uuid.uuid4(), "computer-use", package.VERSION
+        )
+        assert result["ok"] is True
+
+    cached_node.assert_awaited_once()
+    node_hash.assert_called_once()
+    assert runtime.archives == []
+    actions = [c[3] for c in runtime.commands if "uname -s" not in c[2]]
+    assert actions == ["verify"] * 3
 
 
 @pytest.mark.parametrize(
@@ -143,7 +180,9 @@ async def test_real_manager_guest_install_cache_and_tampering(tmp_path):
             return process.returncode, stdout.decode()
 
         @override
-        async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+        async def _extract_archive(
+            self, instance_id: str, path: str, data: bytes
+        ) -> None:
             self.uploads += 1
             with tarfile.open(fileobj=io.BytesIO(data)) as archive:
                 for member in archive:
@@ -185,12 +224,24 @@ async def test_real_manager_guest_install_cache_and_tampering(tmp_path):
     )
     assert guest.uploads == 1
     server = Path(result["path"]).with_name("server.js")
+    pinned = package.sha_file(server)
     server.chmod(0o644)
     server.write_text("changed")
-    with pytest.raises(ArtifactProvisionError):
-        await manager.ensure_runtime_artifact(
-            workspace, "computer-use", package.VERSION
+    with structlog.testing.capture_logs() as logs:
+        assert (
+            await manager.ensure_runtime_artifact(
+                workspace, "computer-use", package.VERSION
+            )
+            == result
         )
+    # The tampered runtime was set aside, replaced once and deleted.
+    assert (package.sha_file(server), server.stat().st_mode & 0o777) == (pinned, 0o444)
+    assert not list(server.parent.parent.glob(package.SET_ASIDE_PREFIX + "*"))
+    warnings = [entry for entry in logs if entry["log_level"] == "warning"]
+    assert [(entry["event"], entry["reason"]) for entry in warnings] == [
+        ("runtime_artifact_replaced", "wrong_mode")
+    ]
+    assert guest.uploads == 2
     # pytest can remove immutable installed trees after the verification test.
     for path in tmp_path.rglob("*"):
         if path.is_dir():

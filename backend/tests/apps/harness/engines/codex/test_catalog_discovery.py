@@ -20,10 +20,7 @@ from apps.harness.engines.codex.catalog import (
 from apps.harness.engines.runs import HarnessRunService
 from apps.harness.engines.service import EngineCatalogService
 from apps.harness.models.sessions import HarnessSession
-from apps.harness.repositories.engine_transcripts import (
-    ExternalBinding,
-    HarnessEngineRepository,
-)
+from apps.harness.repositories.engine_turns import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
@@ -36,8 +33,12 @@ from tests.apps.harness.engines.codex.codex_fixtures import create_codex_session
 
 def test_pinned_default_and_per_model_ultra_allowlist():
     specs = {m.id: m for m in chatgpt_models()}
-    assert DEFAULT_CODEX_MODEL == "chatgpt/gpt-6.1-sol"
+    assert DEFAULT_CODEX_MODEL == "chatgpt/gpt-6.3-astra"
     assert normalize_codex_effort("ultra", specs[DEFAULT_CODEX_MODEL]) == "ultra"
+    # The runtime offers persistent on the default model; OpenCuria does not.
+    assert "persistent" not in specs[DEFAULT_CODEX_MODEL].reasoning_efforts
+    with pytest.raises(ValueError, match="Invalid Codex reasoning effort"):
+        normalize_codex_effort("persistent", specs[DEFAULT_CODEX_MODEL])
     assert normalize_codex_effort("", specs[DEFAULT_CODEX_MODEL]) == "high"
     assert normalize_codex_effort("low", specs[DEFAULT_CODEX_MODEL]) == "low"
     assert normalize_codex_model("chatgpt/gpt-6.1-terra") == "chatgpt/gpt-6.1-terra"
@@ -220,14 +221,11 @@ def test_children_use_parent_owner_provider_and_captured_account(codex_setup):
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_fork_and_binding_preserve_provider_and_nonsecret_state(codex_setup):
+async def test_a_fork_and_the_engine_state_keep_the_provider(codex_setup):
     data = codex_setup
     root = await sync_to_async(create_codex_session)(data)
-    root.engine_state["protocol_version"] = "test"
-    await sync_to_async(root.save)()
     fork = await ConversationService().fork_session(root.id)
     assert fork.harness_id == "codex"
-    assert fork.external_session_id == ""
     assert fork.engine_state == {"provider_id": "chatgpt"}
     assistant = await sync_to_async(HarnessMessageRepository.create)(
         session_id=root.id, role="assistant", harness_id="codex"
@@ -238,25 +236,22 @@ async def test_fork_and_binding_preserve_provider_and_nonsecret_state(codex_setu
         user_id=data.owner.id,
         harness_id="codex",
     )
-    assert await sync_to_async(HarnessEngineRepository.bind_external_session_if_owner)(
+    store = sync_to_async(HarnessEngineRepository.store_engine_state_if_owner)
+    assert await store(
         owner.run_id,
         owner.owner_token,
         root.id,
-        ExternalBinding("thread-test", {"cwd": "/workspace"}),
+        {"codex_tools": "a"},
         codex_provider=codex_provider,
     )
     await sync_to_async(root.refresh_from_db)()
-    assert root.engine_state == {
-        "provider_id": "chatgpt",
-        "protocol_version": "test",
-        "cwd": "/workspace",
-    }
+    assert root.engine_state == {"provider_id": "chatgpt", "codex_tools": "a"}
     with pytest.raises(ValueError, match="provider cannot be changed"):
-        await sync_to_async(HarnessEngineRepository.bind_external_session_if_owner)(
+        await store(
             owner.run_id,
             owner.owner_token,
             root.id,
-            ExternalBinding("thread-test", {"provider_id": "openrouter"}),
+            {"provider_id": "openrouter"},
             codex_provider=codex_provider,
         )
 

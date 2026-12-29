@@ -9,6 +9,10 @@ import {
   workspaceUpdatePayload,
   type WorkspaceSettingsForm,
 } from "@opencuria/chat-core/workspaceCreation";
+import {
+  isOwnWorkspace,
+  workspaceAllows,
+} from "@opencuria/chat-core/workspaceAccess";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { NativeFormSection } from "../ui/NativeForm.types";
@@ -25,7 +29,12 @@ import { pathStackMoves } from "../settings/settingsPath";
 import { SettingsPage } from "../settings/SettingsPage";
 import { CaptureImageSheet } from "./CaptureImageSheet";
 import type { WorkspaceCatalog } from "./useWorkspaceCatalog";
-import { ACCESS_ROUTE, detailSections } from "./workspaceDetailSections";
+import { TestLoginsPage } from "./TestLoginsPage";
+import {
+  ACCESS_ROUTE,
+  TEST_LOGINS_ROUTE,
+  detailSections,
+} from "./workspaceDetailSections";
 import {
   pluginCredentialSections,
   resourcesValid,
@@ -54,7 +63,9 @@ export interface WorkspaceDetailSheetProps {
 /**
  * One workspace: status and quick actions on top, then its settings and
  * removal, like an iOS settings page. Plugins and credentials live on a
- * pushed "Plugins & Credentials" page of the sheet's native navigation stack.
+ * pushed "Plugins & Credentials" page of the sheet's native navigation stack,
+ * the test logins of its apps on a pushed "Test logins" page. Members of a
+ * shared workspace see only what their access lets them change.
  */
 export function WorkspaceDetailSheet(
   props: WorkspaceDetailSheetProps,
@@ -184,6 +195,32 @@ function quickAction(
   };
 }
 
+/** Save, for those who manage the workspace; the others have no settings. */
+function saveAction(
+  props: DetailProps,
+  form: WorkspaceSettingsForm,
+  {
+    ready,
+    saving,
+    setSaving,
+  }: { ready: boolean; saving: boolean; setSaving: (saving: boolean) => void },
+): ModalPrimaryAction | undefined {
+  if (!workspaceAllows(props.workspace, "manage")) return undefined;
+  return {
+    title: "Save",
+    onPress: () => {
+      if (!ready) return;
+      setSaving(true);
+      void saveWorkspace(props, form).finally(() => {
+        setSaving(false);
+      });
+    },
+    disabled: !ready,
+    busy: saving,
+    testID: "workspace-save",
+  };
+}
+
 function DetailSheet(props: DetailProps): React.JSX.Element {
   const { workspace, catalog, onClose } = props;
   const runner = catalog.runners.find(
@@ -213,7 +250,10 @@ function DetailSheet(props: DetailProps): React.JSX.Element {
     },
     disabled: !editable,
   });
-  const valid = selection.valid && settingsValid(form, limits);
+  // Members never see the owner's selection; it stays as it is.
+  const valid =
+    (!isOwnWorkspace(workspace) || selection.valid) &&
+    settingsValid(form, limits);
   const close = useCallback(() => {
     if (dirty) confirmDiscard(onClose);
     else onClose();
@@ -235,19 +275,6 @@ function DetailSheet(props: DetailProps): React.JSX.Element {
       removeWorkspace(props);
     },
   });
-  const primaryAction: ModalPrimaryAction = {
-    title: "Save",
-    onPress: () => {
-      if (!dirty || !valid || !editable) return;
-      setSaving(true);
-      void saveWorkspace(props, form).finally(() => {
-        setSaving(false);
-      });
-    },
-    disabled: !dirty || !valid || !editable,
-    busy: saving,
-    testID: "workspace-save",
-  };
 
   return (
     <DetailModal
@@ -255,11 +282,41 @@ function DetailSheet(props: DetailProps): React.JSX.Element {
       dirty={dirty}
       close={close}
       pages={{ root: sections, access: selection.sections }}
-      primaryAction={primaryAction}
+      primaryAction={saveAction(props, form, {
+        ready: dirty && valid && editable,
+        saving,
+        setSaving,
+      })}
       capturing={capturing}
       onCaptureClosed={() => {
         setCapturing(false);
       }}
+    />
+  );
+}
+
+/** The pushed pages: plugins and credentials, and the test logins. */
+function detailRoute(
+  route: string,
+  {
+    client,
+    workspace,
+    access,
+    primaryAction,
+  }: Pick<DetailProps, "client" | "workspace"> & {
+    access: NativeFormSection[];
+    primaryAction: ModalPrimaryAction | undefined;
+  },
+): React.ReactNode {
+  if (route === TEST_LOGINS_ROUTE)
+    return <TestLoginsPage client={client} workspaceId={workspace.id} />;
+  if (route !== ACCESS_ROUTE) return null;
+  return (
+    <SettingsPage
+      title="Plugins & Credentials"
+      sections={access}
+      primaryAction={primaryAction}
+      testID="workspace-access-page"
     />
   );
 }
@@ -279,7 +336,7 @@ function DetailModal({
   dirty: boolean;
   close: () => void;
   pages: { root: NativeFormSection[]; access: NativeFormSection[] };
-  primaryAction: ModalPrimaryAction;
+  primaryAction: ModalPrimaryAction | undefined;
   capturing: boolean;
   onCaptureClosed: () => void;
 }): React.JSX.Element {
@@ -319,14 +376,12 @@ function DetailModal({
               />
             }
             renderRoute={(route) =>
-              route === ACCESS_ROUTE ? (
-                <SettingsPage
-                  title="Plugins & Credentials"
-                  sections={pages.access}
-                  primaryAction={primaryAction}
-                  testID="workspace-access-page"
-                />
-              ) : null
+              detailRoute(route, {
+                client,
+                workspace,
+                access: pages.access,
+                primaryAction,
+              })
             }
           />
         </View>

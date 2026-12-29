@@ -43,6 +43,29 @@ describe("ChatNavigator", () => {
     expect(navigator.getSnapshot().navigation).toBe(retried);
   });
 
+  it("leads to where the chat on screen went without a navigation", () => {
+    const navigator = new ChatNavigator();
+    navigator.follow(null, "s0");
+    const opened = navigator.request({ workspaceId: "w1", newChat: true });
+    expect(navigator.destination(opened)).toBe(opened);
+    const goes = (from: string | null, to: string | null) => {
+      navigator.follow(from, to);
+      return navigator.destination(opened);
+    };
+
+    // A chat is created, copied and deleted; each step goes on from the last.
+    const { revision } = opened;
+    const chat = { workspaceId: "w1", revision };
+    expect(goes(null, "s1")).toEqual({ ...chat, sessionId: "s1" });
+    expect(goes("s1", "copy")).toEqual({ ...chat, sessionId: "copy" });
+    expect(goes("s1", "late")).toEqual({ ...chat, sessionId: "copy" });
+    expect(goes("copy", null)).toEqual({ ...chat, newChat: true });
+    expect(navigator.getSnapshot().navigation).toBe(opened);
+
+    const next = navigator.request({ workspaceId: "w1", sessionId: "s2" });
+    expect(navigator.destination(next)).toBe(next);
+  });
+
   it("clears the workspace and makes older navigations stale", () => {
     const navigator = new ChatNavigator();
     const request = navigator.show({ workspaceId: "w1" });

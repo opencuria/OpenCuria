@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+import weakref
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 from xml.etree.ElementTree import Element
@@ -13,6 +14,7 @@ from typing_extensions import override
 
 from src.config import RunnerSettings
 from src.runtime.base import ImageBuild
+from src.runtime.qemu.guest_process import QemuGuestProcess
 from src.runtime.qemu.host_commands import host_program, run_host_program
 from src.runtime.qemu.runtime import QemuRuntime
 from src.service import WorkspaceService
@@ -55,6 +57,12 @@ class ScratchRuntime(QemuRuntime):
     @override
     def _libvirt_conn(self) -> libvirt.virConnect:
         return self.conn
+
+
+def without_processes(runtime: QemuGuestProcess) -> None:
+    """Give a runtime that was never initialized its (empty) set of processes."""
+    runtime._brokers = weakref.WeakValueDictionary()
+    runtime._tokens = weakref.WeakKeyDictionary()
 
 
 def bare_runtime(tmp_path: Path) -> QemuRuntime:

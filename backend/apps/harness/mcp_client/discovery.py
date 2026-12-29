@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from typing_extensions import override
 
 from apps.harness.json_types import is_array
+from apps.harness.permissions.approvals import Approval
 from apps.harness.tool_names import TOOL_NAME_RE, mcp_tool_name
 from apps.harness.tools.base import Tool, ToolContext, ToolError, ToolResult
 
@@ -43,10 +44,12 @@ def _names(value: object) -> tuple[str, ...] | None:
 class ToolPolicy:
     """Typed view of a server's ``tool_policy`` (validated by the plugins app).
 
-    ``exposed_tools``/``desktop_tools`` of None mean "all tools".
+    ``exposed_tools``/``desktop_tools`` of None mean "all tools";
+    ``hidden_tools`` are never exposed, whether discovered or not.
     """
 
     exposed_tools: tuple[str, ...] | None = None
+    hidden_tools: tuple[str, ...] = ()
     internal_tools: tuple[str, ...] = ()
     desktop_tools: tuple[str, ...] | None = None
     execution_tools: tuple[str, ...] = ()
@@ -54,6 +57,8 @@ class ToolPolicy:
     on_run_end: str = ""
     desktop_kind: str = "mcp"
     exclusive_input: bool = False
+    #: The server drives the workspace's shared browser (started on demand).
+    shared_browser: bool = False
 
     @classmethod
     def of(cls, raw: Mapping[str, object]) -> ToolPolicy:
@@ -62,6 +67,7 @@ class ToolPolicy:
         desktop_kind = raw.get("desktop_kind")
         return cls(
             exposed_tools=_names(raw.get("exposed_tools")),
+            hidden_tools=_names(raw.get("hidden_tools")) or (),
             internal_tools=_names(raw.get("internal_tools")) or (),
             desktop_tools=_names(raw.get("desktop_tools")),
             execution_tools=_names(raw.get("execution_tools")) or (),
@@ -69,6 +75,7 @@ class ToolPolicy:
             on_run_end=on_run_end if isinstance(on_run_end, str) else "",
             desktop_kind=desktop_kind if isinstance(desktop_kind, str) else "mcp",
             exclusive_input=bool(raw.get("exclusive_input")),
+            shared_browser=bool(raw.get("shared_browser")),
         )
 
 
@@ -90,8 +97,8 @@ class McpToolConnection(Protocol):
         """The server's stored tool policy."""
         ...
 
-    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
-        """Why calling *tool* with *arguments* needs the user's approval."""
+    async def approval(self, tool: str, arguments: dict[str, Any]) -> Approval | None:
+        """Return what the user must approve before *tool* gets *arguments*."""
         ...
 
     async def call_tool(self, original_name: str, args: dict[str, Any]) -> ToolResult:
@@ -164,9 +171,9 @@ class McpTool(Tool[_AllowExtraArgs]):
         self.execution_tool = tool.name in policy.execution_tools
 
     @override
-    async def approval_reason(self, args: dict[str, Any]) -> str | None:
+    async def approval(self, args: dict[str, Any]) -> Approval | None:
         """Ask the server whether this call needs the user's approval."""
-        return await self._connection.approval_reason(self.original_name, args)
+        return await self._connection.approval(self.original_name, args)
 
     @override
     def title(self, args: _AllowExtraArgs, /) -> str:

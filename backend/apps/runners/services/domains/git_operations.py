@@ -23,6 +23,12 @@ from apps.runners.exceptions import (
     WorkspaceNotFoundError,
 )
 from apps.runners.services.infra.rpc_registry import PendingGitRequest
+from apps.runners.services.infra.runner_requests import (
+    RunnerRequest,
+    exchange,
+    explain_interruption,
+)
+from common.correlation_ids import new_correlation_id
 from common.exceptions import ConflictError
 from common.generated import realtime_runner as runner_events
 from common.generated.realtime_runner import JsonObject
@@ -36,9 +42,7 @@ if TYPE_CHECKING:
     from apps.runners.services.domains.workspace_lifecycle import (
         WorkspaceLifecycleService,
     )
-    from apps.runners.services.infra.ownership import OwnershipService
-    from apps.runners.services.infra.rpc_registry import RpcRegistryService
-    from apps.runners.services.ports import RunnerTransport
+    from apps.runners.services.infra.context import RunnerInfra
 
 logger = structlog.get_logger(__name__)
 
@@ -96,18 +100,17 @@ class GitOperationsService:
 
     def __init__(
         self,
+        infra: RunnerInfra,
         *,
         workspaces: type[WorkspaceRepository],
-        ownership: OwnershipService,
-        rpc_registry: RpcRegistryService,
-        runner_transport: RunnerTransport,
         workspace_lifecycle: WorkspaceLifecycleService,
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
         self.workspaces = workspaces
-        self.ownership = ownership
-        self.rpc_registry = rpc_registry
-        self.runner_transport = runner_transport
+        self.ownership = infra.ownership
+        self.rpc_registry = infra.rpc_registry
+        self.runner_links = infra.runner_links
+        self.runner_transport = infra.runner_transport
         self.workspace_lifecycle = workspace_lifecycle
         self.git_locks: dict[str, asyncio.Lock] = {}
         self.git_locks_guard = asyncio.Lock()
@@ -266,11 +269,17 @@ class GitOperationsService:
             workspace_id=call.payload["workspace_id"],
             operation=call.payload["operation"],
         )
-        try:
+        link = self.runner_links.link(call.runner)
+
+        async def send() -> None:
             await self.runner_transport.emit_to_runner(
-                call.runner, runner_events.GIT_OPERATION, call.payload
+                link.runner, runner_events.GIT_OPERATION, call.payload
             )
-            return await asyncio.wait_for(future, call.budget_seconds)
+
+        try:
+            async with asyncio.timeout(call.budget_seconds):
+                result = await exchange(link, RunnerRequest(request_id, send, future))
+            return explain_interruption(result, "message")
         except TimeoutError as exc:
             raise RunnerTimeoutError("git:operation", call.budget_seconds) from exc
         finally:
@@ -317,7 +326,7 @@ class GitOperationsService:
         Raises:
             WorkspaceNotFoundError: Unknown workspace.
             WorkspaceStateError: Workspace not running / busy / deleting.
-            RunnerOfflineError: Owning runner is offline.
+            RunnerOfflineError: Owning runner is offline and did not return.
             RunnerTimeoutError: Runner did not answer before the budget.
             ConflictError: Runner call failed (emit error etc.).
             ValueError: Unknown operation or invalid local arguments.
@@ -338,7 +347,7 @@ class GitOperationsService:
         if repo_path is not None:
             repo_path = validate_repo_path(repo_path)
 
-        request_id = uuid.uuid4().hex
+        request_id = new_correlation_id()
         payload: runner_events.GitOperation = {
             "request_id": request_id,
             "workspace_id": str(workspace_id),

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.domain.json_guards import is_object
 from apps.runners.enums import TaskType
-from apps.runners.exceptions import RunnerOfflineError, WorkspaceStateError
+from apps.runners.exceptions import WorkspaceStateError
 from apps.runners.repositories.capacity import WorkspaceCapacityRepository
 from apps.runners.repositories.lifecycle import NewTask, TaskRepository
 from apps.runners.repositories.runners import RunnerRepository
@@ -16,6 +16,7 @@ from apps.runners.repositories.workspace_configuration import (
     WorkspaceConfigurationRepository,
 )
 from apps.runners.repositories.workspaces import WorkspaceRepository
+from apps.runners.services.runner_access import reachable
 from apps.runners.services.windows_activation import LicensedWorkspaceView
 from common.exceptions import ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
@@ -128,8 +129,7 @@ class WorkspaceCapacityService:
                 raise ConflictError("Workspace has an unresolved lifecycle operation")
             if workspace.status != WorkspaceStatus.STOPPED.value:
                 raise WorkspaceStateError("Workspace must be stopped to resume")
-            if not workspace.runner.is_online:
-                raise RunnerOfflineError(str(workspace.runner_id))
+            reachable(workspace.runner)
             effective = WorkspaceCapacityService.previous_resources(workspace)
             vcpus, memory_mb, disk_size_gb = resolve_qemu_resources(
                 runner=workspace.runner,

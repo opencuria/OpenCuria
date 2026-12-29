@@ -11,7 +11,6 @@ import pytest
 from apps.harness.contracts.runs import (
     DEFAULT_START_RUN_OPTIONS,
     EditOptions,
-    StartRunOptions,
 )
 from apps.harness.execution.commands import HarnessCommandDispatcher
 from apps.harness.json_types import JsonObject
@@ -29,7 +28,6 @@ def session() -> HarnessSession:
         model="first-model",
         reasoning_effort="high",
         harness_id="native",
-        skill_ids=["first-skill"],
     )
 
 
@@ -73,70 +71,15 @@ async def test_unchanged_configuration_reaches_execution_once():
     )
 
 
-def test_skill_persistence_reread_preserves_captured_engine_but_updated_skills():
-    original = session()
-    snapshot = RunSettingsSnapshot.capture(original)
-    reread = session()
-    reread.mode, reread.agent_name = "plan", "plan"
-    reread.model, reread.reasoning_effort = "second-model", "low"
-    reread.skill_ids = ["validated-new-selection"]
-    snapshot.retain_execution_settings(reread)
-    assert (reread.mode, reread.agent_name, reread.model, reread.reasoning_effort) == (
-        "build",
-        "build",
-        "first-model",
-        "high",
-    )
-    assert reread.skill_ids == ["validated-new-selection"]
+def test_a_snapshot_survives_the_durable_command():
+    snapshot = RunSettingsSnapshot.capture(session())
     assert RunSettingsSnapshot.from_payload(snapshot.to_payload()) == snapshot
 
 
-@pytest.mark.parametrize("value", [None, {}, {"skill_ids": []}])
+@pytest.mark.parametrize("value", [None, {}, {"mode": "build"}])
 def test_invalid_persisted_snapshot_is_rejected(value):
     with pytest.raises(ValueError, match="Invalid run settings snapshot"):
         RunSettingsSnapshot.from_payload(value)
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_skill_update_cannot_redirect_real_run_to_a_concurrently_saved_model(
-    harness_workspace, monkeypatch
-):
-    from asgiref.sync import sync_to_async
-
-    from apps.harness.repositories.sessions import HarnessSessionRepository
-    from apps.harness.services import HarnessService
-    from tests.apps.harness.support.fakes import FakeProvider
-    from tests.apps.harness.support.helpers import (
-        create_session,
-        finish_run,
-        stored_session,
-    )
-
-    current = await sync_to_async(create_session)(harness_workspace)
-    service = HarnessService(
-        provider_factory=lambda _org: FakeProvider([]), emit=AsyncMock()
-    )
-    update = service.session_settings.update_skill_ids
-
-    def update_after_concurrent_change(*args, **kwargs):
-        HarnessSessionRepository.set_model(current, "concurrently-saved-model")
-        return update(*args, **kwargs)
-
-    monkeypatch.setattr(
-        service.session_settings, "update_skill_ids", update_after_concurrent_change
-    )
-    try:
-        assistant = await service.start_run(
-            current,
-            "keep submission settings",
-            StartRunOptions(user_id=harness_workspace.created_by_id, skill_ids=[]),
-        )
-        await finish_run(service, current.id)
-        assert assistant.model == "fake-model"
-        stored = await sync_to_async(stored_session)(current.id)
-        assert stored.model == "concurrently-saved-model"
-    finally:
-        await service.shutdown_runs()
 
 
 async def test_omitted_edit_overrides_retain_submission_defaults(monkeypatch):
@@ -176,4 +119,5 @@ async def test_omitted_edit_overrides_retain_submission_defaults(monkeypatch):
     assert submitted["mode"] == "build"
     assert submitted["model"] == "first-model"
     assert submitted["reasoning_effort"] == "high"
-    assert submitted["skill_ids"] == ["first-skill"]
+    # None: the execution owner keeps the skills of the edited message.
+    assert submitted["skill_ids"] is None

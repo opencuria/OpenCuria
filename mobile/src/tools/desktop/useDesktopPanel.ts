@@ -176,9 +176,11 @@ export interface MenuParts extends ClipboardParts {
   fitToScreen: () => void;
   retry: () => void;
   dismissKeyboard: () => void;
+  /** Opens the logins of the desktop browser's active tab. */
+  openLogins: () => void;
 }
 
-/** The desktop options: clipboard, zoom, reconnect, start and stop. */
+/** The desktop options: clipboard, logins, zoom, reconnect, start and stop. */
 export function desktopMenu(parts: MenuParts) {
   const { viewer, workspaceId } = parts;
   const wanted = viewer.snapshot.wanted;
@@ -193,6 +195,12 @@ export function desktopMenu(parts: MenuParts) {
       id: "copy",
       title: "Copy desktop clipboard",
       symbol: "doc.on.doc",
+      disabled: !parts.connected,
+    },
+    {
+      id: "logins",
+      title: "Logins",
+      symbol: "person.badge.key",
       disabled: !parts.connected,
     },
     {
@@ -219,6 +227,10 @@ export function desktopMenu(parts: MenuParts) {
   const run: Record<string, () => void> = {
     paste: () => void pasteFromDevice(parts),
     copy: () => void copyFromDesktop(parts),
+    logins: () => {
+      parts.dismissKeyboard();
+      parts.openLogins();
+    },
     fit: parts.fitToScreen,
     reconnect: parts.retry,
     stop: () => {

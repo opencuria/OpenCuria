@@ -137,6 +137,8 @@ describe("useWorkspaceOverview", () => {
     expect(store.loads).toEqual([true]);
     for (const event of [
       "workspace:operation_changed",
+      // A changed share adds, removes or limits workspaces and their chats.
+      "workspace:sharing_changed",
       "runner:online",
       "runner:offline",
     ])
@@ -144,7 +146,7 @@ describe("useWorkspaceOverview", () => {
         realtime?.send(event);
         jest.advanceTimersByTime(180);
       });
-    expect(store.loads).toEqual([true, true, true, true]);
+    expect(store.loads).toEqual([true, true, true, true, true]);
   });
 
   it("shows the error of the workspace on screen only", () => {

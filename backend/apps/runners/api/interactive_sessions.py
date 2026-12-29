@@ -10,33 +10,39 @@ from django.http import HttpRequest
 from ninja import Body, Router, Status
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
-from apps.accounts.api_auth import authenticated_user, check_api_key_permission
+from apps.accounts.api_auth import (
+    authenticated_user,
+    check_api_key_permission,
+    entry_grant,
+)
 from apps.accounts.models import APIKeyPermission, User
 from apps.runners.models.workspaces import Task
 from apps.runners.schemas.workspaces import (
     DesktopClipboardReadIn,
     DesktopClipboardReadOut,
     DesktopClipboardWriteIn,
+    DesktopControlOut,
     DesktopRenewOut,
     DesktopStartOut,
     DesktopStatusOut,
     DesktopStopOut,
-    DesktopTakeControlOut,
     DesktopTicketOut,
+    DesktopViewerIn,
     DesktopViewerIntentIn,
     TerminalStartIn,
     TerminalStartOut,
 )
 from apps.runners.services.composition import get_runner_service
-from apps.runners.services.desktop_tickets import DESKTOP_TICKET_MAX_AGE_SECONDS
 from common.api_errors import api_key_permission_denied, error_status
 from common.exceptions import ConflictError, NotFoundError
 from common.request_context import get_organization_id
 from common.schemas import ErrorOut
+from common.tickets import DESKTOP_TICKETS
+from common.workspace_sharing import WorkspaceAccess
 
 from .common import (
     Answer,
-    get_owned_workspace_async,
+    get_workspace_with_async,
     service_error,
     validation_error,
 )
@@ -86,18 +92,25 @@ async def start_terminal(
     workspace_id: uuid.UUID,
     payload: TerminalStartIn | None = None,
 ) -> Answer[TerminalStartOut]:
-    """Start an interactive PTY terminal in a workspace VM."""
+    """Start an interactive PTY terminal in a workspace VM.
+
+    It belongs to the user: ``terminal:started`` names it, and any connection of
+    the user goes on with it after ``frontend:terminal_attach``. Without a
+    connection it ends after 15 minutes.
+    """
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
     org_id = get_organization_id(request)
     size = payload or TerminalStartIn()
     try:
-        await get_owned_workspace_async(request, org_id, workspace_id)
+        await get_workspace_with_async(
+            request, org_id, workspace_id, WorkspaceAccess.USE
+        )
         task = await get_runner_service().terminal_sessions.start_terminal(
             workspace_id,
             cols=size.cols,
             rows=size.rows,
-            user_id=str(authenticated_user(request).id),
+            user_id=authenticated_user(request).id,
             client_id=payload.client_id if payload else None,
         )
         return Status(202, TerminalStartOut(task_id=task.id))
@@ -144,11 +157,12 @@ async def issue_desktop_ticket(
             workspace_id,
             user=authenticated_user(request),
             organization_id=get_organization_id(request),
+            session=entry_grant(request).session,
         )
     except NotFoundError as e:
         return error_status(404, e)
     return Status(
-        200, DesktopTicketOut(ticket=ticket, expires_in=DESKTOP_TICKET_MAX_AGE_SECONDS)
+        200, DesktopTicketOut(ticket=ticket, expires_in=DESKTOP_TICKETS.ticket_max_age)
     )
 
 
@@ -197,29 +211,50 @@ async def renew_desktop(
         return service_error(e)
 
 
-@interactive_session_router.post(
-    "/{workspace_id}/desktop/take-control/",
-    response={200: DesktopTakeControlOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
-    summary="Take desktop control from computer-use",
-)
-async def take_desktop_control(
+async def _set_control(
     request: HttpRequest,
     workspace_id: uuid.UUID,
-) -> Answer[DesktopTakeControlOut]:
-    """Abort busy computer-use sessions so the viewer can drive the desktop."""
+    payload: DesktopViewerIn,
+    *,
+    take: bool,
+) -> Answer[DesktopControlOut]:
     if not check_api_key_permission(request, APIKeyPermission.TERMINAL_ACCESS):
         return api_key_permission_denied(APIKeyPermission.TERMINAL_ACCESS.value)
-    if not check_api_key_permission(request, APIKeyPermission.HARNESS_RUN):
-        return api_key_permission_denied(APIKeyPermission.HARNESS_RUN.value)
-    org_id = get_organization_id(request)
-    service = get_runner_service()
     try:
-        aborted_ids = await service.desktop_sessions.take_desktop_control(
-            workspace_id, user=authenticated_user(request), organization_id=org_id
+        control = await get_runner_service().desktop_sessions.set_desktop_control(
+            workspace_id,
+            user=authenticated_user(request),
+            organization_id=get_organization_id(request),
+            viewer_client_id=payload.viewer_client_id,
+            take=take,
         )
-        return Status(200, DesktopTakeControlOut(aborted_session_ids=aborted_ids))
+        return Status(200, DesktopControlOut.model_validate(control))
     except (NotFoundError, ConflictError) as e:
         return service_error(e)
+
+
+@interactive_session_router.post(
+    "/{workspace_id}/desktop/take-control/",
+    response={200: DesktopControlOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    summary="Take control of the desktop",
+)
+async def take_desktop_control(
+    request: HttpRequest, workspace_id: uuid.UUID, payload: DesktopViewerIn
+) -> Answer[DesktopControlOut]:
+    """Give the viewer's user the desktop input; running agents wait, never stop."""
+    return await _set_control(request, workspace_id, payload, take=True)
+
+
+@interactive_session_router.post(
+    "/{workspace_id}/desktop/release-control/",
+    response={200: DesktopControlOut, 403: ErrorOut, 404: ErrorOut, 409: ErrorOut},
+    summary="Give desktop control back",
+)
+async def release_desktop_control(
+    request: HttpRequest, workspace_id: uuid.UUID, payload: DesktopViewerIn
+) -> Answer[DesktopControlOut]:
+    """Give the desktop input back to agents (closing the viewer does too)."""
+    return await _set_control(request, workspace_id, payload, take=False)
 
 
 @interactive_session_router.get(

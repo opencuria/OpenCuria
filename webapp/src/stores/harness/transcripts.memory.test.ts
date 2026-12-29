@@ -65,6 +65,36 @@ describe('harness transcript memory policy', () => {
     sessionsMock.mockResolvedValue([])
   })
 
+  it('opens a chat with its newest messages and adds older ones by the page', async () => {
+    const store = useHarnessStore()
+    store.sessions = [makeSession({ id: 'session-1' })]
+    store.activeSessionId = 'session-1'
+    const respond = (position: number, older: number) => {
+      partsMock.mockResolvedValueOnce({
+        ...emptyTimeline,
+        session: makeSession({ id: 'session-1' }),
+        messages: [
+          { ...makeMessage('session-1', 'text'), id: `message-${String(position)}`, position },
+        ],
+        older_count: older,
+      })
+    }
+    respond(2, 2)
+    await store.fetchParts('session-1', false)
+    expect(partsMock).toHaveBeenLastCalledWith('session-1', undefined, { limit: 20 })
+
+    respond(1, 1)
+    await store.loadOlderMessages('session-1')
+    expect(partsMock).toHaveBeenCalledTimes(2)
+    expect(partsMock).toHaveBeenLastCalledWith('session-1', undefined, { limit: 50, before: 2 })
+    expect(store.messagesFor('session-1').map((message) => message.position)).toEqual([1, 2])
+
+    respond(0, 0)
+    await store.loadOlderMessages('session-1')
+    expect(store.messagesFor('session-1')).toHaveLength(3)
+    expect(store.loadOlderMessages('session-1')).toBeNull()
+  })
+
   it('retains four recent inactive transcripts and refetches the least-recently-used eviction', async () => {
     const store = useHarnessStore()
     store.sessions = Array.from({ length: 6 }, (_, index) =>

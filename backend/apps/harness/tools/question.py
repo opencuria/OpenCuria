@@ -83,7 +83,9 @@ class QuestionTool(Tool[QuestionArgs]):
                 tool=self.name,
             )
         payload = [item.model_dump(mode="json") for item in validated.questions]
-        pending = callback(questions=payload, call_id=ctx.call_id)
+        pending = callback(
+            questions=payload, call_id=ctx.call_id, repeated=ctx.repeated
+        )
         timeout = ctx.question_timeout
         try:
             if timeout is not None and timeout > 0:

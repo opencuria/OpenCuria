@@ -17,6 +17,7 @@ from ninja import Status
 
 from apps.accounts.api_auth import authenticated_user
 from apps.accounts.models import User
+from apps.harness.contracts.commands import MESSAGE_ALREADY_SENT_CODE
 from apps.harness.execution.service import HarnessFacade, get_harness_service
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.presenters import session_to_out_with_unread
@@ -24,7 +25,7 @@ from apps.harness.scheduled_messages.service import ScheduledMessageService
 from apps.harness.schemas import HarnessSessionOut
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from apps.runners.services.composition import RunnerService, get_runner_service
 from common.exceptions import (
     AuthenticationError,
@@ -33,6 +34,7 @@ from common.exceptions import (
     ServiceError,
 )
 from common.request_context import get_organization_id
+from common.workspace_sharing import WorkspaceAccess
 
 _Body = TypeVar("_Body")
 
@@ -75,6 +77,24 @@ def resolve_harness_service() -> HarnessFacade:
     return get_harness_service()
 
 
+def service_for(service: HarnessFacade, client_id: uuid.UUID | None) -> HarnessFacade:
+    """Return the facade that does what a client asks under this id once.
+
+    However often the request arrives, it takes effect once, and each time it is
+    answered with what came of it.
+    """
+    return service if client_id is None else service.for_message(client_id)
+
+
+async def deliver(sending: Awaitable[object]) -> None:
+    """Send a message; one that reached the chat another way is delivered too."""
+    try:
+        await sending
+    except ConflictError as exc:
+        if exc.code != MESSAGE_ALREADY_SENT_CODE:
+            raise
+
+
 def scheduled_message_service() -> ScheduledMessageService:
     """Resolve the scheduled-message service (tests inject fakes)."""
     return ScheduledMessageService()
@@ -109,29 +129,55 @@ def member(request: HttpRequest) -> Member:
     return Member(org_id=org_id, user=user)
 
 
-def owned_workspace_id(
-    request: HttpRequest, org_id: uuid.UUID, workspace_id: uuid.UUID
+def usable_workspace_id(
+    request: HttpRequest,
+    org_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    access: WorkspaceAccess = WorkspaceAccess.USE,
 ) -> uuid.UUID:
-    """Confirm a workspace to its owner as an active member (404 otherwise)."""
-    service = runner_service()
-    try:
-        workspace = service.workspace_access.get_workspace_for_user(
-            workspace_id,
-            user=authenticated_user(request),
-            organization_id=org_id,
-        )
-    except NotFoundError as exc:
-        raise NotFoundError("Workspace", str(workspace_id)) from exc
-    return workspace.id
+    """Confirm a workspace the active member may reach with *access* (else 404).
+
+    Chats need the ``use`` access: the owner's, or a workspace shared with
+    the member for use or management.
+    """
+    if not runner_service().workspace_access.has_active_access(
+        authenticated_user(request).id,
+        workspace_id,
+        organization_id=org_id,
+        access=access,
+    ):
+        raise NotFoundError("Workspace", str(workspace_id))
+    return workspace_id
 
 
-def owned_session(
+def usable_session(
     request: HttpRequest, org_id: uuid.UUID, session_id: uuid.UUID
 ) -> HarnessSession:
-    """Return a session whose workspace the requesting member owns."""
+    """Return a session whose workspace the requesting member may use."""
     session = ConversationService().get_session(session_id)
-    owned_workspace_id(request, org_id, session.workspace_id)
+    usable_workspace_id(request, org_id, session.workspace_id)
     return session
+
+
+def require_session_removal(
+    request: HttpRequest, org_id: uuid.UUID, session: HarnessSession
+) -> None:
+    """Require the chat's starter or a member who manages its workspace (403)."""
+
+    def manages_workspace() -> bool:
+        try:
+            usable_workspace_id(
+                request, org_id, session.workspace_id, WorkspaceAccess.MANAGE
+            )
+        except NotFoundError:
+            return False
+        return True
+
+    SessionAccessService.require_removal(
+        session,
+        user_id=authenticated_user(request).id,
+        manages_workspace=manages_workspace,
+    )
 
 
 async def async_member(request: HttpRequest) -> Member:
@@ -144,7 +190,7 @@ async def session_request(
 ) -> SessionRequest:
     """Resolve the harness service and the caller's owned session."""
     service = resolve_harness_service()
-    session = await sync_to_async(owned_session)(request, caller.org_id, session_id)
+    session = await sync_to_async(usable_session)(request, caller.org_id, session_id)
     return SessionRequest(caller=caller, session=session, service=service)
 
 

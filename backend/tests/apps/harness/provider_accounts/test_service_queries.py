@@ -8,7 +8,7 @@ from threading import Barrier
 from typing import Any
 
 import pytest
-from django.db import close_old_connections, connection
+from django.db import connection, connections
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
@@ -206,12 +206,11 @@ def test_concurrent_first_reads_share_one_selection(reader: Reader) -> None:
     ready = Barrier(2)
 
     def read() -> list[dict[str, Any]]:
-        close_old_connections()
         try:
             ready.wait(timeout=10)
             return ProviderAccountService().list_accounts(org.id, user.id)
         finally:
-            close_old_connections()
+            connections.close_all()
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         reads = [pool.submit(read) for _ in range(2)]

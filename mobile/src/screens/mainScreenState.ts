@@ -1,20 +1,25 @@
 /** Hooks and derived state of the main screen. */
 import { useEffect, useMemo } from "react";
+import { AppState } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
+import { workspaceAllows } from "@opencuria/chat-core/workspaceAccess";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { useNotifications } from "../notifications/NotificationContext";
 import { setViewedNotificationSession } from "../notifications/native";
 import type { NotificationTarget } from "../notifications/target";
 import type { AgentCatalog } from "../scheduledTasks/scheduledTaskForm";
-import { errorMessage } from "../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 import { releaseGitControllers } from "../tools/git/gitController";
-import { releaseTerminalSessions } from "../tools/terminal/terminalSession";
+import {
+  leaveTerminalSessions,
+  releaseTerminalSessions,
+} from "../tools/terminal/terminalSession";
 import { showToast } from "../ui/toast";
 import { useLatest } from "../ui/useLatest";
 import { useAppsWidgetRequests } from "../widgets/AppsWidgetProvider";
-import { HIDDEN_WORKSPACE_STATES } from "../workspaceChat/workspaceSelection";
+import { isListed } from "../workspaceChat/workspaceSelection";
 import type { WorkspaceChat } from "../workspaceChat/useWorkspaceChat";
 import { workspacePickerActions } from "../workspaces/workspacePresentation";
 
@@ -49,30 +54,37 @@ type MainActionsHost = Pick<
   | "loadOverview"
 >;
 
-/** Terminal shells and Git state outlive the tools sheet, not the client. */
+/**
+ * Terminal shells and Git state outlive the tools sheet, not the client.
+ * Shells even wait for screens that go while the sign-in stays.
+ */
 export function useClientResources(
   client: OpenCuriaClient | null,
   registerResource: (dispose: () => void) => () => void,
 ): void {
   useEffect(() => {
     if (!client) return;
-    const dispose = () => {
+    const unregister = registerResource(() => {
       releaseTerminalSessions(client);
       releaseGitControllers(client);
-    };
-    const unregister = registerResource(dispose);
+    });
     return () => {
       unregister();
-      dispose();
+      leaveTerminalSessions(client);
+      releaseGitControllers(client);
     };
   }, [client, registerResource]);
 }
 
-/** Notifications of the chat on screen are not shown. */
+/** Notifications of the chat on screen are not shown, and leave once it opens. */
 export function useViewedNotification(activeSessionId: string | null): void {
   useEffect(() => {
     setViewedNotificationSession(activeSessionId);
+    const appState = AppState.addEventListener("change", (state) => {
+      if (state === "active") setViewedNotificationSession(activeSessionId);
+    });
     return () => {
+      appState.remove();
       setViewedNotificationSession(null);
     };
   }, [activeSessionId]);
@@ -204,10 +216,10 @@ export function useMainActions(
     setDrawerError(null);
     chat.openConversation(row);
   };
-  /** A scheduled run's chat; its workspace may have been removed since. */
+  /** A scheduled run's chat; its workspace may be removed or unshared since. */
   const openRunChat = (runWorkspaceId: string, sessionId: string) => {
     const owner = workspaces.find((item) => item.id === runWorkspaceId);
-    if (!owner || HIDDEN_WORKSPACE_STATES.has(owner.status)) {
+    if (!owner || !isListed(owner)) {
       showToast({
         title: "Chat unavailable",
         message: "The workspace of this run is no longer available.",
@@ -264,7 +276,7 @@ export function useAgentCatalog(
       models,
       engineModels,
       agentConfigs,
-      recentModelIds: recentModels.map((row) => row.model),
+      recentModelIds: recentModels.map((entry) => entry.id),
       error,
     }),
     [engines, models, engineModels, agentConfigs, recentModels, error],
@@ -288,7 +300,10 @@ export function newChatWorkspace(
   };
 }
 
-/** Git, Desktop, Terminal and Files need the workspace's VM and runner. */
+/**
+ * Git, Desktop, Terminal and Files need the workspace's VM and runner, and
+ * its use: workspaces shared for previews only offer no tools.
+ */
 export function toolsAvailable(
   chat: Pick<WorkspaceChat, "workspace" | "offline" | "isTransitioning">,
 ): boolean {
@@ -296,6 +311,7 @@ export function toolsAvailable(
   return (
     !chat.offline &&
     workspace?.status === "running" &&
+    workspaceAllows(workspace, "use") &&
     workspace.runner_online &&
     !chat.isTransitioning
   );

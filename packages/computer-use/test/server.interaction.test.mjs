@@ -211,7 +211,7 @@ test(
     await mkdir(`${folder}/b`);
     await writeFile(`${folder}/a/shot1.png`, "PNG1");
     await writeFile(`${folder}/a/shot2.png`, "PNG22");
-    await writeFile(`${folder}/b/Datei mit Leerzeichen.txt`, "Ünïcödé");
+    await writeFile(`${folder}/b/File with spaces.txt`, "Ünïcödé");
     await writeFile(`${folder}/b/notes.txt`, "hello!");
     const windowClass = `CuaUpload${String(process.pid)}`;
     await chromeWindow(values, "web/upload.html", windowClass);
@@ -224,9 +224,9 @@ test(
     );
     assert.match(text, /single => notes\.txt:6/);
     text = await js(
-      `await app.chooseFiles(${JSON.stringify([`${folder}/a/shot1.png`, `${folder}/a/shot2.png`, `${folder}/b/Datei mit Leerzeichen.txt`])}, { trigger: { role: 'button', name: 'Screenshots' } }); await app.waitFor('multi =>');`,
+      `await app.chooseFiles(${JSON.stringify([`${folder}/a/shot1.png`, `${folder}/a/shot2.png`, `${folder}/b/File with spaces.txt`])}, { trigger: { role: 'button', name: 'Screenshots' } }); await app.waitFor('multi =>');`,
     );
-    assert.match(text, /multi => .*Datei mit Leerzeichen\.txt:7/);
+    assert.match(text, /multi => .*File with spaces\.txt:7/);
     assert.match(text, /shot1\.png:4/);
     assert.match(text, /shot2\.png:5/);
     text = await js(
@@ -280,9 +280,9 @@ await web.click({ role: 'option', name: 'French' }, { key: 'ctrl' });
 await web.setValue({ name: 'Start date', role: 'date editor' }, '2027-03-15');
 await web.setValue({ name: 'Quantity' }, 7);
 await web.setValue({ role: 'slider', name: 'Volume' }, 80);
-await web.setValue({ name: 'Notes' }, 'Zeile 1\\nZeile 2 ✅');
+await web.setValue({ name: 'Notes' }, 'Line 1\\nLine 2 ✅');
 await web.click({ role: 'button', name: 'Save inputs' });
-${ok('native German+French 2027-03-15 7 80 "Zeile 1\\nZeile 2 ✅"')}`,
+${ok('native German+French 2027-03-15 7 80 "Line 1\\nLine 2 ✅"')}`,
   },
   {
     name: "custom ARIA checkbox, switch, spinbutton",
@@ -330,7 +330,7 @@ await web.drag([track.x + 10, track.y + track.height / 2], [track.x + track.widt
     code: `
 await web.focus({ name: 'Source' }); await web.pressKey('ctrl+a'); await web.pressKey('ctrl+c');
 await web.focus({ name: 'Target' }); await web.pressKey('ctrl+v');
-await web.click({ role: 'button', name: 'Check copy' }); ${ok("copy Kopiere mich ✂")}`,
+await web.click({ role: 'button', name: 'Check copy' }); ${ok("copy Copy me ✂")}`,
   },
   {
     name: "validation error then success",
@@ -360,8 +360,8 @@ await web.setValue({ name: 'Command' }, 'Export PDF'); await web.click({ role: '
     code: `
 await web.click({ role: 'link', name: 'Open help in new tab' });
 await web.waitFor({ role: 'tab', name: /OpenCuria help window/, states: ['selected'] }, { timeoutMs: 10000 });
-await web.setValue({ name: 'Question' }, 'Rechnung'); await web.click({ role: 'button', name: 'Ask' });
-await web.waitFor('Answer for Rechnung', { timeoutMs: 5000 });
+await web.setValue({ name: 'Question' }, 'Invoice'); await web.click({ role: 'button', name: 'Ask' });
+await web.waitFor('Answer for Invoice', { timeoutMs: 5000 });
 await web.pressKey('ctrl+w'); await web.waitFor({ role: 'heading', name: 'Widget gallery' }, { timeoutMs: 10000 });`,
   },
   {
@@ -370,8 +370,8 @@ await web.pressKey('ctrl+w'); await web.waitFor({ role: 'heading', name: 'Widget
 await web.click({ role: 'button', name: 'Open popup window' });
 const w = await cua.waitForWindow({ title: /OpenCuria help window/ }, { timeoutMs: 10000, emit: false });
 const help = await cua.getApp({ windowId: w.id }, { emit: false });
-await help.setValue({ name: 'Question' }, 'Lieferung'); await help.click({ role: 'button', name: 'Ask' });
-await help.waitFor('Answer for Lieferung', { timeoutMs: 5000 });
+await help.setValue({ name: 'Question' }, 'Delivery'); await help.click({ role: 'button', name: 'Ask' });
+await help.waitFor('Answer for Delivery', { timeoutMs: 5000 });
 await help.click({ role: 'button', name: 'Close help' });
 await cua.listWindows({ emit: false }).then(ws => { if (ws.some(x => x.id === w.id)) throw new Error('popup still open'); });`,
   },
@@ -432,16 +432,16 @@ test.for(["GTK", "Qt"])(
     const radios = await js(`await app.find({ role: 'radio' });`);
     assert.match(radios, /Context: Contains ads › Yes/);
     const text = await js(`nodeRepl.write(JSON.stringify([
-    await app.setValue({ name: 'App name' }, 'Meine App äöü'),
+    await app.setValue({ name: 'App name' }, 'My app äöü'),
     await app.setValue({ role: 'combobox' }, 'Deutsch'),
     await app.setValue({ name: 'I agree' }, true),
     await app.setValue({ name: 'Amount' }, 42),
     await app.setValue({ role: 'radio', context: 'Contains ads › Yes' }, true),
-    await app.setValue({ name: 'Notes' }, 'Zeile 1\\nZeile 2 ✅'),
+    await app.setValue({ name: 'Notes' }, 'Line 1\\nLine 2 ✅'),
   ]));`);
     assert.equal(
       text,
-      '[{"value":"Meine App äöü"},{"value":"Deutsch"},{"checked":true},{"value":42},{"checked":true},{"value":"Zeile 1\\nZeile 2 ✅"}]',
+      '[{"value":"My app äöü"},{"value":"Deutsch"},{"checked":true},{"value":42},{"checked":true},{"value":"Line 1\\nLine 2 ✅"}]',
     );
     await js(
       `await app.click({ name: 'Load data' }); await app.waitFor('Loaded 3 items', { timeoutMs: 8000 });`,
@@ -461,12 +461,12 @@ test.for(["GTK", "Qt"])(
     assert.deepEqual(
       { ...saved, document: undefined, files: undefined },
       {
-        name: "Meine App äöü",
+        name: "My app äöü",
         language: "Deutsch",
         agree: true,
         amount: 42,
         ads: "yes",
-        notes: "Zeile 1\nZeile 2 ✅",
+        notes: "Line 1\nLine 2 ✅",
         document: undefined,
         files: undefined,
       },

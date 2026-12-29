@@ -324,6 +324,97 @@ it("reports PDF download failures with a retry", async () => {
   await screen.findByTestId("file-pdf");
 });
 
+describe("a file with a rendered preview", () => {
+  /** The viewer on a file that holds this text. */
+  function show(path: string, text: string, truncated = false) {
+    const shown = setup(null);
+    shown.readBytes.mockResolvedValueOnce({ ...textBytes(text), truncated });
+    shown.rerender(shown.element(path));
+    return shown;
+  }
+
+  it("switches Markdown between preview and source and copies its path", async () => {
+    show("/workspace/docs/notes.md", "# Release notes");
+    await screen.findByText("# Release notes");
+    expect(screen.queryByTestId("file-source")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Word wrap" })).toBeNull();
+    fireEvent.press(screen.getByRole("button", { name: "Source" }));
+    expect(screen.getByTestId("file-source")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Word wrap" })).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Preview" }));
+    expect(screen.queryByTestId("file-source")).toBeNull();
+    fireEvent.press(screen.getByRole("button", { name: "Copy path" }));
+    expect(Clipboard.setStringAsync).toHaveBeenCalledWith(
+      "/workspace/docs/notes.md",
+    );
+  });
+
+  it("shows a table with a cell for every column and says when it is cut off", async () => {
+    show("/workspace/people.csv", "name,city\nAda,London\nGrace", true);
+    await screen.findByText("London");
+    expect(screen.getByText("Grace")).toBeTruthy();
+    expect(screen.getAllByText("")).toHaveLength(1);
+    expect(screen.getByText("Preview limited to the first 1 MB.")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Source" }));
+    expect(screen.getByTestId("file-source")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Table" }));
+    expect(screen.getByText("London")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy preview" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Copy contents" })).toBeNull();
+  });
+
+  it("draws an SVG and keeps its source one tap away", async () => {
+    const svg = '<svg viewBox="0 0 1 1"><rect width="1" height="1" /></svg>';
+    show("/workspace/logo.svg", svg);
+    await screen.findByRole("button", { name: "Copy contents" });
+    expect(screen.queryByTestId("file-source")).toBeNull();
+    fireEvent.press(screen.getByRole("button", { name: "Source" }));
+    expect(screen.getByTestId("file-source")).toBeTruthy();
+  });
+});
+
+it("keeps word wrap for the next file of this app session", async () => {
+  const { unmount } = setup("/workspace/one.txt");
+  /** How many lines of the screen a line of the file may take. */
+  const height = async () => {
+    let line = await screen.findByText("const answer = 42;");
+    while (prop(line, "selectable") !== true)
+      line = present(line.parent, "the line around its tokens");
+    return prop(line, "numberOfLines");
+  };
+  expect(await height()).toBe(1);
+  fireEvent.press(screen.getByRole("button", { name: "Word wrap" }));
+  expect(await height()).toBeUndefined();
+  unmount();
+  setup("/workspace/two.txt");
+  expect(await height()).toBeUndefined();
+  fireEvent.press(screen.getByRole("button", { name: "Word wrap" }));
+  expect(await height()).toBe(1);
+});
+
+it("says what media and documents need without a connected workspace", () => {
+  const { rerender, element } = setup("/workspace/photo.png", false);
+  expect(screen.getByText("Media need a connected workspace.")).toBeTruthy();
+  rerender(element("/workspace/report.pdf"));
+  expect(
+    screen.getByText("Documents need a connected workspace."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+});
+
+it("opens no share sheet on a device that has none", async () => {
+  const { media } = setup("/workspace/notes.txt");
+  await screen.findByTestId("file-source");
+  jest.mocked(Sharing.isAvailableAsync).mockResolvedValueOnce(false);
+  fireEvent.press(screen.getByRole("button", { name: "Share" }));
+  await waitFor(() => {
+    expect(Sharing.isAvailableAsync).toHaveBeenCalled();
+  });
+  expect(media.openFile).toHaveBeenCalledWith("/workspace/notes.txt");
+  expect(Sharing.shareAsync).not.toHaveBeenCalled();
+});
+
 /** FlatList's viewability callback, as the test calls it. */
 function isViewabilityReporter(
   value: unknown,

@@ -12,7 +12,7 @@ import {
   conversationFromSession,
 } from "../offline/savedChats";
 import type { ChatController } from "../state/chat/chatController";
-import { errorMessage } from "../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 import type { ChatNavigationRequest, ChatNavigator } from "./chatNavigator";
 
 /** The callbacks a host passes to the workspace chat. */
@@ -113,7 +113,12 @@ function useNavigationRunner(
 ): void {
   useEffect(() => {
     if (!navigation) return;
-    const run = openTarget(navigation, { offline, controller, savedView });
+    // It runs again when the chat on screen changes its source.
+    const run = openTarget(navigator.destination(navigation), {
+      offline,
+      controller,
+      savedView,
+    });
     if (!run) return;
     let alive = true;
     run

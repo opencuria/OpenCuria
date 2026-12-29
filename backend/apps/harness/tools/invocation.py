@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
@@ -23,12 +23,22 @@ from apps.harness.permissions.evaluator import (
     PermissionEvaluator,
     combine_decisions,
 )
-from apps.harness.permissions.scopes import permission_display_action
+from apps.harness.permissions.scopes import (
+    is_permission_scope,
+    permission_display_action,
+)
 from apps.harness.permissions.vocabulary import APPROVAL_ANSWERS
 from apps.harness.providers.base import LLMMessage, ToolSchema
 from apps.harness.todos.service import TodoService
 
-from .base import Tool, ToolContext, ToolError, ToolRegistry, ToolResult
+from .base import (
+    SubtaskLink,
+    Tool,
+    ToolContext,
+    ToolError,
+    ToolRegistry,
+    ToolResult,
+)
 from .shell import detect_external_directory, shell_permission_action
 
 if TYPE_CHECKING:
@@ -54,13 +64,26 @@ ReservedRule = Literal["doom_loop", "external_directory"]
 
 @dataclass
 class PendingToolCall:
-    """One accumulated tool call for the current step."""
+    """One accumulated tool call for the current step and how far it got.
+
+    A call that its run takes along to another worker goes on where it was: an
+    approved one is not asked for again, a started one is not announced again.
+    """
 
     call_id: str
     name: str
     arguments: dict[str, Any]
     raw_arguments: str = ""
     queued_id: str = ""
+    #: The call repeats itself; only the user can let it pass.
+    doom_loop: bool = False
+    title: str = ""
+    #: The user was asked for this call.
+    asked: bool = False
+    approved: bool = False
+    #: The call was announced as running; only waiting tools leave in this state.
+    started: bool = False
+    subtask: SubtaskLink = field(default_factory=SubtaskLink)
 
 
 @dataclass
@@ -80,6 +103,10 @@ class PermissionAsk:
     title: str
     call_id: str
     doom_loop: bool = False
+    #: What the answer covers, if the shown action does not tell all of it.
+    scope: str = ""
+    #: The worker the run came from asked already; its request counts.
+    repeated: bool = False
 
 
 @dataclass(frozen=True)
@@ -132,20 +159,6 @@ def _action_for_registered_tool(tool: Tool[Any], tool_name: str) -> str:
     return ""
 
 
-def approval_action(action: str, reason: str) -> str:
-    """Permission action of a call its tool wants approved: action and reason.
-
-    The reason names what the call does, so a remembered approval only
-    covers calls that do the same thing.
-    """
-    return f"{action}: {reason}" if action else reason
-
-
-def approval_title(title: str, reason: str) -> str:
-    """Permission title of a call its tool wants approved."""
-    return f"{title}: {reason}"[:240]
-
-
 def _detect_external_directory(
     tool_name: str, action: str, guest: GuestPlatform = LINUX_GUEST
 ) -> bool:
@@ -176,15 +189,7 @@ async def _todos_payload(ctx: ToolContext) -> list[dict[str, Any]]:
             secret_safe=True,
         )
         return []
-    return [
-        {
-            "content": item.content,
-            "status": item.status,
-            "priority": item.priority,
-            "order": item.order,
-        }
-        for item in stored.items
-    ]
+    return stored.payload()
 
 
 class AuthorizedToolDispatcher:
@@ -300,16 +305,18 @@ class AuthorizedToolDispatcher:
     async def _resolve_ask(self, ask: PermissionAsk, opts: RunOptions) -> bool:
         """Resolve an ``ask`` gate via ``on_permission`` (True = approved).
 
-        Once-approved ``(tool, action)`` pairs cached on
+        Once-approved ``(tool, scope)`` pairs cached on
         ``opts.once_approved`` return True without a callback. A fresh
         ``once``/``allow``/``yes`` response is cached; ``always`` flows
         through the allowlist/service untouched. Auto-denies when no
         callback is configured (unless ``auto_approve``). An optional
         positive ``permission_timeout`` still auto-denies; otherwise
-        the loop waits until resolve or abort.
+        the loop waits until resolve or abort. A *repeated* ask goes on with
+        its own request, which would stay open otherwise.
         """
         tool_name, action = ask.tool_name, ask.action
-        if (tool_name, action) in opts.once_approved:
+        covered = ask.scope or action
+        if (tool_name, covered) in opts.once_approved and not ask.repeated:
             self._log.info(
                 "permission_once_cached",
                 tool=tool_name,
@@ -339,6 +346,8 @@ class AuthorizedToolDispatcher:
             title=ask.title,
             call_id=ask.call_id,
             key="doom_loop" if ask.doom_loop else "permission",
+            repeated=ask.repeated,
+            **({"permission_action": covered} if is_permission_scope(covered) else {}),
         )
         timeout = opts.permission_timeout
         try:
@@ -352,7 +361,7 @@ class AuthorizedToolDispatcher:
         normalized = str(response or "").strip().lower()
         approved = normalized in APPROVAL_ANSWERS
         if approved and normalized != "always":
-            opts.once_approved.add((tool_name, action))
+            opts.once_approved.add((tool_name, covered))
         return approved
 
     def _tool_error_outcome(
@@ -414,8 +423,6 @@ class AuthorizedToolDispatcher:
         call: PendingToolCall,
         scope: DispatchScope,
         registered: Tool[Any] | None,
-        *,
-        doom_loop: bool,
     ) -> tuple[bool, str]:
         """Gate *call* through permissions; return (approved, title)."""
         guest = guest_of(scope.ctx.accessor)
@@ -426,19 +433,21 @@ class AuthorizedToolDispatcher:
             action = _action_for_registered_tool(registered, call.name) or action
         title = self._tool_title(call.name, call.arguments)
         reserved: ReservedRule | None = None
-        if doom_loop:
+        if call.doom_loop:
             reserved = "doom_loop"
         elif _detect_external_directory(call.name, action, guest):
             reserved = "external_directory"
         decision = self._decide(
             scope.agent, call.name, action, scope.mode, reserved=reserved
         )
+        covered = ""
         if decision != DENY and registered is not None:
-            reason = await registered.approval_reason(dict(call.arguments))
-            if reason:
+            approval = await registered.approval(dict(call.arguments))
+            if approval is not None:
                 decision = ASK
-                action = approval_action(action, reason)
-                title = approval_title(title, reason)
+                shown = approval.action(action)
+                covered, action = approval.scope(action, shown), shown
+                title = approval.title(title)
         self._log.debug(
             "permission_decision",
             tool=call.name,
@@ -447,47 +456,72 @@ class AuthorizedToolDispatcher:
             agent=scope.agent.name,
             session_id=scope.opts.session_id,
         )
-        if decision == DENY:
-            return False, title
-        if decision != ASK and not doom_loop:
-            return True, title
-        ask = PermissionAsk(call.name, action, title, call.call_id, doom_loop=doom_loop)
-        return await self._resolve_ask(ask, scope.opts), title
+        # Who was asked before is waiting for that answer, whatever changed since.
+        if not call.asked:
+            if decision == DENY:
+                return False, title
+            if decision != ASK and not call.doom_loop:
+                return True, title
+        ask = PermissionAsk(
+            call.name,
+            action,
+            title,
+            call.call_id,
+            doom_loop=call.doom_loop,
+            scope=covered,
+            repeated=call.asked,
+        )
+        call.asked = True
+        approved = await self._resolve_ask(ask, scope.opts)
+        return approved and decision != DENY, title
 
-    async def _dispatch_tool_call(
-        self,
-        call: PendingToolCall,
-        scope: DispatchScope,
-        *,
-        step: int,
-        doom_loop: bool = False,
-    ) -> ToolCallOutcome:
-        """Permission-gate and execute one tool call (safe to run concurrently)."""
-        registered = self._registered(call.name)
+    async def _refused(
+        self, call: PendingToolCall, scope: DispatchScope, step: int
+    ) -> ToolCallOutcome | None:
+        """Let *call* pass the depth limit and the permissions, or refuse it."""
         refusal = self._depth_refusal(call, scope)
         if refusal is not None:
             await self._send_tool_error(call, step, refusal[0])
             return self._tool_error_outcome(call, refusal[1])
-        approved, title = await self._authorize(
-            call, scope, registered, doom_loop=doom_loop
+        call.approved, call.title = await self._authorize(
+            call, scope, self._registered(call.name)
         )
-        if not approved:
-            reason = "doom-loop guard denied" if doom_loop else "denied by permissions"
-            error = f"Permission {reason}: {title}"
-            await self._send_tool_error(call, step, error)
-            return self._tool_error_outcome(call, error)
-        await self._send(
-            {
-                "type": "tool_started",
-                "step": step,
-                "call_id": call.call_id,
-                "queued_id": call.queued_id,
-                "tool": call.name,
-                "title": title,
-                "arguments": call.raw_arguments,
-            }
+        if call.approved:
+            return None
+        reason = "doom-loop guard denied" if call.doom_loop else "denied by permissions"
+        error = f"Permission {reason}: {call.title}"
+        await self._send_tool_error(call, step, error)
+        return self._tool_error_outcome(call, error)
+
+    async def _dispatch_tool_call(
+        self, call: PendingToolCall, scope: DispatchScope, *, step: int
+    ) -> ToolCallOutcome:
+        """Permission-gate and execute one tool call (safe to run concurrently).
+
+        The run may leave this worker while the user is asked, right before the
+        tool starts and while the tool itself only waits.
+        """
+        if not call.approved:
+            refused = await self._refused(call, scope, step)
+            if refused is not None:
+                return refused
+        await scope.opts.pause.clearance()
+        repeated, call.started = call.started, True
+        if not repeated:
+            await self._send(
+                {
+                    "type": "tool_started",
+                    "step": step,
+                    "call_id": call.call_id,
+                    "queued_id": call.queued_id,
+                    "tool": call.name,
+                    "title": call.title,
+                    "arguments": call.raw_arguments,
+                }
+            )
+        call_ctx = replace(
+            scope.ctx, call_id=call.call_id, repeated=repeated, subtask=call.subtask
         )
-        call_ctx = replace(scope.ctx, call_id=call.call_id)
         try:
             result = await self.tools.execute(call.name, call.arguments, call_ctx)
         except KeyError as exc:

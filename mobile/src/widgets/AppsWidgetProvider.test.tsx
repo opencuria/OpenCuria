@@ -1,5 +1,6 @@
 import { Text } from "react-native";
 import { act, render, screen, waitFor } from "@testing-library/react-native";
+import { mockLinking } from "../platform/linking.fixtures";
 import { appScope } from "../state/session/accountScope";
 import { actAsync } from "../ui/testing.fixtures";
 import {
@@ -33,25 +34,13 @@ jest.mock("./appsWidget", () => ({
     publish: () => Promise.resolve(),
   },
 }));
-// expo-linking keeps the latest link of the process until it is cleared.
-let mockLinkingUrl: string | null = null;
-let mockSendUrl: (url: string) => void = () => undefined;
-jest.mock("expo-linking", () => ({
-  getLinkingURL: () => mockLinkingUrl,
-  clearInitialURL: () => {
-    mockLinkingUrl = null;
-  },
-  addEventListener: (
-    _type: string,
-    listener: (event: { url: string }) => void,
-  ) => {
-    mockSendUrl = (url) => {
-      mockLinkingUrl = url;
-      listener({ url });
-    };
-    return { remove: jest.fn() };
-  },
-}));
+jest.mock("expo-linking", () =>
+  jest
+    .requireActual<
+      typeof import("../platform/linking.fixtures")
+    >("../platform/linking.fixtures")
+    .linkingModule(),
+);
 
 const client = { api: { baseUrl: "https://curia.test" } };
 const session = {
@@ -63,7 +52,7 @@ const session = {
 };
 const SCOPE = appScope("https://curia.test", "org", 7);
 const sendUrl = (url: string) => {
-  mockSendUrl(url);
+  mockLinking.send(url);
 };
 
 function Requests() {
@@ -85,7 +74,7 @@ function renderProvider() {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockLinkingUrl = null;
+  mockLinking.url = null;
   mockOpenApp.mockResolvedValue(true);
   mockCloseOpenApp.mockResolvedValue(undefined);
   mockSession.mockReturnValue({ booting: false, session, client });
@@ -105,7 +94,7 @@ describe("AppsWidgetProvider", () => {
   });
 
   it("waits for the saved session before opening an app it was started for", async () => {
-    mockLinkingUrl = "opencuria:///?app=notes";
+    mockLinking.url = "opencuria:///?app=notes";
     mockSession.mockReturnValue({ booting: true, session: null, client: null });
     const view = renderProvider();
     await actAsync(() => undefined);
@@ -138,7 +127,7 @@ describe("AppsWidgetProvider", () => {
   });
 
   it("opens a link once, even when OpenCuria mounts again", async () => {
-    mockLinkingUrl = "opencuria:///?app=notes";
+    mockLinking.url = "opencuria:///?app=notes";
     const first = renderProvider();
     await waitFor(() => {
       expect(mockOpenApp).toHaveBeenCalledTimes(1);
@@ -149,6 +138,6 @@ describe("AppsWidgetProvider", () => {
     await actAsync(() => undefined);
 
     expect(mockOpenApp).toHaveBeenCalledTimes(1);
-    expect(mockLinkingUrl).toBeNull();
+    expect(mockLinking.url).toBeNull();
   });
 });

@@ -7,6 +7,8 @@ import type { HarnessMessage, HarnessSession } from '@opencuria/chat-core/harnes
 import { invalidateProviderCatalog } from '@/services/providerCatalog'
 import { useHarnessStore } from '@/stores/harness'
 import { useSkillStore } from '@/stores/skills'
+import { useUnsentMessageStore } from '@/stores/unsentMessages'
+import { editOf } from '@opencuria/chat-core/unsentMessages'
 import { nth } from '@/components/queries.fixtures'
 
 vi.mock('@/services/harness.api', async () => {
@@ -123,6 +125,37 @@ describe('HarnessMessageView edit/fork', () => {
     ).toBe(true)
   })
 
+  it('goes on with an edit that did not reach the server', async () => {
+    seedSession()
+    const wrapper = mount(HarnessMessageView, { props: { message: makeUser() } })
+    await useUnsentMessageStore()
+      .deliver(editOf('session-1', 'user-1'), { prompt: 'better prompt' }, () =>
+        Promise.reject(new Error('down')),
+      )
+      .catch(() => undefined)
+
+    await wrapper.get('[data-testid="message-edit"]').trigger('click')
+    const input = '[data-testid="message-edit-input"]'
+    expect(wrapper.get<HTMLTextAreaElement>(input).element.value).toBe('better prompt')
+
+    // Cancelling gives it up.
+    await wrapper.get('[data-testid="message-edit-cancel"]').trigger('click')
+    await wrapper.get('[data-testid="message-edit"]').trigger('click')
+    expect(wrapper.get<HTMLTextAreaElement>(input).element.value).toBe('original prompt')
+  })
+
+  it('keeps an open edit while the workspace is away', async () => {
+    const wrapper = mount(HarnessMessageView, { props: { message: makeUser() } })
+    await wrapper.get('[data-testid="message-edit"]').trigger('click')
+    await wrapper.get('[data-testid="message-edit-input"]').setValue('better prompt')
+    await wrapper.setProps({ disabled: true })
+    await wrapper.get('[data-testid="message-edit-save"]').trigger('click')
+    expect(wrapper.emitted('edit')).toBeUndefined()
+    await wrapper.setProps({ disabled: false })
+    await wrapper.get('[data-testid="message-edit-save"]').trigger('click')
+    expect(wrapper.emitted('edit')?.[0]?.[1]).toBe('better prompt')
+  })
+
   it('hides edit/fork while disabled (read-only or subagent)', () => {
     const wrapper = mount(HarnessMessageView, {
       props: { message: makeUser(), disabled: true },
@@ -142,13 +175,17 @@ describe('HarnessMessageView edit/fork', () => {
     expect(assistant.find('[data-testid="message-fork"]').exists()).toBe(false)
   })
 
-  it('hides edit/fork for local optimistic messages without a backend row', () => {
+  it('marks a message on its way and hides edit/fork without a backend row', async () => {
     const wrapper = mount(HarnessMessageView, {
       props: { message: makeUser({ id: 'local-user-session-1-123' }) },
     })
+    expect(wrapper.get('[data-testid="message-sending"]').text()).toBe('Sending…')
 
     expect(wrapper.find('[data-testid="message-edit"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="message-fork"]').exists()).toBe(false)
+
+    await wrapper.setProps({ message: makeUser() })
+    expect(wrapper.find('[data-testid="message-sending"]').exists()).toBe(false)
   })
 
   it('opens the editor on edit click and emits edit with the new text', async () => {

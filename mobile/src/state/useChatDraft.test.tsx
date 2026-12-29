@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react-native";
 import { AppState } from "react-native";
 import type { ChatInputScope } from "@opencuria/chat-core/chatInputCache";
 import type { SavedDraft } from "../offline/offlineStore";
+import { chatDraftStore } from "./chatDrafts";
 import { useChatDraft } from "./useChatDraft";
 import { actAsync } from "../ui/testing.fixtures";
 
@@ -26,10 +27,11 @@ const chat: ChatInputScope = { workspaceId: "w1", sessionId: "s1" };
 function renderDraft(
   device: ReturnType<typeof account>,
   scope: ChatInputScope | null,
+  addSkills: (skillIds: string[]) => void = jest.fn(),
 ) {
   return renderHook(
     ({ current }: { current: ChatInputScope | null }) =>
-      useChatDraft(device, current),
+      useChatDraft(chatDraftStore(device), current, addSkills),
     { initialProps: { current: scope } },
   );
 }
@@ -84,6 +86,13 @@ it("moves the draft along with the next chat a rule allows", () => {
   withdraw();
   view.rerender({ current: chat });
   expect(view.result.current.draft).toBe("");
+  act(() => {
+    view.result.current.setDraft("typed here");
+    view.result.current.followNext(() => true);
+  });
+  // It goes on after the draft that is there.
+  view.rerender({ current: claude });
+  expect(view.result.current.draft).toBe("carried\n\ntyped here");
 });
 
 it("shows saved drafts once loaded, unless something was typed", async () => {
@@ -189,4 +198,82 @@ it("adds to the draft of a chat that is not on screen without hiding its saved t
     view.result.current.editDraft(chat, (text) => `${text} More.`),
   );
   expect(view.result.current.draft).toBe("Saved reply\nDictated. More.");
+});
+
+describe("text that was sent but did not get through", () => {
+  it("goes on in the chat on screen below what was typed since", () => {
+    const device = account();
+    device.release();
+    const view = renderDraft(device, chat);
+    const { outbox } = chatDraftStore(device);
+    const held = outbox.hold("s1", "Run the tests");
+    act(() => {
+      view.result.current.setDraft("And lint ");
+    });
+    act(() => {
+      held.giveBack();
+    });
+    expect(view.result.current.draft).toBe("And lint\n\nRun the tests");
+    expect(outbox.takeBack("s1").text).toBe("");
+  });
+
+  it("waits for its chat, also for a new one", async () => {
+    const device = account();
+    const view = renderDraft(device, chat);
+    const { outbox } = chatDraftStore(device);
+    act(() => {
+      outbox.hold("new:w1", "Start here").giveBack();
+      outbox.hold("s2", "Elsewhere").giveBack();
+    });
+    await actAsync(() => {
+      device.release();
+    });
+    expect(view.result.current.draft).toBe("");
+
+    view.rerender({ current: newChat });
+    await actAsync(() => undefined);
+    expect(view.result.current.draft).toBe("Start here");
+    view.rerender({ current: null });
+    await actAsync(() => undefined);
+    expect(view.result.current.draft).toBe("");
+    view.rerender({ current: { workspaceId: "w1", sessionId: "s2" } });
+    await actAsync(() => undefined);
+    expect(view.result.current.draft).toBe("Elsewhere");
+  });
+
+  it("brings its skills along, only into its own chat", () => {
+    const device = account();
+    device.release();
+    const addSkills = jest.fn();
+    const view = renderDraft(device, newChat, addSkills);
+    const { outbox } = chatDraftStore(device);
+    act(() => {
+      outbox.hold("s1", "Use pnpm", ["skill-1"]).giveBack();
+      outbox.hold("s1", "Add tests", ["skill-1", "skill-2"]).giveBack();
+      outbox.hold("new:w1", "Plain").giveBack();
+    });
+    expect(view.result.current.draft).toBe("Plain");
+    expect(addSkills).not.toHaveBeenCalled();
+    view.rerender({ current: chat });
+    return waitFor(() => {
+      expect(view.result.current.draft).toBe("Use pnpm\n\nAdd tests");
+      expect(addSkills.mock.calls).toEqual([[["skill-1", "skill-2"]]]);
+    });
+  });
+
+  it("leaves again once the chat shows the message", () => {
+    const device = account();
+    device.release();
+    const view = renderDraft(device, chat);
+    const { outbox } = chatDraftStore(device);
+    act(() => {
+      outbox.hold("s1", "Run the tests", [], ["sent-1"]).giveBack();
+      view.result.current.setDraft("Run the tests\n\nAnd lint");
+    });
+    expect(view.result.current.draft).toBe("Run the tests\n\nAnd lint");
+    act(() => {
+      outbox.settle(["s1"], new Set(["sent-1"]));
+    });
+    expect(view.result.current.draft).toBe("And lint");
+  });
 });

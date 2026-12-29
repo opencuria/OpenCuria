@@ -5,9 +5,11 @@ from __future__ import annotations
 import abc
 import asyncio
 import re
+import sqlite3
 import uuid
-from collections.abc import Coroutine
-from dataclasses import dataclass, field
+from collections import OrderedDict
+from collections.abc import Awaitable, Coroutine, Iterable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, TypedDict, TypeGuard
 
@@ -16,6 +18,7 @@ import structlog
 from src.runtime.base import ProcessHandle, RuntimeBackend
 from src.runtime.fencing import live_interaction
 from src.runtime.json_values import is_dict
+from src.runtime.managed_process import ProcessGoneError, ProcessOutput
 from src.services.capture_fence import CaptureFence
 from src.services.workspace_targets import WorkspaceTargets
 
@@ -25,14 +28,22 @@ from .intents import StreamIntentRow, StreamIntentStore
 logger = structlog.get_logger(__name__)
 
 
-#: Max generic stream sessions per workspace (process + TCP relay). Agents'
-#: MCP servers and engines share it with the app gateway's connections
-#: (the backend keeps those to at most 10 per workspace).
-STREAM_MAX_PER_WORKSPACE = 16
+#: Max streams per workspace that run a guest process (stdio processes and TCP
+#: relays). Every chat has up to four: its engine and MCP servers, one of which stays
+#: for a while. The relays of the app gateway (the backend keeps those to at most 10
+#: per workspace) and guests without socket forwarding hold a session of the guest's
+#: SSH server each, which has 64.
+STREAM_MAX_PER_WORKSPACE = 48
+#: Max TCP connections per workspace that need no guest process.
+STREAM_MAX_CONNECTIONS_PER_WORKSPACE = 64
 #: Most raw bytes per stream read or write (one ACKed backend round trip).
 STREAM_CHUNK_SIZE = 1024 * 1024
-#: Seconds a close waits for an in-flight spawn to settle.
+#: Seconds a close or input waits for an in-flight spawn or adoption to settle.
 STREAM_SETTLE_TIMEOUT = 5.0
+#: Seconds managed input gets until the guest holds it.
+_INPUT_TIMEOUT = 10.0
+#: Streams without a durable intent whose end is remembered for a repeated start.
+_REMEMBERED_ENDS = 1024
 #: Env keys never forwarded into a stream process (shell/runtime hijack
 #: surface).  Mirrors the backend harness guard.
 STREAM_BLOCKED_ENV_PREFIXES = (
@@ -64,6 +75,25 @@ class StreamArgumentError(ValueError):
     """A stream request field of the wrong JSON type."""
 
 
+class StreamEndedError(ValueError):
+    """The stream is over or not known here: a repeat changes nothing."""
+
+
+class StreamPendingError(RuntimeError):
+    """The stream cannot do that yet: a repeat may succeed."""
+
+
+@dataclass(frozen=True)
+class StreamEnd:
+    """How a stream ended, as the backend is told."""
+
+    connection_id: str
+    workspace_id: uuid.UUID
+    exit_code: int | None = None
+    #: Why its output or result may be incomplete.
+    error: str | None = None
+
+
 class StreamCloseResult(TypedDict):
     """Whether a close verified the end of the stream."""
 
@@ -83,8 +113,30 @@ class StreamSession:
     write_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     closed: bool = False
     owner: StreamOwner | None = None
+    #: The start or adoption is over; without a handle it failed.
     spawn_settled: asyncio.Event = field(default_factory=asyncio.Event)
     closing: asyncio.Task[bool] | None = None
+    #: A TCP connection the guest's SSH server holds, without a guest process.
+    direct: bool = False
+    #: Attaches to a process an earlier runner process started.
+    adoption: asyncio.Task[None] | None = None
+    #: Why the process cannot be followed any more.
+    lost: str | None = None
+    #: The backend was told that the stream goes on.
+    confirmed: bool = False
+    #: Bytes read per output, and the last input applied (without a broker).
+    received: dict[str, int] = field(default_factory=dict[str, int])
+    applied: int = 0
+    writing: tuple[int, asyncio.Task[None]] | None = None
+    input_ended: bool = False
+
+
+async def _within(work: Awaitable[object], seconds: float, pending: str) -> None:
+    """Wait for *work* so long; after that it is *pending*."""
+    try:
+        await asyncio.wait_for(work, seconds)
+    except asyncio.TimeoutError as exc:
+        raise StreamPendingError(pending) from exc
 
 
 def _is_list(value: object) -> TypeGuard[list[object]]:
@@ -131,8 +183,11 @@ class StreamSessions(abc.ABC):
         # bound to even after the registry dropped the workspace.
         self._runtime = runtime
         self._streams: dict[str, StreamSession] = {}
+        self._ended: OrderedDict[str, StreamSession] = OrderedDict()
         self._streams_guard = asyncio.Lock()
         self._settling: set[asyncio.Task[None]] = set()
+        #: The runner stops: what is managed goes on without it.
+        self._detached = False
 
     def _track(self, settle: Coroutine[object, object, None]) -> None:
         """Run *settle* in the background, holding a reference until it ends."""
@@ -157,6 +212,13 @@ class StreamSessions(abc.ABC):
     @abc.abstractmethod
     async def stream_close(self, connection_id: str) -> StreamCloseResult:
         """Close a stream; managed failures remain durable and retryable."""
+
+    async def _forget(self, sessions: Iterable[StreamSession]) -> None:
+        """Drop the given sessions unless a newer one took their connection id."""
+        async with self._streams_guard:
+            for session in sessions:
+                if self._streams.get(session.connection_id) is session:
+                    del self._streams[session.connection_id]
 
     @staticmethod
     def _sanitize_stream_connection_id(connection_id: str) -> str:
@@ -201,67 +263,156 @@ class StreamSessions(abc.ABC):
             argv.append(part)
         return argv
 
-    def _stream_count_for_workspace(self, workspace_id: uuid.UUID) -> int:
-        """Return the number of live streams bound to *workspace_id*."""
+    def _stream_count_for_workspace(
+        self, workspace_id: uuid.UUID, *, direct: bool = False
+    ) -> int:
+        """Return the number of live streams bound to *workspace_id*.
+
+        Counts those that run a guest process, or the *direct* connections.
+        """
         return sum(
             1
             for session in self._streams.values()
-            if session.workspace_id == workspace_id and not session.closed
+            if session.workspace_id == workspace_id
+            and session.direct is direct
+            and not session.closed
         )
+
+    def _require_capacity(self, workspace_id: uuid.UUID, *, direct: bool) -> None:
+        """Refuse one more stream of its kind once the workspace has too many."""
+        limit = (
+            STREAM_MAX_CONNECTIONS_PER_WORKSPACE if direct else STREAM_MAX_PER_WORKSPACE
+        )
+        if self._stream_count_for_workspace(workspace_id, direct=direct) >= limit:
+            raise ValueError("too many streams for workspace")
 
     def _live_stream(self, connection_id: str) -> tuple[StreamSession, ProcessHandle]:
         """Return a usable session and its process handle, or raise."""
         conn_id = self._sanitize_stream_connection_id(connection_id)
         session = self._streams.get(conn_id)
         if session is None or session.closed or session.handle is None:
-            raise ValueError(f"Unknown stream: {conn_id!r}")
+            raise StreamEndedError(f"Unknown stream: {conn_id!r}")
         return session, session.handle
 
-    def get_stream(self, connection_id: str) -> StreamSession:
-        """Return the live session for *connection_id* or raise.
+    async def _settled_stream(
+        self, connection_id: str
+    ) -> tuple[StreamSession, ProcessHandle]:
+        """Like :meth:`_live_stream`, but wait for a start or adoption first."""
+        conn_id = self._sanitize_stream_connection_id(connection_id)
+        session = self._streams.get(conn_id)
+        if session is not None and not session.closed:
+            await _within(
+                session.spawn_settled.wait(),
+                STREAM_SETTLE_TIMEOUT,
+                "The process cannot be reached for now",
+            )
+        if self._detached:
+            raise StreamPendingError("The runner is stopping")
+        return self._live_stream(conn_id)
 
-        Sessions still reserving their spawn (``handle is None``) are
-        not yet usable and report as unknown — callers retry after the
-        start ACK instead of observing a half-open handle.
-
-        Public (workspace-scoped callers such as the websocket layer use
-        this instead of reaching into ``_streams``).
-        """
-        return self._live_stream(connection_id)[0]
+    def find_stream(self, connection_id: str) -> StreamSession | None:
+        """Return the session, also while it starts, is adopted or closes."""
+        return self._streams.get(connection_id)
 
     @live_interaction
-    async def stream_read_once(
+    async def stream_output(
         self,
         connection_id: str,
         stream: str = "stdout",
         size: int = STREAM_CHUNK_SIZE,
-    ) -> bytes:
-        """Read one bounded chunk from one stream (``b""`` on EOF)."""
+    ) -> ProcessOutput:
+        """Read one bounded chunk of one output (without data: its end).
+
+        Managed output is kept by the guest until :meth:`stream_ack`.
+        """
         session, handle = self._live_stream(connection_id)
         if stream not in ("stdout", "stderr"):
             raise ValueError(f"unknown stream: {stream!r}")
-        data = await session.runtime.process_read(
-            handle, stream, max(1, min(int(size), STREAM_CHUNK_SIZE))
-        )
-        return bytes(data)
+        size = max(1, min(int(size), STREAM_CHUNK_SIZE))
+        if session.owner is not None:
+            return await session.runtime.process_output(handle, stream, size)
+        data = await session.runtime.process_read(handle, stream, size)
+        position = session.received.get(stream, 0)
+        session.received[stream] = position + len(data)
+        return ProcessOutput(position, bytes(data))
+
+    def stream_ack(self, connection_id: str, stream: str, position: int) -> None:
+        """Let the guest forget the output of a managed stream before *position*."""
+        session, handle = self._live_stream(connection_id)
+        if session.owner is not None:
+            session.runtime.process_ack(handle, stream, position)
 
     @live_interaction
-    async def stream_write(self, connection_id: str, data: bytes) -> None:
-        """Write bounded bytes to the stream stdin (per-connection locked)."""
+    async def stream_write(
+        self, connection_id: str, data: bytes, sequence: int | None = None
+    ) -> None:
+        """Write bounded bytes to the stream stdin, a numbered piece only once.
+
+        Raises:
+            StreamEndedError: The stream takes no input any more.
+            StreamPendingError: The input is not accepted yet.
+        """
         if not data:
             raise ValueError("data must be non-empty bytes")
         if len(data) > STREAM_CHUNK_SIZE:
             raise ValueError("stream write exceeds the chunk limit")
-        session, handle = self._live_stream(connection_id)
-        async with session.write_lock:
-            await session.runtime.process_write(handle, bytes(data))
+        session, handle = await self._settled_stream(connection_id)
+        if session.owner is None:
+            await self._write_direct(session, handle, bytes(data), sequence)
+            return
+        writing = session.runtime.process_write(handle, bytes(data), sequence)
+        try:
+            await _within(writing, _INPUT_TIMEOUT, "The input is not accepted yet")
+        except RuntimeError as exc:
+            if isinstance(exc.__cause__, ProcessGoneError):
+                raise StreamEndedError(str(exc)) from exc
+            raise
+
+    @staticmethod
+    async def _write_direct(
+        session: StreamSession,
+        handle: ProcessHandle,
+        data: bytes,
+        sequence: int | None,
+    ) -> None:
+        """Write to a process nobody else keeps count for.
+
+        A repeated number joins the first write of it. After a failed write the
+        input has a hole, so the stream takes no more.
+        """
+        if sequence is None:
+            async with session.write_lock:
+                await session.runtime.process_write(handle, data)
+            return
+        if sequence <= session.applied:
+            return
+        if session.writing is None or session.writing[0] != sequence:
+            if sequence != session.applied + 1:
+                raise ValueError("stream input is out of order")
+
+            async def write() -> None:
+                async with session.write_lock:
+                    await session.runtime.process_write(handle, data)
+                session.applied = sequence
+
+            session.writing = (sequence, asyncio.create_task(write()))
+        try:
+            await asyncio.shield(session.writing[1])
+        except RuntimeError as exc:
+            raise StreamEndedError(str(exc)) from exc
 
     @live_interaction
     async def stream_write_eof(self, connection_id: str) -> None:
-        """Half-close the stream stdin (graceful EOF)."""
-        session, handle = self._live_stream(connection_id)
+        """Half-close the stream stdin (graceful EOF); repeats change nothing."""
+        session, handle = await self._settled_stream(connection_id)
         async with session.write_lock:
-            await session.runtime.process_write_eof(handle)
+            if not session.input_ended:
+                await _within(
+                    session.runtime.process_write_eof(handle),
+                    _INPUT_TIMEOUT,
+                    "The end of the input is not accepted yet",
+                )
+                session.input_ended = True
 
     async def stream_wait(self, connection_id: str) -> int | None:
         """Wait for the stream process tree to exit; return exit code.
@@ -285,3 +436,28 @@ class StreamSessions(abc.ABC):
                 self._sanitize_stream_connection_id(connection_id)
             )
         return None
+
+    async def record_end(self, session: StreamSession, end: StreamEnd) -> None:
+        """Remember how a stream ended until the backend knows it.
+
+        For a managed stream the runner's next process still knows it, unless
+        the disk is full: the backend hears of the end in any case.
+        """
+        if session.owner is not None:
+            try:
+                await self._intents().record_end(
+                    end.connection_id, end.exit_code, end.error
+                )
+            except sqlite3.Error:
+                logger.exception(
+                    "stream_end_not_recorded", connection_id=end.connection_id
+                )
+            return
+        self._ended[end.connection_id] = replace(session, handle=None, closed=True)
+        if len(self._ended) > _REMEMBERED_ENDS:
+            self._ended.popitem(last=False)
+
+    async def end_delivered(self, connection_id: str) -> None:
+        """Note that the end of a stream need not be told any more."""
+        if self.intent_store is not None:
+            await self.intent_store.end_delivered(connection_id)

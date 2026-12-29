@@ -15,6 +15,7 @@ from apps.harness.contracts.commands import (
     parse_payload,
     parse_result,
 )
+from apps.harness.contracts.runs import StartRunOptions
 
 
 def test_failure_has_no_resource_and_defaults_to_a_conflict() -> None:
@@ -73,17 +74,30 @@ def test_parse_payload_accepts_only_objects() -> None:
         parse_payload("[1]")
 
 
-def test_payloads_refuse_unknown_fields() -> None:
+def test_a_worker_ignores_what_a_newer_release_adds_to_a_request() -> None:
     session_id = str(uuid.uuid4())
-    start = TypeAdapter(StartCommand)
-    assert start.validate_python({"session_id": session_id, "prompt": "p"}) == {
+    start = TypeAdapter(StartCommand).validate_python(
+        {
+            "session_id": session_id,
+            "prompt": "p",
+            "options": {"user_id": 1, "added_later": True},
+            "added_later": 1,
+        }
+    )
+    assert start == {
         "session_id": uuid.UUID(session_id),
         "prompt": "p",
+        "options": StartRunOptions(user_id=1),
     }
-    with pytest.raises(ValidationError, match="extra"):
-        start.validate_python({"session_id": session_id, "prompt": "p", "x": 1})
+
+
+def test_payloads_refuse_invalid_values() -> None:
     question = TypeAdapter(QuestionCommand)
     with pytest.raises(ValidationError):
         question.validate_python(
-            {"session_id": session_id, "question_id": "nope", "answers": []}
+            {
+                "session_id": str(uuid.uuid4()),
+                "question_id": "nope",
+                "answers": [],
+            }
         )

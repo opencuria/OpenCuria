@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import DesktopConnectionDot from './DesktopConnectionDot.vue'
 import DesktopTakeControl from './DesktopTakeControl.vue'
+import DesktopLoginMenu from './DesktopLoginMenu.vue'
 import { Monitor, Maximize2, RefreshCw, Square } from '@lucide/vue'
 
 const props = defineProps<{
@@ -23,8 +24,15 @@ const props = defineProps<{
 }>()
 
 const desktopStore = useDesktopStore()
-const { error, takeControlBusy, startDesktop, stopDesktop, handleReconnect, takeControl } =
-  useDesktopSession(toRef(props, 'workspaceId'))
+const {
+  error,
+  takeControlBusy,
+  startDesktop,
+  stopDesktop,
+  handleReconnect,
+  takeControl,
+  releaseControl,
+} = useDesktopSession(toRef(props, 'workspaceId'))
 
 onMounted(() => {
   if (!desktopStore.isConnected && !desktopStore.isConnecting) {
@@ -50,7 +58,12 @@ function setSidebarHost(el: Element | ComponentPublicInstance | null): void {
         <DesktopConnectionDot />
       </div>
       <div class="flex items-center gap-1">
-        <DesktopTakeControl :busy="takeControlBusy" @take-control="takeControl" />
+        <DesktopLoginMenu />
+        <DesktopTakeControl
+          :busy="takeControlBusy"
+          @take-control="takeControl"
+          @release-control="releaseControl"
+        />
         <Button
           v-if="desktopStore.isConnected"
           variant="ghost"
@@ -97,7 +110,7 @@ function setSidebarHost(el: Element | ComponentPublicInstance | null): void {
       </div>
 
       <div
-        v-else-if="error"
+        v-else-if="error && !desktopStore.isConnected"
         class="absolute inset-0 flex flex-col items-center justify-center gap-3 px-4"
       >
         <p class="text-center text-sm text-destructive">{{ error }}</p>

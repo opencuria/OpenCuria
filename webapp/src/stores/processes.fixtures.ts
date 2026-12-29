@@ -40,6 +40,7 @@ export function makeProcess(overrides: Partial<WorkspaceProcess> = {}): Workspac
     exit_code: null,
     run_count: 1,
     kind: 'persistent',
+    preview_url: null,
     started_at: '2026-09-06T10:00:00.000Z',
     ended_at: null,
     updated_at: '2026-09-06T10:00:00.000Z',

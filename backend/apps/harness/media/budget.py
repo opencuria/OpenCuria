@@ -37,6 +37,23 @@ class MediaAuthorizationError(RuntimeError):
     """Raised when a user-referenced media file is not authorized for reading."""
 
 
+def ask_once(authorize_read: AuthorizeRead | None) -> AuthorizeRead | None:
+    """Remember what the user answered per path, for one message.
+
+    Its content may be built more than once, with a loader each.
+    """
+    if authorize_read is None:
+        return None
+    answers: dict[str, bool] = {}
+
+    async def remembered(path: str) -> bool:
+        if path not in answers:
+            answers[path] = await authorize_read(path)
+        return answers[path]
+
+    return remembered
+
+
 async def read_media_no_follow(
     accessor: WorkspaceAccessor, path: str, *, max_size: int
 ) -> FileContent:

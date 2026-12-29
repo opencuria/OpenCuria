@@ -30,7 +30,6 @@ from apps.harness.engines.catalog import (
     normalize_claude_effort,
     normalize_claude_model,
 )
-from apps.harness.engines.claude.runtime_state import validate_claude_skills
 from apps.harness.engines.codex.catalog import codex_provider
 from apps.harness.engines.service import EngineCatalogService
 from apps.harness.interactions.service import InteractionService
@@ -65,7 +64,7 @@ class SessionLifecyclePorts:
     abort_run: Callable[[uuid.UUID], Awaitable[HarnessSession]]
     conversation_events: ConversationEvents
     conversations: ConversationService
-    ensure_external_attempt_reconciled: Callable[..., Awaitable[bool]]
+    ensure_run_reconciled: Callable[..., Awaitable[bool]]
     forget_run: Callable[[str], None]
     interactions: InteractionService
     is_running: Callable[[uuid.UUID], bool]
@@ -78,6 +77,8 @@ class SessionLifecyclePorts:
     sessions: type[HarnessSessionRepository]
     skills: PluginSkillService
     start_run: Callable[..., Awaitable[HarnessMessage]]
+    #: Removes what engines keep of deleted chats in a workspace.
+    sweep_engine_folders: Callable[[uuid.UUID], None]
     workspace_admission: WorkspaceAdmissionService
 
 
@@ -98,10 +99,10 @@ class _SessionDraft:
     model: str
     reasoning_effort: str
     parent_id: uuid.UUID | None
-    skill_ids: list[str] | None
     user_id: int | None
     harness_id: str
     connection_id: uuid.UUID | str | None
+    id: uuid.UUID | None
 
     @classmethod
     def from_request(cls, request: NewSession) -> _SessionDraft:
@@ -166,7 +167,14 @@ class SessionLifecycle:
         self.ports = ports
 
     def create(self, request: NewSession) -> HarnessSession:
-        """Create a session row (prompt persisted on run start)."""
+        """Create a session row (prompt persisted on run start).
+
+        A request that names the id of a session there already is gets that one.
+        """
+        if request.id is not None:
+            existing = self.ports.sessions.get_by_id(request.id)
+            if existing is not None:
+                return existing
         draft = _SessionDraft.from_request(request)
         self.ports.workspace_admission.ensure_interactions_available(draft.workspace_id)
         parent = (
@@ -178,13 +186,6 @@ class SessionLifecycle:
         normalized_mode, resolved_agent = _resolve_agent(draft, engine_id)
         if not draft.prompt or not draft.prompt.strip():
             raise ValueError("prompt must not be empty")
-        normalized_skills = PluginSkillService.normalize_ids(draft.skill_ids)
-        if normalized_skills and draft.user_id is not None:
-            self.ports.skills.resolve_bodies(
-                normalized_skills,
-                user_id=draft.user_id,
-                organization_id=draft.organization_id,
-            )
         engine = self._engine_options(draft, engine_id, resolved_agent, parent)
         columns: SessionFields = {
             "workspace_id": draft.workspace_id,
@@ -195,13 +196,12 @@ class SessionLifecycle:
             "model": engine.model,
             "reasoning_effort": engine.effort,
             "parent_id": draft.parent_id,
-            "skill_ids": normalized_skills,
+            "id": draft.id,
         }
         if engine_id != "native":
             self._require_engine_account(draft, engine_id)
             columns.update(
                 harness_id=engine_id,
-                external_session_id="",
                 engine_state={"provider_id": engine.codex_provider}
                 if engine.codex_provider
                 else {},
@@ -240,8 +240,6 @@ class SessionLifecycle:
         draft.connection_id = None
         if draft.harness_id == "codex":
             draft.model = draft.model or parent.model
-            if draft.skill_ids is None:
-                draft.skill_ids = list(parent.skill_ids or [])
         return parent
 
     def _engine_options(
@@ -312,35 +310,17 @@ class SessionLifecycle:
         if selected.get("claude-agent") is None:
             raise NotFoundError("ProviderAccount", str(draft.user_id))
 
-    def available_skill_ids(
-        self,
-        session: HarnessSession,
-        *,
-        user_id: int | None,
-        organization_id: uuid.UUID,
-    ) -> list[str]:
-        """Return the session's persisted skills that still resolve.
-
-        Runs inherit the selection, so skills deleted since must not wedge
-        every later prompt of the chat.
-        """
-        stored = PluginSkillService.normalize_ids(list(session.skill_ids or []))
-        if not stored or user_id is None:
-            return stored
-        return self.ports.skills.filter_available_ids(
-            stored, user_id=user_id, organization_id=organization_id
-        )
-
     async def prepare_edit(
         self,
         session: HarnessSession,
         message_id: uuid.UUID,
         options: EditOptions = DEFAULT_EDIT_OPTIONS,
-    ) -> None:
+    ) -> HarnessMessage:
         """Validate an edit's options and apply them to the unsaved *session*.
 
         Run admission owns the fence and commits the edit only after all
         prerequisites (including provider-turn admission) have succeeded.
+        Returns the edited message.
         """
         engine_id = getattr(session, "harness_id", "native")
         mode = options.mode
@@ -356,7 +336,6 @@ class SessionLifecycle:
                 getattr(session, "created_by_id", None),
                 None,
             )
-        await self._validate_edit_skills(session, options)
         stored = await sync_to_async(self.ports.messages.list_for_session)(session.id)
         target = next((row for row in stored if row.id == message_id), None)
         if target is None:
@@ -370,6 +349,21 @@ class SessionLifecycle:
             session.model = normalized_model
         if normalized_effort is not None:
             session.reasoning_effort = normalized_effort
+        return target
+
+    async def _edited_skill_ids(
+        self, session: HarnessSession, message: HarnessMessage, options: EditOptions
+    ) -> list[str]:
+        """Return the edit's skills: chosen now, else the message's usable ones."""
+        if options.skill_ids is not None:
+            return options.skill_ids
+        if options.user_id is None or not message.skill_ids:
+            return []
+        return await sync_to_async(self.ports.skills.filter_available_ids)(
+            list(message.skill_ids),
+            user_id=options.user_id,
+            organization_id=options.organization_id or session.organization_id,
+        )
 
     async def _edit_model_effort(
         self,
@@ -399,36 +393,6 @@ class SessionLifecycle:
         if engine_id == "claude":
             return normalized_model, normalize_claude_effort(reasoning_effort)
         return normalized_model, normalize_reasoning_effort(reasoning_effort)
-
-    async def _validate_edit_skills(
-        self, session: HarnessSession, options: EditOptions
-    ) -> None:
-        """Resolve the edit's skills; external engines also check the bodies."""
-        engine_id = getattr(session, "harness_id", "native")
-        skill_ids = options.skill_ids
-        user_id = options.user_id
-        organization_id = options.organization_id or session.organization_id
-        effective_skill_ids = (
-            PluginSkillService.normalize_ids(skill_ids)
-            if skill_ids is not None
-            else await sync_to_async(self.available_skill_ids)(
-                session, user_id=user_id, organization_id=organization_id
-            )
-        )
-        if engine_id not in _EXTERNAL_ENGINES and skill_ids is None:
-            return
-        if user_id is None:
-            if effective_skill_ids or skill_ids is not None:
-                raise AuthenticationError(
-                    "A user is required to validate selected skills"
-                )
-            bodies: list[str] = []
-        else:
-            bodies = await sync_to_async(self.ports.skills.resolve_bodies)(
-                effective_skill_ids, user_id=user_id, organization_id=organization_id
-            )
-        if engine_id == "claude":
-            validate_claude_skills(bodies)
 
     async def suffix_child_ids(self, suffix_ids: list[uuid.UUID]) -> list[uuid.UUID]:
         """Return child session ids referenced by subtask parts in suffix."""
@@ -476,8 +440,8 @@ class SessionLifecycle:
             user_id=user_id,
             message="Only the session owner may edit an external conversation",
         )
-        await ports.ensure_external_attempt_reconciled(session, force=True)
-        await self.prepare_edit(session, message_id, options)
+        await ports.ensure_run_reconciled(session, force=True)
+        edited = await self.prepare_edit(session, message_id, options)
         return await ports.start_run(
             session,
             prompt.strip(),
@@ -485,8 +449,9 @@ class SessionLifecycle:
                 organization_id=options.organization_id or session.organization_id,
                 workspace_id=options.workspace_id or str(session.workspace_id),
                 user_id=user_id,
-                skill_ids=options.skill_ids,
+                skill_ids=await self._edited_skill_ids(session, edited, options),
                 edit_message_id=message_id,
+                client_message_ids=options.client_message_ids,
             ),
         )
 
@@ -503,7 +468,7 @@ class SessionLifecycle:
         child_ids = await self.suffix_child_ids(suffix_ids)
         for child_id in child_ids:
             aborted_child = await ports.abort_run(child_id)
-            await ports.ensure_external_attempt_reconciled(aborted_child, force=True)
+            await ports.ensure_run_reconciled(aborted_child, force=True)
         harness_id = getattr(session, "harness_id", "native")
         restart_state = (
             {"provider_id": codex_provider(session.model, session.engine_state)}
@@ -541,16 +506,16 @@ class SessionLifecycle:
             ):
                 if ports.is_running(parent.id):
                     await ports.abort_run(parent.id)
-                await ports.ensure_external_attempt_reconciled(parent, force=True)
+                await ports.ensure_run_reconciled(parent, force=True)
         if ports.is_running(session.id):
             await ports.abort_run(session.id)
         # A closing attempt with unconfirmed runner cleanup must survive deletion.
-        await ports.ensure_external_attempt_reconciled(session, force=True)
+        await ports.ensure_run_reconciled(session, force=True)
         deleted_ids = await sync_to_async(ports.sessions.list_descendant_ids)(
             session.id
         )
-        owner_id = (
-            await sync_to_async(ports.sessions.workspace_owner_id)(session.id)
+        recipient_id = (
+            await sync_to_async(ports.sessions.recipient_id)(session.id)
             if session.parent_id is None
             else None
         )
@@ -560,9 +525,13 @@ class SessionLifecycle:
         ports.forget_run(str(session_id))
         # Deleted chats (and cascaded subagents) keep no Computer Use REPL.
         await session_hosts.close_sessions(deleted_ids, reason="chat_deleted")
+        if session.harness_id in _EXTERNAL_ENGINES:
+            ports.sweep_engine_folders(session.workspace_id)
         if session.parent_id is None:
             await ports.conversation_events.emit(session.workspace_id)
-        if owner_id is not None:
+        if recipient_id is not None:
             await sync_to_async(ports.conversation_events.deleted)(
-                session_id, organization_id=session.organization_id, owner_id=owner_id
+                session_id,
+                organization_id=session.organization_id,
+                recipient_id=recipient_id,
             )

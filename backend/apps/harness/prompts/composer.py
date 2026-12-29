@@ -14,8 +14,8 @@ Truncation limits (documented here so callers can reason about them):
 - ``MAX_CONTEXT_TOTAL_CHARS`` (64 KiB): total inlined context budget;
   the walk stops once the budget is exhausted.
 
-Selected skills are rendered as a section only when non-empty; no loading
-logic lives here.
+Plugin skills are only listed (name and description). Skills the user selected
+travel with their message, never in the system prompt.
 """
 
 from __future__ import annotations
@@ -181,7 +181,6 @@ class PromptInputs:
             environment text.
         cwd: Working directory the walk-up starts from.
         now: Timestamp for the environment section (defaults to UTC).
-        skills: SKILL.md documents the user selected; appended in full.
         skill_catalog: ``(name, description)`` of the loadable plugin
             skills; only these lines enter the prompt (progressive
             disclosure through the ``skill`` tool).
@@ -195,7 +194,6 @@ class PromptInputs:
     accessor: WorkspaceAccessor | None = None
     cwd: str = HARNESS_WORKSPACE_ROOT
     now: datetime | None = None
-    skills: list[str] | None = None
     native_tool_contracts: bool = False
     skill_catalog: list[tuple[str, str]] | None = None
 
@@ -294,18 +292,6 @@ def _subagents_section(subagents: dict[str, str]) -> str:
     )
 
 
-def _skill_sections(inputs: PromptInputs) -> list[str]:
-    sections: list[str] = []
-    if inputs.skill_catalog:
-        sections.append(render_skill_catalog(inputs.skill_catalog))
-    if inputs.skills:
-        sections.append(
-            "# Selected skills\nThe user selected these skills for this chat; "
-            "follow them.\n\n" + "\n\n".join(skill.strip() for skill in inputs.skills)
-        )
-    return sections
-
-
 async def compose_system_prompt(inputs: PromptInputs) -> ComposedPrompt:
     """Compose the full system prompt for an agent run.
 
@@ -335,7 +321,8 @@ async def compose_system_prompt(inputs: PromptInputs) -> ComposedPrompt:
         )
     if inputs.subagents:
         sections.append(_subagents_section(inputs.subagents))
-    sections.extend(_skill_sections(inputs))
+    if inputs.skill_catalog:
+        sections.append(render_skill_catalog(inputs.skill_catalog))
     return ComposedPrompt(
         system="\n\n".join(sections),
         sources=[loaded.path for loaded in files],

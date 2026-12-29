@@ -7,6 +7,20 @@ import pytest
 from asgiref.typing import ASGIReceiveEvent, ASGISendEvent, LifespanScope
 
 from config import asgi
+from tests.config.interpreter_fixtures import run_python
+
+
+def test_requests_neither_load_the_routes_nor_wait_for_startup_objects():
+    """Routes are loaded up front and left out of every garbage collection."""
+    result = run_python(
+        "import gc, sys; import config.asgi; "
+        "print('config.urls' in sys.modules, "
+        "gc.get_freeze_count() > 10 * len(gc.get_objects()))",
+        DJANGO_SETTINGS_MODULE="config.settings.development",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "True True"
 
 
 @pytest.mark.parametrize("startup_fails", [False, True])

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Mic, RotateCcw, X } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
@@ -69,7 +70,7 @@ async function startWithConfig(generation: number, signal: AbortSignal): Promise
 
 function startFailure(cause: unknown, settingsTimedOut: boolean): string {
   if (settingsTimedOut) return 'Voice settings could not be loaded. Please try again.'
-  return cause instanceof Error ? cause.message : 'Voice input could not be started.'
+  return errorMessage(cause, 'Voice input could not be started.')
 }
 
 async function start(): Promise<void> {

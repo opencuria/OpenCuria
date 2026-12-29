@@ -1,0 +1,3 @@
+# What builds libvirt-python, which PyPI has as source only. install.sh installs it
+# first, so that pip does not fetch build tools nobody checked.
+setuptools>=70.1

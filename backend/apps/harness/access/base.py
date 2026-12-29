@@ -187,6 +187,32 @@ class RunnerAccessorError(RuntimeError):
     """Raised when the runner reports a harness operation failure."""
 
 
+#: How users know the runtime artifacts the runner provisions.
+_ARTIFACT_LABELS = {
+    "claude-agent": "Claude Code",
+    "codex-agent": "Codex",
+    "computer-use": "Computer Use",
+}
+
+
+class RuntimeArtifactDamagedError(RunnerAccessorError):
+    """The workspace holds a damaged runtime that a fresh copy could not replace.
+
+    The runner already set the damaged copy aside and tried one fresh copy, so
+    retrying the run cannot help. The fixed text names the runtime and the way
+    out; it is safe to show users.
+    """
+
+    def __init__(self, artifact_id: str) -> None:
+        """Describe the damaged runtime of *artifact_id*."""
+        label = _ARTIFACT_LABELS.get(artifact_id, "The runtime")
+        super().__init__(
+            f"{label} could not be set up in this workspace: its installed "
+            "runtime is damaged and could not be replaced. Restart the "
+            "workspace and try again."
+        )
+
+
 #: What a failed workspace call raises: OS and timeout errors, runner-reported
 #: failures (:class:`RunnerAccessorError`), rejected paths or arguments, and
 #: service errors such as an offline runner or a missing workspace.
@@ -217,6 +243,19 @@ class WorkspaceByteStream(abc.ABC):
     def __init__(self, workspace_id: str, connection_id: str) -> None:
         self.workspace_id = workspace_id
         self.connection_id = connection_id
+
+    @property
+    def direct(self) -> bool:
+        """Whether the stream needs no process in the workspace."""
+        return False
+
+    @property
+    def idle(self) -> bool:
+        """Whether the stream is open and :meth:`receive` would have to wait.
+
+        False for streams that cannot tell.
+        """
+        return False
 
     @abc.abstractmethod
     async def receive(self) -> bytes:

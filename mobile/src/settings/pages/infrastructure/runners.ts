@@ -3,16 +3,52 @@ import type {
   RunnerSystemMetrics,
   RunnerUpdateInput,
 } from "@opencuria/client/types/runners";
+import { isInstanceRunner } from "@opencuria/chat-core/runnerAccess";
+import { runnerVersionLabel } from "@opencuria/chat-core/runnerUpdate";
 import type { NativeFormTone } from "../../../ui/NativeForm.types";
 import { formatRelative } from "../../format";
 
+/** How lists name an instance runner. */
+const INSTANCE_RUNNER = "Instance · all organizations";
+
+/** Whether the runner is there, and since when or how long ago. */
+function connection(runner: Runner): string[] {
+  if (runner.status === "online")
+    return [
+      "Online",
+      `Connected ${formatRelative(runner.connected_at, "just now").toLowerCase()}`,
+    ];
+  if (runner.disconnected_at)
+    return [
+      "Offline",
+      `Last seen ${formatRelative(runner.disconnected_at).toLowerCase()}`,
+    ];
+  return ["Never connected"];
+}
+
 /** "Online · Connected 5m ago", "Offline · Last seen 2h ago" or "Never connected". */
 export function runnerConnection(runner: Runner): string {
-  if (runner.status === "online")
-    return `Online · Connected ${formatRelative(runner.connected_at, "just now").toLowerCase()}`;
-  if (runner.disconnected_at)
-    return `Offline · Last seen ${formatRelative(runner.disconnected_at).toLowerCase()}`;
-  return "Never connected";
+  return connection(runner).join(" · ");
+}
+
+/**
+ * A runner in one line of a list. The line ends where the phone does, so an
+ * online runner's version comes before how long it is connected.
+ */
+export function runnerSummary(
+  runner: Runner,
+  metrics: RunnerSystemMetrics | null | undefined,
+): string {
+  const [state = "", ...since] = connection(runner);
+  const version = runnerVersionLabel(runner);
+  return [
+    isInstanceRunner(runner) ? INSTANCE_RUNNER : "",
+    state,
+    ...(runner.status === "online" ? [version, ...since] : [...since, version]),
+    metrics ? metricsSummary(metrics) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** A used share as a whole percentage. */
@@ -26,7 +62,7 @@ export function usageTone(value: number): NativeFormTone {
 }
 
 /** "CPU 12% · RAM 40% · Disk 55%". */
-export function metricsSummary(metrics: RunnerSystemMetrics): string {
+function metricsSummary(metrics: RunnerSystemMetrics): string {
   return [
     `CPU ${String(Math.round(metrics.cpu_usage_percent))}%`,
     `RAM ${String(percent(metrics.ram_used_bytes, metrics.ram_total_bytes))}%`,

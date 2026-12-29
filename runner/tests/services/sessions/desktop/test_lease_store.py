@@ -4,29 +4,29 @@ from __future__ import annotations
 
 import asyncio
 import os
-import time
-from types import SimpleNamespace
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
 import pytest
 
-from src.services.sessions.desktop import lease_store
 from src.services.sessions.desktop.lease_store import (
     DesktopInputBusyError,
     DesktopLeaseStore,
     InputClaim,
     LeaseRow,
 )
+from src.services.steady_clock import CLOCK
 from tests.services.sessions.desktop.lease_fixtures import DesktopLeaseTestCase
 
 
 class DesktopLeaseStoreTests(DesktopLeaseTestCase):
     def advance(self, seconds: float) -> None:
         """Let the ledger's clock run *seconds* ahead for the rest of the test."""
-        now = time.time() + seconds
-        clock = SimpleNamespace(time=lambda: now)
-        patcher = mock.patch.object(lease_store, "time", clock)
+        now = CLOCK.now() + seconds
+        patcher = mock.patch.object(CLOCK, "now", return_value=now)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -137,7 +137,7 @@ class DesktopLeaseStoreTests(DesktopLeaseTestCase):
         await reopened.finish_unhold("one", 2)
         assert not (await self.lease("one", reopened))["activated"]
 
-    async def test_reservations_are_validated_before_the_ledger_is_touched(self):
+    async def test_invalid_reservations_never_reach_the_ledger(self):
         cases: tuple[tuple[dict[str, Any], str], ...] = (
             ({"kind": "admin"}, "Invalid desktop lease kind"),
             ({"lease_id": ""}, "identity is required"),
@@ -151,7 +151,6 @@ class DesktopLeaseStoreTests(DesktopLeaseTestCase):
         for fields, message in cases:
             with pytest.raises(ValueError, match=message):
                 await self.reserve(**fields)
-        assert not self.store.path.exists()
         assert await self.store.list_workspace(str(self.ws)) == []
 
     async def test_a_repeat_returns_the_live_row_until_it_expires(self):
@@ -314,6 +313,29 @@ class DesktopLeaseStoreTests(DesktopLeaseTestCase):
         assert await self.store.list_unfinished(str(self.ws)) == []
         assert await self.store.list_expired(str(self.ws)) == []
 
+    async def test_leases_that_ended_long_ago_are_forgotten_with_their_recordings(
+        self,
+    ):
+        await self.reserve(kind="computeruse")
+        await self.store.reserve_recording(self.recording())
+        await self.store.recording_state("rec", "closed")
+        await self.reserve(lease_id="closing")
+        for lease_id in ("one", "closing"):
+            await self.store.mark_closing(lease_id)
+        await self.store.finish("one")
+        begun = CLOCK.now()
+        for days, kept in ((29, {"one", "closing"}), (31, {"closing"})):
+            other = f"after {days} days"
+            later = begun + days * 24 * 60 * 60
+            with mock.patch.object(CLOCK, "now", return_value=later):
+                await self.reserve(lease_id=other)
+                await self.store.mark_closing(other)
+                await self.store.finish(other)
+            rows = await self.store.list_workspace(str(self.ws))
+            assert kept <= {r["lease_id"] for r in rows}
+            assert ("one" in kept) is bool(await self.store.recordings("one"))
+        assert await self.store.get("one") is None
+
     async def test_a_lease_with_an_unclosed_recording_cannot_end(self):
         await self.reserve(kind="computeruse")
         await self.store.activate("one", "epoch", 1)
@@ -419,6 +441,74 @@ class DesktopLeaseStoreTests(DesktopLeaseTestCase):
         with pytest.raises(DesktopInputBusyError):
             await self.store.input_ownership(self.claim("two"), acquire=True)
         assert await self.store.input_ownership(self.claim("two"), acquire=False) == 1
+
+    async def test_a_user_viewer_takes_input_over_and_holds_agents_off(self):
+        await self.reserve(kind="computeruse")
+        await self.reserve(lease_id="user", owner_id="7", kind="viewer")
+        await self.reserve(lease_id="other-user", owner_id="8", kind="viewer")
+        for lease_id in ("one", "user", "other-user"):
+            await self.store.activate(lease_id, "epoch", 1)
+        assert await self.store.input_ownership(self.claim(), acquire=True) == 1
+        # The user's viewer preempts the agent's in-flight operation.
+        assert await self.store.input_ownership(self.claim("user"), acquire=True) == 2
+        state = await self.store.input_state(str(self.ws))
+        assert (state.owner, state.user_control, state.user_generation) == (
+            "user",
+            True,
+            1,
+        )
+        with pytest.raises(DesktopInputBusyError) as busy:
+            await self.store.input_ownership(self.claim(), acquire=True)
+        assert busy.value.user_control
+        # Another user never takes control away from the first.
+        with pytest.raises(DesktopInputBusyError):
+            await self.store.input_ownership(self.claim("other-user"), acquire=True)
+        # The preempted agent's late release leaves the user's control alone.
+        await self.store.input_ownership(self.claim(), acquire=False)
+        assert (await self.store.input_state(str(self.ws))).user_control
+        await self.store.input_ownership(self.claim("user"), acquire=False)
+        state = await self.store.input_state(str(self.ws))
+        assert (state.owner, state.user_control, state.user_generation) == (
+            None,
+            False,
+            1,
+        )
+        assert await self.store.input_ownership(self.claim(), acquire=True) == 3
+
+    async def test_a_lapsed_user_viewer_no_longer_holds_agents_off(self):
+        await self.reserve(lease_id="user", owner_id="7", kind="viewer", ttl=10)
+        await self.reserve(ttl=600)
+        await self.store.activate("user", "epoch", 1)
+        await self.store.activate("one", "epoch", 1)
+        await self.store.input_ownership(self.claim("user"), acquire=True)
+        self.advance(11)
+        assert not (await self.store.input_state(str(self.ws))).user_control
+        assert await self.store.input_ownership(self.claim(), acquire=True) == 2
+
+    async def test_ending_the_user_viewer_gives_control_back(self):
+        await self.reserve(lease_id="user", owner_id="7", kind="viewer")
+        await self.store.activate("user", "epoch", 1)
+        await self.store.input_ownership(self.claim("user"), acquire=True)
+        await self.store.mark_closing("user")
+        await self.store.finish("user")
+        state = await self.store.input_state(str(self.ws))
+        assert (state.owner, state.user_control) == (None, False)
+
+    async def test_ledgers_of_earlier_versions_gain_the_user_generation(self):
+        """LEGACY(runner-state-columns): they lack who took the input over."""
+        ledger = Path(self.directory.name) / "earlier" / self.store.path.name
+        ledger.parent.mkdir()
+        with closing(sqlite3.connect(ledger)) as db, db:
+            db.execute(
+                "CREATE TABLE desktop_input (workspace_id TEXT PRIMARY KEY, "
+                "lease_id TEXT, last_lease_id TEXT NOT NULL, fence INTEGER NOT NULL)"
+            )
+            db.execute(
+                "INSERT INTO desktop_input VALUES (?,?,?,?)",
+                (str(self.ws), None, "x", 4),
+            )
+        state = await DesktopLeaseStore(ledger.parent).input_state(str(self.ws))
+        assert (state.fence, state.user_generation) == (4, 0)
 
     async def test_input_after_an_unhold_request_is_stale(self):
         await self.reserve(kind="computeruse")

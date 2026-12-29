@@ -3,6 +3,7 @@
   outcomes and direct planning in the grid.
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useIntervalFn, useMediaQuery, useNow } from '@vueuse/core'
@@ -250,10 +251,7 @@ async function applySchedule(
       undo ? { label: 'Undo', onClick: () => void applySchedule(saved, undo) } : undefined,
     )
   } catch (error) {
-    notifications.error(
-      'Could not change schedule',
-      error instanceof Error ? error.message : 'Please try again.',
-    )
+    notifications.error('Could not change schedule', errorMessage(error, 'Please try again.'))
   } finally {
     clearOverride(task.id)
     setBusy(task.id, false)
@@ -278,7 +276,7 @@ async function setEnabled(task: ScheduledTask, enabled: boolean): Promise<void> 
   } catch (error) {
     notifications.error(
       enabled ? 'Could not resume task' : 'Could not pause task',
-      error instanceof Error ? error.message : 'Please try again.',
+      errorMessage(error, 'Please try again.'),
     )
   } finally {
     clearOverride(task.id)
@@ -297,10 +295,7 @@ async function runNow(task: ScheduledTask): Promise<void> {
     else notifications.error('Task could not run', run.error || 'The run was skipped.')
     await loadRuns()
   } catch (error) {
-    notifications.error(
-      'Could not run task',
-      error instanceof Error ? error.message : 'Please try again.',
-    )
+    notifications.error('Could not run task', errorMessage(error, 'Please try again.'))
   } finally {
     setBusy(task.id, false)
   }

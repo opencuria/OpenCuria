@@ -5,9 +5,11 @@
  * Panel chrome (resize handle, close button) lives in WorkspaceSidePanel;
  * this component only renders the tree, upload zone and context menu.
  */
-import { ref, watch, onMounted } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import type { FileNode } from '@/types'
+import { onReconnect } from '@/services/socket'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
+import { useWorkspaceStore } from '@/stores/workspaces'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { RefreshCw } from '@lucide/vue'
@@ -20,6 +22,7 @@ const props = defineProps<{
 }>()
 
 const store = useFileExplorerStore()
+const workspaceStore = useWorkspaceStore()
 
 // Context menu state
 const contextMenu = ref<{
@@ -43,6 +46,15 @@ watch(
     void store.fetchDirectory(props.workspaceId, '/workspace')
   },
 )
+
+// Files may have changed, or never loaded, while the runner or the server was away.
+watch(
+  () => workspaceStore.canUseWorkspace(props.workspaceId),
+  (usable) => {
+    if (usable) handleRefresh()
+  },
+)
+onUnmounted(onReconnect(handleRefresh))
 
 function handleSelect(path: string): void {
   store.selectFile(path, props.workspaceId)
@@ -88,7 +100,20 @@ function handleRefresh(): void {
           :workspace-id="workspaceId"
           @select="handleSelect"
           @contextmenu="handleContextMenu"
-        />
+        >
+          <template v-if="store.loadingPaths.has('/workspace')" #empty>Loading files…</template>
+          <template v-else-if="store.loadFailed" #empty>
+            Files could not be loaded.
+            <button
+              type="button"
+              class="underline"
+              data-testid="files-retry"
+              @click="handleRefresh"
+            >
+              Try again
+            </button>
+          </template>
+        </FileTree>
       </ScrollArea>
     </FileUploadZone>
 

@@ -19,6 +19,7 @@ from typing import Any
 import structlog
 from typing_extensions import Buffer, override
 
+from apps.gateway.services.ports import GuestCommands
 from apps.harness.access.base import (
     RunnerAccessorError,
     WorkspaceAccessor,
@@ -33,11 +34,7 @@ from apps.mobile_apps.services.export import (
     ExportFiles,
     relative_path,
 )
-from apps.mobile_apps.services.ports import (
-    BuildFiles,
-    BuildFilesFactory,
-    GuestCommands,
-)
+from apps.mobile_apps.services.ports import BuildFiles, BuildFilesFactory
 from apps.runners.services.composition import get_runner_service
 from common.json_values import parse_json_object
 

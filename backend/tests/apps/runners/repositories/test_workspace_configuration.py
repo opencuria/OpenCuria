@@ -20,6 +20,7 @@ from tests.apps.runners.factories import (
     create_env_credential,
     create_image,
     create_workspace,
+    owner_of,
 )
 
 pytestmark = pytest.mark.django_db
@@ -77,6 +78,7 @@ def _new(runner, user, image, name="Created") -> NewWorkspace:
     return NewWorkspace(
         workspace_id=uuid.uuid4(),
         runner=runner,
+        organization_id=owner_of(runner).id,
         name=name,
         base_image_instance=image,
         qemu_vcpus=2,
@@ -129,7 +131,7 @@ def test_reads_resolve_runner_organization_and_image_names(organization, workspa
 
     related = WorkspaceReadRepository.load_relations_many([fresh])[fresh.id]
 
-    assert related.runner_status == "online"
+    assert related.runner_online
     assert related.auto_stop_timeout_minutes == 45
     assert related.base_image == workspace.base_image_instance
     assert related.pending_base_image == pending
@@ -146,4 +148,4 @@ def test_a_list_read_prefetches_instead_of_querying_per_workspace(
     workspaces = list(Workspace.objects.filter(runner=runner))
     with django_assert_max_num_queries(4):
         related = WorkspaceReadRepository.load_relations_many(workspaces)
-    assert {facts.runner_status for facts in related.values()} == {"online"}
+    assert all(facts.runner_online for facts in related.values())

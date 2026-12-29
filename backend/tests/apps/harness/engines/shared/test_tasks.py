@@ -6,7 +6,13 @@ import asyncio
 
 import pytest
 
-from apps.harness.engines.shared.tasks import cancel_current_task, finish_shielded
+from apps.harness.engines.shared import tasks
+from apps.harness.engines.shared.tasks import (
+    cancel_current_task,
+    finish_shielded,
+    insist,
+)
+from common.exceptions import ConflictError
 
 
 async def test_loop_callbacks_outside_a_task_have_nothing_to_cancel():
@@ -77,3 +83,44 @@ async def test_an_uncancelled_join_returns_even_when_propagation_is_asked():
         return "released"
 
     assert await finish_shielded(cleanup(), propagate_cancel=True) == "released"
+
+
+async def test_a_step_is_repeated_until_it_works(monkeypatch):
+    monkeypatch.setattr(tasks, "RETRY_SECONDS", 0.01)
+    failures = [ConnectionError("away"), ConnectionError("away")]
+
+    async def step() -> None:
+        if failures:
+            raise failures.pop()
+
+    await insist(step)
+    assert failures == []
+
+
+async def test_a_step_that_never_works_fails_with_its_own_reason(monkeypatch):
+    monkeypatch.setattr(tasks, "RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(tasks, "PATIENCE_SECONDS", 0.05)
+    calls = 0
+
+    async def step() -> None:
+        nonlocal calls
+        calls += 1
+        raise ConnectionError("away")
+
+    with pytest.raises(ConnectionError):
+        await insist(step)
+    assert calls > 1
+
+
+async def test_a_refusal_is_final():
+    """Another owner or a removed account does not go away by waiting."""
+    calls = 0
+
+    async def step() -> None:
+        nonlocal calls
+        calls += 1
+        raise ConflictError("superseded")
+
+    with pytest.raises(ConflictError):
+        await asyncio.wait_for(insist(step), 1)
+    assert calls == 1

@@ -17,11 +17,14 @@ from apps.accounts.models import User
 from apps.credentials.models import Credential, CredentialService
 from apps.plugins.models import (
     OrgPluginActivation,
+    OrgPluginOptOut,
     Plugin,
     PluginCredentialRequirement,
     PluginMcpServer,
+    PluginOrigin,
     PluginSkill,
     WorkspacePluginActivation,
+    WorkspacePluginSetup,
 )
 
 
@@ -37,6 +40,15 @@ class NewPlugin:
     owner: User | None = None
     enabled: bool = True
     published: bool = True
+    registry_name: str = ""
+    registry_version: str = ""
+    website_url: str = ""
+    repository_url: str = ""
+    icon_id: uuid.UUID | None = None
+    category: str = ""
+    setup_script_linux: str = ""
+    setup_script_windows: str = ""
+    setup_timeout_seconds: int = 900
 
 
 class PluginFields(TypedDict, total=False):
@@ -52,6 +64,24 @@ class PluginFields(TypedDict, total=False):
     enabled: bool
     #: Whether members see it; absent or None: unchanged.
     published: bool
+    #: MCP Registry server the plugin was made from; absent: unchanged.
+    registry_name: str
+    #: Its registry version; absent: unchanged.
+    registry_version: str
+    #: HTTPS website shown with the plugin; absent: unchanged.
+    website_url: str
+    #: HTTPS source repository; absent: unchanged.
+    repository_url: str
+    #: Stored icon; absent: unchanged, None: no icon.
+    icon_id: uuid.UUID | None
+    #: Section of the plugin lists; absent: unchanged.
+    category: str
+    #: Setup script for Linux workspaces; absent: unchanged.
+    setup_script_linux: str
+    #: Setup script for Windows workspaces; absent: unchanged.
+    setup_script_windows: str
+    #: Time limit of a setup run; absent: unchanged.
+    setup_timeout_seconds: int
 
 
 class RequirementRow(TypedDict):
@@ -116,39 +146,64 @@ def _replace_components(
     return list(model.objects.filter(plugin_id=plugin.id))
 
 
-def _visible(org_id: uuid.UUID, user_id: int | None) -> Q:
-    """Built-in and organization plugins, plus *user_id*'s personal plugins."""
+def _visible(org_id: uuid.UUID, user_id: int | None, *, core: bool = False) -> Q:
+    """Catalog and organization plugins, plus *user_id*'s personal plugins.
+
+    Core plugins are no plugin list's business; the runtime asks for them.
+    """
     shared = Q(owner__isnull=True) & (
         Q(organization__isnull=True) | Q(organization_id=org_id)
     )
+    if not core:
+        shared &= ~Q(origin=PluginOrigin.CORE.value)
     return shared | Q(owner_id=user_id) if user_id is not None else shared
+
+
+def _with_icon(queryset: QuerySet[Plugin]) -> QuerySet[Plugin]:
+    """Join the icon's hash and type, never its bytes."""
+    return queryset.select_related("organization", "created_by", "icon").defer(
+        "icon__data"
+    )
 
 
 class PluginRepository:
     """Data access for Plugin records."""
 
     @staticmethod
-    def list_visible(org_id: uuid.UUID, user_id: int | None) -> QuerySet[Plugin]:
+    def list_visible(
+        org_id: uuid.UUID, user_id: int | None, *, core: bool = False
+    ) -> QuerySet[Plugin]:
         """Return the plugins *user_id* sees in *org_id*, ordered by name.
 
-        Without a user only built-in and organization plugins are returned.
+        Without a user only catalog and organization plugins are returned;
+        *core* adds the core plugins.
         """
-        return (
-            Plugin.objects.filter(_visible(org_id, user_id))
-            .select_related("organization", "created_by")
-            .order_by("name")
-        )
+        return _with_icon(
+            Plugin.objects.filter(_visible(org_id, user_id, core=core))
+        ).order_by("name")
 
     @staticmethod
     def get_visible_by_id(
         plugin_id: uuid.UUID, org_id: uuid.UUID, user_id: int | None
     ) -> Plugin | None:
-        """Fetch a plugin *user_id* sees in *org_id*."""
-        return (
+        """Fetch a (non-core) plugin *user_id* sees in *org_id*."""
+        return _with_icon(
             Plugin.objects.filter(_visible(org_id, user_id), id=plugin_id)
-            .select_related("organization", "created_by")
-            .first()
-        )
+        ).first()
+
+    @staticmethod
+    def list_core() -> QuerySet[Plugin]:
+        """Return the core plugins, ordered by name."""
+        return _with_icon(
+            Plugin.objects.filter(origin=PluginOrigin.CORE.value)
+        ).order_by("name")
+
+    @staticmethod
+    def get_core(plugin_id: uuid.UUID) -> Plugin | None:
+        """Fetch a core plugin by ID."""
+        return Plugin.objects.filter(
+            origin=PluginOrigin.CORE.value, id=plugin_id
+        ).first()
 
     @staticmethod
     def get_personal_by_slug(slug: str, owner_id: int) -> Plugin | None:
@@ -156,13 +211,14 @@ class PluginRepository:
         return Plugin.objects.filter(slug=slug, owner_id=owner_id).first()
 
     @staticmethod
+    def list_by_ids(plugin_ids: list[uuid.UUID]) -> QuerySet[Plugin]:
+        """Return the plugins with *plugin_ids* (no visibility check)."""
+        return Plugin.objects.filter(id__in=plugin_ids).only("id", "name")
+
+    @staticmethod
     def get_by_id(plugin_id: uuid.UUID) -> Plugin | None:
         """Fetch a plugin by ID."""
-        return (
-            Plugin.objects.filter(id=plugin_id)
-            .select_related("organization", "created_by")
-            .first()
-        )
+        return _with_icon(Plugin.objects.filter(id=plugin_id)).first()
 
     @staticmethod
     def get_org_by_slug(slug: str, org_id: uuid.UUID) -> Plugin | None:
@@ -181,15 +237,23 @@ class PluginRepository:
             created_by=new.created_by,
             enabled=new.enabled,
             published=new.published,
+            registry_name=new.registry_name,
+            registry_version=new.registry_version,
+            website_url=new.website_url,
+            repository_url=new.repository_url,
+            icon_id=new.icon_id,
+            category=new.category,
+            setup_script_linux=new.setup_script_linux,
+            setup_script_windows=new.setup_script_windows,
+            setup_timeout_seconds=new.setup_timeout_seconds,
         )
 
     @staticmethod
     def update(plugin: Plugin, **fields: Unpack[PluginFields]) -> Plugin:
-        """Update mutable plugin metadata fields."""
-        allowed = {"name", "slug", "description", "enabled", "published"}
+        """Update mutable plugin metadata fields (``icon_id`` may become None)."""
         update_fields = ["updated_at"]
         for key, value in fields.items():
-            if key in allowed and value is not None:
+            if value is not None or key == "icon_id":
                 setattr(plugin, key, value)
                 update_fields.append(key)
         plugin.save(update_fields=update_fields)
@@ -255,7 +319,18 @@ class PluginSkillRepository:
             PluginSkill,
             plugin,
             skills,
-            fields=("name", "slug", "description", "body", "position"),
+            fields=(
+                "name",
+                "slug",
+                "description",
+                "body",
+                "position",
+                "license",
+                "compatibility",
+                "metadata",
+                "allowed_tools",
+                "source_url",
+            ),
         )
 
 
@@ -407,6 +482,33 @@ class OrgPluginActivationRepository:
         return False
 
 
+class OrgPluginOptOutRepository:
+    """Data access for OrgPluginOptOut records."""
+
+    @staticmethod
+    def plugin_ids(org_id: uuid.UUID) -> set[uuid.UUID]:
+        """Return the core plugins the organization switched off."""
+        return set(
+            OrgPluginOptOut.objects.filter(organization_id=org_id).values_list(
+                "plugin_id", flat=True
+            )
+        )
+
+    @staticmethod
+    def set_opted_out(
+        *, org_id: uuid.UUID, plugin: Plugin, user: User | None, opted_out: bool
+    ) -> None:
+        """Create or delete the opt-out row."""
+        if opted_out:
+            OrgPluginOptOut.objects.get_or_create(
+                organization_id=org_id, plugin=plugin, defaults={"disabled_by": user}
+            )
+            return
+        OrgPluginOptOut.objects.filter(
+            organization_id=org_id, plugin_id=plugin.id
+        ).delete()
+
+
 class WorkspacePluginActivationRepository:
     """Data access for WorkspacePluginActivation records."""
 
@@ -445,27 +547,60 @@ class WorkspacePluginActivationRepository:
 
         Plugin edits touch ``Plugin.updated_at``; enabling, disabling and
         organization releases change the selection or its activation rows.
+        Core plugins count without selection, and so do the opt-outs of the
+        workspace's organization.
         """
         rows = (
             WorkspacePluginActivation.objects.filter(workspace_id=workspace_id)
             .order_by("plugin_id")
             .values_list("plugin_id", "plugin__updated_at")
         )
+        # Setting values and finished setups change what a plugin offers.
+        values = (
+            WorkspacePluginActivation.objects.filter(workspace_id=workspace_id)
+            .order_by("plugin_id")
+            .values_list("plugin_id", "updated_at")
+        )
+        setups = (
+            WorkspacePluginSetup.objects.filter(workspace_id=workspace_id)
+            .order_by("plugin_id")
+            .values_list("plugin_id", "status", "stamp")
+        )
+        core = (
+            Plugin.objects.filter(origin=PluginOrigin.CORE.value)
+            .order_by("id")
+            .values_list("id", "updated_at")
+        )
         released = OrgPluginActivation.objects.filter(
             plugin__workspace_activations__workspace_id=workspace_id
         ).values_list("organization_id", "plugin_id")
+        opted_out = OrgPluginOptOut.objects.filter(
+            organization__workspaces__id=workspace_id
+        ).values_list("plugin_id", flat=True)
         return "|".join(
-            [f"{pid}@{changed.isoformat() if changed else ''}" for pid, changed in rows]
+            [
+                f"{pid}@{changed.isoformat() if changed else ''}"
+                for pid, changed in [*rows, *core]
+            ]
             + sorted(f"{org}:{pid}" for org, pid in released)
+            + sorted(f"off:{pid}" for pid in opted_out)
+            + [f"values:{pid}@{changed.isoformat()}" for pid, changed in values]
+            + [f"setup:{pid}:{status}:{stamp}" for pid, status, stamp in setups]
         )
 
     @staticmethod
     def replace_for_workspace(
         workspace_id: uuid.UUID, plugin_ids: list[uuid.UUID], *, enabled_by: User | None
     ) -> None:
-        """Replace activations in the caller's validated transaction scope."""
-        WorkspacePluginActivation.objects.filter(workspace_id=workspace_id).delete()
-        if plugin_ids:
+        """Replace activations in the caller's validated transaction scope.
+
+        Plugins that stay enabled keep their row and setting values.
+        """
+        rows = WorkspacePluginActivation.objects.filter(workspace_id=workspace_id)
+        rows.exclude(plugin_id__in=plugin_ids).delete()
+        kept = set(rows.values_list("plugin_id", flat=True))
+        added = [plugin_id for plugin_id in plugin_ids if plugin_id not in kept]
+        if added:
             WorkspacePluginActivation.objects.bulk_create(
                 [
                     WorkspacePluginActivation(
@@ -473,7 +608,7 @@ class WorkspacePluginActivationRepository:
                         plugin_id=plugin_id,
                         enabled_by=enabled_by,
                     )
-                    for plugin_id in plugin_ids
+                    for plugin_id in dict.fromkeys(added)
                 ],
                 ignore_conflicts=True,
             )

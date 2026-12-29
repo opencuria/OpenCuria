@@ -13,11 +13,14 @@ Framework-neutral chat rules shared by web and mobile. Import modules directly
   never implement a second cache policy.
 - `optimisticPrompts.ts`: sent and edited prompts show at once and keep their
   bubble (`client_key`, `messageRenderKey`) until the server's copy arrives.
+- `unsentMessages.ts`: every message, steer and edit has an id from its first
+  try on and stays noted until the server has it.
 - `voiceInput.ts`, `voiceTranscriptions.ts`, `visualRecording.ts` and
   `visualRecorder.ts`: dictation and recordings with visual references, shared by
   both composers.
 - `desktopViewer.ts` and `desktopSurface.ts`: KasmVNC viewer lease, URL and
   reconnect rules per workspace.
+- `runnerUpdate.ts`: how a runner's version and update are worded.
 
 ## Invariants
 

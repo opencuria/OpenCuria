@@ -9,12 +9,11 @@ from typing import Any
 import pytest
 
 from apps.harness.engines.claude import tool_projection
+from apps.harness.engines.claude.deferred_calls import DeferredCall, DeferredCalls
 from apps.harness.engines.claude.engine import ClaudeEngine
-from apps.harness.engines.claude.events import StepState
-from apps.harness.todos.service import TodoService
+from apps.harness.engines.claude.events import QueuedCall, StepState
 from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
 from tests.apps.harness.support.fakes import TINY_PNG, FakeAccessor
-from tests.support.rendered_logs import SECRET as LOGGED_SECRET
 from tests.support.rendered_logs import rendered_logs
 
 SECRET = "fixture-secret-token"
@@ -147,17 +146,39 @@ async def test_a_failed_workflow_without_agents_is_forgotten() -> None:
     assert "w2" in engine._workflow_runs
 
 
-async def test_todo_snapshots_survive_a_failed_read(monkeypatch) -> None:
+async def test_a_todo_write_publishes_the_list_of_its_call() -> None:
     engine, events = _engine()
+    todos = [
+        {"content": "Read", "status": "completed", "activeForm": "Reading"},
+        {"content": "Edit", "status": "in_progress", "activeForm": "Editing"},
+        "not an entry",
+    ]
+    call = _call(engine, "t1", "todowrite", step=3, event_arguments={"todos": todos})
+    await engine.send_todos(call)
+    await engine.send_todos({**call, "event_arguments": {"todos": []}})
+    assert events == [
+        {
+            "type": "todo_updated",
+            "step": 3,
+            "native": True,
+            "todos": [
+                {"content": "Read", "status": "completed"},
+                {"content": "Edit", "status": "in_progress"},
+                {},
+            ],
+        },
+        {"type": "todo_updated", "step": 3, "native": True, "todos": []},
+    ]
 
-    def broken(self: TodoService, session_id: str) -> object:
-        raise RuntimeError(f"database unavailable: {LOGGED_SECRET}")
 
-    monkeypatch.setattr(TodoService, "list", broken)
+@pytest.mark.parametrize("arguments", [{}, {"todos": None}, {"todos": "Read"}])
+async def test_a_todo_write_without_a_list_publishes_nothing(arguments) -> None:
+    engine, events = _engine()
+    call = _call(engine, "t1", "todowrite", event_arguments=arguments)
     with rendered_logs() as logs:
-        await engine.send_todos()
-    assert events == [{"type": "todo_updated", "todos": []}]
-    logs.assert_secret_safe("claude_todos_snapshot_failed")
+        await engine.send_todos(call)
+    assert events == []
+    assert logs.event("claude_todos_missing")
 
 
 async def test_hooks_wait_for_the_projection_of_streamed_calls(monkeypatch) -> None:
@@ -200,7 +221,9 @@ async def test_native_calls_queue_at_their_stream_position() -> None:
             "metadata": {"source_tool": "Read", "registry_tool": "read"},
         }
     ]
-    assert engine.early_queued_calls == {"r1"}
+    assert engine.early_queued_calls == {
+        "r1": QueuedCall("read", queued[0]["step"], "")
+    }
 
 
 async def test_abandoned_calls_and_workflows_are_closed(monkeypatch) -> None:
@@ -233,3 +256,35 @@ async def test_last_finished_call_awaits_the_next_step(parent) -> None:
     assert engine.step_states[scope].awaiting_next_step is False
     await engine.finish_tool_error("b", "no", parent_id=parent)
     assert engine.step_states[scope].awaiting_next_step is True
+
+
+async def test_a_call_that_ran_when_its_turn_moved_is_waited_for_again() -> None:
+    """The chat knows that it started; the step has to wait for its end."""
+    engine, events = _engine()
+    _call(engine, "c1", started=True)
+    await engine.start_tool("c1", parent_id=None)
+    assert events == []
+    assert engine.step_states[""].active_calls == {"c1"}
+
+
+async def test_a_call_of_a_message_that_is_asked_again_is_not_shown_twice() -> None:
+    engine, events = _engine()
+    call = DeferredCall("b", "b", "Read", "identity", "read", 1, queued=True)
+    engine.deferred = DeferredCalls([call])
+    await engine._queue_stream_tool(parent="", call_id="r2", source_name="Read")
+    assert events == []
+    await engine._queue_stream_tool(parent="task", call_id="r3", source_name="Read")
+    assert "r3" in engine.early_queued_calls, "a subagent's calls are its own"
+
+
+async def test_a_subagent_is_waited_for_until_the_chat_has_a_place_for_it() -> None:
+    engine, _ = _engine()
+    await asyncio.wait_for(engine.await_subagent("unknown"), 0.5)
+    engine.pending_task_tool_ids.add("t1")
+    waiting = asyncio.create_task(engine.await_subagent("agent"))
+    await asyncio.sleep(0)
+    assert not waiting.done()
+    engine.agent_parent_tool["agent"] = "t1"
+    engine._mark_tool_projected("agent")
+    await asyncio.wait_for(waiting, 1)
+    await asyncio.wait_for(engine.await_subagent("agent"), 0.5)

@@ -1,11 +1,4 @@
-from repo_rules.test_skips import (
-    POSTGRESQL_FILES,
-    Expected,
-    Skip,
-    skip_problems,
-    skips,
-    workflow_problems,
-)
+from repo_rules.test_skips import Expected, Skip, skip_problems, skips
 
 REPORT = """\
 <?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest">
@@ -35,10 +28,11 @@ def test_the_report_names_every_skip_with_its_message():
 
 def test_only_expected_skips_pass():
     found = skips(REPORT)
+    expected = {"runner": (Expected("^row locking is unsupported", "no such lock"),)}
 
-    assert skip_problems("backend", found) == [
+    assert skip_problems("runner", found, expected) == [
         (
-            "backend: tests.common.test_relay.RelayTests::test_cross skipped "
+            "runner: tests.common.test_relay.RelayTests::test_cross skipped "
             "('redis-server is required & missing'): CI must run it; install what it "
             "needs"
         )
@@ -46,29 +40,32 @@ def test_only_expected_skips_pass():
     assert skip_problems("push-proxy", []) == []
 
 
-def test_a_postgresql_only_skip_must_lie_in_the_postgresql_job():
-    found = [
-        Skip(
-            "tests.apps.x.test_new_locks",
-            "test_lock",
-            "requires real PostgreSQL row locks",
-        ),
-        Skip("tests.apps.y.test_y.Cases", "test_listed", "PostgreSQL only"),
+def test_the_backend_job_runs_every_test():
+    assert len(skip_problems("backend", skips(REPORT))) == 2
+
+
+def test_required_release_suites_must_run_successfully():
+    from repo_rules.test_skips import missing_suites
+
+    report = """
+        <testcase classname="tests.test_handles" name="test_one" />
+        <testcase classname="tests.test_app_limits.Limits" name="test_two" />
+        <testcase classname="tests.test_logs_other" name="test_unrelated" />
+        <testcase classname="tests.test_logs" name="test_error"><error/></testcase>
+        <testcase classname="tests.test_logs" name="test_fail"><failure/></testcase>
+        <testcase classname="tests.test_logs" name="test_skip"><skipped/></testcase>
+    """
+    assert missing_suites("push-proxy", report) == [
+        "push-proxy: no passing test in tests.test_logs"
     ]
-    expected = {"backend": (Expected("postgres|row lock", "SQLite"),)}
-
-    assert skip_problems("backend", found, expected, ["tests/apps/y/test_y.py"]) == [
-        (
-            "backend: tests.apps.x.test_new_locks::test_lock skipped ('requires real "
-            "PostgreSQL row locks'): PostgreSQL-only, but the PostgreSQL job does not "
-            "run its file; add it to POSTGRESQL_FILES and ci.yml"
-        )
-    ]
+    report += '<testcase classname="tests.test_logs" name="test_real" />'
+    assert missing_suites("push-proxy", report) == []
 
 
-def test_the_workflow_runs_exactly_the_postgresql_files():
-    listed = "".join(f"          {path}\n" for path in POSTGRESQL_FILES)
-    workflow = f"run: >-\n  pytest --ds=tests.support.settings_postgresql\n{listed}"
+def test_scripts_keep_the_package_in_the_report_name():
+    from repo_rules.test_skips import missing_suites
 
-    assert workflow_problems(workflow) == []
-    assert workflow_problems(workflow.replace(f"          {POSTGRESQL_FILES[0]}\n", ""))
+    report = '<testcase classname="release.tests.test_publish" name="test_ok" />'
+    missing = missing_suites("scripts", report)
+    assert "scripts: no passing test in release.tests.test_publish" not in missing
+    assert "scripts: no passing test in release.tests.test_withdraw" in missing

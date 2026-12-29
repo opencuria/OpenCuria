@@ -366,8 +366,12 @@ export function ItemRow({
   const { theme } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = rowMenu(row);
+  const trailing = hasTrailing(row, menu);
   return (
     <ListItem
+      // Compose does not notice a slot that comes or goes on its own, e.g. a
+      // badge; the row is then built anew.
+      key={trailing ? "trailing" : "plain"}
       colors={rowColors(theme)}
       modifiers={[
         fillMaxWidth(),
@@ -393,7 +397,7 @@ export function ItemRow({
           />
         </ListItem.SupportingContent>
       ) : null}
-      {hasTrailing(row, menu) ? (
+      {trailing ? (
         <ListItem.TrailingContent>
           <TrailingControls
             row={row}

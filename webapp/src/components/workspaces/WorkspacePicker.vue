@@ -20,6 +20,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { workspaceAllows } from '@opencuria/chat-core/workspaceAccess'
 
 const selectedId = defineModel<string | null>({ default: null })
 
@@ -38,8 +39,11 @@ const createOpen = ref(false)
 
 const HIDDEN_STATUSES = new Set<string>(['deleted', 'deleting', 'pending_deletion'])
 
+/** Workspaces the user may chat in: their own and those shared for use. */
 const selectableWorkspaces = computed<Workspace[]>(() =>
-  workspaceStore.workspaces.filter((workspace) => !HIDDEN_STATUSES.has(workspace.status)),
+  workspaceStore.workspaces.filter(
+    (workspace) => !HIDDEN_STATUSES.has(workspace.status) && workspaceAllows(workspace, 'use'),
+  ),
 )
 
 const selectedWorkspace = computed<Workspace | null>(

@@ -141,6 +141,11 @@ def _is_ip_address(value: str) -> bool:
     return True
 
 
+def needs_dns(host: str) -> bool:
+    """Whether connecting to *host* asks a name server."""
+    return host != "localhost" and not _is_ip_address(host)
+
+
 def validate_stream_host(host: str) -> str:
     """Validate a TCP relay host (DNS name, IPv4/IPv6, or workspace-localhost)."""
     cleaned = (host or "").strip()

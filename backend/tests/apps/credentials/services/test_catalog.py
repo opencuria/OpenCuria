@@ -7,14 +7,15 @@ from django.apps import apps
 from django.apps.registry import Apps
 from django.db import DEFAULT_DB_ALIAS
 
-from apps.credentials.models import CredentialService
+from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.credentials.services import catalog
 from apps.credentials.services.catalog import (
     CREDENTIAL_SERVICES,
-    NOTION_OAUTH_SERVICE_ID,
+    ensure_mcp_oauth_service,
     seed,
     seed_credential_services,
 )
+from apps.organizations.models import Organization
 
 pytestmark = pytest.mark.django_db
 
@@ -33,9 +34,54 @@ def test_every_catalog_service_exists_after_seeding() -> None:
     for entry in CREDENTIAL_SERVICES:
         assert stored[entry.id].slug == entry.slug
         assert stored[entry.id].credential_type == entry.credential_type
-    assert stored[NOTION_OAUTH_SERVICE_ID].oauth_server_url == (
-        "https://mcp.notion.com/mcp"
+
+
+def test_mcp_oauth_services_are_made_once_per_url_for_every_organization() -> None:
+    """Catalog integrations get one OAuth service per URL, reused afterwards."""
+    organization = Organization.objects.create(name="Acme", slug="acme-oauth")
+    url = "https://mcp.acme.test/mcp"
+
+    first = ensure_mcp_oauth_service(
+        title="Acme", slug="acme", oauth_server_url=url, using=DEFAULT_DB_ALIAS
     )
+    again = ensure_mcp_oauth_service(
+        title="Renamed", slug="renamed", oauth_server_url=url, using=DEFAULT_DB_ALIAS
+    )
+
+    service = CredentialService.objects.get(id=first)
+    assert again == first
+    assert (service.name, service.slug, service.label) == (
+        "Acme OAuth",
+        "acme-oauth",
+        "Connect Acme",
+    )
+    assert (service.credential_type, service.oauth_server_url) == ("mcp_oauth", url)
+    assert OrgCredentialServiceActivation.objects.filter(
+        organization=organization, credential_service=service
+    ).exists()
+
+
+def test_a_taken_slug_gets_a_suffix_and_other_urls_get_their_own_service() -> None:
+    """An OAuth service never takes a global slug another service holds."""
+    CredentialService.objects.create(
+        name="Taken", slug="beta-oauth", credential_type="env"
+    )
+
+    created = ensure_mcp_oauth_service(
+        title="Beta",
+        slug="beta",
+        oauth_server_url="https://mcp.beta.test/mcp",
+        using=DEFAULT_DB_ALIAS,
+    )
+    other = ensure_mcp_oauth_service(
+        title="Beta",
+        slug="beta",
+        oauth_server_url="https://mcp.beta.test/sse",
+        using=DEFAULT_DB_ALIAS,
+    )
+
+    assert CredentialService.objects.get(id=created).slug == "beta-oauth-2"
+    assert CredentialService.objects.get(id=other).slug == "beta-oauth-3"
 
 
 def test_catalog_slugs_and_ids_are_unique() -> None:

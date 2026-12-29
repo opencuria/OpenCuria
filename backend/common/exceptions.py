@@ -53,6 +53,16 @@ class InvalidRequestError(ServiceError):
         super().__init__(message=message, code="invalid_request")
 
 
+class LinkInvalidError(ServiceError):
+    """Raised when a link someone was sent is unknown, used up or expired.
+
+    Password reset and invitation links never tell which of these it was.
+    """
+
+    def __init__(self, message: str = "This link is invalid or has expired.") -> None:
+        super().__init__(message=message, code="link_invalid")
+
+
 class AuthenticationError(ServiceError):
     """Raised when authentication fails."""
 

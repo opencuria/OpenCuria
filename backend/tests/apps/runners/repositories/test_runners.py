@@ -8,6 +8,11 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
+from apps.runners.domain.runner_presence import (
+    RESUMING_CAPABILITIES,
+    RunnerPresence,
+    RunnerRegistration,
+)
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.images import ImageBuildJob, ImageInstance
 from apps.runners.models.runners import Runner, RunnerSystemMetrics
@@ -24,8 +29,6 @@ pytestmark = pytest.mark.django_db
 
 
 def test_sessions_identify_only_the_current_online_connection(runner, offline_runner):
-    assert RunnerRepository.get_online_by_sid(runner.sid) == runner
-    assert RunnerRepository.get_online_by_sid("stale") is None
     assert RunnerRepository.has_session(str(runner.id), runner.sid)
     assert not RunnerRepository.has_session(str(runner.id), "stale")
     Runner.objects.filter(id=offline_runner.id).update(sid="kept")
@@ -41,7 +44,7 @@ def test_lookups_by_id_token_and_organization(runner, organization):
     assert RunnerRepository.get_by_token_hash(runner.api_token_hash) == runner
     assert RunnerRepository.get_by_token_hash("x" * 64) is None
     create_runner()
-    assert list(RunnerRepository.list_by_organization(organization.id)) == [runner]
+    assert list(RunnerRepository.list_serving(organization.id)) == [runner]
     assert RunnerRepository.list_all().count() == 2
 
 
@@ -54,10 +57,45 @@ def test_going_online_and_offline_stamps_the_connection(organization):
     assert (runner.status, runner.sid, runner.disconnected_at) == ("online", "s1", None)
     assert runner.connected_at is not None
     assert runner.last_heartbeat_at is not None
-    RunnerRepository.set_offline(runner)
+    offline = RunnerRepository.set_offline("s1")
+    assert offline is not None
     runner.refresh_from_db()
     assert (runner.status, runner.sid) == ("offline", "")
-    assert runner.disconnected_at is not None
+    assert (offline.status, offline.sid) == ("offline", "")
+    assert runner.disconnected_at == offline.disconnected_at is not None
+
+
+@pytest.mark.parametrize("known_sid", ["test-sid-123", "earlier", ""])
+def test_only_the_current_session_takes_a_runner_offline(runner, known_sid):
+    """It may be back already, connected to another API process."""
+    Runner.objects.filter(id=runner.id).update(sid="next")
+    assert RunnerRepository.set_offline(known_sid) is None
+    runner.refresh_from_db()
+    assert (runner.status, runner.sid) == ("online", "next")
+
+
+def test_a_registration_belongs_to_its_session(runner):
+    registration = RunnerRegistration("process-1", "1.2", ("streams.resume",))
+    registered = RunnerRepository.set_registration(runner.id, runner.sid, registration)
+    assert registered is not None
+    stored = (registered.process_epoch, registered.version, registered.capabilities)
+    assert stored == ("process-1", "1.2", ["streams.resume"])
+    # The next session is of an unknown process until it registers as well.
+    RunnerRepository.set_online(registered, sid="next")
+    runner.refresh_from_db()
+    assert (runner.process_epoch, runner.version) == ("", "1.2")
+    late = RunnerRepository.set_registration(runner.id, "test-sid-123", registration)
+    assert late is None
+    runner.refresh_from_db()
+    assert runner.process_epoch == ""
+
+
+def test_runners_are_read_by_their_ids(runner, offline_runner):
+    create_runner()
+    ids = {runner.id, offline_runner.id, uuid.uuid4()}
+    found = RunnerRepository.list_by_ids(ids)
+    assert {row.id for row in found} == {runner.id, offline_runner.id}
+    assert RunnerRepository.list_by_ids([]) == []
 
 
 def test_a_heartbeat_revives_only_the_current_session(runner):
@@ -72,6 +110,45 @@ def test_a_heartbeat_revives_only_the_current_session(runner):
     Runner.objects.filter(id=runner.id).update(status=RunnerStatus.OFFLINE)
     RunnerRepository.update_heartbeat(stale)
     assert Runner.objects.get(id=runner.id).status == "offline"
+
+
+def _age(runner: Runner, seconds: float, **changes: object) -> None:
+    """Move everything recorded about a connection into the past."""
+    before = timezone.now() - timedelta(seconds=seconds)
+    fields = {"connected_at": before, "last_heartbeat_at": before, **changes}
+    Runner.objects.filter(id=runner.id).update(**fields)
+
+
+@pytest.mark.parametrize("beat", [True, False], ids=["silent", "never reported"])
+def test_a_silent_runner_is_recorded_as_just_disconnected(runner, settings, beat):
+    """Its grace starts with the record, also when the clock jumped by an hour."""
+    settings.RUNNER_RECONNECT_GRACE_SECONDS = 300
+    capabilities = sorted(RESUMING_CAPABILITIES)
+    registration = RunnerRegistration("process-1", "1.2", tuple(capabilities))
+    RunnerRepository.set_registration(runner.id, runner.sid, registration)
+    _age(runner, 3600, **({} if beat else {"last_heartbeat_at": None}))
+
+    assert RunnerRepository.set_silent_offline() == [runner.id]
+
+    runner.refresh_from_db()
+    assert (runner.status, runner.sid) == ("offline", "test-sid-123")
+    now = timezone.now()
+    assert runner.presence(now=now) is RunnerPresence.AWAY
+    assert runner.presence(now=now + timedelta(seconds=301)) is RunnerPresence.GONE
+    # It was connected all the time: the next heartbeat tells.
+    RunnerRepository.update_heartbeat(runner)
+    runner.refresh_from_db()
+    assert runner.presence(now=timezone.now()) is RunnerPresence.CONNECTED
+
+
+def test_only_a_lasting_silence_is_recorded(runner, offline_runner):
+    before = Runner.objects.get(id=offline_runner.id).updated_at
+    _age(runner, 85)
+    assert RunnerRepository.set_silent_offline() == []
+    runner.refresh_from_db()
+    offline_runner.refresh_from_db()
+    assert (runner.status, runner.disconnected_at) == ("online", None)
+    assert offline_runner.updated_at == before
 
 
 def test_a_heartbeat_without_session_changes_nothing(offline_runner):

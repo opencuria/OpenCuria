@@ -1,5 +1,6 @@
 /** Credential Pinia store: service catalog and real credentials. */
 
+import { errorMessage } from '@opencuria/client/failures'
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 
@@ -7,6 +8,7 @@ import type {
   Credential,
   CredentialCreateInput,
   CredentialUpdateInput,
+  CredentialUsage,
 } from '@opencuria/client/types/credentials'
 import type { CredentialService } from '@opencuria/chat-core/plugins'
 import * as credentialsApi from '@/services/credentials.api'
@@ -49,7 +51,7 @@ function createCredentialCatalog() {
       const result = await credentialsApi.listCredentials()
       if (current()) credentials.value = result
     } catch (e: unknown) {
-      if (current()) error.value = e instanceof Error ? e.message : 'Failed to load credentials'
+      if (current()) error.value = errorMessage(e, 'Failed to load credentials')
     } finally {
       if (requestId === requests.credentials) loading.value = false
     }
@@ -70,7 +72,7 @@ function createCredentialCatalog() {
     } catch (e: unknown) {
       if (!current()) return
       servicesLoaded.value = true
-      servicesError.value = e instanceof Error ? e.message : 'Failed to load credential services'
+      servicesError.value = errorMessage(e, 'Failed to load credential services')
     }
   }
 
@@ -99,7 +101,7 @@ function createCredentialEdits(catalog: CredentialCatalog) {
     } catch (e: unknown) {
       useNotificationStore().error(
         'Creation failed',
-        e instanceof Error ? e.message : 'Failed to create credential',
+        errorMessage(e, 'Failed to create credential'),
       )
       return false
     }
@@ -120,7 +122,7 @@ function createCredentialEdits(catalog: CredentialCatalog) {
       if (!options.silent)
         useNotificationStore().error(
           'Update failed',
-          e instanceof Error ? e.message : 'Failed to update credential',
+          errorMessage(e, 'Failed to update credential'),
         )
       return false
     }
@@ -135,7 +137,7 @@ function createCredentialEdits(catalog: CredentialCatalog) {
     } catch (e: unknown) {
       useNotificationStore().error(
         'Deletion failed',
-        e instanceof Error ? e.message : 'Failed to delete credential',
+        errorMessage(e, 'Failed to delete credential'),
       )
       return false
     }
@@ -145,15 +147,21 @@ function createCredentialEdits(catalog: CredentialCatalog) {
     try {
       return (await credentialsApi.getPublicKey(credentialId)).public_key
     } catch (e: unknown) {
-      useNotificationStore().error(
-        'Error',
-        e instanceof Error ? e.message : 'Failed to load public key',
-      )
+      useNotificationStore().error('Error', errorMessage(e, 'Failed to load public key'))
       return null
     }
   }
 
-  return { createCredential, updateCredential, deleteCredential, getPublicKey }
+  async function getUsage(credentialId: string): Promise<CredentialUsage[] | null> {
+    try {
+      return await credentialsApi.getCredentialUsage(credentialId)
+    } catch (e: unknown) {
+      useNotificationStore().error('Error', errorMessage(e, 'Failed to load usage'))
+      return null
+    }
+  }
+
+  return { createCredential, updateCredential, deleteCredential, getPublicKey, getUsage }
 }
 
 /** OAuth grants: connecting and reconnecting leave the app for the provider's authorization page. */
@@ -181,7 +189,7 @@ function createOAuthActions(catalog: CredentialCatalog) {
     } catch (e: unknown) {
       useNotificationStore().error(
         'OAuth connection failed',
-        e instanceof Error ? e.message : 'Could not start OAuth connection.',
+        errorMessage(e, 'Could not start OAuth connection.'),
       )
       return false
     }
@@ -195,7 +203,7 @@ function createOAuthActions(catalog: CredentialCatalog) {
     } catch (e: unknown) {
       useNotificationStore().error(
         'OAuth reconnection failed',
-        e instanceof Error ? e.message : 'Could not reconnect OAuth credential.',
+        errorMessage(e, 'Could not reconnect OAuth credential.'),
       )
       return false
     }
@@ -213,7 +221,7 @@ function createOAuthActions(catalog: CredentialCatalog) {
     } catch (e: unknown) {
       useNotificationStore().error(
         'Disconnect failed',
-        e instanceof Error ? e.message : 'Could not disconnect OAuth credential.',
+        errorMessage(e, 'Could not disconnect OAuth credential.'),
       )
       return false
     }

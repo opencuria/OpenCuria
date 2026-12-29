@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, NoReturn, Protocol, runtime_checkable
 
 import structlog
 from typing_extensions import override
@@ -15,12 +16,14 @@ from typing_extensions import override
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.agents.definitions import AgentDefinition
 from apps.harness.contracts.engine import PermissionCallback, RunOptions
+from apps.harness.contracts.handover import SKIPPED_CALL_OUTPUT, RunPausing
 from apps.harness.engines.shared.shellpolicy import shell_command_is_explore_safe
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.permissions.scopes import is_permission_scope, permission_scope
 from apps.harness.permissions.vocabulary import (
     EXPLORE_DENIED_REGISTRY_PREFIXES,
     EXPLORE_DENIED_REGISTRY_TOOLS,
+    EXTENSION_TOOLS,
 )
 from apps.harness.redaction import redact_action, redact_title
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry
@@ -32,9 +35,14 @@ from apps.harness.tools.invocation import (
     ReservedRule,
 )
 
+from .carry import PutOffCall
 from .media import dynamic_content
 
 log = structlog.get_logger(__name__)
+
+#: OpenCuria's todo tool. Threads started before Codex's own ``update_plan`` was
+#: offered have it as a dynamic tool and keep it; new threads never get it.
+TODO_TOOL = "todowrite"
 
 
 @runtime_checkable
@@ -55,7 +63,8 @@ def is_extension_tool(tool: Tool) -> bool:
     name = tool.name.strip().lower()
     key = (tool.permission_key or name).strip().lower()
     return (
-        name in {"question", "todowrite"}
+        name in EXTENSION_TOOLS
+        or name == TODO_TOOL
         or name.startswith(("process_", "mcp_"))
         or key.startswith("mcp_")
     )
@@ -109,6 +118,17 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
         self._secrets: Callable[[], Iterable[str]] = secrets or (lambda: ())
         self.seen: set[str] = set()
         self.active: dict[str, str] = {}
+        #: Calls the turn did not carry out in the worker it came from, or here,
+        #: before it left. The model asks for them again.
+        self.put_off: list[PutOffCall] = []
+        self._open_calls = 0
+        self._handed_in = asyncio.Event()
+
+    def begin_turn(self, put_off: Iterable[PutOffCall] = ()) -> None:
+        """Forget the last turn; expect the calls *put_off* in another worker."""
+        self.seen.clear()
+        self.put_off = list(put_off)
+        self.active = {call.id: call.tool for call in self.put_off}
 
     @override
     def _permission_log_action(self, action: str) -> str:
@@ -120,10 +140,12 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
         """Persist only safe exact-action scopes, never raw provider credentials."""
         secrets = tuple(self._secrets())
         display = redact_action(ask.action, secrets)
-        scope = permission_scope(ask.action, display)
+        scope = permission_scope(ask.scope or ask.action, display)
         callback = opts.on_permission
         return await super()._resolve_ask(
-            replace(ask, action=scope, title=redact_title(ask.title, secrets)),
+            replace(
+                ask, action=scope, scope="", title=redact_title(ask.title, secrets)
+            ),
             replace(
                 opts,
                 on_permission=(
@@ -189,6 +211,36 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
                     "error": "Codex run ended before tool completion",
                 }
             )
+
+    async def finish_skipped(self) -> None:
+        """Close the calls the model did not ask for again; they are no failure."""
+        skipped, self.put_off = self.put_off, []
+        for call in skipped:
+            await self._send(
+                {
+                    "type": "tool_completed",
+                    "step": 1,
+                    "call_id": call.id,
+                    "tool": call.tool,
+                    "output": SKIPPED_CALL_OUTPUT,
+                    "attachments": [],
+                }
+            )
+
+    async def hand_in(self) -> None:
+        """Wait until every open call of a turn that leaves is put off."""
+        while self._open_calls:
+            self._handed_in.clear()
+            await self._handed_in.wait()
+
+    def _take_put_off(self, name: str, arguments: object) -> PutOffCall | None:
+        """Return the call that the model asks for again, once."""
+        wanted = _identity(name, arguments)
+        for call in self.put_off:
+            if _identity(call.tool, call.arguments) == wanted:
+                self.put_off.remove(call)
+                return call
+        return None
 
     def schemas(self) -> list[dict[str, Any]]:
         """Register a stable ceiling; every invocation uses current permissions.
@@ -256,7 +308,28 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
     async def invoke(
         self, params: dict[str, Any], scope: ToolCallScope
     ) -> dict[str, Any]:
-        """Validate an RPC request and dispatch under this run's live policy."""
+        """Validate an RPC request and dispatch under this run's live policy.
+
+        Once the turn is to go on in another worker there is no answer: the
+        model asks again there.
+        """
+        gate = scope.opts.pause
+        if not gate.leaving:
+            gate.begin()
+            self._open_calls += 1
+            try:
+                return await self._invoke(params, scope)
+            except RunPausing:
+                log.info("codex_call_put_off", tool=str(params.get("tool") or ""))
+            finally:
+                self._open_calls -= 1
+                self._handed_in.set()
+                gate.end()
+        return await _never()
+
+    async def _invoke(
+        self, params: dict[str, Any], scope: ToolCallScope
+    ) -> dict[str, Any]:
         name = str(params.get("tool") or "")
         call_id = str(params.get("callId") or "")
         if call_id in self.seen:
@@ -267,13 +340,15 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
         if len(self.seen) > 4096:
             raise RuntimeError("Codex tool count limit reached")
         args = params.get("arguments")
+        # Calls of a subagent are never put off: it keeps its turn here.
+        known = None if params.get("agentScope") else self._take_put_off(name, args)
         error = self._rejection(params, args, scope)
         if error or not isinstance(args, dict):
             await self._send(
                 {
                     "type": "tool_error",
                     "step": 1,
-                    "call_id": call_id,
+                    "call_id": known.id if known else call_id,
                     "tool": name,
                     "error": error,
                 }
@@ -283,27 +358,53 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
         raw = json.dumps(arguments, ensure_ascii=False)
         if len(raw.encode()) > 256 * 1024:
             raise ValueError("Codex tool arguments exceed limit")
-        await self._send(
-            {
-                "type": "tool_queued",
-                "step": 1,
-                "call_id": call_id,
-                "tool": name,
-                "arguments": raw,
-            }
-        )
-        outcome = await self._dispatch_tool_call(
-            PendingToolCall(call_id, name, arguments, raw),
-            DispatchScope(
-                ctx=self._context(params, scope),
-                agent=scope.agent,
-                mode=scope.mode,
-                opts=scope.opts,
-                depth=scope.opts.depth,
-                max_depth=scope.opts.max_depth,
-            ),
-            step=1,
-        )
+        call = PendingToolCall(call_id, name, arguments, raw)
+        if known is None:
+            await self._send(
+                {
+                    "type": "tool_queued",
+                    "step": 1,
+                    "call_id": call_id,
+                    "tool": name,
+                    "arguments": raw,
+                }
+            )
+        else:
+            call.call_id, call.title = known.id, known.title
+            call.asked, call.approved = known.asked, known.approved
+            call.started = known.started
+        return await self._dispatch(call, params, scope)
+
+    async def _dispatch(
+        self, call: PendingToolCall, params: dict[str, Any], scope: ToolCallScope
+    ) -> dict[str, Any]:
+        """Carry out one call the chat shows, or remember how far it got."""
+        try:
+            outcome = await self._dispatch_tool_call(
+                call,
+                DispatchScope(
+                    ctx=self._context(params, scope),
+                    agent=scope.agent,
+                    mode=scope.mode,
+                    opts=scope.opts,
+                    depth=scope.opts.depth,
+                    max_depth=scope.opts.max_depth,
+                ),
+                step=1,
+            )
+        except RunPausing:
+            self.put_off.append(
+                PutOffCall(
+                    call.call_id,
+                    call.name,
+                    call.arguments,
+                    call.title,
+                    asked=call.asked,
+                    approved=call.approved,
+                    started=call.started,
+                )
+            )
+            raise
         try:
             content = await dynamic_content(outcome.message.content)
         except ValueError as exc:
@@ -313,6 +414,17 @@ class ManagedToolInvoker(AuthorizedToolDispatcher):
                 "contentItems": [{"type": "inputText", "text": str(exc)}],
             }
         return {"contentItems": content, "success": outcome.result is not None}
+
+
+async def _never() -> NoReturn:
+    """Wait until the app-server is closed, which cancels every open request."""
+    while True:
+        await asyncio.Event().wait()
+
+
+def _identity(name: str, arguments: object) -> str:
+    """Return what makes two calls the same, exact to the type of every value."""
+    return json.dumps([name, arguments], sort_keys=True)
 
 
 def _explore_permits(name: str, args: Mapping[str, object]) -> bool:
@@ -337,6 +449,8 @@ class CodexToolPlan:
     fingerprint: str
     thread_dynamic: list[str]
     allowed: set[str]
+    #: Whether Codex offers its own ``update_plan`` (else ``todowrite``).
+    native_plan: bool = True
     dynamic_schemas: list[dict[str, Any]] = field(default_factory=list)
     native_groups: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     native_names: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -378,6 +492,15 @@ def _thread_dynamic(
     return thread_dynamic, fingerprint
 
 
+def _keeps_todo_tool(engine_state: Mapping[str, object], *, resumed: bool) -> bool:
+    """Return whether the thread was started with OpenCuria's todo tool."""
+    if not resumed:
+        return False
+    stored = engine_state.get("codex_dynamic_tools")
+    # Threads without a recorded tool set are older than ``update_plan`` here.
+    return not isinstance(stored, list) or TODO_TOOL in stored
+
+
 def _add_native_tool(
     plan: CodexToolPlan, tool: NativeRelayTool, spec: dict[str, Any]
 ) -> None:
@@ -405,6 +528,9 @@ def plan_tools(
     session_id: str,
 ) -> CodexToolPlan:
     """Split *schemas* into thread-bound dynamic tools and native MCP servers."""
+    native_plan = not _keeps_todo_tool(engine_state, resumed=resumed)
+    if native_plan:
+        schemas = [spec for spec in schemas if spec["name"] != TODO_TOOL]
     signatures = [
         {
             **spec,
@@ -434,6 +560,7 @@ def plan_tools(
             for name, tool in native.items()
             if name in thread_dynamic or tool is not None
         },
+        native_plan=native_plan,
     )
     for spec in schemas:
         tool = native[spec["name"]]

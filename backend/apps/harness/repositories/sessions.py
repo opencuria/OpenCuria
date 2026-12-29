@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any, NotRequired, TypedDict, Unpack
 
@@ -26,8 +26,10 @@ from apps.harness.models.sessions import (
     HarnessSessionStatus,
 )
 from apps.harness.permissions.models import PermissionRequest
-from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+from apps.harness.repositories.engine_turns import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
+from common.workspace_sharing import chat_recipient
+from common.write_fence import fenced_write, hold_write_fence
 
 
 @dataclass(frozen=True)
@@ -57,14 +59,10 @@ class ForkFields(TypedDict):
     model: NotRequired[str]
     #: Reasoning effort; absent: "".
     reasoning_effort: NotRequired[str]
-    #: Selected skills; absent or None: [].
-    skill_ids: NotRequired[list[str] | None]
     #: Engine id; absent or "": "native".
     harness_id: NotRequired[str]
     #: Creator; absent: None.
     created_by_id: NotRequired[int | None]
-    #: External engine transcript id; absent: "".
-    external_session_id: NotRequired[str]
     #: External engine state; absent or None: {}.
     engine_state: NotRequired[dict[str, Any] | None]
 
@@ -74,6 +72,8 @@ class SessionFields(ForkFields):
 
     #: Parent of a child session; absent: None (a root session).
     parent_id: NotRequired[uuid.UUID | None]
+    #: Id the caller chose; absent or None: a new one.
+    id: NotRequired[uuid.UUID | None]
 
 
 def _session_columns(fields: ForkFields) -> dict[str, object]:
@@ -86,10 +86,8 @@ def _session_columns(fields: ForkFields) -> dict[str, object]:
         "agent_name": fields.get("agent_name", "build"),
         "model": fields.get("model") or "",
         "reasoning_effort": fields.get("reasoning_effort") or "",
-        "skill_ids": list(fields.get("skill_ids") or []),
         "harness_id": (fields.get("harness_id") or "native").strip(),
         "created_by_id": fields.get("created_by_id"),
-        "external_session_id": (fields.get("external_session_id") or "").strip(),
         "engine_state": dict(fields.get("engine_state") or {}),
         "last_message_at": timezone.now(),
     }
@@ -101,11 +99,20 @@ class HarnessSessionRepository:
     model = HarnessSession
 
     @staticmethod
+    @fenced_write()
     def create(**fields: Unpack[SessionFields]) -> HarnessSession:
-        """Create a harness session bound to a workspace."""
-        return HarnessSession.objects.create(
-            **_session_columns(fields), parent_id=fields.get("parent_id")
+        """Create a harness session bound to a workspace.
+
+        Of two callers that chose the same id, the second gets the first's session.
+        """
+        session, _ = HarnessSession.objects.get_or_create(
+            id=fields.get("id") or uuid.uuid4(),
+            defaults={
+                **_session_columns(fields),
+                "parent_id": fields.get("parent_id"),
+            },
         )
+        return session
 
     @staticmethod
     def create_fork(**fields: Unpack[ForkFields]) -> HarnessSession:
@@ -186,13 +193,19 @@ class HarnessSessionRepository:
         return HarnessSession.objects.filter(id=session_id).first()
 
     @staticmethod
-    def workspace_owner_id(session_id: uuid.UUID) -> int | None:
-        """Return the owner of the session's workspace, if both exist."""
-        return (
+    def recipient_id(session_id: uuid.UUID) -> int | None:
+        """Return the member notified about the session (``chat_recipient``)."""
+        row = (
             HarnessSession.objects.filter(id=session_id)
-            .values_list("workspace__created_by_id", flat=True)
+            .values_list(
+                "created_by_id", "workspace__created_by_id", "workspace__sharing"
+            )
             .first()
         )
+        if row is None or row[1] is None:
+            return None
+        starter_id, owner_id, sharing = row
+        return chat_recipient(starter_id=starter_id, owner_id=owner_id, sharing=sharing)
 
     @staticmethod
     def get_depth(session_id: uuid.UUID) -> int:
@@ -257,6 +270,16 @@ class HarnessSessionRepository:
             seen.update(level)
             ids.extend(level)
         return ids
+
+    @staticmethod
+    def existing_ids(
+        workspace_id: uuid.UUID, session_ids: Collection[uuid.UUID]
+    ) -> set[uuid.UUID]:
+        """Return which of *session_ids* the workspace still has."""
+        chats = HarnessSession.objects.filter(
+            workspace_id=workspace_id, id__in=session_ids
+        )
+        return set(chats.values_list("id", flat=True))
 
     @staticmethod
     def list_by_ids(session_ids: list[uuid.UUID]) -> list[HarnessSession]:
@@ -340,17 +363,17 @@ class HarnessSessionRepository:
         )
 
     @staticmethod
-    def list_id_parent_for_workspaces(
-        workspace_ids: list[uuid.UUID],
-    ) -> list[tuple[uuid.UUID, uuid.UUID | None]]:
-        """Return ``(id, parent_id)`` for every session in *workspace_ids*."""
-        if not workspace_ids:
-            return []
-        return list(
-            HarnessSession.objects.filter(workspace_id__in=workspace_ids).values_list(
-                "id", "parent_id"
-            )
-        )
+    def with_ancestors(session_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+        """Return *session_ids* and every session above them (a query per level)."""
+        found = set(session_ids)
+        level = found
+        while level:
+            parents = HarnessSession.objects.filter(
+                id__in=level, parent__isnull=False
+            ).order_by()
+            level = set(parents.values_list("parent_id", flat=True)) - found
+            found |= level
+        return found
 
     @staticmethod
     def get_root_id(session: HarnessSession) -> uuid.UUID:
@@ -408,6 +431,7 @@ class HarnessSessionRepository:
         )
 
     @staticmethod
+    @fenced_write()
     def clear_summary(session_id: uuid.UUID) -> None:
         """Drop the status sentence once a new run of the session starts."""
         HarnessSession.objects.filter(id=session_id).exclude(summary="").update(
@@ -442,13 +466,6 @@ class HarnessSessionRepository:
         )
 
     @staticmethod
-    def set_skill_ids(session: HarnessSession, skill_ids: list[str]) -> HarnessSession:
-        """Persist selected skill IDs for subsequent runs."""
-        session.skill_ids = list(skill_ids or [])
-        session.save(update_fields=["skill_ids", "updated_at"])
-        return session
-
-    @staticmethod
     def commit_message_edit(
         session: HarnessSession,
         *,
@@ -458,6 +475,7 @@ class HarnessSessionRepository:
     ) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
         """Atomically replace an admitted edit's old timeline and run options."""
         with transaction.atomic():
+            hold_write_fence()
             scope = Q(message_id__in=suffix_ids) | Q(message_id__isnull=True)
             permissions = PermissionRequest.objects.filter(
                 scope, session_id=session.id, status="pending"
@@ -479,12 +497,11 @@ class HarnessSessionRepository:
                 "agent_name": session.agent_name,
                 "model": options.model,
                 "reasoning_effort": options.reasoning_effort,
-                "skill_ids": list(session.skill_ids or []),
                 "summary": "",
                 "updated_at": now,
             }
             if session.harness_id != "native":
-                HarnessEngineRepository.clear_transcript(session.id)
+                HarnessEngineRepository.drop_session_copies(session.id)
                 updates.update(
                     external_session_id="", engine_state=dict(options.engine_state)
                 )
@@ -498,6 +515,7 @@ class HarnessSessionRepository:
         session.delete()
 
     @staticmethod
+    @fenced_write()
     def mark_status(session: HarnessSession, status: str) -> HarnessSession:
         """Persist a session status change (busy|idle)."""
         session.status = status
@@ -516,6 +534,7 @@ class HarnessSessionRepository:
         return session
 
     @staticmethod
+    @fenced_write()
     def set_model(session: HarnessSession, model: str) -> HarnessSession:
         """Persist the session model override for subsequent runs."""
         session.model = (model or "").strip()
@@ -532,6 +551,7 @@ class HarnessSessionRepository:
         return session
 
     @staticmethod
+    @fenced_write()
     def add_usage(
         session: HarnessSession,
         *,
@@ -540,12 +560,17 @@ class HarnessSessionRepository:
         completion_tokens: int = 0,
         total_tokens: int = 0,
     ) -> HarnessSession:
-        """Accumulate cost/tokens counters on a session."""
+        """Accumulate cost/tokens counters on a session, or change nothing."""
+        counted = (session.tokens, session.cost)
         tokens = dict(session.tokens or {})
         tokens["prompt"] = int(tokens.get("prompt", 0)) + prompt_tokens
         tokens["completion"] = int(tokens.get("completion", 0)) + (completion_tokens)
         tokens["total"] = int(tokens.get("total", 0)) + total_tokens
         session.tokens = tokens
         session.cost = float(session.cost or 0.0) + float(cost or 0.0)
-        session.save(update_fields=["tokens", "cost", "updated_at"])
+        try:
+            session.save(update_fields=["tokens", "cost", "updated_at"])
+        except BaseException:
+            session.tokens, session.cost = counted
+            raise
         return session

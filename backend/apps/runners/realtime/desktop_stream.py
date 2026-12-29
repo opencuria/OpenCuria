@@ -214,7 +214,14 @@ async def _close_quietly(send: Send, code: int) -> None:
 async def _open_tunnel(
     scope: DesktopScope, send: Send, target: DesktopTarget, tunnel_id: str
 ) -> bool:
-    """Ask the runner to open the tunnel and accept the browser's WebSocket."""
+    """Ask the runner to open the tunnel and accept the browser's WebSocket.
+
+    A runner of another API process would send its frames there: the browser is
+    closed like after a lost runner connection and connects again.
+    """
+    if not realtime.holds_runner(target.runner_sid):
+        await send({"type": "websocket.close", "code": 1011})
+        return False
     # Negotiate the subprotocol: KasmVNC uses "binary".
     subprotocols = scope.get("subprotocols", [])
     request: runner_events.DesktopProxyWsOpen = {
@@ -403,14 +410,19 @@ class _ProxyLoop:
                 return
 
     async def upstream_to_client(self) -> None:
-        """Forward messages from KasmVNC to the browser."""
-        while True:
-            event = _client_event(await self.tunnel.queue.get())
-            if event["type"] == "websocket.close":
-                await self.close_runner_tunnel()
+        """Forward messages from KasmVNC to the browser until one side ends.
+
+        By ASGI an OSError says that the browser has left, which happens with
+        every reload and at the end of the server: no failure of the tunnel.
+        """
+        with contextlib.suppress(OSError):
+            while True:
+                event = _client_event(await self.tunnel.queue.get())
+                if event["type"] == "websocket.close":
+                    await self.close_runner_tunnel()
+                    await self.send(event)
+                    return
                 await self.send(event)
-                return
-            await self.send(event)
 
     async def monitor_workspace(self, workspace_id: str) -> None:
         """Retire an idle tunnel promptly when Capture acquires the workspace."""

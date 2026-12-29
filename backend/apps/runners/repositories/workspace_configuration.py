@@ -10,11 +10,13 @@ from typing import TYPE_CHECKING
 
 from django.db import transaction
 from django.db.models import prefetch_related_objects
+from django.utils import timezone
 
 from apps.runners.models.images import ImageInstance
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.locking import lock_runner
 from common.exceptions import NotFoundError
+from common.user_labels import owner_label
 
 from .image_generations import ImageGenerationRepository
 from .processes import WorkspaceProcessRepository
@@ -80,11 +82,14 @@ class WorkspaceConfigurationRepository:
 class WorkspaceReadRelations:
     """Runner facts and image records needed by the workspace read service."""
 
-    runner_status: str | None
+    #: Also while the runner is only away for a moment, as between two versions.
+    runner_online: bool
     auto_stop_timeout_minutes: int | None
     base_image: ImageInstance | None
     pending_base_image: ImageInstance | None
     base_image_definition_name: str | None
+    #: Display name of the owner, never an email (``common.user_labels``).
+    owner_label: str = ""
 
 
 class WorkspaceReadRepository:
@@ -97,7 +102,9 @@ class WorkspaceReadRepository:
         """Preload the read relations of *workspaces* in a bounded number of queries."""
         prefetch_related_objects(
             workspaces,
-            "runner__organization",
+            "runner",
+            "organization",
+            "created_by",
             "base_image_instance__origin_definition",
             "pending_base_image_instance",
         )
@@ -112,11 +119,11 @@ class WorkspaceReadRepository:
     ) -> WorkspaceReadRelations:
         """Read the runner, organization and image facts of *workspace*."""
         runner = getattr(workspace, "runner", None)
-        organization = getattr(runner, "organization", None)
+        organization = getattr(workspace, "organization", None)
         base_image = getattr(workspace, "base_image_instance", None)
         definition = getattr(base_image, "origin_definition", None)
         return WorkspaceReadRelations(
-            runner_status=runner.status if runner is not None else None,
+            runner_online=runner is not None and runner.takes_work(now=timezone.now()),
             auto_stop_timeout_minutes=(
                 organization.workspace_auto_stop_timeout_minutes
                 if organization is not None
@@ -129,4 +136,5 @@ class WorkspaceReadRepository:
                 else None
             ),
             base_image_definition_name=getattr(definition, "name", None),
+            owner_label=owner_label(getattr(workspace, "created_by", None)),
         )

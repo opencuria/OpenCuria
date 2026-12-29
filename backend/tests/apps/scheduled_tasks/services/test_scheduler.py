@@ -1,199 +1,385 @@
+"""Waiting for the lease, working while it is held and letting it go."""
+
+from __future__ import annotations
+
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from structlog.testing import capture_logs
 from typing_extensions import override
 
+from apps.harness.execution import recovery_worker
+from apps.harness.execution.recovery_worker import HarnessRecoveryWorker
+from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.scheduled_tasks.models import ScheduledTaskRun
+from apps.scheduled_tasks.services import scheduler as scheduler_module
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
-from apps.scheduled_tasks.services.scheduler import ScheduledTaskScheduler
+from apps.scheduled_tasks.services.messages import ScheduledMessageDispatcher
+from apps.scheduled_tasks.services.scheduler import (
+    MAX_LAUNCHES,
+    ScheduledTaskScheduler,
+    SchedulerTiming,
+)
+from tests.apps.harness.support.helpers import poll_until
 from tests.apps.scheduled_tasks.launch_fixtures import StoreStub, make_task
 
+FAST = SchedulerTiming(dispatch=0.005, lease_retry=0.005, lease_renew=0.005)
+DUE = datetime(2025, 1, 1, 9, tzinfo=UTC)
 
-class FakeRepository(StoreStub):
-    @override
-    def due(self, now):
-        return []
 
-    @override
-    def create_manual_run(self, task, scheduled_for):
-        return ScheduledTaskRun(
-            scheduled_task=task,
-            scheduled_for=scheduled_for,
-            status=ScheduledTaskRun.Status.CLAIMED,
+async def _at_once() -> None:
+    """Release without a delay."""
+
+
+class LeaseTable:
+    """What the database knows about the one lease."""
+
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+        self.free = True
+        #: What a held lease answers to its renewal.
+        self.renewal: Callable[[], bool] = lambda: True
+        self.before_release: Callable[[], Awaitable[None]] = _at_once
+
+
+class FakeLease:
+    """One attempt to hold the lease."""
+
+    def __init__(self, table: LeaseTable) -> None:
+        self.table = table
+        self.held = False
+
+    async def acquire(self) -> bool:
+        self.held, self.table.free = self.table.free, False
+        if self.held:
+            self.table.events.append("acquire")
+        return self.held
+
+    async def renew(self) -> bool:
+        return self.table.renewal()
+
+    async def release(self) -> None:
+        await self.table.before_release()
+        if self.held:
+            self.held, self.table.free = False, True
+            self.table.events.append("release")
+
+
+class Repair:
+    """The repair of lost runs; notes its start and stop."""
+
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    async def start(self) -> None:
+        self.events.append("repair")
+
+    async def stop(self) -> None:
+        self.events.append("rest")
+
+
+class World:
+    """One scheduler with recorded collaborators."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.events: list[str] = []
+        self.leases = LeaseTable(self.events)
+        self.fail_recovery = False
+        self.launcher = Launcher(self)
+        self.messages = Messages(self.launcher)
+        monkeypatch.setattr(
+            scheduler_module, "ScheduledTaskLease", lambda: FakeLease(self.leases)
+        )
+        self.scheduler = ScheduledTaskScheduler(
+            launcher=self.launcher,
+            timing=FAST,
+            repair=Repair(self.events),
+            lost_launches=self,
+            messages=self.messages,
         )
 
+    def recover_lost_launches(self) -> int:
+        """Note the look for launches of workers that are gone."""
+        self.events.append("recover")
+        if self.fail_recovery:
+            raise RuntimeError("the database is away")
+        return 0
+
+    async def seen(self, *expected: str) -> None:
+        """Wait until the last events are *expected*."""
+        await poll_until(lambda: tuple(self.events[-len(expected) :]) == expected)
+
+
+class Launcher(ScheduledRunLauncher):
+    """A launcher with a script of due occurrences and a gate on launches."""
+
+    def __init__(self, world: World) -> None:
+        super().__init__(repository=StoreStub())
+        self.world = world
+        self.due = 0
+        self.gate = asyncio.Event()
+        self.launched = 0
+        self.cancelled = 0
+
     @override
-    def update_run(self, run, **fields):
-        return run
-
-
-class StartupSkipping(ScheduledRunLauncher):
-    """A launcher whose startup skip only reports itself."""
-
-    def __init__(self, on_skip: Callable[[], None]) -> None:
-        super().__init__(repository=FakeRepository())
-        self.on_skip = on_skip
+    async def reconcile_runs(self) -> None:
+        self.world.events.append("reconcile")
 
     @override
-    async def skip_due_on_startup(self, *, now: datetime | None = None) -> None:
-        self.on_skip()
+    async def dispatch_due(
+        self,
+        *,
+        now: datetime | None = None,
+        on_claim: Any = None,
+        limit: int | None = None,
+    ) -> None:
+        self.world.events.append("dispatch")
+        claims = min(self.due, limit if limit is not None else self.due)
+        self.due -= claims
+        for _ in range(claims):
+            task = make_task(next_run_at=DUE)
+            on_claim(task, DUE, ScheduledTaskRun(scheduled_task=task))
 
-
-@pytest.mark.asyncio
-async def test_scheduler_fails_duplicate_start_before_recovery(monkeypatch):
-    events = []
-
-    class FakeLease:
-        async def acquire(self):
-            events.append("acquire")
-            return False
-
-        async def release(self):
-            events.append("release")
-
-    monkeypatch.setattr(
-        "apps.scheduled_tasks.services.scheduler.ScheduledTaskLease", FakeLease
-    )
-    scheduler = ScheduledTaskScheduler(
-        launcher=ScheduledRunLauncher(repository=FakeRepository())
-    )
-    with pytest.raises(RuntimeError, match="Another backend process"):
-        await scheduler.start()
-    assert events == ["acquire", "release"]
-    assert scheduler._task is None
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("recovery_fails", [False, True])
-async def test_scheduler_recovers_under_lease_before_dispatch(
-    monkeypatch, recovery_fails
-):
-    events = []
-
-    class FakeLease:
-        async def acquire(self):
-            events.append("acquire")
-            return True
-
-        async def release(self):
-            events.append("release")
-
-    class FakeRecovery:
-        def recover_backend_restart(self):
-            events.append("recover")
-            if recovery_fails:
-                raise RuntimeError("recovery failed")
-            return 0
-
-    monkeypatch.setattr(
-        "apps.scheduled_tasks.services.scheduler.ScheduledTaskLease", FakeLease
-    )
-    service = StartupSkipping(lambda: events.append("skip_due"))
-    scheduler = ScheduledTaskScheduler(launcher=service, recovery=FakeRecovery())
-    if recovery_fails:
-        with pytest.raises(RuntimeError, match="recovery failed"):
-            await scheduler.start()
-        assert events == ["acquire", "recover", "release"]
-    else:
-        await scheduler.start()
+    @override
+    async def dispatch_claimed(
+        self, task: Any, scheduled_for: datetime, *, ledger: Any = None
+    ) -> None:
+        self.launched += 1
         try:
-            assert events == ["acquire", "recover", "skip_due"]
-            assert scheduler._task is not None
+            await self.gate.wait()
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
+
+
+class Messages(ScheduledMessageDispatcher):
+    """Chat messages that are due once."""
+
+    def __init__(self, launcher: ScheduledRunLauncher) -> None:
+        super().__init__(launcher)
+        self.due: list[HarnessScheduledMessage] = []
+        self.delivered: list[HarnessScheduledMessage] = []
+
+    @override
+    async def dispatch_due(self, *, now: Any = None, on_claim: Any = None) -> None:
+        due, self.due = self.due, []
+        for message in due:
+            on_claim(message)
+
+    @override
+    async def deliver(
+        self, message: HarnessScheduledMessage, *, now: datetime | None = None
+    ) -> None:
+        self.delivered.append(message)
+
+
+@pytest.fixture
+async def world(monkeypatch):
+    world = World(monkeypatch)
+    yield world
+    world.launcher.gate.set()
+    await world.scheduler.stop()
+
+
+async def test_the_scheduler_waits_until_the_lease_is_free(world):
+    """The previous worker may still hold it; that is no error."""
+    world.leases.free = False
+    await world.scheduler.start()
+    await world.scheduler.start()
+    await asyncio.sleep(0.03)
+    assert world.events == []
+    world.leases.free = True
+    await poll_until(lambda: "dispatch" in world.events)
+    # What lost workers left behind is repaired before anything new starts.
+    assert world.events[:5] == ["acquire", "repair", "recover", "reconcile", "dispatch"]
+
+
+async def test_draining_frees_the_lease_and_keeps_its_launches(world):
+    world.launcher.due = 1
+    await world.scheduler.start()
+    await poll_until(lambda: world.launcher.launched == 1)
+    await world.scheduler.drain()
+    assert world.events[-2:] == ["rest", "release"]
+    assert world.scheduler.busy
+    assert world.launcher.cancelled == 0
+    world.launcher.gate.set()
+    await poll_until(lambda: not world.scheduler.busy)
+
+
+async def test_the_launches_of_a_drained_scheduler_can_be_waited_for(world):
+    world.launcher.due = 2
+    await world.scheduler.start()
+    await poll_until(lambda: world.launcher.launched == 2)
+    await world.scheduler.drain()
+    waiting = asyncio.create_task(world.scheduler.finish_launches())
+    done, _ = await asyncio.wait({waiting}, timeout=0.02)
+    assert not done
+    world.launcher.gate.set()
+    await asyncio.wait_for(waiting, 1)
+    assert not world.scheduler.busy
+    assert world.launcher.cancelled == 0
+
+
+async def test_a_drained_scheduler_starts_again(world):
+    """The installer went back to this worker."""
+    await world.scheduler.start()
+    await world.seen("dispatch")
+    await world.scheduler.drain()
+    await world.scheduler.start()
+    await poll_until(lambda: world.events.count("acquire") == 2)
+
+
+async def test_stopping_interrupts_the_launches(world):
+    world.launcher.due = 2
+    await world.scheduler.start()
+    await poll_until(lambda: world.launcher.launched == 2)
+    await world.scheduler.stop()
+    assert world.launcher.cancelled == 2
+    assert not world.scheduler.busy
+    assert world.leases.free
+    await world.scheduler.stop()
+
+
+@pytest.mark.parametrize("failure", [False, True])
+async def test_a_lost_lease_ends_the_work_until_it_is_held_again(world, failure):
+    await world.scheduler.start()
+    await poll_until(lambda: "dispatch" in world.events)
+
+    def lost() -> bool:
+        world.leases.renewal = lambda: True
+        if failure:
+            raise ConnectionError("the database is away")
+        return False
+
+    with capture_logs() as logs:
+        world.leases.renewal = lost
+        await poll_until(lambda: world.events.count("acquire") == 2)
+    assert "scheduled_task_lease_lost" in [log["event"] for log in logs]
+    lost_at = world.events.index("release")
+    assert world.events[lost_at - 1] == "rest"
+    assert world.events[lost_at + 1 : lost_at + 3] == ["acquire", "repair"]
+
+
+async def test_cancelling_a_release_does_not_leave_the_lease_held(world):
+    """A stopping process ends its lease although it is in a hurry."""
+    releasing, finish = asyncio.Event(), asyncio.Event()
+
+    async def slowly() -> None:
+        releasing.set()
+        await finish.wait()
+
+    world.leases.before_release = slowly
+    await world.scheduler.start()
+    await poll_until(lambda: "dispatch" in world.events)
+    drain = asyncio.create_task(world.scheduler.drain())
+    await asyncio.wait_for(releasing.wait(), 1)
+    drain.cancel()
+    await asyncio.sleep(0)
+    finish.set()
+    await poll_until(lambda: world.leases.free)
+
+
+async def test_a_scheduler_that_waits_for_the_lease_can_always_be_stopped(world):
+    """It gives a lease back it did not get: a stop in between is not forgotten."""
+    releasing, finish = asyncio.Event(), asyncio.Event()
+
+    async def slowly() -> None:
+        releasing.set()
+        await finish.wait()
+
+    world.leases.free = False
+    world.leases.before_release = slowly
+    await world.scheduler.start()
+    await asyncio.wait_for(releasing.wait(), 1)
+    drain = asyncio.create_task(world.scheduler.drain())
+    await asyncio.sleep(0.01)
+    finish.set()
+    ended, _ = await asyncio.wait({drain}, timeout=0.5)
+    assert ended
+    world.leases.free = True
+    await asyncio.sleep(0.03)
+    assert world.events == []
+
+
+async def _drain_during(world: World, ending: asyncio.Event, end: asyncio.Event):
+    """Lose the lease and drain the scheduler while *ending* its work takes time."""
+    world.leases.renewal = lambda: False
+    await asyncio.wait_for(ending.wait(), 1)
+    drain = asyncio.create_task(world.scheduler.drain())
+    done, _ = await asyncio.wait({drain}, timeout=0.02)
+    assert not done
+    assert not world.leases.free  # Nobody else may repair yet.
+    end.set()
+    done, _ = await asyncio.wait({drain}, timeout=1)
+    assert done
+    assert world.leases.free
+
+
+async def test_a_scheduler_that_ends_its_repair_can_be_stopped(world, monkeypatch):
+    """A worker that lost its lease because it stood still is replaced, too."""
+    ending, end = asyncio.Event(), asyncio.Event()
+
+    async def repair(*, sweep: bool) -> None:
+        del sweep
+        world.events.append("repair")
+        try:
+            await asyncio.Event().wait()
         finally:
-            await scheduler.stop()
-        assert events == ["acquire", "recover", "skip_due", "release"]
-    assert scheduler._lease is None
-    assert scheduler._task is None
+            ending.set()
+            await end.wait()
+
+    monkeypatch.setattr(recovery_worker, "FIRST_PASS_SECONDS", 0.01)
+    worker = HarnessRecoveryWorker(AsyncMock(), Mock())
+    monkeypatch.setattr(worker, "repair", repair)
+    world.scheduler.repair = worker
+    await world.scheduler.start()
+    await world.seen("dispatch")
+    await _drain_during(world, ending, end)
+    await asyncio.sleep(0.03)
+    assert world.events.count("acquire") == 1
 
 
-@pytest.mark.asyncio
-async def test_scheduler_does_not_dispatch_until_harness_repair_finishes(monkeypatch):
-    events = []
+async def test_a_scheduler_that_ends_its_dispatch_ends_its_repair_too(world):
+    ending, end = asyncio.Event(), asyncio.Event()
 
-    class FakeLease:
-        async def acquire(self):
-            events.append("acquire")
-            return True
+    async def reconcile() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ending.set()
+            await end.wait()
 
-        async def release(self):
-            events.append("release")
-
-    class FakeRecovery:
-        def recover_backend_restart(self):
-            events.append("schedule_recovery")
-            return 0
-
-    async def repair():
-        events.append("harness_recovery")
-        # Give dispatch every opportunity to run during database recovery.
-        await asyncio.sleep(0)
-        assert scheduler._task is None
-        assert scheduler._lease is not None
-
-    async def dispatch():
-        events.append("dispatch")
-
-    monkeypatch.setattr(
-        "apps.scheduled_tasks.services.scheduler.ScheduledTaskLease", FakeLease
-    )
-    service = StartupSkipping(lambda: None)
-    scheduler = ScheduledTaskScheduler(launcher=service, recovery=FakeRecovery())
-    scheduler._run = dispatch
-    await scheduler.start(before_dispatch=repair)
-    try:
-        await asyncio.sleep(0)
-        assert events == [
-            "acquire",
-            "schedule_recovery",
-            "harness_recovery",
-            "dispatch",
-        ]
-    finally:
-        await scheduler.stop()
+    world.launcher.reconcile_runs = reconcile
+    await world.scheduler.start()
+    await world.seen("recover")
+    await _drain_during(world, ending, end)
+    assert world.events[-2:] == ["rest", "release"]
 
 
-@pytest.mark.asyncio
-async def test_scheduler_launches_due_work_supervised_without_waiting(monkeypatch):
-    due = datetime(2025, 1, 1, 9, tzinfo=UTC)
-    task = make_task(next_run_at=due)
+async def test_a_failing_iteration_does_not_end_the_scheduler(world):
+    world.fail_recovery = True
+    message = HarnessScheduledMessage()
+    with capture_logs() as logs:
+        await world.scheduler.start()
+        await poll_until(lambda: world.events.count("recover") >= 2)
+        assert "dispatch" not in world.events
+        # Chat messages do not wait for the tasks.
+        world.messages.due = [message]
+        await poll_until(lambda: world.messages.delivered == [message])
+        world.fail_recovery = False
+        await poll_until(lambda: "dispatch" in world.events)
+    assert "scheduled_task_scheduler_iteration_failed" in [log["event"] for log in logs]
 
-    class DueTask(FakeRepository):
-        @override
-        def due(self, now):
-            return [task]
 
-        @override
-        def claim(self, task, *, scheduled_for, next_run_at):
-            return ScheduledTaskRun(
-                status=ScheduledTaskRun.Status.CLAIMED,
-                scheduled_for=scheduled_for,
-                scheduled_task=task,
-            )
-
-        @override
-        def runs_for_occurrence(self, task_id, scheduled_for):
-            return None
-
-    repo = DueTask()
-    service = ScheduledRunLauncher(repository=repo)
-    started = asyncio.Event()
-    gate = asyncio.Event()
-
-    async def slow_dispatch(task, scheduled_for, *, ledger=None):
-        started.set()
-        await gate.wait()
-
-    service.dispatch_claimed = slow_dispatch
-    scheduler = ScheduledTaskScheduler(launcher=service, interval=0.01)
-    scheduler._supervise_launch = lambda task, scheduled_for, ledger: (
-        scheduler._launch_tasks.add(
-            asyncio.create_task(slow_dispatch(task, scheduled_for, ledger=ledger))
-        )
-    )
-    await service.dispatch_due(now=due, on_claim=scheduler._supervise_launch)
-    await asyncio.wait_for(started.wait(), timeout=1)
-    assert scheduler._launch_tasks
-    gate.set()
-    await asyncio.gather(*scheduler._launch_tasks)
+async def test_launches_beyond_the_capacity_wait_for_their_turn(world):
+    """Much is due at once after the work was paused for an update."""
+    world.launcher.due = MAX_LAUNCHES + 1
+    await world.scheduler.start()
+    await poll_until(lambda: world.events.count("dispatch") >= 3)
+    assert (world.launcher.launched, world.launcher.due) == (MAX_LAUNCHES, 1)
+    world.launcher.gate.set()
+    await poll_until(lambda: world.launcher.launched == MAX_LAUNCHES + 1)

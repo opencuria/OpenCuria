@@ -25,6 +25,7 @@ def test_the_registry_holds_every_standard_tool_once_in_order() -> None:
         "process_stop",
         "process_restart",
         "process_delete",
+        "preview_show",
     ]
 
 

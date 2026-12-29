@@ -13,8 +13,11 @@ const harness = reactive({
 vi.mock('@/stores/harness', () => ({ useHarnessStore: () => harness }))
 
 function setup(canPrompt = true) {
-  const restore = vi.fn()
-  return { restore, actions: useChatQueueActions({ canPrompt: () => canPrompt, restore }) }
+  const focusComposer = vi.fn()
+  return {
+    focusComposer,
+    actions: useChatQueueActions({ canPrompt: () => canPrompt, focusComposer }),
+  }
 }
 
 beforeEach(() => {
@@ -23,29 +26,30 @@ beforeEach(() => {
 })
 
 describe('useChatQueueActions', () => {
-  it('puts a withdrawn steer back into the composer', async () => {
-    harness.withdrawSteer.mockResolvedValue('Also fix lint')
-    const { actions, restore } = setup()
-    await actions.withdrawSteer('steer-1')
-    expect(harness.withdrawSteer).toHaveBeenCalledWith('s1', 'steer-1')
-    expect(restore).toHaveBeenCalledWith('Also fix lint', { append: true, focus: true })
+  it.each([
+    ['steer', 'withdrawSteer', 'withdrawSteer'],
+    ['scheduled message', 'withdrawScheduled', 'withdrawScheduledMessage'],
+  ] as const)('goes on in the composer after withdrawing a %s', async (_name, action, request) => {
+    harness[request].mockResolvedValueOnce(true)
+    const { actions, focusComposer } = setup()
+    await actions[action]('m1')
+    expect(harness[request]).toHaveBeenCalledWith('s1', 'm1')
+    expect(focusComposer).toHaveBeenCalledTimes(1)
+
+    // It was sent meanwhile, or the server did not let it go.
+    harness[request].mockResolvedValueOnce(false)
+    await actions[action]('m1')
+    expect(focusComposer).toHaveBeenCalledTimes(1)
   })
 
-  it('restores a withdrawn scheduled message with its skills', async () => {
-    harness.withdrawScheduledMessage.mockResolvedValue({ content: 'Later', skillIds: ['k'] })
-    const { actions, restore } = setup()
-    await actions.withdrawScheduled('m1')
-    expect(restore).toHaveBeenCalledWith('Later', { append: true, focus: true, skillIds: ['k'] })
-  })
-
-  it('drops restored text when the user moved to another chat meanwhile', async () => {
+  it('leaves the composer alone when the user moved to another chat meanwhile', async () => {
     harness.withdrawSteer.mockImplementation(() => {
       harness.activeSessionId = 's2'
-      return Promise.resolve('text')
+      return Promise.resolve(true)
     })
-    const { actions, restore } = setup()
+    const { actions, focusComposer } = setup()
     await actions.withdrawSteer('steer-1')
-    expect(restore).not.toHaveBeenCalled()
+    expect(focusComposer).not.toHaveBeenCalled()
   })
 
   it('sends and reschedules scheduled messages of the open chat', async () => {

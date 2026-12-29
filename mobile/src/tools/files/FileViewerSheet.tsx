@@ -26,7 +26,7 @@ import type {
 } from "@opencuria/chat-core/visualRecorder";
 import { ChatMarkdown } from "../../components/ChatMarkdown";
 import type { ChatMediaResolver } from "../../components/useWorkspaceMedia";
-import { errorMessage } from "../../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 import { Button } from "../../ui/controls";
 import type { NativeMenuAction } from "../../ui/NativeMenu";
 import { useTheme } from "../../ui/theme";

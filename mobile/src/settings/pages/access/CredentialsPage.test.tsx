@@ -16,7 +16,7 @@ jest.mock("react-native-safe-area-context", () => ({
 }));
 
 describe("credentials", () => {
-  it("lists credentials with their OAuth state", async () => {
+  it("lists credentials with their OAuth state or website login", async () => {
     const { navigation } = renderSettingsPage(<CredentialsPage />, {
       client: mockClient({
         credentials: {
@@ -30,11 +30,24 @@ describe("credentials", () => {
                 service_name: "Notion",
                 oauth_reconnect_required: true,
               }),
+              testCredential({
+                id: "cred-3",
+                name: "GitHub login",
+                credential_type: "website_login",
+                service_name: "Website Login",
+                username: "alice",
+                allowed_origins: ["https://github.com"],
+              }),
             ]),
           ),
         },
       }),
     });
+    expect(
+      await screen.findByRole("button", {
+        name: "GitHub login, alice · github.com · Personal",
+      }),
+    ).toBeTruthy();
     fireEvent.press(
       await screen.findByRole("button", {
         name: "Notion, Notion · Personal · OAuth · Reconnect required",

@@ -4,8 +4,10 @@
  * authoritative for admission; these rules only decide what clients offer.
  */
 
+import { type WorkspaceAccessInput, workspaceAllows } from "./workspaceAccess";
+
 /** Minimal workspace fields the lifecycle rules read. */
-export interface WorkspaceLifecycleInput {
+export interface WorkspaceLifecycleInput extends WorkspaceAccessInput {
   status: string;
   runner_online: boolean;
   active_operation?: string | null;
@@ -75,26 +77,33 @@ interface ActionContext {
   stopped: boolean;
   /** Running, stopped or failed. */
   editable: boolean;
+  /** The owner, or a member it is shared with for management. */
+  manages: boolean;
 }
 
 const ACTION_RULES: Record<
   keyof WorkspaceActionAvailability,
   (context: ActionContext) => boolean
 > = {
-  start: (c) => c.reachable && c.stopped,
-  stop: (c) => c.reachable && c.running,
-  edit: (c) => c.reachable && c.editable,
+  start: (c) => c.manages && c.reachable && c.stopped,
+  stop: (c) => c.manages && c.reachable && c.running,
+  edit: (c) => c.manages && c.reachable && c.editable,
+  // Captured images belong to the workspace owner.
   capture: (c) =>
+    workspaceAllows(c.workspace, "owner") &&
     c.reachable &&
     (c.running || (c.stopped && !c.workspace.credentials_present)),
   reset: (c) =>
+    c.manages &&
     c.reachable &&
     c.editable &&
     (Boolean(c.workspace.base_image) ||
       Boolean(c.workspace.pending_base_image)),
   // Removal can be durably queued while the runner is offline.
   remove: (c) =>
-    c.idle && (c.editable || c.workspace.status === "delete_failed"),
+    c.manages &&
+    c.idle &&
+    (c.editable || c.workspace.status === "delete_failed"),
 };
 
 /** Shared list/detail controls; the server remains authoritative for admission. */
@@ -112,6 +121,7 @@ export function getWorkspaceActionAvailability(
     running,
     stopped,
     editable: running || stopped || workspace.status === "failed",
+    manages: workspaceAllows(workspace, "manage"),
   };
   return {
     start: ACTION_RULES.start(context),

@@ -43,7 +43,7 @@ function expandSidebar(): void {
     <SidebarMenuItem>
       <DropdownMenu v-if="showSwitcher && !isCollapsed">
         <DropdownMenuTrigger as-child>
-          <SidebarMenuButton size="lg" tooltip="Organisation wechseln">
+          <SidebarMenuButton size="lg" tooltip="Switch organization">
             <OpenCuriaLogo icon-only alt="OpenCuria" class="size-8!" @click="expandSidebar" />
             <span class="truncate font-semibold">OpenCuria</span>
             <ChevronsUpDown class="ml-auto size-4 shrink-0" />
@@ -67,7 +67,7 @@ function expandSidebar(): void {
           <DropdownMenuItem as-child>
             <RouterLink to="/create-organization" class="flex items-center gap-2">
               <Plus class="size-4" />
-              Neue Organisation
+              New organization
             </RouterLink>
           </DropdownMenuItem>
         </DropdownMenuContent>

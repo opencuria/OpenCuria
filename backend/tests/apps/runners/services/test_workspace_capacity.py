@@ -34,7 +34,7 @@ from apps.runners.services.workspace_configuration import (
     WorkspaceSelection,
 )
 from common.exceptions import ConflictError
-from tests.apps.runners.factories import create_image, create_workspace
+from tests.apps.runners.factories import create_image, create_workspace, owner_of
 from tests.apps.runners.support.workflows import has_busy_agent
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -50,6 +50,7 @@ def create(runner, user, **resources):
         NewWorkspace(
             workspace_id=workspace_id,
             runner=runner,
+            organization_id=owner_of(runner).id,
             name="Capacity admission",
             created_by=user,
             base_image_instance=create_image(runner, user),
@@ -72,7 +73,7 @@ def limit_to_one(runner, *dimensions: str) -> None:
 
 
 def race(left, right):
-    """Use independent real DB transactions on SQLite and PostgreSQL."""
+    """Use independent real DB transactions."""
     barrier = Barrier(2)
 
     def attempt(action):

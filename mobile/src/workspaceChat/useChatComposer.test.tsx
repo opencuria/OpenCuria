@@ -1,18 +1,8 @@
-import { act, renderHook } from "@testing-library/react-native";
-import {
-  buildHarnessSession,
-  buildScheduledMessage,
-} from "@opencuria/chat-core/harness.fixtures";
-import type {
-  HarnessMessage,
-  HarnessSteer,
-} from "@opencuria/chat-core/harness";
+import { act } from "@testing-library/react-native";
 import { filterMentionCandidates } from "@opencuria/chat-core/harnessMentions";
-import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
-import {
-  EMPTY_CHAT,
-  type ChatControllerSnapshot,
-} from "../state/chat/chatSnapshot";
+import { ApiRequestError } from "@opencuria/client/api";
+import { ConnectionError } from "@opencuria/client/connection";
+import { MessageWaits } from "../state/messageOutbox";
 import { showToast } from "../ui/toast";
 import { ChatNavigator } from "./chatNavigator";
 import {
@@ -21,193 +11,186 @@ import {
   sendSubmission,
   submitPromptEdit,
 } from "./composerSubmit";
-import { useChatComposer, type ComposerInput } from "./useChatComposer";
+import {
+  client,
+  composer,
+  found,
+  open,
+  prompt,
+  type FindResult,
+} from "./useChatComposer.fixtures";
 
 // Submitting itself is composerSubmit's (composerSubmit.test.ts); this hook
 // decides what is submitted, when, and what the composer shows meanwhile.
 jest.mock("./composerSubmit", () => ({
   sendSubmission: jest.fn(() => Promise.resolve()),
   scheduleSubmission: jest.fn(() => Promise.resolve()),
-  submitPromptEdit: jest.fn((_context: unknown, target: unknown) =>
-    Promise.resolve(target),
-  ),
+  submitPromptEdit: jest.fn(() => Promise.resolve()),
   finishPromptEdit: jest.fn(() => Promise.resolve()),
 }));
 jest.mock("../ui/toast", () => ({ showToast: jest.fn() }));
 
 const submission = { text: "hello", skillIds: [], attachments: [] };
-
-function controller() {
-  return {
-    getSnapshot: jest.fn(() => EMPTY_CHAT),
-    previewPrompt: jest.fn(() => jest.fn()),
-    steer: jest.fn(() => Promise.resolve()),
-    send: jest.fn(() => Promise.resolve(buildHarnessSession())),
-    edit: jest.fn(() => Promise.resolve(buildHarnessSession())),
-    schedule: jest.fn(() => Promise.resolve(buildScheduledMessage())),
-    withdrawSteer: jest.fn(() => Promise.resolve<string | null>("queued text")),
-    sendScheduledNow: jest.fn(() => Promise.resolve()),
-    reschedule: jest.fn(() => Promise.resolve()),
-    withdrawScheduled: jest.fn(() =>
-      Promise.resolve(
-        buildScheduledMessage({ content: "later", skill_ids: ["s2"] }),
-      ),
-    ),
-    dismissNotice: jest.fn(() => Promise.resolve()),
-  };
-}
-
-type FindResult = Awaited<
-  ReturnType<NonNullable<ComposerInput["client"]>["files"]["findFiles"]>
->;
-
-/** A file search answer for workspace w1. */
-function found(paths: string[], error?: string): FindResult {
-  return {
-    workspace_id: "w1",
-    request_id: "r1",
-    query: "",
-    paths,
-    truncated: false,
-    ...(error ? { error } : {}),
-  };
-}
-
-function client(
-  findFiles = jest.fn<Promise<FindResult>, [string, string]>(() =>
-    Promise.resolve(found(["/workspace/src/app.ts", "/tmp/app.log"])),
-  ),
-) {
-  return {
-    files: { createUpload: jest.fn(), forget: jest.fn(), findFiles },
-    harness: { saveRecentModel: jest.fn() },
-    scheduledTasks: { create: jest.fn() },
-  };
-}
-
-function chat(
-  change: Partial<ChatControllerSnapshot> = {},
-): ChatControllerSnapshot {
-  return { ...EMPTY_CHAT, activeSessionId: "s1", ...change };
-}
-
-/** The composer of a chat, with its draft and skills kept in plain state. */
-function composer(change: Partial<ComposerInput> = {}) {
-  const navigator = new ChatNavigator();
-  navigator.request({ workspaceId: "w1" });
-  const state = { draft: "", skills: [] as string[] };
-  const input: ComposerInput = {
-    client: client(),
-    controller: controller(),
-    chat: chat(),
-    offline: false,
-    workspace: buildWorkspace({ id: "w1" }),
-    navigationReady: true,
-    ready: true,
-    activeIsSubtask: false,
-    chatUnavailable: false,
-    harness: "native",
-    mode: "build",
-    model: "smart",
-    effort: "",
-    draft: "",
-    setDraft: jest.fn((update: string | ((current: string) => string)) => {
-      state.draft = typeof update === "function" ? update(state.draft) : update;
-    }),
-    followDraft: jest.fn(() => jest.fn()),
-    setAttachments: jest.fn(),
-    setMode: jest.fn(),
-    navigator,
-    loadOverview: jest.fn(() => Promise.resolve()),
-    setError: jest.fn(),
-    onScheduledTask: jest.fn(),
-    setSkillIds: jest.fn((update) => {
-      state.skills =
-        typeof update === "function" ? update(state.skills) : update;
-    }),
-    ...change,
-  };
-  const hook = renderHook((props: ComposerInput) => useChatComposer(props), {
-    initialProps: input,
-  });
-  return {
-    hook,
-    input,
-    state,
-    rerender: (next: Partial<ComposerInput>) => {
-      hook.rerender({ ...input, ...next });
-    },
-  };
-}
-
-function message(
-  id: string,
-  role: "user" | "assistant",
-  content: string,
-): HarnessMessage {
-  return {
-    id,
-    session_id: "s1",
-    role,
-    content,
-    parts: [],
-    created_at: "2026-12-08T08:00:00Z",
-  };
-}
-
-function prompt(id: string, text: string, clientKey?: string): HarnessMessage {
-  return {
-    ...message(id, "user", text),
-    session_id: "s1",
-    ...(clientKey ? { client_key: clientKey } : {}),
-  };
-}
+const photo = { id: "photo", uri: "file:///photo.jpg", name: "photo.jpg" };
+const other = { id: "other", uri: "file:///other.jpg", name: "other.jpg" };
 
 beforeEach(() => jest.clearAllMocks());
 
+/** A request of composerSubmit that a test ends itself. */
+function pendingRequest() {
+  let resolve: () => void = () => undefined;
+  let reject: (error: unknown) => void = () => undefined;
+  const promise = new Promise<void>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 describe("useChatComposer: sending", () => {
   it("sends with the chat on screen as the context", async () => {
-    const { hook } = composer();
+    const { hook, input } = composer();
     await act(() => hook.result.current.send(submission));
     expect(sendSubmission).toHaveBeenCalledWith(
       expect.objectContaining({ activeSessionId: "s1", model: "smart" }),
       submission,
+      expect.any(Function),
     );
+    expect(input.setError).toHaveBeenCalledWith(null);
+    expect(input.outbox.takeBack("s1").text).toBe("");
   });
 
-  it("sends one submission at a time and accepts the next after it", async () => {
-    let finish: () => void = () => undefined;
-    jest.mocked(sendSubmission).mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve;
-        }),
-    );
-    const { hook } = composer();
-    let first: Promise<void> | undefined;
+  it("sends one message of a chat at a time and gives the next one back", async () => {
+    const first = pendingRequest();
+    jest.mocked(sendSubmission).mockReturnValueOnce(first.promise);
+    const { hook, input, rerender } = composer();
+    let sent: Promise<void> | undefined;
     act(() => {
-      first = hook.result.current.send(submission);
-      void hook.result.current.send(submission);
+      sent = hook.result.current.send(submission);
     });
+    await act(() =>
+      hook.result.current.send({ ...submission, text: "and this" }),
+    );
     expect(sendSubmission).toHaveBeenCalledTimes(1);
+    expect(input.outbox.takeBack("s1").text).toBe("and this");
+    expect(input.setError).toHaveBeenLastCalledWith(
+      "Your last message is still on its way.",
+    );
+
+    // Another chat does not wait for it.
+    rerender(open({ activeSessionId: "s2" }));
+    await act(() => hook.result.current.send(submission));
+    expect(sendSubmission).toHaveBeenCalledTimes(2);
+    rerender(open());
     await act(async () => {
-      finish();
-      await first;
+      first.resolve();
+      await sent;
     });
+    await act(() => hook.result.current.send(submission));
+    expect(sendSubmission).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives text, files and skills of a failed message back with the reason", async () => {
+    jest.mocked(sendSubmission).mockRejectedValueOnce(new ConnectionError());
+    const { hook, input, state } = composer();
+    state.files = [other];
+    await act(() =>
+      hook.result.current.send({
+        ...submission,
+        skillIds: ["s1"],
+        attachments: [photo],
+      }),
+    );
+    expect(input.outbox.takeBack("s1")).toEqual({
+      ...{ text: "hello", skillIds: ["s1"], arrived: [] },
+    });
+    expect(state.files).toEqual([photo, other]);
+    expect(input.setError).toHaveBeenLastCalledWith(
+      "The server did not answer. Your text is kept; try again.",
+    );
     await act(() => hook.result.current.send(submission));
     expect(sendSubmission).toHaveBeenCalledTimes(2);
   });
 
-  it("accepts the next submission after a failed one", async () => {
-    jest.mocked(sendSubmission).mockRejectedValueOnce(new Error("offline"));
-    const { hook } = composer();
-    await act(async () => {
-      await expect(hook.result.current.send(submission)).rejects.toThrow(
-        "offline",
-      );
+  it("leaves files that were uploaded to the text that names them", async () => {
+    jest.mocked(sendSubmission).mockImplementationOnce((_, __, onNoted) => {
+      // From here on the outbox gives back what does not get through.
+      onNoted();
+      return Promise.reject(new Error("Not allowed."));
     });
-    await act(() => hook.result.current.send(submission));
-    expect(sendSubmission).toHaveBeenCalledTimes(2);
+    const { hook, input, state } = composer();
+    await act(() =>
+      hook.result.current.send({
+        ...submission,
+        skillIds: ["s1"],
+        attachments: [photo],
+      }),
+    );
+    expect(input.outbox.takeBack("s1").text).toBe("");
+    expect(state.files).toEqual([]);
+    expect(input.setError).toHaveBeenLastCalledWith("Not allowed.");
+  });
+
+  it("reports a message of a chat that is no longer on screen", async () => {
+    const request = pendingRequest();
+    jest.mocked(sendSubmission).mockReturnValueOnce(request.promise);
+    const { hook, input, state, rerender } = composer();
+    let sent: Promise<void> | undefined;
+    act(() => {
+      sent = hook.result.current.send({
+        ...submission,
+        skillIds: ["s1"],
+        attachments: [photo],
+      });
+    });
+    rerender(open({ activeSessionId: "s2" }));
+    await act(async () => {
+      request.reject(new Error("Not allowed."));
+      await sent;
+    });
+    expect(input.outbox.takeBack("s1")).toMatchObject({
+      ...{ text: "hello", skillIds: ["s1"] },
+    });
+    expect(state.files).toEqual([]);
+    expect(input.setError).toHaveBeenCalledTimes(1);
+    expect(showToast).toHaveBeenCalledWith({
+      title: "Message not sent",
+      message: "Not allowed.",
+      tone: "error",
+    });
+  });
+
+  it.each<[string, Error]>([
+    ["waits for the next sign-in", new MessageWaits()],
+    [
+      "came after a stop of the run",
+      new ApiRequestError(409, "No run.", "no_active_run"),
+    ],
+  ])("stays quiet about a message that %s", async (_reason, error) => {
+    jest.mocked(sendSubmission).mockImplementationOnce((_, __, onNoted) => {
+      onNoted();
+      return Promise.reject(error);
+    });
+    const { hook, input, state } = composer();
+    await act(() =>
+      hook.result.current.send({ ...submission, skillIds: ["s1"] }),
+    );
+    expect(state.skills).toEqual([]);
+    expect(input.setError).toHaveBeenCalledTimes(1);
+    expect(input.setError).toHaveBeenCalledWith(null);
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it("gives a message back that could not be scheduled", async () => {
+    jest
+      .mocked(scheduleSubmission)
+      .mockRejectedValueOnce(new Error("Too many."));
+    const { hook, input } = composer();
+    await act(() =>
+      hook.result.current.scheduleDraft(submission, new Date("2099-01-01")),
+    );
+    expect(input.outbox.takeBack("s1").text).toBe("hello");
+    expect(input.setError).toHaveBeenLastCalledWith("Too many.");
   });
 
   it("schedules a draft with the chat on screen", async () => {
@@ -218,6 +201,7 @@ describe("useChatComposer: sending", () => {
       expect.objectContaining({ activeSessionId: "s1" }),
       submission,
       at,
+      expect.any(Function),
     );
   });
 });
@@ -226,7 +210,7 @@ describe("useChatComposer: editing a sent prompt", () => {
   it("moves the prompt into the composer and types into it instead of the draft", () => {
     const sent = prompt("m1", "fix it", "local-1");
     const { hook, input, rerender } = composer({
-      chat: chat({ messages: [sent] }),
+      ...open({ messages: [sent] }),
     });
     act(() => {
       hook.result.current.startEdit(sent);
@@ -253,7 +237,7 @@ describe("useChatComposer: editing a sent prompt", () => {
     });
     expect(input.setDraft).not.toHaveBeenCalled();
     expect(input.setAttachments).not.toHaveBeenCalled();
-    rerender({ chat: chat({ messages: [sent] }) });
+    rerender(open({ messages: [sent] }));
     expect(hook.result.current.activeEdit).not.toBeNull();
   });
 
@@ -272,7 +256,7 @@ describe("useChatComposer: editing a sent prompt", () => {
   it("starts no edit without a chat on screen", () => {
     const sent = prompt("m1", "x");
     const { hook } = composer({
-      chat: chat({ activeSessionId: null, messages: [sent] }),
+      ...open({ activeSessionId: null, messages: [sent] }),
     });
     act(() => {
       hook.result.current.startEdit(sent);
@@ -282,67 +266,66 @@ describe("useChatComposer: editing a sent prompt", () => {
 
   it("ends the edit in another chat, offline or once its bubble is gone", () => {
     const sent = prompt("m1", "fix it");
-    const other = composer({ chat: chat({ messages: [sent] }) });
+    const other = composer(open({ messages: [sent] }));
     act(() => {
       other.hook.result.current.startEdit(sent);
     });
-    other.rerender({ chat: chat({ activeSessionId: "s2", messages: [sent] }) });
+    other.rerender(open({ activeSessionId: "s2", messages: [sent] }));
     expect(other.hook.result.current.activeEdit).toBeNull();
-    other.rerender({ chat: chat({ messages: [sent] }) });
+    other.rerender(open({ messages: [sent] }));
     expect(other.hook.result.current.activeEdit).toBeNull();
 
-    const offline = composer({ chat: chat({ messages: [sent] }) });
+    const offline = composer(open({ messages: [sent] }));
     act(() => {
       offline.hook.result.current.startEdit(sent);
     });
-    offline.rerender({ chat: chat({ messages: [sent] }), offline: true });
+    offline.rerender({ ...open({ messages: [sent] }), offline: true });
     expect(offline.hook.result.current.activeEdit).toBeNull();
 
-    const gone = composer({ chat: chat({ messages: [sent] }) });
+    const gone = composer(open({ messages: [sent] }));
     act(() => {
       gone.hook.result.current.startEdit(sent);
     });
-    gone.rerender({ chat: chat({ messages: [] }) });
+    gone.rerender(open({ messages: [] }));
     expect(gone.hook.result.current.activeEdit).toBeNull();
   });
 
   it("ends the edit when its bubble's key changes", () => {
     const sent = prompt("m1", "fix it", "local-1");
-    const { hook, rerender } = composer({ chat: chat({ messages: [sent] }) });
+    const { hook, rerender } = composer(open({ messages: [sent] }));
     act(() => {
       hook.result.current.startEdit(sent);
     });
     rerender({
-      chat: chat({ messages: [{ ...sent, client_key: "local-2" }] }),
+      ...open({ messages: [{ ...sent, client_key: "local-2" }] }),
     });
     expect(hook.result.current.activeEdit).toBeNull();
   });
 
   it("keeps the edit while the chat is still loading its messages", () => {
     const sent = prompt("m1", "fix it");
-    const { hook, rerender } = composer({ chat: chat({ messages: [sent] }) });
+    const { hook, rerender } = composer(open({ messages: [sent] }));
     act(() => {
       hook.result.current.startEdit(sent);
     });
-    rerender({ chat: chat({ messages: [] }), navigationReady: false });
+    rerender({ ...open({ messages: [] }), navigationReady: false });
     expect(hook.result.current.activeEdit).toMatchObject({ messageId: "m1" });
   });
 
-  it("sends the edit, marks it sending, then ends it and finishes the restart", async () => {
+  /** The composer with prompt m1 opened for editing. */
+  function editing() {
     const sent = prompt("m1", "fix it");
-    let release: () => void = () => undefined;
-    jest.mocked(submitPromptEdit).mockImplementationOnce(
-      (_context, target) =>
-        new Promise((resolve) => {
-          release = () => {
-            if (target) resolve(target);
-          };
-        }),
-    );
-    const { hook } = composer({ chat: chat({ messages: [sent] }) });
+    const view = composer(open({ messages: [sent] }));
     act(() => {
-      hook.result.current.startEdit(sent);
+      view.hook.result.current.startEdit(sent);
     });
+    return { ...view, sent };
+  }
+
+  it("sends the edit, marks it sending, then ends it and finishes the restart", async () => {
+    const request = pendingRequest();
+    jest.mocked(submitPromptEdit).mockReturnValueOnce(request.promise);
+    const { hook } = editing();
     let done: Promise<void> | undefined;
     act(() => {
       done = hook.result.current.submitEdit({ ...submission, text: "fix all" });
@@ -352,32 +335,74 @@ describe("useChatComposer: editing a sent prompt", () => {
       expect.objectContaining({ activeSessionId: "s1" }),
       expect.objectContaining({ messageId: "m1" }),
       { ...submission, text: "fix all" },
+      expect.any(Function),
     );
     await act(async () => {
-      release();
+      request.resolve();
       await done;
     });
     expect(hook.result.current.activeEdit).toBeNull();
     expect(finishPromptEdit).toHaveBeenCalledTimes(1);
   });
 
-  it("gives a failed edit back for editing and passes the error on", async () => {
-    const sent = prompt("m1", "fix it");
+  it("gives a failed edit back for editing with its files, skills and the reason", async () => {
     jest.mocked(submitPromptEdit).mockRejectedValueOnce(new Error("conflict"));
-    const { hook } = composer({ chat: chat({ messages: [sent] }) });
+    const { hook, input, state } = editing();
     act(() => {
-      hook.result.current.startEdit(sent);
+      // The composer hands the text over and starts an empty one.
+      hook.result.current.setComposerText("");
     });
-    await act(async () => {
-      await expect(hook.result.current.submitEdit(submission)).rejects.toThrow(
-        "conflict",
-      );
-    });
+    await act(() =>
+      hook.result.current.submitEdit({
+        ...submission,
+        skillIds: ["s1"],
+        attachments: [photo],
+      }),
+    );
+    expect(state.skills).toEqual(["s1"]);
     expect(hook.result.current.activeEdit).toMatchObject({
       messageId: "m1",
       sending: false,
+      text: "hello",
+      attachments: [photo],
     });
+    expect(input.setError).toHaveBeenLastCalledWith("conflict");
     expect(finishPromptEdit).not.toHaveBeenCalled();
+  });
+
+  it("goes on with the text of an edit that failed after it was closed", async () => {
+    const request = pendingRequest();
+    jest.mocked(submitPromptEdit).mockReturnValueOnce(request.promise);
+    const { hook, sent } = editing();
+    let done: Promise<void> | undefined;
+    act(() => {
+      done = hook.result.current.submitEdit({ ...submission, text: "fix all" });
+    });
+    act(() => {
+      hook.result.current.setEditing(null);
+    });
+    await act(async () => {
+      request.reject(new Error("conflict"));
+      await done;
+    });
+    expect(hook.result.current.activeEdit).toBeNull();
+    act(() => {
+      hook.result.current.startEdit(sent);
+    });
+    expect(hook.result.current.activeEdit?.text).toBe("fix all");
+    act(() => {
+      hook.result.current.setEditing(null);
+    });
+    act(() => {
+      hook.result.current.startEdit(sent);
+    });
+    expect(hook.result.current.activeEdit?.text).toBe("fix it");
+  });
+
+  it("sends nothing without an edit on screen", async () => {
+    const { hook } = composer();
+    await act(() => hook.result.current.submitEdit(submission));
+    expect(submitPromptEdit).not.toHaveBeenCalled();
   });
 });
 
@@ -452,129 +477,5 @@ describe("useChatComposer: mentions", () => {
     await expect(pending).resolves.toEqual([]);
     const reported = await act(() => hook.result.current.searchMentions("app"));
     expect(JSON.stringify(reported)).not.toContain("/workspace/");
-  });
-});
-
-describe("useChatComposer: queue and notice", () => {
-  it("offers the outgoing queue and the run notice once the chat is shown", () => {
-    const steer: HarnessSteer = {
-      id: "q1",
-      content: "also this",
-      created_at: "2026-12-08T08:00:00Z",
-    };
-    const failed: HarnessMessage = {
-      ...message("a1", "assistant", ""),
-      session_id: "s1",
-      error: "model overloaded",
-    };
-    const { hook, input } = composer({
-      chat: chat({
-        messages: [failed],
-        steers: [steer],
-      }),
-    });
-    expect(hook.result.current.outgoing).toMatchObject({
-      steers: [steer],
-      canSendNow: true,
-    });
-    expect(hook.result.current.notice?.notice).toMatchObject({
-      messageId: "a1",
-      text: "model overloaded",
-      tone: "error",
-    });
-    const dismiss = hook.result.current.notice?.onDismiss;
-    act(() => {
-      void dismiss?.("a1");
-    });
-    expect(input.controller?.dismissNotice).toHaveBeenCalledWith("a1");
-  });
-
-  it("offers no queue or notice offline, before the chat is shown or without a controller", () => {
-    expect(
-      composer({ offline: true }).hook.result.current.outgoing,
-    ).toBeUndefined();
-    expect(
-      composer({ navigationReady: false }).hook.result.current.notice,
-    ).toBeUndefined();
-    expect(
-      composer({ controller: null }).hook.result.current.outgoing,
-    ).toBeUndefined();
-    expect(
-      composer({ chatUnavailable: true }).hook.result.current.outgoing,
-    ).toMatchObject({
-      canSendNow: false,
-    });
-  });
-
-  it("puts a withdrawn steer back below what the user is typing", async () => {
-    const { hook, state } = composer();
-    state.draft = "new text  ";
-    await act(
-      () =>
-        hook.result.current.outgoing?.onWithdrawSteer("q1") ??
-        Promise.resolve(),
-    );
-    expect(state.draft).toBe("new text\n\nqueued text");
-  });
-
-  it("edits a scheduled message in the draft with its skills", async () => {
-    const { hook, input, state } = composer();
-    state.skills = ["s1"];
-    await act(
-      () => hook.result.current.outgoing?.onEdit("m1") ?? Promise.resolve(),
-    );
-    expect(input.controller?.withdrawScheduled).toHaveBeenCalledWith("m1");
-    expect(state.draft).toBe("later");
-    expect(state.skills).toEqual(["s1", "s2"]);
-  });
-
-  it("sends, reschedules and deletes scheduled messages", async () => {
-    const { hook, input, state } = composer();
-    const at = new Date("2026-12-09T09:00:00Z");
-    await act(async () => {
-      await hook.result.current.outgoing?.onSendNow("m1");
-      await hook.result.current.outgoing?.onReschedule("m1", at);
-      await hook.result.current.outgoing?.onDelete("m2");
-    });
-    expect(input.controller?.sendScheduledNow).toHaveBeenCalledWith("m1");
-    expect(input.controller?.reschedule).toHaveBeenCalledWith("m1", at);
-    expect(input.controller?.withdrawScheduled).toHaveBeenCalledWith("m2");
-    // Deleting gives nothing back to the draft.
-    expect(state.draft).toBe("");
-  });
-
-  it("turns a failed queue action into a toast with a fallback text", async () => {
-    const failing = controller();
-    failing.sendScheduledNow.mockRejectedValueOnce(new Error(""));
-    failing.withdrawSteer.mockRejectedValueOnce(new Error("gone"));
-    const { hook } = composer({ controller: failing });
-    await act(async () => {
-      await hook.result.current.outgoing?.onSendNow("m1");
-      await hook.result.current.outgoing?.onWithdrawSteer("q1");
-    });
-    expect(showToast).toHaveBeenCalledWith({
-      title: "Couldn’t send the message",
-      message: "Please try again.",
-      tone: "error",
-    });
-    expect(showToast).toHaveBeenCalledWith({
-      title: "Couldn’t withdraw the message",
-      message: "gone",
-      tone: "error",
-    });
-  });
-
-  it("restores only non-empty texts and new skills", () => {
-    const { hook, state } = composer();
-    state.skills = ["s1"];
-    act(() => {
-      hook.result.current.restoreToDraft([" ", "one", "two"], ["s1", "s2"]);
-    });
-    expect(state.draft).toBe("one\n\ntwo");
-    expect(state.skills).toEqual(["s1", "s2"]);
-    act(() => {
-      hook.result.current.restoreToDraft(["  "]);
-    });
-    expect(state.draft).toBe("one\n\ntwo");
   });
 });

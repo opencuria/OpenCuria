@@ -12,6 +12,7 @@ import CreateCredentialDialog from '@/components/credentials/CreateCredentialDia
 import EditCredentialDialog from '@/components/credentials/EditCredentialDialog.vue'
 import DeleteCredentialDialog from '@/components/credentials/DeleteCredentialDialog.vue'
 import PublicKeyDialog from '@/components/credentials/PublicKeyDialog.vue'
+import CredentialUsageDialog from '@/components/credentials/CredentialUsageDialog.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import SettingsSection from './SettingsSection.vue'
 import { Button } from '@/components/ui/button'
@@ -49,6 +50,7 @@ const disconnecting = ref(false)
 const editingCredential = ref<Credential | null>(null)
 const deletingCredential = ref<Credential | null>(null)
 const viewingPublicKeyCredential = ref<Credential | null>(null)
+const usageCredential = ref<Credential | null>(null)
 const oauthError = ref<string | null>(null)
 const loadedCredentials = ref(false)
 const pendingReconnectId = ref<string | undefined>()
@@ -329,6 +331,7 @@ async function backToWorkspace(): Promise<void> {
           @view-public-key="onViewPublicKey"
           @reconnect="reconnect($event.id)"
           @disconnect="disconnectingCredential = $event"
+          @usage="usageCredential = $event"
         />
       </div>
       <div v-else class="overflow-hidden rounded-lg border border-border bg-card">
@@ -346,6 +349,7 @@ async function backToWorkspace(): Promise<void> {
       :credential="viewingPublicKeyCredential"
       @close="viewingPublicKeyCredential = null"
     />
+    <CredentialUsageDialog :credential="usageCredential" @close="usageCredential = null" />
     <Dialog
       :open="!!disconnectingCredential"
       @update:open="(value) => !value && (disconnectingCredential = null)"

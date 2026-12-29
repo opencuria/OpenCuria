@@ -41,6 +41,8 @@ export function buildRunner(overrides: Partial<Runner> = {}): Runner {
     disconnected_at: null,
     created_at: AT,
     updated_at: AT,
+    version: null,
+    update: null,
     ...overrides,
   };
 }

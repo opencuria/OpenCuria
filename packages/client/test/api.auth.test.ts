@@ -61,9 +61,11 @@ describe("API authentication and errors", () => {
       return Promise.resolve(jsonResponse({ detail: "expired" }, 401));
     }) as typeof globalThis.fetch;
     const client = setup.create(fetch);
-    await expect(client.api.get("/workspaces/")).rejects.toMatchObject({
-      status: 401,
-    });
+    await expect(
+      client.api.delete("/harness/sessions/{session_id}", {
+        path: { session_id: "s-1" },
+      }),
+    ).rejects.toMatchObject({ status: 503 });
     expect(setup.onAuthenticationExpired).not.toHaveBeenCalled();
     refreshStatus = 403;
     await expect(client.api.get("/workspaces/")).rejects.toMatchObject({
@@ -127,6 +129,44 @@ describe("API authentication and errors", () => {
     expect(refreshCalls).toBe(1);
     expect(setup.onAuthenticationExpired).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ["/auth/me/", (api: ApiClient) => api.get("/auth/me/")],
+    ["/auth/sessions/", (api: ApiClient) => api.get("/auth/sessions/")],
+    ["/auth/logout/", (api: ApiClient) => api.post("/auth/logout/")],
+  ])(
+    "refreshes an expired token for the own account's endpoint %s",
+    async (_path, call) => {
+      let refreshCalls = 0;
+      const seen: string[] = [];
+      const answer = (input: RequestInfo | URL, init?: RequestInit) => {
+        if (requestUrl(input).endsWith("/auth/refresh/")) {
+          refreshCalls += 1;
+          return jsonResponse({
+            access_token: "fresh-access",
+            refresh_token: "fresh-refresh",
+          });
+        }
+        const authorization =
+          new Headers(init?.headers).get("Authorization") ?? "";
+        seen.push(authorization);
+        return authorization === "Bearer fresh-access"
+          ? new Response(null, { status: 204 })
+          : jsonResponse({ detail: "expired" }, 401);
+      };
+      const fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+        Promise.resolve(answer(input, init)),
+      ) as typeof globalThis.fetch;
+      const setup = clientOptions();
+      const client = setup.create(fetch);
+
+      await call(client.api);
+
+      expect(refreshCalls).toBe(1);
+      expect(seen.at(-1)).toBe("Bearer fresh-access");
+      expect(setup.onAuthenticationExpired).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not let a stale successful refresh write tokens after the organization changes", async () => {
     const gate = deferred<Response>();

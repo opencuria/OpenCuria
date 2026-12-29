@@ -1,26 +1,5 @@
 {
-  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁ_token_user__mutmut_52": {
-    "mutation": [
-      "- str(payload.get(\"pwd\", \"\")), user.get_session_auth_hash()",
-      "+ str(payload.get(\"pwd\", None)), user.get_session_auth_hash()"
-    ],
-    "reason": "a session auth hash is 64 hex digits, which no default ('', 'None', 'XXXX') ever equals"
-  },
-  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁ_token_user__mutmut_54": {
-    "mutation": [
-      "- str(payload.get(\"pwd\", \"\")), user.get_session_auth_hash()",
-      "+ str(payload.get(\"pwd\", )), user.get_session_auth_hash()"
-    ],
-    "reason": "a session auth hash is 64 hex digits, which no default ('', 'None', 'XXXX') ever equals"
-  },
-  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁ_token_user__mutmut_57": {
-    "mutation": [
-      "- str(payload.get(\"pwd\", \"\")), user.get_session_auth_hash()",
-      "+ str(payload.get(\"pwd\", \"XXXX\")), user.get_session_auth_hash()"
-    ],
-    "reason": "a session auth hash is 64 hex digits, which no default ('', 'None', 'XXXX') ever equals"
-  },
-  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁgenerate_tokens__mutmut_42": {
+  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁ_issue__mutmut_33": {
     "mutation": [
       "- access_payload, self._secret, algorithm=self._algorithm",
       "- )",
@@ -28,13 +7,34 @@
     ],
     "reason": "PyJWT signs with HS256 when no algorithm is given, the algorithm the backend names"
   },
-  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁgenerate_tokens__mutmut_49": {
+  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁ_issue__mutmut_40": {
     "mutation": [
       "- refresh_payload, self._secret, algorithm=self._algorithm",
       "- )",
       "+ refresh_payload, self._secret, )"
     ],
     "reason": "PyJWT signs with HS256 when no algorithm is given, the algorithm the backend names"
+  },
+  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁ_token_session__mutmut_37": {
+    "mutation": [
+      "- session_id = uuid.UUID(str(payload.get(\"sid\", \"\")))",
+      "+ session_id = uuid.UUID(str(payload.get(\"sid\", None)))"
+    ],
+    "reason": "neither '' nor 'None' nor 'XXXX' is a UUID, so a token without a session always ends in the same error"
+  },
+  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁ_token_session__mutmut_39": {
+    "mutation": [
+      "- session_id = uuid.UUID(str(payload.get(\"sid\", \"\")))",
+      "+ session_id = uuid.UUID(str(payload.get(\"sid\", )))"
+    ],
+    "reason": "neither '' nor 'None' nor 'XXXX' is a UUID, so a token without a session always ends in the same error"
+  },
+  "apps.accounts.auth_backends.xǁDjangoJWTBackendǁ_token_session__mutmut_42": {
+    "mutation": [
+      "- session_id = uuid.UUID(str(payload.get(\"sid\", \"\")))",
+      "+ session_id = uuid.UUID(str(payload.get(\"sid\", \"XXXX\")))"
+    ],
+    "reason": "neither '' nor 'None' nor 'XXXX' is a UUID, so a token without a session always ends in the same error"
   },
   "apps.accounts.auth_backends.xǁFailedLoginsǁ_key__mutmut_5": {
     "mutation": [
@@ -64,6 +64,27 @@
     ],
     "reason": "validate_endpoint has already refused a URL without a host, so the fallback is never used"
   },
+  "apps.harness.mcp_client.http_messages.xǁMcpResponseǁaiter_bytes__mutmut_10": {
+    "mutation": [
+      "- media_type = self.headers.get(\"content-type\", \"\").partition(\";\")[0]",
+      "+ media_type = self.headers.get(\"content-type\", \"XXXX\").partition(\";\")[0]"
+    ],
+    "reason": "'XXXX' is no event stream either"
+  },
+  "apps.harness.mcp_client.http_messages.xǁMcpResponseǁaiter_bytes__mutmut_21": {
+    "mutation": [
+      "- last = b\"\"",
+      "+ last = b\"XXXX\""
+    ],
+    "reason": "it holds no line end, and sizes are counted from the end of the text"
+  },
+  "apps.harness.mcp_client.http_messages.xǁMcpResponseǁaiter_bytes__mutmut_9": {
+    "mutation": [
+      "- media_type = self.headers.get(\"content-type\", \"\").partition(\";\")[0]",
+      "+ media_type = self.headers.get(\"CONTENT-TYPE\", \"\").partition(\";\")[0]"
+    ],
+    "reason": "httpx header names are case-insensitive"
+  },
   "apps.harness.mcp_client.public_http.x_build_public_http_client__mutmut_9": {
     "mutation": [
       "- follow_redirects=False,"
@@ -91,14 +112,14 @@
     ],
     "reason": "'XXXX' carries no fingerprint suffix either, so the search fails as for ''"
   },
-  "apps.harness.permissions.scopes.x_permission_scope__mutmut_31": {
+  "apps.harness.permissions.scopes.x_permission_scope__mutmut_28": {
     "mutation": [
       "- raw.encode(\"utf-8\", errors=\"surrogatepass\"),",
       "+ raw.encode(errors=\"surrogatepass\"),"
     ],
     "reason": "str.encode defaults to utf-8"
   },
-  "apps.harness.permissions.scopes.x_permission_scope__mutmut_34": {
+  "apps.harness.permissions.scopes.x_permission_scope__mutmut_31": {
     "mutation": [
       "- raw.encode(\"utf-8\", errors=\"surrogatepass\"),",
       "+ raw.encode(\"UTF-8\", errors=\"surrogatepass\"),"
@@ -125,13 +146,6 @@
       "+ global_rules=None"
     ],
     "reason": "DEFAULT_GLOBAL_RULES is empty, and None compiles to the same empty rule list"
-  },
-  "apps.harness.permissions.service.xǁPermissionServiceǁresolve__mutmut_19": {
-    "mutation": [
-      "- self.requests.mark_resolved(request, approved=False, remember=\"once\")",
-      "+ self.requests.mark_resolved(request, approved=None, remember=\"once\")"
-    ],
-    "reason": "approved is only tested for truth; None is false like False"
   },
   "apps.harness.providers.egress.x__any_addresses__mutmut_7": {
     "mutation": [
@@ -263,6 +277,13 @@
       "+ algorithm=hashes.SHA256(), length=48, info=_IDENTITY_INFO"
     ],
     "reason": "HKDF's salt defaults to None"
+  },
+  "common.http_bodies.x_decode_in_steps__mutmut_7": {
+    "mutation": [
+      "- named = response.headers.get_list(\"content-encoding\", split_commas=True)",
+      "+ named = response.headers.get_list(\"CONTENT-ENCODING\", split_commas=True)"
+    ],
+    "reason": "httpx header names are case-insensitive"
   },
   "common.public_egress.x_resolve_public_addresses__mutmut_7": {
     "mutation": [

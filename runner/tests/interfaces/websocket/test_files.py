@@ -107,10 +107,6 @@ class HarnessFileHandlerTests(unittest.IsolatedAsyncioTestCase):
             (workspace_id, path, base64.b64encode(b"first second").decode(), 416)
         ]
         assert service.file_access_calls == [("write", path, True)]
-        await handlers["harness:write_file_finish"](
-            harness_payload(workspace_id, "w-chunked-external", path=path)
-        )
-        assert emit.await_args_list[-1].args[1]["error"] == "unknown write transfer"
 
     async def test_file_explorer_rejects_external_paths_by_default(self) -> None:
         service = FakeHarnessService()
@@ -192,7 +188,7 @@ async def test_a_failed_read_echoes_what_it_can_and_logs_an_error() -> None:
     service._read_file_impl = AsyncMock(side_effect=PermissionError("denied"))
     with structlog.testing.capture_logs() as logs:
         await handlers["harness:read_file"](
-            {"workspace_id": 7, "request_id": ["r"], "path": None}
+            {"workspace_id": 7, "request_id": "r1", "path": None}
         )
         await handlers["harness:read_file"](
             harness_payload(WORKSPACE, "r2", path="/workspace/a")
@@ -200,7 +196,7 @@ async def test_a_failed_read_echoes_what_it_can_and_logs_an_error() -> None:
     malformed, denied = _results(emit, "harness:read_file_result")
     assert (malformed["workspace_id"], malformed["request_id"], malformed["path"]) == (
         "",
-        "",
+        "r1",
         "/workspace",
     )
     assert "workspace_id" in malformed["error"]
@@ -212,7 +208,6 @@ async def test_a_failed_read_echoes_what_it_can_and_logs_an_error() -> None:
 @pytest.mark.parametrize(
     ("fields", "message"),
     [
-        ({"request_id": ""}, "request_id must not be empty"),
         ({"mode": "rwx"}, "mode"),
         ({"mode": 0o1000}, "Invalid file mode: 512"),
         ({"mode": -1}, "Invalid file mode: -1"),
@@ -283,12 +278,7 @@ async def test_chunks_and_finishes_without_a_request_id_are_dropped() -> None:
         await handlers["harness:write_file_chunk"]({**blank, **chunk})
         await handlers["harness:write_file_finish"](blank)
     emit.assert_not_awaited()
-    assert [e["event"] for e in logs] == [
-        "realtime_payload_off_contract",
-        "realtime_payload_off_contract",
-        "harness_write_file_chunk_missing_request_id",
-        "harness_write_file_finish_missing_request_id",
-    ]
+    assert {e["event"] for e in logs} == {"request_without_id"}
 
 
 @pytest.mark.parametrize(
@@ -320,13 +310,13 @@ async def test_a_failed_chunk_aborts_the_upload() -> None:
     await handlers["harness:write_file_finish"](
         harness_payload(WORKSPACE, "w1", path="/workspace/a", total_chunks=1)
     )
-    chunk_error, finish_error = _results(emit, "harness:write_file_result")
-    assert chunk_error["error"]
-    assert finish_error["error"] == "unknown write transfer"
+    refused, repeated = _results(emit, "harness:write_file_result")
+    assert "chunk index out of range" in refused["error"]
+    assert repeated == refused
     assert service.write_calls == []
 
 
-async def test_a_failed_write_answers_and_forgets_the_upload() -> None:
+async def test_a_failed_write_is_not_tried_again_by_a_repeated_finish() -> None:
     service, emit, handlers = _rig()
     service._write_file_content_impl = AsyncMock(side_effect=OSError("disk full"))
     await _upload(handlers, "w1")
@@ -343,9 +333,10 @@ async def test_a_failed_write_answers_and_forgets_the_upload() -> None:
     finish = harness_payload(WORKSPACE, "w1", path="/workspace/a", total_chunks=1)
     await handlers["harness:write_file_finish"](finish)
     await handlers["harness:write_file_finish"](finish)
-    failed, unknown = _results(emit, "harness:write_file_result")
+    failed, repeated = _results(emit, "harness:write_file_result")
     assert failed["error"] == "disk full"
-    assert unknown["error"] == "unknown write transfer"
+    assert repeated == failed
+    service._write_file_content_impl.assert_awaited_once()
 
 
 async def test_a_harness_listing_maps_entries_and_reports_failures() -> None:

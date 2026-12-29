@@ -1,7 +1,7 @@
 // Behaviour adapted from t3code (https://github.com/pingdotgg/t3code), MIT License,
 // Copyright (c) 2026 T3 Tools Inc. See mobile/modules/opencuria-highlights/LICENSE.
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import { errorMessage } from "../../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 import { ExternalStore } from "../../state/externalStore";
 import type { ProjectEntry } from "./fileTree";
 

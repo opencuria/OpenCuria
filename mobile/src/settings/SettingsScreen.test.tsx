@@ -21,6 +21,7 @@ import {
   mockClient,
   renderSettingsPage,
   testOrganization,
+  testSettingsCallbacks,
   testUser,
 } from "./testUtils";
 
@@ -32,6 +33,12 @@ jest.mock("lucide-react-native", () =>
 jest.mock("react-native-safe-area-context", () =>
   jest.requireActual<Fixtures>("../ui/testing.fixtures").noSafeAreaInsets(),
 );
+jest.mock("../notifications/NotificationContext", () => ({
+  useNotifications: () => ({
+    state: { notifications: false },
+    controller: null,
+  }),
+}));
 
 function screenProps(role = "admin", offline = false) {
   const organizations = [
@@ -48,12 +55,7 @@ function screenProps(role = "admin", offline = false) {
     serverUrl: "https://curia.example",
     offline,
     workspaces: [],
-    refreshWorkspaces: jest.fn(() => Promise.resolve()),
-    onCatalogChanged: jest.fn(),
-    onOpenWorkspace: jest.fn(),
-    selectOrganization: jest.fn(),
-    createOrganization: jest.fn(() => Promise.resolve()),
-    signOut: jest.fn(),
+    ...testSettingsCallbacks(),
   };
 }
 
@@ -91,6 +93,41 @@ it("shows members only the areas they can change something in", () => {
       screen.getByRole("link", { name: new RegExp(`^${title}`) }),
     ).toBeTruthy();
   expect(screen.getByText("Role: Member")).toBeTruthy();
+});
+
+it("opens the installation's page for instance admins only", async () => {
+  const client = mockClient({
+    instance: {
+      getUpdate: jest.fn(() =>
+        Promise.resolve({
+          version: "1.4",
+          available: null,
+          changes_url: null,
+          command: null,
+          check_enabled: true,
+          checked_at: null,
+          finishing_runs: 0,
+        }),
+      ),
+    },
+  });
+  const opened = (isInstanceAdmin: boolean) => {
+    const props = screenProps("admin");
+    return (
+      <ThemeProvider>
+        <SettingsScreen
+          {...props}
+          client={client}
+          user={{ ...props.user, is_instance_admin: isInstanceAdmin }}
+          initialPath={["instance"]}
+        />
+      </ThemeProvider>
+    );
+  };
+  const view = render(opened(true));
+  expect(await screen.findByText("OpenCuria: 1.4")).toBeTruthy();
+  view.rerender(opened(false));
+  expect(await screen.findByText("Page unavailable")).toBeTruthy();
 });
 
 it("closes an admin-only page when the user is no longer an admin", async () => {

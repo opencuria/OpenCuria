@@ -243,19 +243,13 @@ interface SubmitState {
   selectedSkillIds: string[];
 }
 
-/** The draft and attachments a send takes, to give back if it fails. */
-interface Submitted {
-  draft: string;
-  selection: Selection;
-  files: ComposerAttachment[];
-}
-
 export interface SubmitDeps {
   operations: ComposerOperations;
   attachments: AttachmentList;
   model: ComposerEditorModel;
   replaceDraft: ReplaceDraft;
   clearQuery: () => void;
+  setSkillIds: (ids: string[]) => void;
   state: SubmitState;
   dismissKeyboard: (options?: { revealLatest?: boolean }) => void;
 }
@@ -263,7 +257,7 @@ export interface SubmitDeps {
 /** Whether the draft may go: something to send and nothing in the way. */
 function mayGo(
   state: SubmitState,
-  submitted: Submitted,
+  submission: ComposerSubmission,
   opsRef: OperationsRef,
 ): boolean {
   const blocked =
@@ -274,69 +268,37 @@ function mayGo(
     opsRef.current.picking;
   return (
     !blocked &&
-    (submitted.draft.trim().length > 0 || submitted.files.length > 0)
+    (submission.text.length > 0 || submission.attachments.length > 0)
   );
 }
 
-/** A failed send gives the draft back, and keeps anything picked meanwhile. */
-function giveBack(
-  submitted: Submitted,
-  replaceDraft: ReplaceDraft,
-  attachments: AttachmentList,
-): void {
-  const { draft, selection } = submitted;
-  replaceDraft(draft, {
-    start: Math.min(selection.start, draft.length),
-    end: Math.min(selection.end, draft.length),
-  });
-  const { attachmentsRef, setAttachments } = attachments;
-  const missing = submitted.files.filter(
-    (file) => !attachmentsRef.current.some((item) => item.id === file.id),
-  );
-  if (missing.length) setAttachments([...missing, ...attachmentsRef.current]);
-}
-
-/** Hands the draft to `deliver`; a failure gives the draft back. */
+/** Hands the draft and its attachments to `deliver` and starts an empty one. */
 export function useSubmit(deps: SubmitDeps) {
-  const { operations, attachments, model, replaceDraft, clearQuery } = deps;
+  const { operations, attachments, model } = deps;
   const { opsRef, setSending, setError } = operations;
   const { attachmentsRef, setAttachments } = attachments;
   const latest = useLatest(deps);
   return useCallback(
-    async (
-      deliver: (value: ComposerSubmission) => void | Promise<void>,
-      failure: string,
-    ) => {
+    async (deliver: (value: ComposerSubmission) => void | Promise<void>) => {
       if (opsRef.current.sending) return;
-      const submitted: Submitted = {
-        draft: model.draft,
-        selection: model.selection,
-        files: [...attachmentsRef.current],
+      const { state, dismissKeyboard, ...composer } = latest();
+      const submission: ComposerSubmission = {
+        text: model.draft.trim(),
+        skillIds: [...state.selectedSkillIds],
+        attachments: [...attachmentsRef.current],
       };
-      const { state, dismissKeyboard } = latest();
-      if (!mayGo(state, submitted, opsRef)) return;
+      if (!mayGo(state, submission, opsRef)) return;
       const generation = opsRef.current.generation;
       dismissKeyboard({ revealLatest: true });
       opsRef.current.sending = true;
       setSending(true);
       setError(null);
-      // Clear at once, as messengers do; a failed send restores the draft.
-      clearQuery();
-      replaceDraft("", { start: 0, end: 0 });
-      // Attachments leave with the text; a failed send gives both back.
-      if (submitted.files.length) setAttachments([]);
+      composer.clearQuery();
+      composer.replaceDraft("", { start: 0, end: 0 });
+      if (submission.attachments.length) setAttachments([]);
+      if (submission.skillIds.length) composer.setSkillIds([]);
       try {
-        await deliver({
-          text: submitted.draft.trim(),
-          skillIds: [...state.selectedSkillIds],
-          attachments: submitted.files,
-        });
-      } catch {
-        const untouched = model.draft === "" || model.draft === submitted.draft;
-        if (owns(opsRef.current, generation) && untouched) {
-          giveBack(submitted, replaceDraft, attachments);
-          setError(failure);
-        }
+        await deliver(submission);
       } finally {
         if (generation === opsRef.current.generation)
           opsRef.current.sending = false;
@@ -344,13 +306,10 @@ export function useSubmit(deps: SubmitDeps) {
       }
     },
     [
-      attachments,
       attachmentsRef,
-      clearQuery,
       latest,
       model,
       opsRef,
-      replaceDraft,
       setAttachments,
       setError,
       setSending,

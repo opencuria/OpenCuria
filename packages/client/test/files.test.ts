@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createClient } from "../src/client";
-import { FileTransferError } from "../src/files";
+import { FileTransferError, type UploadAnswer } from "../src/files";
 import { itemAt } from "@opencuria/chat-core/lists";
 import {
   fetchStub,
@@ -210,14 +210,167 @@ describe("workspace file reads and uploads", () => {
       }),
     ).resolves.toEqual({ path: "/workspace/in/a_1.txt", size: 3 });
 
+    const put = vi.fn();
     await expect(
-      client.files.createUpload("ws-1", {
-        directory: "/workspace",
-        filename: "huge.bin",
-        size: 501 * 1024 * 1024,
-      }),
+      client.files.uploadWith(
+        "ws-1",
+        {
+          directory: "/workspace",
+          filename: "huge.bin",
+          size: 501 * 1024 * 1024,
+        },
+        put,
+      ),
     ).rejects.toMatchObject({ code: "file_too_large" });
+    expect(put).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("interrupted uploads", () => {
+  const UPLOAD = {
+    directory: "/workspace/in",
+    filename: "a.txt",
+    body: new Blob(["abc"]),
+  };
+
+  /** Signs uploads and answers their bytes with `answers` in turn. */
+  function uploads(...answers: (() => Response)[]) {
+    vi.useFakeTimers({ now: NOW * 1000 });
+    vi.stubGlobal("XMLHttpRequest", undefined);
+    const puts: string[] = [];
+    const fetch = fetchStub((input) => {
+      const url = requestUrl(input);
+      if (url.endsWith("/files/uploads/"))
+        return Promise.resolve(
+          jsonResponse({
+            upload_url: "/workspace-files/upload/tok",
+            expires_at: NOW + 7200,
+            max_bytes: 500 * 1024 * 1024,
+          }),
+        );
+      puts.push(url);
+      const answer = answers.shift();
+      if (!answer) throw new Error("No answer left");
+      return Promise.resolve().then(answer);
+    });
+    return { client: makeClient(fetch), puts };
+  }
+
+  const stored = () =>
+    jsonResponse({ path: "/workspace/in/a.txt", size: 3 }, 201);
+  const refusal = (status: number, code: string) => () =>
+    jsonResponse({ detail: "No.", code }, status);
+
+  it("start again by themselves", async () => {
+    const { client, puts } = uploads(
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+      () => new Response("", { status: 502 }),
+      refusal(503, "runner_offline"),
+      stored,
+    );
+    const upload = client.files.upload("ws-1", UPLOAD);
+    await vi.advanceTimersByTimeAsync(7_000);
+    await expect(upload).resolves.toEqual({
+      path: "/workspace/in/a.txt",
+      size: 3,
+    });
+    expect(puts).toHaveLength(4);
+  });
+
+  it("end with the reason when the connection stays away", async () => {
+    const { client, puts } = uploads(
+      ...Array.from({ length: 8 }, () => () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    const upload = client.files
+      .upload("ws-1", UPLOAD)
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(61_000);
+    await expect(upload).resolves.toMatchObject({
+      code: "network",
+      message: "The upload failed. Check your connection.",
+    });
+    expect(puts).toHaveLength(8);
+  });
+
+  it("start again also when an app sends the bytes itself", async () => {
+    const { client } = uploads();
+    const saved = JSON.stringify({ path: "/workspace/in/a.txt", size: 3 });
+    const put = vi
+      .fn<(url: string) => Promise<UploadAnswer>>()
+      .mockRejectedValueOnce(new Error("The network connection was lost."))
+      .mockResolvedValueOnce({ status: 503, body: "" })
+      .mockResolvedValueOnce({ status: 201, body: saved });
+    const input = { directory: "/workspace/in", filename: "a.txt", size: 3 };
+    const upload = client.files.uploadWith("ws-1", input, put);
+    await vi.advanceTimersByTimeAsync(4_000);
+    await expect(upload).resolves.toMatchObject({
+      path: "/workspace/in/a.txt",
+    });
+    const url = "https://api.example/api/v1/workspace-files/upload/tok";
+    expect(put.mock.calls).toEqual([[url], [url], [url]]);
+
+    // What the app itself says about its file is final.
+    put.mockRejectedValueOnce(new FileTransferError("Gone.", "unreadable"));
+    await expect(
+      client.files.uploadWith("ws-1", input, put),
+    ).rejects.toMatchObject({ code: "unreadable" });
+    const stopped = AbortSignal.abort();
+    await expect(
+      client.files.uploadWith("ws-1", input, put, stopped),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(put).toHaveBeenCalledTimes(4);
+  });
+
+  it("tell refusals from a server that cannot be reached", async () => {
+    const refused = uploads(
+      ...Array.from({ length: 8 }, () => refusal(503, "runner_offline")),
+    );
+    const upload = refused.client.files
+      .upload("ws-1", UPLOAD)
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(61_000);
+    await expect(upload).resolves.toMatchObject({
+      status: 503,
+      code: "runner_offline",
+    });
+
+    const away = makeClient(
+      fetchStub(() => Promise.reject(new TypeError("Failed to fetch"))),
+    );
+    const unsigned = away.files
+      .upload("ws-1", UPLOAD)
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(120_000);
+    await expect(unsigned).resolves.toMatchObject({
+      status: undefined,
+      code: "network",
+      message: "The upload could not start.",
+    });
+  });
+
+  it("are not repeated when refused or cancelled", async () => {
+    const { client, puts } = uploads(refusal(404, "link_expired"), () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await expect(client.files.upload("ws-1", UPLOAD)).rejects.toMatchObject({
+      code: "link_expired",
+    });
+    expect(puts).toHaveLength(1);
+
+    const controller = new AbortController();
+    const cancelled = client.files
+      .upload("ws-1", { ...UPLOAD, signal: controller.signal })
+      .catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(100);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(cancelled).resolves.toMatchObject({ name: "AbortError" });
+    expect(puts).toHaveLength(2);
   });
 });
 

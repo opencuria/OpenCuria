@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import withNotificationServiceExtension, {
   addSourceToTarget,
   TARGET,
+  withAgentActivity,
 } from "./withNotificationServiceExtension.js";
 import { dig, pbxObject, records, xcodeProject } from "./xcodeProject.fixtures";
 
@@ -65,6 +66,24 @@ describe("withNotificationServiceExtension", () => {
     expect(files).toHaveLength(1);
     const built = String(files[0]?.["value"]);
     expect(pbxObject(p, "PBXBuildFile", built)["fileRef"]).toBe(reference);
+  });
+
+  it("shows the app's Live Activity instead of expo-widgets' own", () => {
+    const bundle = (last: string) => `import WidgetKit
+@main
+struct ExportWidgets0: WidgetBundle {
+  var body: some Widget {
+    OpenCuriaApps()
+    ${last}
+  }
+}`;
+    expect(withAgentActivity(bundle("WidgetLiveActivity()"))).toBe(
+      bundle("AgentActivityWidget()"),
+    );
+    // An expo-widgets update must not bring its activity back unnoticed.
+    expect(() => withAgentActivity(bundle("OtherActivity()"))).toThrow(
+      /unknown widget bundle/,
+    );
   });
 
   it("registers the extension with EAS in the shared app group", () => {

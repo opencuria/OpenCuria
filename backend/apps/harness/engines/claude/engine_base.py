@@ -1,7 +1,7 @@
 """Session and run state the parts of the Claude engine share.
 
 :class:`~.engine.ClaudeEngine` is composed of parts: SDK message, stream and
-tool projection, the tool surface, prompt input, session files and teardown.
+tool projection, the tool surface, prompt input, installation and teardown.
 Each part reads and updates the state declared here and calls operations that
 another part implements; declaring both makes that contract explicit.
 """
@@ -10,21 +10,24 @@ from __future__ import annotations
 
 import abc
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from claude_agent_sdk import AssistantMessage, ClaudeSDKClient, StreamEvent
-from claude_agent_sdk.types import SessionStore
 
 from apps.harness.agents.definitions import AgentDefinition
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.engines.shared.session import EngineSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage, Usage
 from apps.harness.redaction import StreamingRedactor
 from apps.harness.tools.base import ToolRegistry
 
-from .events import WorkflowRun
+from .background_tasks import BackgroundTaskGate
+from .carry import ClaudeState
+from .deferred_calls import DeferredCall, DeferredCalls
+from .events import SentMessage, WorkflowRun
 from .message_projection import FileSnapshot, NativeFileChangeTracker
 from .permissionbridge import PermissionBridge
 from .ports import ClaudeEnginePort
@@ -33,8 +36,6 @@ from .sdk_server import DynamicSdkServer
 
 #: Stream block key: (scope, API message id, content index, field name).
 StreamKey = tuple[str, str, int, str]
-#: Persists the engine state of a validated external transcript id.
-BindingCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
 #: Provisions a runtime artifact: (workspace id, artifact, version) -> result.
 ArtifactEnsurer = Callable[..., Awaitable[object]]
 
@@ -45,9 +46,7 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
     # Session ports and configuration.
     tools: ToolRegistry
     auth_env: dict[str, str]
-    external_session_id: str
-    session_store: SessionStore | None
-    on_binding: BindingCallback | None
+    session: EngineSession
     evaluator: PermissionEvaluator
     _artifact_ensurer: ArtifactEnsurer | None
     #: Cumulative CLI cost restored on ``--resume`` (subtracted per run).
@@ -61,7 +60,6 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
     _bridge: PermissionBridge | None
     _mode: str
     _model: str
-    _project_key: str
     #: Managed state directory of the run in the workspace.
     _managed_root: str
     _client: ClaudeSDKClient | None
@@ -73,6 +71,8 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
     _sdk_server_tools: dict[str, dict[str, str]]
     _image_history: list[LLMMessage]
     _native_file_snapshots: dict[str, FileSnapshot]
+    #: Holds the CLI's input open while a background task may wake the agent.
+    _task_gate: BackgroundTaskGate
 
     # Projection state of the run.
     _steps: int
@@ -85,9 +85,48 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
     _root_reasoning: list[str]
     _stream_redactors: dict[StreamKey, StreamingRedactor]
     _pending_stream_text: dict[StreamKey, str]
+    #: Calls and subagents that the projector has reached, or a hook waits for.
     _projected_tool_calls: dict[str, asyncio.Event]
     _child_text: dict[str, str]
-    _bound_session_ids: set[str]
+
+    # Pausing the turn and going on with it in another worker.
+    deferred: DeferredCalls
+    #: Ids the chat knows calls by that came back under a new one.
+    _public_ids: dict[str, str]
+    #: Messages of the user that the model may not have yet.
+    _sent_messages: list[SentMessage]
+    #: One hook at a time takes messages back from the CLI.
+    _withdrawing: asyncio.Lock
+    #: The state the turn goes on from (None when it began here).
+    _resumed: ClaudeState | None
+    #: What the turn used in the workers before this one.
+    _usage_before: Usage
+    #: Messages of the model that count against its limit.
+    _turns: int
+    #: MCP results of calls that ran while their hook was open.
+    _hook_answers: dict[str, dict[str, Any]]
+    #: Ends the turn at the CLI's next message.
+    _failure: Exception | None
+    #: The turn settles; what cannot be delivered now is only logged.
+    _ending: bool
+    #: The chat is bound to the session, so the CLI may get the message.
+    _bound: asyncio.Event
+    #: The CLI has reported how its turn ended.
+    _over: asyncio.Event
+    #: The CLI does not open the session it was to resume.
+    _refused: bool
+
+    @abc.abstractmethod
+    def _observe_end(self, frame: Mapping[str, Any]) -> None:
+        """Follow whether the CLI is done with its turn, whatever way it ended."""
+
+    @abc.abstractmethod
+    async def _settle_passed_calls(self, calls: list[DeferredCall]) -> None:
+        """Close the deferred calls the model did not ask for again."""
+
+    @abc.abstractmethod
+    async def _fail_open_calls(self, reason: str) -> None:
+        """Close the calls the chat shows and no hook has taken up."""
 
     @abc.abstractmethod
     async def _send(self, event: dict[str, Any]) -> None:
@@ -124,6 +163,12 @@ class ClaudeEngineBase(ClaudeEnginePort, abc.ABC):
         self, *, parent: str, call_id: str, source_name: str
     ) -> None:
         """Queue a native tool call at its stream position."""
+
+    @abc.abstractmethod
+    async def _queue_early(
+        self, call_id: str, source_name: str, *, parent: str
+    ) -> None:
+        """Show a call whose arguments are not known or do not count yet."""
 
     @abc.abstractmethod
     async def _finalize_abandoned_tools(self, reason: str) -> None:

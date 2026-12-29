@@ -46,7 +46,7 @@ export interface VoiceConnectivity {
 }
 
 /** A pause before the next attempt; `retryAt` is null while offline. */
-interface VoiceWait {
+export interface VoiceWait {
   failure: VoiceFailure;
   retryAt: number | null;
 }

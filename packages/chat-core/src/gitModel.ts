@@ -445,6 +445,32 @@ export function mergeGitHistoryPage(
   };
 }
 
+/**
+ * A reloaded repository (first history page only) keeps the further pages
+ * loaded before while its first page is unchanged, so polling neither drops
+ * the scrolled history nor loads it again.
+ */
+export function keepLoadedGitHistory(
+  previous: GitRepo,
+  next: GitRepo,
+): GitRepo {
+  const page = next.commits;
+  const loaded = previous.commits;
+  if (
+    page.length === 0 ||
+    loaded.length <= page.length ||
+    page.some((commit, index) => loaded[index]?.hash !== commit.hash)
+  )
+    return next;
+  return {
+    ...next,
+    commits: [...page, ...loaded.slice(page.length)],
+    hasMore: previous.hasMore,
+    historySkip: previous.historySkip,
+    historyLimit: previous.historyLimit,
+  };
+}
+
 /** Human labels for working-tree status letters. */
 export const GIT_STATUS_LABELS: Record<GitFileStatus, string> = {
   M: "Modified",

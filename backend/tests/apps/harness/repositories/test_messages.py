@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.harness.json_types import JsonObject
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
+from apps.harness.providers.base import Usage
 from apps.harness.repositories import messages as messages_module
 from apps.harness.repositories.messages import HarnessMessageRepository as Messages
 from apps.harness.repositories.parts import HarnessPartRepository as Parts
@@ -51,6 +52,7 @@ def test_messages_get_sequential_positions_and_clean_defaults(harness_session) -
         role="assistant",
         harness_id="  claude ",
         skill_ids=skills,
+        skill_context="Be terse.",
         engine_meta=meta,
     )
     skills.append("s2")
@@ -59,6 +61,7 @@ def test_messages_get_sequential_positions_and_clean_defaults(harness_session) -
     assert (first.position, second.position) == (0, 1)
     stored = HarnessMessage.objects.get(id=second.id)
     assert (stored.harness_id, stored.skill_ids) == ("claude", ["s1"])
+    assert (first.skill_context, stored.skill_context) == ("", "Be terse.")
     assert stored.engine_meta == {"delegation": {"prompt_available": True}}
     assert HarnessMessage.objects.get(id=first.id).harness_id == "native"
 
@@ -110,7 +113,7 @@ def test_history_starts_at_a_position_or_an_eligible_anchor(harness_session) -> 
 def test_timeline_reads_user_text_only(harness_session) -> None:
     messages = _chat(harness_session, "user", "assistant")
 
-    rows = Messages.list_timeline_for_session(harness_session.id)
+    rows, _older = Messages.timeline_window(harness_session.id)
 
     assert [row.id for row in rows] == [m.id for m in messages]
     assert [row.timeline_content for row in rows] == ["user 0", ""]
@@ -152,6 +155,9 @@ def test_single_message_reads(harness_session) -> None:
     HarnessMessage.objects.filter(id=user.id).update(content="changed")
     assert Messages.refresh(user).content == "changed"
     assert Messages.count_for_session(harness_session.id, role="assistant") == 2
+    assert Messages.count_for_session(harness_session.id) == len(
+        Messages.list_for_session(harness_session.id)
+    )
     assert (
         Messages.get_latest_assistant(harness_session.id, exclude_id=second.id) == first
     )
@@ -339,3 +345,62 @@ def test_dismissing_notices_of_failed_or_stopped_answers(harness_session) -> Non
     )
     assert dismissed == {failed.id, stopped.id, crashed.id}
     assert Messages.dismiss_prior_notices(harness_session.id) == 1
+
+
+def _finished_step(
+    message: HarnessMessage, opened: HarnessPart, part_id: str | None = None
+) -> HarnessPart:
+    return Messages.finish_step(
+        message,
+        usage=Usage(prompt_tokens=7, completion_tokens=2, total_tokens=9, cost=0.5),
+        open_part_ids=[str(opened.id), str(uuid.uuid4())],
+        meta={"step": 1},
+        part_id=part_id,
+    )
+
+
+def test_a_step_is_finished_in_one_go_and_counted_once(harness_session) -> None:
+    """Also when the answer to the first attempt was lost and it is repeated."""
+    [message] = _chat(harness_session, "assistant")
+    opened = Parts.create(message_id=message.id, type="step-start", state="running")
+    part_id = str(uuid.uuid4())
+
+    first = _finished_step(message, opened, part_id)
+    again = _finished_step(message, opened, part_id)
+
+    assert str(first.id) == part_id
+    assert again.id == first.id
+    assert (first.type, first.state, first.meta["step"]) == (
+        "step-finish",
+        "completed",
+        1,
+    )
+    stored = HarnessMessage.objects.get(id=message.id)
+    for counted in (stored, message):
+        assert (counted.tokens["total"], float(counted.cost)) == (9, 0.5)
+    opened.refresh_from_db()
+    assert opened.state == "completed"
+    # Without an id every call is a step of its own.
+    _finished_step(message, opened)
+    assert HarnessPart.objects.filter(type="step-finish").count() == 2
+
+
+def test_a_step_that_cannot_be_stored_counts_nothing(
+    harness_session, monkeypatch
+) -> None:
+    [message] = _chat(harness_session, "assistant")
+    opened = Parts.create(message_id=message.id, type="step-start", state="running")
+    before = (message.tokens, message.cost)
+
+    def fail(**_fields: object) -> None:
+        raise ValueError("no")
+
+    monkeypatch.setattr(Parts, "create", staticmethod(fail))
+    with pytest.raises(ValueError, match="no"):
+        _finished_step(message, opened)
+
+    assert (message.tokens, message.cost) == before
+    stored = HarnessMessage.objects.get(id=message.id)
+    assert (stored.tokens, stored.cost) == before
+    opened.refresh_from_db()
+    assert opened.state == "running"

@@ -38,6 +38,7 @@ const {
   clipboardBusy,
   startDesktop,
   handleReconnect,
+  resumeDesktop,
   stopDesktopIfActive,
   copyFromVmClipboard,
   copySelectionDuringGesture,
@@ -130,10 +131,8 @@ function bindDesktopIframeListeners(): void {
   if (!iframe?.contentWindow || !iframe.contentDocument) return
   iframeKeydownCleanup = bindDesktopClipboard(iframe, {
     enabled: () =>
-      desktopStore.isConnected &&
-      viewerStatus.value === 'connected' &&
-      !desktopStore.computerUseActive,
-    blocked: () => desktopStore.computerUseActive || clipboardBusy.value,
+      desktopStore.isConnected && viewerStatus.value === 'connected' && !desktopStore.agentDriving,
+    blocked: () => desktopStore.agentDriving || clipboardBusy.value,
     copy: (context) => {
       void copyFromVmClipboard({
         context,
@@ -306,10 +305,16 @@ function retryViewer(): void {
   startConnectionTimeout()
 }
 
+/** The server or the runner is back: do not wait for the next attempt. */
+function recoverViewer(): void {
+  if (desktopStore.isConnected && viewerStatus.value !== 'connected') retryViewer()
+  else void resumeDesktop()
+}
+
 onMounted(() => {
   if (desktopStore.workspaceId && desktopStore.workspaceId !== props.workspaceId)
     desktopStore.reset()
-  setupSocketListeners()
+  setupSocketListeners(recoverViewer)
   if (desktopStore.isOpen) void startDesktop()
   window.addEventListener('message', handleWindowMessage)
   document.addEventListener('visibilitychange', onVisibilityChange)
@@ -434,7 +439,11 @@ watch(desktopIframeRef, () => {
         Connecting to desktop…
       </span>
       <span v-else class="text-center text-sm text-destructive">
-        {{ recoveryError ? 'Desktop connection failed.' : 'Desktop disconnected. Reconnecting…' }}
+        {{
+          recoveryError
+            ? 'The desktop cannot be reached. Trying again…'
+            : 'Desktop disconnected. Reconnecting…'
+        }}
       </span>
       <Button
         v-if="viewerStatus === 'disconnected' || recoveryError"
@@ -449,7 +458,7 @@ watch(desktopIframeRef, () => {
     <!-- Computer Use drives the desktop: fully visible, but read-only. Take
       control lives in the toolbar (DesktopTakeControl). -->
     <div
-      v-if="desktopStore.computerUseActive"
+      v-if="desktopStore.agentDriving"
       ref="inputShieldRef"
       class="absolute inset-0 z-30 cursor-not-allowed outline-none"
       tabindex="-1"

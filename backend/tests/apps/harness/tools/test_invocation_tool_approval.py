@@ -14,7 +14,12 @@ from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.codex.tools import ManagedToolInvoker
 from apps.harness.mcp_client.connection import McpServerConnection
+from apps.harness.permissions.approvals import Approval
 from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.permissions.scopes import (
+    is_permission_scope,
+    permission_scope_matches,
+)
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolResult
 from apps.harness.tools.invocation import (
@@ -46,12 +51,14 @@ class AttachTool(Tool[AttachArgs]):
 
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
+        #: Who acts, and on what: what the reason does not tell.
+        self.subject = ""
 
     def title(self, args: AttachArgs, /) -> str:
         return "OpenCuria / workspace_update"
 
-    async def approval_reason(self, args: dict[str, Any]) -> str | None:
-        return REASON if args.get("credentials") else None
+    async def approval(self, args: dict[str, Any]) -> Approval | None:
+        return Approval(REASON, self.subject) if args.get("credentials") else None
 
     async def execute(
         self, args: BaseModel | dict[str, Any], ctx: ToolContext
@@ -123,6 +130,38 @@ async def test_approval_turns_an_allowed_call_into_an_ask(engine: str) -> None:
     assert tool.calls == [[], ["Org deploy key"]]
 
 
+@pytest.mark.parametrize("engine", ["native", "codex"])
+async def test_an_answer_covers_only_what_was_approved(engine: str) -> None:
+    """The text alone does not tell who acts, or arguments it leaves out."""
+    tool = AttachTool()
+    asked: list[dict[str, Any]] = []
+
+    async def permission(**kwargs: Any) -> str:
+        asked.append(kwargs)
+        return "once"
+
+    async def drop(_event: dict[str, Any]) -> None:
+        return None
+
+    dispatcher = (
+        AuthorizedToolDispatcher(tools=_registry(tool), accessor=MissingAccessor("w"))
+        if engine == "native"
+        else ManagedToolInvoker(_registry(tool), MissingAccessor("w"), drop)
+    )
+    opts = RunOptions(session_id="s", workspace_id="w", on_permission=permission)
+    for subject in ("member", "member", "admin"):
+        tool.subject = subject
+        await _dispatch(dispatcher, {"credentials": ["key"]}, opts)
+
+    assert len(tool.calls) == 3
+    first, second = asked
+    assert first["action"] == second["action"] == f"workspace_update: {REASON}"
+    scopes = [first["permission_action"], second["permission_action"]]
+    assert all(is_permission_scope(scope) for scope in scopes)
+    assert not permission_scope_matches(*scopes)
+    assert "admin" not in str(asked)
+
+
 async def test_deny_rules_still_win_over_approval() -> None:
     tool = AttachTool()
     asked: list[dict[str, Any]] = []
@@ -175,18 +214,26 @@ async def test_claude_bridge_asks_for_approval_and_dispatches_once_approved(
     )
     assert permission_decision(hooked) == "ask"
 
-    result = await bridge.can_use_tool(
+    result = bridge.can_use_tool(
         engine, wire, args, ToolPermissionContext(tool_use_id="approval-call")
     )
     assert isinstance(result, PermissionResultAllow)
     assert asked[0]["action"] == f"workspace_update: {REASON}"
     assert REASON in asked[0]["title"]
 
+    tool.subject = "someone else"
+    await pre_hook(bridge, engine)(
+        {"tool_name": wire, "tool_input": args}, "other-call", None
+    )
+    assert asked[1]["action"] == asked[0]["action"]
+    assert is_permission_scope(asked[1]["permission_action"])
+    assert "someone else" not in str(asked[1])
+
     plain = await pre_hook(bridge, engine)(
         {"tool_name": wire, "tool_input": {"credentials": []}}, "plain-call", None
     )
     assert permission_decision(plain) == "allow"
-    assert len(asked) == 1
+    assert len(asked) == 2
 
 
 async def test_connection_approval_comes_from_the_builtin_server_and_fails_closed():
@@ -201,21 +248,20 @@ async def test_connection_approval_comes_from_the_builtin_server_and_fails_close
         command=[],
         cwd="/workspace",
     )
-    assert await connection.approval_reason("workspace_update", {}) is None
+    assert await connection.approval("workspace_update", {}) is None
 
-    async def check(name: str, arguments: dict[str, Any]) -> str | None:
-        return f"{name}: {sorted(arguments)}"
+    async def check(name: str, arguments: dict[str, Any]) -> Approval | None:
+        return Approval(f"{name}: {sorted(arguments)}")
 
     connection._approval_check = check
-    assert (
-        await connection.approval_reason("plugin_create", {"name": "x"})
-        == "plugin_create: ['name']"
+    assert await connection.approval("plugin_create", {"name": "x"}) == (
+        Approval("plugin_create: ['name']")
     )
 
-    async def broken(name: str, arguments: dict[str, Any]) -> str | None:
+    async def broken(name: str, arguments: dict[str, Any]) -> Approval | None:
         raise RuntimeError("database unavailable")
 
     connection._approval_check = broken
-    assert await connection.approval_reason("plugin_create", {}) == (
-        "OpenCuria could not check this call"
-    )
+    failed = await connection.approval("plugin_create", {})
+    assert failed is not None
+    assert failed.reason == "OpenCuria could not check this call"

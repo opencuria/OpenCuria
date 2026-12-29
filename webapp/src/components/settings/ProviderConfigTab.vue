@@ -1,5 +1,6 @@
 <!-- Provider accounts plus organization-wide small-model defaults (admins only). -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import SettingsLoadState from './SettingsLoadState.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { Button } from '@/components/ui/button'
@@ -184,7 +185,7 @@ async function loadState(): Promise<void> {
     voiceCleanupModel.value = ''
     voiceSettings.value = null
     voiceCatalogError.value = ''
-    const message = e instanceof Error ? e.message : 'Failed to load provider settings'
+    const message = errorMessage(e, 'Failed to load provider settings')
     if (!message.toLowerCase().includes('not found')) error.value = message
   } finally {
     if (revision === loadStateRevision) loading.value = false

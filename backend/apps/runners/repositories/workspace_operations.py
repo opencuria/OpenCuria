@@ -6,9 +6,10 @@ import uuid
 from collections.abc import Callable
 
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 
 from apps.runners.models.images import ImageDeletionRequest
+from apps.runners.models.runners import RUNNER_PRESENCE_FIELDS
 from apps.runners.models.workspaces import (
     CaptureRequest,
     LifecycleCommand,
@@ -55,10 +56,14 @@ class WorkspaceOperationRepository:
     def reserved_by_forced_deletion(
         organization_id: uuid.UUID, workspace_id: uuid.UUID
     ) -> bool:
-        """Whether a live forced image deletion approved removing the workspace."""
+        """Whether a live forced image deletion approved removing the workspace.
+
+        Deletions of the workspace's organization and of the instance count.
+        """
         approvals = (
             ImageDeletionRequest.objects.filter(
-                organization_id=organization_id, mode="force"
+                Q(organization_id=organization_id) | Q(organization__isnull=True),
+                mode="force",
             )
             .exclude(phase__in=["completed", "cancelled"])
             .values_list("approval", flat=True)
@@ -187,9 +192,21 @@ class WorkspaceAdmissionRepository:
         One query serves the fence, the routing target of a live runner call
         and the guest OS of the workspace image. ``fenced=False`` skips only
         the fence. Returns None when the workspace is gone.
+
+        Every live call reads this, so it loads no other fields: they would
+        cost a query of their own, which async callers cannot make.
         """
         workspace = (
             Workspace.objects.select_related("runner", "base_image_instance")
+            .only(
+                "status",
+                "active_operation",
+                "current_task",
+                "desktop_width",
+                "desktop_height",
+                *RUNNER_PRESENCE_FIELDS,
+                "base_image_instance__guest_os",
+            )
             .filter(id=workspace_id)
             .first()
         )
@@ -213,8 +230,7 @@ class WorkspaceAdmissionRepository:
         """
         with transaction.atomic():
             # Acquire the workspace write lock before reading eligibility. This
-            # serializes scheduled/manual launch admission across all sessions,
-            # including on SQLite where select_for_update() is unavailable.
+            # serializes scheduled/manual launch admission across all sessions.
             runner_id = Workspace.objects.values_list("runner_id", flat=True).get(
                 id=workspace_id
             )

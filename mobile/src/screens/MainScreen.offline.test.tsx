@@ -270,4 +270,37 @@ describe("offline", () => {
     expect(screen.queryByTestId("offline-notice")).toBeNull();
     tree.unmount();
   });
+
+  it("keeps open workspace tools on screen until the connection is back", async () => {
+    const client = mockClient();
+    saveChat();
+    mockUseSession.mockReturnValue(sessionValue(client));
+    const tree = render(
+      <ThemeProvider>
+        <MainScreen />
+      </ThemeProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("workspace-tools")).toBeEnabled();
+    });
+    fireEvent.press(screen.getByTestId("workspace-tools"));
+    expect(screen.getByTestId("workspace-tools-sheet")).toBeTruthy();
+
+    for (const offline of [true, false]) {
+      mockUseSession.mockReturnValue({ ...sessionValue(client), offline });
+      tree.rerender(
+        <ThemeProvider>
+          <MainScreen />
+        </ThemeProvider>,
+      );
+      // The lists of the other source are in.
+      await waitFor(() => {
+        expect(screen.queryAllByTestId("offline-notice")).toHaveLength(
+          offline ? 1 : 0,
+        );
+      });
+      expect(screen.getByTestId("workspace-tools-sheet")).toBeTruthy();
+    }
+    tree.unmount();
+  });
 });

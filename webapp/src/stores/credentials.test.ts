@@ -15,6 +15,7 @@ vi.mock('@/services/credentials.api', () => ({
   reconnectOAuthCredential: vi.fn(),
   disconnectOAuthCredential: vi.fn(),
   getPublicKey: vi.fn(),
+  getCredentialUsage: vi.fn(),
   updateCredential: vi.fn(),
   deleteCredential: vi.fn(),
 }))
@@ -33,6 +34,23 @@ describe('credential store', () => {
     expect(store.credentials).toEqual([])
     expect(store.services).toEqual([])
     expect(api.listCredentials).toHaveBeenCalledOnce()
+  })
+
+  it('loads a website login usage log and reports a failure', async () => {
+    const use = {
+      id: 'u1',
+      created_at: '2026-12-19T00:00:00Z',
+      user_label: 'Ada',
+      workspace_name: 'dev',
+      origin: 'https://github.com',
+      result: 'submitted' as const,
+    }
+    vi.mocked(api.getCredentialUsage).mockResolvedValueOnce([use])
+    const store = useCredentialStore()
+    expect(await store.getUsage('login-1')).toEqual([use])
+    vi.mocked(api.getCredentialUsage).mockRejectedValueOnce(new Error('gone'))
+    expect(await store.getUsage('login-1')).toBeNull()
+    expect(toast.error).toHaveBeenCalled()
   })
 
   it('navigates same-tab only to credential-free HTTPS provider URLs', async () => {

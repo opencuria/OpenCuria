@@ -9,7 +9,7 @@ from threading import Barrier, Event, get_ident
 from typing import Any
 
 import pytest
-from django.db import IntegrityError, close_old_connections, connection, connections
+from django.db import IntegrityError, close_old_connections, connections
 from django.utils import timezone
 
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
@@ -19,7 +19,7 @@ from apps.harness.repositories.messages import HarnessMessageRepository
 
 def _session(workspace: Any) -> HarnessSession:
     return HarnessSession.objects.create(
-        workspace=workspace, organization_id=workspace.runner.organization_id
+        workspace=workspace, organization_id=workspace.organization_id
     )
 
 
@@ -34,7 +34,12 @@ def test_copy_preserves_message_fields_and_appends_after_existing_positions(
     )
     completed = timezone.now() - timedelta(days=1)
     first = HarnessMessage.objects.create(
-        session=source, position=4, role="user", content="prompt", skill_ids=["skill"]
+        session=source,
+        position=4,
+        role="user",
+        content="prompt",
+        skill_ids=["skill"],
+        skill_context="Be terse.",
     )
     second = HarnessMessage.objects.create(
         session=source,
@@ -83,6 +88,7 @@ def test_copy_preserves_message_fields_and_appends_after_existing_positions(
             "finish",
             "error",
             "skill_ids",
+            "skill_context",
             "harness_id",
             "engine_meta",
             "completed_at",
@@ -258,7 +264,6 @@ def test_concurrent_copies_append_complete_nonoverlapping_prefixes(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.skipif(connection.vendor != "postgresql", reason="PostgreSQL row locks")
 def test_copy_retries_position_race_with_an_ordinary_append(
     harness_workspace: Any,
     monkeypatch: pytest.MonkeyPatch,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onMounted, ref } from 'vue'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -56,7 +57,7 @@ onMounted(async () => {
     screenshotSize.value = String(config.screenshot_max_dimension)
     recording.value = config.enable_recording
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Failed to load Computer Use settings'
+    error.value = errorMessage(e, 'Failed to load Computer Use settings')
   } finally {
     loading.value = false
   }
@@ -70,7 +71,7 @@ onMounted(async () => {
     <SettingsSection
       v-else
       title="Computer Use"
-      description="Activate the Computer Use plugin in a workspace to control its desktop."
+      description="Agents control the workspace desktop with Computer Use; admins can switch it off under General."
     >
       <div class="divide-y divide-border rounded-lg border border-border bg-card">
         <div class="flex items-center justify-between gap-4 px-4 py-4">

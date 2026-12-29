@@ -1,8 +1,9 @@
 <script setup lang="ts">
-/** One plugin in the catalog: name, availability, description and contents. */
-import { ChevronRight, Puzzle } from '@lucide/vue'
+/** One plugin in the catalog: icon, name, availability, description and contents. */
+import { ChevronRight } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { pluginContents, type Plugin } from '@opencuria/chat-core/plugins'
+import PluginIcon from './PluginIcon.vue'
 
 defineProps<{
   plugin: Plugin
@@ -20,10 +21,7 @@ const emit = defineEmits<{ open: [plugin: Plugin] }>()
     :data-testid="`plugin-open-${plugin.id}`"
     @click="emit('open', plugin)"
   >
-    <span
-      class="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
-      ><Puzzle :size="17"
-    /></span>
+    <PluginIcon :plugin="plugin" />
     <span class="min-w-0 flex-1">
       <span class="flex items-center gap-2">
         <span class="truncate text-sm font-medium">{{ plugin.name }}</span>

@@ -22,7 +22,7 @@ from apps.credentials.services.provider_secrets import ProviderSecretService
 from apps.harness.models.provider_accounts import ProviderConnection
 from apps.harness.repositories.provider_accounts import ProviderAccountRepository
 from apps.harness.repositories.provider_turns import ProviderTurnRepository
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from common.exceptions import AuthenticationError, NotFoundError
 
 from .events import notify_account_revoked

@@ -1,7 +1,7 @@
 """Real service -> durable owner -> registry -> pinned CLI -> local Responses.
 
 Only workspace transport, the model catalog and provider HTTP are local fixtures.
-No engine, execution, account authorization or checkpoint repository is mocked.
+No engine, execution, account authorization or repository is mocked.
 """
 
 from __future__ import annotations
@@ -9,21 +9,23 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import shutil
+import math
+import time
 import uuid
-from dataclasses import dataclass
 from types import SimpleNamespace
 
 import pytest
+from django.db import OperationalError
 
 from apps.harness import tools as harness_tools
 from apps.harness.contracts.runs import NewSession
-from apps.harness.engines.codex.session_store import CodexSessionStore, home_for
-from apps.harness.models.engine_runs import HarnessTranscriptBatch
+from apps.harness.engines.codex.errors import BROKEN_OFF, NOT_BEGUN
+from apps.harness.engines.shared import tasks
+from apps.harness.engines.shared.session_files import SESSIONS_ROOT
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.repositories.engine_runs import HarnessRunRepository
-from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+from apps.harness.repositories.engine_turns import HarnessEngineRepository
 from common.exceptions import ConflictError
 from tests.apps.harness.engines.codex.service_fixtures import (
     Responses,
@@ -39,7 +41,7 @@ from tests.apps.harness.support.helpers import wait_for_part
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.asyncio]
 
 
-async def test_managed_write_usage_encrypted_checkpoint_and_cold_followup(runtime):
+async def test_managed_write_usage_and_cold_followup(runtime):
     data = runtime
     data.provider.script = [
         Responses.tool(),
@@ -89,32 +91,22 @@ async def test_managed_write_usage_encrypted_checkpoint_and_cold_followup(runtim
         )
         == assistant.content
     )
-    batch = HarnessTranscriptBatch.objects.get(session=session)
-    assert "Root done." not in batch.payload_encrypted
-    assert "local-secret-key" not in batch.payload_encrypted
-    old_generation = session.engine_state["codex_generation"]
-    old_thread = session.external_session_id
-    checkpoint = await CodexSessionStore(
-        session_id=session.id, external_session_id=old_thread
-    ).load(old_thread, home_for(str(session.id)))
-    assert checkpoint["generation"] == old_generation
-    assert not session.engine_state["codex_dirty"]
+    bound = session.engine_state["session"]
+    assert bound == {"id": bound["id"], "open": False}
+    assert bound["id"]
     first_tokens = session.tokens["total"]
-    shutil.rmtree(data.accessor.path(home_for(str(session.id))))
     cold_service(data)
     session = HarnessSession.objects.get(id=session.id)
     second = await finish(data, session, "Continue")
     assert_settled(data, session, second)
     assert second.content == "Cold resumed."
-    assert session.external_session_id == old_thread
-    assert session.engine_state["codex_generation"] != old_generation
+    assert session.engine_state["session"] == bound
     assert session.tokens["total"] == first_tokens + second.tokens["total"]
     assert second.tokens == {"prompt": 10, "completion": 5, "total": 15}
     assert (
         HarnessPart.objects.get(message=second, type="step-finish").display["context"]
         == context
     )
-    assert HarnessTranscriptBatch.objects.filter(session=session).count() == 1
     assert len(data.accessor.opened) == 2
     assert "function_call_output" in json.dumps(data.provider.requests[1])
     assert all(
@@ -123,30 +115,21 @@ async def test_managed_write_usage_encrypted_checkpoint_and_cold_followup(runtim
     assert "local-secret-key" not in json.dumps(data.events)
 
 
-@dataclass(frozen=True)
-class _NoRun:
-    """No durable run owns this preflight (checkpoint writes are refused)."""
-
-    run_id: uuid.UUID | None = None
-    owner_token: uuid.UUID | None = None
-
-
 @pytest.mark.parametrize(
     "failure",
-    [None, "no-terminal", "save", "binding", "release", "owner"],
+    [None, "no-terminal", "binding", "release", "owner"],
     ids=[
         "confirmed",
         "no-terminal",
-        "save-failed",
         "binding-failed",
         "unconfirmed-release",
         "owner-superseded",
     ],
 )
-async def test_user_stop_checkpoint_and_cold_same_thread_followup(
+async def test_a_stopped_turn_goes_on_in_its_thread_whatever_failed(
     runtime, monkeypatch, failure
 ):
-    """Normal Stop is resumable only after terminal, release and owner fences."""
+    """Its end counts as seen only after terminal, release and owner fences."""
     data = runtime
     data.provider.script = [
         Responses.tool("exec_command", cmd="sleep 30", yield_time_ms=1000),
@@ -166,7 +149,8 @@ async def test_user_stop_checkpoint_and_cold_same_thread_followup(
     await asyncio.gather(task, return_exceptions=True)
     session.refresh_from_db()
     assistant.refresh_from_db()
-    assert stream.terminal_statuses == ["interrupted"]
+    if failure != "owner":  # Who lost the run only ends its own process.
+        assert stream.terminal_statuses == ["interrupted"]
     assert all(s.process.returncode is not None for s in data.accessor.streams)
     if failure in {"release", "owner"}:
         run = HarnessRunRepository.model.objects.get(assistant_message=assistant)
@@ -175,13 +159,10 @@ async def test_user_stop_checkpoint_and_cold_same_thread_followup(
     else:
         assert_settled(data, session, assistant, "interrupted")
         assert assistant.finish == "aborted"
-    assert session.engine_state["codex_dirty"] is (failure is not None)
-    if failure is not None:
-        assert HarnessTranscriptBatch.objects.filter(session=session).count() == (
-            1 if failure == "binding" else 0
-        )
-        return
-    await _assert_cold_followup_resumes(data, session, assistant)
+    assert session.engine_state["session"]["open"] is (failure is not None)
+    if failure not in {"release", "owner"}:
+        monkeypatch.undo()
+        await _assert_cold_followup_resumes(data, session, assistant)
 
 
 async def _wait_for_running_tool(assistant, task) -> None:
@@ -197,31 +178,18 @@ async def _wait_for_running_tool(assistant, task) -> None:
             await asyncio.sleep(0.02)
 
 
-def _fail_checkpoint_encryption(_data, _assistant, monkeypatch) -> None:
-    def fail_encrypt(value):
-        raise RuntimeError("Checkpoint encryption unavailable")
+def _refuse_the_end(_data, _assistant, monkeypatch) -> None:
+    store = HarnessEngineRepository.store_engine_state_if_owner
 
-    monkeypatch.setattr(
-        "apps.harness.repositories.engine_transcripts.encrypt_value", fail_encrypt
-    )
+    def refuse(*args, **kwargs):
+        return args[3]["session"]["open"] and store(*args, **kwargs)
 
-
-def _fail_clean_binding(_data, _assistant, monkeypatch) -> None:
-    # Fail binding after the real encrypted owner-fenced checkpoint save.
-    bind = HarnessEngineRepository.bind_external_session_if_owner
-
-    def reject_clean(*args, **kwargs):
-        if args[3].engine_state.get("codex_dirty") is False:
-            return False
-        return bind(*args, **kwargs)
-
-    monkeypatch.setattr(
-        HarnessEngineRepository, "bind_external_session_if_owner", reject_clean
-    )
+    monkeypatch.setattr(HarnessEngineRepository, "store_engine_state_if_owner", refuse)
 
 
-def _leave_release_unconfirmed(data, _assistant, _monkeypatch) -> None:
-    data.accessor.uncertain_release = True
+def _leave_release_unconfirmed(data, _assistant, monkeypatch) -> None:
+    monkeypatch.setattr(tasks, "PATIENCE_SECONDS", 0)
+    data.accessor.uncertain_releases = math.inf
 
 
 def _supersede_owner(_data, assistant, _monkeypatch) -> None:
@@ -231,8 +199,7 @@ def _supersede_owner(_data, assistant, _monkeypatch) -> None:
 
 
 _STOP_FAILURES = {
-    "save": _fail_checkpoint_encryption,
-    "binding": _fail_clean_binding,
+    "binding": _refuse_the_end,
     "release": _leave_release_unconfirmed,
     "owner": _supersede_owner,
 }
@@ -246,40 +213,73 @@ def _inject_stop_failure(failure, data, assistant, monkeypatch) -> None:
 
 
 async def _assert_cold_followup_resumes(data, session, assistant) -> None:
-    """A cold service resumes the stopped thread from its checkpoint."""
-    old_thread = session.external_session_id
-    old_generation = session.engine_state["codex_generation"]
-    checkpoint = await CodexSessionStore(
-        session_id=session.id, external_session_id=old_thread
-    ).load(old_thread, home_for(str(session.id)))
-    assert checkpoint["generation"] == old_generation
+    """A cold service resumes the stopped thread, told only of an end nobody saw."""
+    bound = session.engine_state["session"]
     assert "release" in data.accessor.actions
-    shutil.rmtree(data.accessor.path(home_for(str(session.id))))
     cold_service(data)
     session = HarnessSession.objects.get(id=session.id)
     second = await finish(data, session, "Continue after Stop")
     assert_settled(data, session, second)
     assert second.content == "Continued after Stop."
     assert second.finish == "stop"
-    assert session.external_session_id == old_thread
-    assert session.engine_state["codex_generation"] != old_generation
+    assert session.engine_state["session"] == {"id": bound["id"], "open": False}
+    told = json.dumps(data.provider.requests[-1]["body"]["input"])
+    assert ("Your last turn broke off" in told) is bound["open"]
     assistant.refresh_from_db()
     assert assistant.finish == "aborted"
     assert len(data.accessor.opened) == 2
 
 
-async def test_unconfirmed_runner_release_stays_closing_and_busy(runtime):
+async def test_a_release_confirmed_late_does_not_fail_a_finished_turn(
+    runtime, monkeypatch
+):
+    monkeypatch.setattr(tasks, "RETRY_SECONDS", 0.01)
+    data = runtime
+    data.provider.script = [Responses.text("Done.")]
+    data.accessor.uncertain_releases = 2
+    session = new_session(data)
+    assistant = await finish(data, session)
+    assert_settled(data, session, assistant)
+    assert (assistant.content, assistant.finish) == ("Done.", "stop")
+    assert data.accessor.actions.count("release") == 3
+
+
+async def test_a_database_away_at_the_end_does_not_fail_a_finished_turn(
+    runtime, monkeypatch
+):
+    """The same outage in the middle of a turn does it no harm either."""
+    data = runtime
+    data.provider.script = [Responses.text("Done.")]
+    begin_close = HarnessRunRepository.begin_close_if_owner
+    away_until: list[float] = []
+
+    def away(*owner: uuid.UUID) -> bool:
+        if not away_until:
+            away_until.append(time.monotonic() + 5.5)
+        if time.monotonic() < away_until[0]:
+            raise OperationalError("away")
+        return begin_close(*owner)
+
+    monkeypatch.setattr(HarnessRunRepository, "begin_close_if_owner", away)
+    session = new_session(data)
+    assistant = await finish(data, session)
+    assert away_until
+    assert_settled(data, session, assistant)
+    assert (assistant.content, assistant.finish) == ("Done.", "stop")
+
+
+async def test_unconfirmed_runner_release_stays_closing_and_busy(runtime, monkeypatch):
+    monkeypatch.setattr(tasks, "PATIENCE_SECONDS", 0)
     data = runtime
     data.provider.script = [Responses.text()]
-    data.accessor.uncertain_release = True
+    data.accessor.uncertain_releases = math.inf
     session = new_session(data)
     assistant = await finish(data, session)
     run = HarnessRunRepository.model.objects.get(assistant_message=assistant)
     assert run.status == "closing"
     assert session.status == "busy"
     assert assistant.finish == "error"
-    assert session.engine_state["codex_dirty"]
-    assert HarnessTranscriptBatch.objects.filter(session=session).count() == 0
+    assert session.engine_state["session"]["open"]
     open_run = HarnessRunRepository.get_open_for_session(session.id)
     assert open_run is not None
     assert open_run.id == run.id
@@ -288,28 +288,32 @@ async def test_unconfirmed_runner_release_stays_closing_and_busy(runtime):
     assert len(data.accessor.opened) == 1
 
 
-async def test_provider_failure_dirty_recovery_finalizes_cleanup(runtime):
+async def test_a_chat_goes_on_after_a_turn_the_provider_failed(runtime):
     data = runtime
-    data.provider.script = ["fail"]
+    data.provider.script = ["fail", Responses.text("Here again.")]
     session = new_session(data)
     assistant = await finish(data, session)
     assert_settled(data, session, assistant, "error")
     assert assistant.finish == "error"
-    assert "fork or start a new conversation" in assistant.error
-    assert session.engine_state["codex_dirty"]
-    assert HarnessTranscriptBatch.objects.filter(session=session).count() == 0
-    assistant = await finish(data, session, "Retry dirty")
-    assert_settled(data, session, assistant, "error", launched=False)
-    assert "fork or start a new conversation" in assistant.error
-    assert len(data.accessor.opened) == 1
-    assert len(data.provider.requests) == 1
+    assert assistant.error == "Codex turn failed; " + BROKEN_OFF
+    failed = session.engine_state["session"]
+    assert failed["open"] is False, "Codex said how the turn ended"
+    assistant = await finish(data, session, "Go on.")
+    assert_settled(data, session, assistant)
+    assert (assistant.content, assistant.error) == ("Here again.", "")
+    assert session.engine_state["session"] == failed
     assert "local-secret-key" not in json.dumps(data.events)
 
 
 @pytest.mark.parametrize("child_tool", [False, True])
-async def test_native_codex_child_projection_and_shared_checkpoint(runtime, child_tool):
+async def test_native_codex_child_projection_and_shared_folder(runtime, child_tool):
     data = runtime
-    native_delegation(data.provider, child_tool=child_tool)
+    child_call = Responses.tool(
+        "exec_command",
+        cmd="printf native-child > child-native.txt",
+        yield_time_ms=1000,
+    )
+    native_delegation(data.provider, child_call=child_call if child_tool else None)
     session = new_session(data)
     assistant = await finish(data, session)
     assert_settled(data, session, assistant)
@@ -340,23 +344,11 @@ async def test_native_codex_child_projection_and_shared_checkpoint(runtime, chil
         == 1
     )
     assert len(data.accessor.opened) == 1  # Native children share the app-server.
-    assert HarnessTranscriptBatch.objects.filter(session=session).count() == 1
     assert not ProviderTurn.objects.filter(
         assistant_message=assistant, active=True
     ).exists()
-    checkpoint = await CodexSessionStore(session_id=session.id).load(
-        session.external_session_id, home_for(str(session.id))
-    )
-    assert (
-        len(
-            [
-                x
-                for x in checkpoint["snapshot"]["files"]
-                if x["path"].startswith("sessions/")
-            ]
-        )
-        >= 2
-    )
+    folder = data.accessor.path(f"{SESSIONS_ROOT}/codex/{session.id}")
+    assert len(list(folder.glob("*/sessions/**/*.jsonl"))) == 2
     assert "Child-only answer." not in "".join(
         HarnessPart.objects.filter(message=assistant, type="text").values_list(
             "output", flat=True
@@ -428,8 +420,6 @@ async def test_revoke_captured_account_does_not_fall_back_to_new_selection(runti
     assert_settled(data, session, assistant, "interrupted")
     assert "no longer shared" in assistant.error
     assert assistant.finish == "aborted"
-    assert session.engine_state["codex_dirty"]
-    assert not HarnessTranscriptBatch.objects.filter(session=session).exists()
     assert len(data.provider.requests) == 1
     assert data.provider.requests[0]["authorization"] == "Bearer local-secret-key"
     assert "second-secret" not in json.dumps(data.events)
@@ -437,16 +427,20 @@ async def test_revoke_captured_account_does_not_fall_back_to_new_selection(runti
     assert not turn.active
 
 
-@pytest.mark.parametrize("failure", ["malformed", "count", "bytes"])
-async def test_failed_process_protocol_retains_dirty_and_public_recovery(
-    runtime: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, failure: str
-) -> None:
+def _corrupt_transport(data, monkeypatch, failure: str, *, after: bytes) -> None:
+    """Break the byte transport of the real app-server once it sent *after*."""
     from apps.harness.engines.codex import protocol
 
-    monkeypatch.setattr(protocol, "MAX_EVENTS", 2)
-    monkeypatch.setattr(protocol, "MAX_QUEUE_BYTES", 256)
-    data = runtime
-    data.provider.script = []
+    event = {
+        "method": "item/agentMessage/delta",
+        "params": {"delta": "local-secret-key" * (32 if failure == "bytes" else 1)},
+    }
+    line = json.dumps(event).encode() + b"\n"
+    broken = {
+        "malformed": b"not-json local-secret-key\n",
+        "count": line * 3,
+        "bytes": line,
+    }[failure]
     open_process = data.accessor.open_process
 
     async def corrupted_process(*args, **kwargs):
@@ -454,35 +448,58 @@ async def test_failed_process_protocol_retains_dirty_and_public_recovery(
         receive = stream.receive
 
         async def broken_receive():
-            await receive()
-            if failure == "malformed":
-                return b"not-json local-secret-key\n"
-            event = {
-                "method": "item/agentMessage/delta",
-                "params": {
-                    "delta": "local-secret-key" * (32 if failure == "bytes" else 1)
-                },
-            }
-            return (json.dumps(event).encode() + b"\n") * (
-                3 if failure == "count" else 1
-            )
+            if after not in (received := await receive()):
+                return received
+            if failure != "malformed":
+                monkeypatch.setattr(protocol, "MAX_EVENTS", 2)
+                monkeypatch.setattr(protocol, "MAX_QUEUE_BYTES", 256)
+            return received + broken
 
-        # Real CLI launched normally; corrupt only its byte transport.
         stream.receive = broken_receive
         return stream
 
     data.accessor.open_process = corrupted_process
+
+
+@pytest.mark.parametrize("failure", ["malformed", "count", "bytes"])
+async def test_failed_process_protocol_leaves_an_open_turn_and_public_recovery(
+    runtime: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """Nobody knows what a turn did whose app-server is gone."""
+    data = runtime
+    data.provider.script = ["block"]
+    _corrupt_transport(data, monkeypatch, failure, after=b'"turn/started"')
     session = new_session(data)
     assistant = await finish(data, session)
     assert_settled(data, session, assistant, "error")
-    assert "fork or start a new conversation" in assistant.error
+    assert assistant.error.endswith(BROKEN_OFF)
     assert "protocol failed" in assistant.error
     assert ("event buffer limit exceeded" in assistant.error) is (
         failure != "malformed"
     )
-    assert session.engine_state["codex_dirty"]
-    assert not HarnessTranscriptBatch.objects.filter(session=session).exists()
+    assert session.engine_state["session"]["open"]
     assert "local-secret-key" not in json.dumps(data.events)
+
+
+async def test_a_turn_that_never_began_leaves_a_usable_session(
+    runtime: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex broke while it started, so nothing was carried out."""
+    data = runtime
+    open_process = data.accessor.open_process
+    _corrupt_transport(data, monkeypatch, "malformed", after=b"{")
+    session = new_session(data)
+    assistant = await finish(data, session)
+    assert_settled(data, session, assistant, "error")
+    assert assistant.error == NOT_BEGUN
+    assert not session.engine_state.get("session", {}).get("open")
+    assert "local-secret-key" not in json.dumps(data.events)
+
+    data.accessor.open_process = open_process
+    data.provider.script = [Responses.text("Here I am.")]
+    assistant = await finish(data, session, "Again")
+    assert_settled(data, session, assistant)
+    assert assistant.content == "Here I am."
 
 
 @pytest.mark.parametrize(
@@ -549,7 +566,7 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
 
     data = runtime
     account = data.accounts.save_account(
-        organization_id=data.workspace.runner.organization_id,
+        organization_id=data.workspace.organization_id,
         user=data.workspace.created_by,
         provider="chatgpt",
         payload={
@@ -600,7 +617,6 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
             "initiated_by_id": session.created_by_id,
             "provider_turn_id": "captured-turn",
         },
-        ownership=_NoRun(),
         ensure_current=current,
     )
     # Selection changes after capture cannot redirect the callback.
@@ -667,7 +683,7 @@ async def test_chatgpt_runtime_preflight_refresh_exact_account_and_protocol_priv
         await rpc.close()
 
 
-async def test_superseded_owner_cannot_emit_bind_checkpoint_or_finalize(runtime):
+async def test_superseded_owner_cannot_emit_bind_or_finalize(runtime):
     data = runtime
     data.provider.script = ["block"]
     session = new_session(data)
@@ -687,8 +703,7 @@ async def test_superseded_owner_cannot_emit_bind_checkpoint_or_finalize(runtime)
     assert run.status == "running"
     assert session.status == "busy"
     assert session.engine_state == original_state
-    assert session.engine_state["codex_dirty"]
-    assert not HarnessTranscriptBatch.objects.filter(session=session).exists()
+    assert session.engine_state["session"]["open"]
     assert assistant.content == ""
     assert not assistant.finish
     assert not HarnessPart.objects.filter(message=assistant, type="text").exists()

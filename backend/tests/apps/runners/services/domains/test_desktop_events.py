@@ -172,12 +172,33 @@ async def test_stale_or_unversioned_events_cannot_change_state(
     emit.assert_not_awaited()
 
 
+async def test_a_restarted_runner_counts_its_desktops_from_the_start(
+    events, workspace, state, send
+):
+    """The desktop epoch is kept over a runner restart, its generations are not."""
+    await send("process")
+    runner_id = events.session_store.state.desktop_runners[str(workspace.id)]
+    await send("process", generation=1)
+    assert events.session_store.get_desktop_info(str(workspace.id)) == state
+
+    events.session_store.set_runner_epochs(
+        runner_id, desktop=state["epoch"], process="process-2"
+    )
+    await send("process", generation=1)
+    assert events.session_store.get_desktop_info(str(workspace.id)) == {
+        **state,
+        "generation": 1,
+    }
+
+
 async def test_registered_epoch_replaces_previous_runner_process(
     service, events, workspace, send
 ):
     await send("process")
     runner_id = events.session_store.state.desktop_runners[str(workspace.id)]
-    events.session_store.set_runner_desktop_epoch(runner_id, "new-epoch")
+    events.session_store.set_runner_epochs(
+        runner_id, desktop="new-epoch", process="process-2"
+    )
     await send("process", epoch="new-epoch", generation=1)
     await send("stopped")
     assert (
@@ -222,7 +243,9 @@ async def test_events_require_real_workspace_ownership(
         events.session_store.state.desktop_runners.pop(str(workspace.id))
     emit.reset_mock()
     foreign_runner = str(uuid.uuid4())
-    events.session_store.set_runner_desktop_epoch(foreign_runner, state["epoch"])
+    events.session_store.set_runner_epochs(
+        foreign_runner, desktop=state["epoch"], process="foreign"
+    )
     await send(
         event,
         sender=foreign_runner,
@@ -239,7 +262,9 @@ async def test_foreign_desktop_started_cannot_poison_the_owner_cache(
 ):
     """A self-registered runner of another tenant cannot claim this desktop."""
     foreign_runner = str(uuid.uuid4())
-    events.session_store.set_runner_desktop_epoch(foreign_runner, state["epoch"])
+    events.session_store.set_runner_epochs(
+        foreign_runner, desktop=state["epoch"], process="foreign"
+    )
     await send("started", sender=foreign_runner)
 
     assert events.session_store.get_desktop_info(str(workspace.id)) is None

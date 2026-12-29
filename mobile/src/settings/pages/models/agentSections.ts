@@ -211,7 +211,7 @@ function computerUseFooter(form: ComputerUseForm): string {
     return "Enter a step limit from 1 to 1000.";
   if (computerUseSize(form) === null)
     return "Enter a screenshot size from 320 to 7680 pixels.";
-  return "Desktop automation. Activate the Computer Use plugin in a workspace to control its desktop.";
+  return "Desktop automation. Agents control the workspace desktop; admins can switch it off under Workspace policy.";
 }
 
 /** The Computer Use subagent, its limits and recording. */

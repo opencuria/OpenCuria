@@ -229,6 +229,22 @@ describe("runtime context", () => {
     },
   );
 
+  it("keeps the last reported context when later steps report none", () => {
+    const usage = resolveSessionUsedTokens([
+      makeMessage({
+        parts: [
+          makePart({ id: "s1", meta: { context: { total_tokens: 40_000 } } }),
+          makePart({
+            id: "s2",
+            meta: { tokens: { prompt: 5, completion: 1 } },
+          }),
+          makePart({ id: "s3", type: "step-start", state: "running" }),
+        ],
+      }),
+    ]);
+    expect(usage.used).toBe(40_000);
+  });
+
   it("uses live context on the running step before an answer completes", () => {
     expect(
       resolveSessionUsedTokens([

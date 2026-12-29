@@ -270,6 +270,34 @@ def test_replies_since_an_index_or_the_last_answer(world):
     assert "chat_read with wait_seconds" in reply_since(session.id, 0)["next_step"]
 
 
+def test_long_chats_are_read_only_as_far_back_as_needed(world):
+    session = session_of(world)
+    for index in range(8):
+        add_turn(session, f"q{index}", [text(f"a{index}")])
+    loaded: list[int] = []
+    timeline = chat_transcripts.timeline_to_out
+
+    def counting(*args: Any) -> dict[str, Any]:
+        result = timeline(*args)
+        loaded.append(len(result["messages"]))
+        return result
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(chat_transcripts, "timeline_to_out", counting)
+        page = read(world, session, limit=2)
+        assert [row["index"] for row in page["messages"]] == [14, 15]
+        assert (page["total_messages"], page["next_before"]) == (16, 14)
+        reply = reply_since(session.id, 14)["reply"]
+        assert [(row["index"], row["text"]) for row in reply] == [(15, "a7")]
+        # Only prompts since the last answer: look further back for it.
+        for position in range(16, 28):
+            HarnessMessage.objects.create(
+                session=session, role="user", content="steer", position=position
+            )
+        assert [r["index"] for r in reply_since(session.id, 28)["reply"]] == [15]
+    assert loaded == [2, 10, 10, 28]
+
+
 def test_a_chat_without_answers_replies_with_nothing(world):
     session = session_of(world)
     HarnessMessage.objects.create(
@@ -323,6 +351,13 @@ async def test_waiting_polls_a_running_chat_until_the_deadline(monkeypatch):
     # The deadline is the first reading (1) + 3 s; readings 2 and 3 poll again.
     await asyncio.wait_for(wait_for_chat(uuid.uuid4(), 3), 5)
     assert seen == ["running"] * 3
+
+
+async def test_a_server_that_ends_answers_with_the_chat_still_running(monkeypatch):
+    monkeypatch.setattr(chat_transcripts, "server_end", SimpleNamespace(has_begun=True))
+    seen = _poll_states(monkeypatch, ["running"] * 2)
+    await asyncio.wait_for(wait_for_chat(uuid.uuid4(), 60), 5)
+    assert seen == ["running"]
 
 
 @pytest.mark.parametrize("settled", ["idle", "waiting_for_input"])

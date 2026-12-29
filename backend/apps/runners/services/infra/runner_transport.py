@@ -12,7 +12,7 @@ from asgiref.sync import sync_to_async
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from apps.runners.domain.json_guards import is_mapping, is_object
-from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.exceptions import RunnerCallTimeoutError, RunnerOfflineError
 from apps.runners.repositories.lifecycle import (
     LIFECYCLE_TYPES,
     SECRET_PAYLOAD_KEYS,
@@ -135,6 +135,12 @@ class RunnerTransportService:
         await self.sio.emit(event, data, to=runner.sid)
         logger.debug("runner_event_emitted", event_name=event, runner_id=str(runner.id))
 
+    async def confirm_replies(self, runner: Runner, request_ids: list[str]) -> None:
+        """Tell *runner* that the replies of these requests arrived."""
+        await self.emit_to_runner(
+            runner, protocol.REQUEST_ACK, {"request_ids": request_ids}
+        )
+
     async def _prepare_lifecycle_delivery(
         self, runner: Runner, event: str, data: LifecycleRequest
     ) -> tuple[str | None, dict[str, Any]]:
@@ -177,6 +183,24 @@ class RunnerTransportService:
             return {}
         ack = parse_ack(event, response)
         return {} if ack is None else dict(ack)
+
+    async def deliver(
+        self,
+        runner: Runner,
+        event: protocol.BackendToRunnerEvent[P],
+        data: P,
+        *,
+        ack_timeout: float,
+    ) -> None:
+        """Send an event and wait until the runner has handled it.
+
+        Any Socket.IO client confirms an event that asks for it, whether or not
+        its handler returns something.
+
+        Raises:
+            RunnerCallTimeoutError: Nobody knows whether it arrived.
+        """
+        await self._call(self._require_sid(runner), event, data, ack_timeout)
 
     async def call_lifecycle(
         self,
@@ -227,7 +251,7 @@ class RunnerTransportService:
         try:
             return await self._server().call(event, data, to=sid, timeout=ack_timeout)
         except SocketIOTimeoutError as exc:
-            raise RuntimeError(f"Runner call timed out for event '{event}'") from exc
+            raise RunnerCallTimeoutError(event) from exc
 
     def route_harness_reply(
         self,

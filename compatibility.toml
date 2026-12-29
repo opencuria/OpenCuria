@@ -1,0 +1,98 @@
+# What OpenCuria keeps for older versions, and until when. Within a major version
+# every release works with every other one; a new major only with the last release
+# before it. By hand you change two things here:
+#
+# - major: the major version of the next releases. CI assigns the numbers.
+# - an entry per replaced path at a boundary between two versions: `boundary` names it,
+#   `replaced_in` the first release that no longer needs the path and `removed_in` the
+#   major version that removes it. Every place that serves it and the test of the old
+#   path carry a marker with its id, which scripts/repo_rules/compatibility.py describes
+#   and checks.
+#   Only what `contract` lists of the contracts may then go: a list of beginnings of the
+#   lines `python3 -m contracts` prints for it, in the last release before that major
+#   version at the latest.
+major = 1
+
+# Runners before 1.0 report neither a version nor capabilities: a lost connection
+# ends their streams and requests.
+[legacy.runner-without-capabilities]
+boundary = "backend-runner"
+replaced_in = "1.0"
+removed_in = "2.0"
+
+# Execution workers before 1.0 record no version, no state and no owner of their runs,
+# and the text they stream does not say where in the answer it belongs.
+[legacy.worker-without-ownership]
+boundary = "worker-worker"
+replaced_in = "1.0"
+removed_in = "2.0"
+
+# Processes in a workspace that a runner before 1.0 started run under a supervisor
+# that serves no socket.
+[legacy.guest-supervisor]
+boundary = "runner-broker"
+replaced_in = "1.0"
+removed_in = "2.0"
+
+# State files of runners before 1.0 lack columns that were added later.
+[legacy.runner-state-columns]
+boundary = "runner-state"
+replaced_in = "1.0"
+removed_in = "2.0"
+
+# Installations before 1.0 run the whole control plane as one Compose project.
+[legacy.single-compose-project]
+boundary = "installer"
+replaced_in = "1.0"
+removed_in = "2.0"
+
+# Without Docker they run one execution unit for every version.
+[legacy.single-execution-unit]
+boundary = "installer"
+replaced_in = "1.0"
+removed_in = "2.0"
+
+# Their runner lives in runner/ instead of a directory per version.
+[legacy.runner-directory]
+boundary = "installer"
+replaced_in = "1.0"
+removed_in = "2.0"
+
+# Their installer downloads a branch and hands it to the installer found there.
+[legacy.installer-source-handover]
+boundary = "installer"
+replaced_in = "1.0"
+removed_in = "2.0"
+
+# Codex skill folders in workspaces that carry no mark of their manager.
+[legacy.unmarked-skill-folders]
+boundary = "stored-data"
+replaced_in = "1.0"
+removed_in = "2.0"
+
+# Push registrations that name no login session, until the app renews them.
+[legacy.device-without-session]
+boundary = "stored-data"
+replaced_in = "1.0"
+removed_in = "2.0"
+
+# Records on phones: the session under its first key, preferences without the choice
+# for Live Activities.
+[legacy.first-app-records]
+boundary = "stored-data"
+replaced_in = "1.0"
+removed_in = "2.0"
+
+# Servers before 1.0 do not name their version. They ignore a message's own id and know
+# no way back to an open terminal, so the app sends messages once and opens new shells.
+[legacy.server-without-version]
+boundary = "backend-mobile"
+replaced_in = "1.0"
+removed_in = "2.0"
+
+# Sessions of Claude Code and Codex that a column of the chat names, that were copied
+# into rows, and that Claude Code kept in a folder of its own for each resume.
+[legacy.engine-session-copies]
+boundary = "stored-data"
+replaced_in = "1.0"
+removed_in = "2.0"

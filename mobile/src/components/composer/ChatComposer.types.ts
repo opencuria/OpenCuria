@@ -48,6 +48,10 @@ export interface ChatComposerProps {
     draft: string,
     selection: { start: number; end: number },
   ) => void;
+  /**
+   * Takes the draft over; the composer is empty meanwhile. The host reports a
+   * failure and then puts the text back into the draft.
+   */
   onSend: (value: ComposerSubmission) => void | Promise<void>;
   /**
    * Schedules the draft like `onSend` sends it. Enables "Send later" on a

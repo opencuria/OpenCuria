@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import Iterable
 from typing import Any
 
 import pytest
+from django.db import OperationalError
 from structlog.testing import capture_logs
 from typing_extensions import override
 
@@ -22,6 +24,8 @@ from apps.harness.runs.provider_turns import (
     ProviderTurnLifecyclePorts,
 )
 from apps.harness.runs.state import RunRegistry
+from common.database_outages import outlast_outage
+from tests.apps.harness.support.helpers import poll_until
 
 TURN = str(uuid.UUID(int=1))
 OTHER_TURN = str(uuid.UUID(int=2))
@@ -107,10 +111,10 @@ class Interactions(InteractionService):
 
 
 class Harness:
-    def __init__(self) -> None:
+    def __init__(self, turns: Turns | None = None) -> None:
         self.registry = RunRegistry()
         self.roots: dict[str, dict[str, Any]] = {}
-        self.turns = Turns()
+        self.turns = turns or Turns()
         self.interactions = Interactions()
         self.cancelled: list[str] = []
         self.tasks: dict[str, asyncio.Task[object]] = {}
@@ -122,6 +126,7 @@ class Harness:
                 owned_run_task=self.tasks.get,
                 provider_turn_roots=self.roots,
                 provider_turn_service=self.turns,
+                spawn_background=asyncio.ensure_future,
                 interactions=self.interactions,
                 run_registry=self.registry,
             )
@@ -391,6 +396,57 @@ async def test_a_revoked_turn_stops_its_runs_and_followers(
     harness.tasks[other].cancel()
 
 
+class AwayAtFirst(Turns):
+    """A database that restarts: every second call finds it gone."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.failures = 0
+
+    def _fail_every_second_time(self) -> None:
+        self.failures += 1
+        if self.failures % 2:
+            raise OperationalError("server closed the connection unexpectedly")
+
+    @override
+    def get(self, turn_id: uuid.UUID | str) -> ProviderTurn | None:
+        self._fail_every_second_time()
+        return super().get(turn_id)
+
+    @override
+    def cancellation_reason(self, turn_id: uuid.UUID | str) -> str:
+        self._fail_every_second_time()
+        return super().cancellation_reason(turn_id)
+
+    @override
+    def finish_once(self, turn_id: uuid.UUID | str, holder: str) -> bool:
+        self._fail_every_second_time()
+        return super().finish_once(turn_id, holder)
+
+
+async def test_a_database_that_restarts_ends_no_run(monkeypatch, unregistered) -> None:
+    monkeypatch.setattr(
+        outlast_outage, "__kwdefaults__", {"seconds": 5.0, "interval": 0.001}
+    )
+    turns = AwayAtFirst()
+    harness = Harness(turns)
+    root = _key()
+    context = harness.run(root, provider_turn_id=TURN, provider_turn_holder="run-1")
+    harness.roots[TURN] = context
+    state = turns.add(holders=["run-1"])
+
+    monitor = asyncio.create_task(_monitor(harness, root, context, set()))
+    await poll_until(lambda: turns.failures >= 4)
+    assert not monitor.done()
+    await harness.lifecycle.finish_turn(context)
+    state.active = False
+    await monitor
+
+    assert harness.cancelled == []
+    assert turns.calls == [("finish", TURN, "run-1")]
+    assert harness.roots == {}
+
+
 async def test_a_broken_monitor_stops_every_run_of_its_turn(
     harness, unregistered
 ) -> None:
@@ -433,6 +489,41 @@ async def test_cancelling_the_monitor_propagates_and_unregisters(
         await monitor
     assert unregistered == [(set(), event)]
     assert harness.cancelled == []
+
+
+async def _between_two_polls(expired: asyncio.Event) -> None:
+    """Follow a turn like the monitor: a wait inside it has just timed out."""
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(0):
+            await expired.wait()
+    await expired.wait()
+
+
+async def test_a_turn_that_moved_is_no_longer_followed(harness, unregistered) -> None:
+    follower = _sleeper()
+    monitor = asyncio.create_task(_between_two_polls(asyncio.Event()))
+    accounts, event = {uuid.uuid4()}, asyncio.Event()
+    context = {
+        "provider_turn_id": TURN,
+        "provider_monitor_task": monitor,
+        "provider_followup_tasks": {"title": follower},
+        "provider_revocation_accounts": accounts,
+        "provider_revocation_event": event,
+    }
+    harness.roots[TURN] = context
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert monitor.cancelling()  # By its own timeout, which ends in a moment.
+
+    harness.lifecycle.forget_turn({"provider_turn_id": TURN})  # A subagent's.
+    assert harness.roots == {TURN: context}
+    harness.lifecycle.forget_turn(context)
+
+    ended, _ = await asyncio.wait({monitor, follower}, timeout=1)
+    assert ended == {monitor, follower}
+    assert harness.roots == {}
+    assert unregistered == [(accounts, event)]
+    assert harness.turns.calls == []
 
 
 async def test_background_work_of_roots_and_runs_is_cancelled(harness) -> None:

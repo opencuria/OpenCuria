@@ -5,14 +5,10 @@ from __future__ import annotations
 import subprocess
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
-from queue import Queue
 from types import FunctionType
 from typing import Any, TypeVar
 from unittest.mock import Mock, patch
 
-import pytest
-from django.db import connection, connections, transaction
 from django.utils import timezone
 
 from apps.accounts.models import User
@@ -44,8 +40,12 @@ from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recreate import RecreateService
 from apps.runners.services.storage import StorageService
 from common.generated.realtime_runner import JsonObject
-from tests.apps.runners.factories import build_version_fields, capture_version_fields
-from tests.support.waiting import wait_until
+from tests.apps.runners.factories import (
+    build_version_fields,
+    capture_version_fields,
+    owner_of,
+)
+from tests.support.row_locks import race_behind_lock
 
 
 def run_program(
@@ -280,10 +280,10 @@ def observe(runner: Runner, resources: list[JsonObject], complete: bool = True) 
 def request_deletion(runner: Runner, user: Any, root: Any, force: bool = False):
     """Request deletion of the image ``root`` (forced with the previewed graph)."""
     graph = DeletionRepository.preview(
-        DeletionTarget(runner.organization_id, "image", root.id)
+        DeletionTarget(owner_of(runner).id, "image", root.id)
     )
     return DeletionRepository.request(
-        DeletionTarget(runner.organization_id, "image", root.id),
+        DeletionTarget(owner_of(runner).id, "image", root.id),
         user,
         mode="force" if force else "deferred",
         fingerprint=graph["fingerprint"] if force else "",
@@ -335,7 +335,7 @@ def mocked_repository(base: type[RepositoryT], calls: Mock) -> type[RepositoryT]
 
 def disposition_state(runner: Runner, task_id: uuid.UUID) -> DispositionState:
     """The disposition state of an operation the test created on *runner*."""
-    state = DispositionRepository.get(runner.organization_id, task_id)
+    state = DispositionRepository.get(owner_of(runner).id, task_id)
     assert state is not None
     return state
 
@@ -345,47 +345,13 @@ def storage_detail(user: User, runner: Runner) -> RunnerStorageOut:
     from apps.organizations.models import Membership
 
     Membership.objects.get_or_create(
-        user=user, organization=runner.organization, defaults={"role": "admin"}
+        user=user, organization=owner_of(runner), defaults={"role": "admin"}
     )
-    return StorageService().detail(user, runner.organization_id, runner.id)
+    return StorageService().detail(user, owner_of(runner).id, runner.id)
 
 
 def race(
     runner: Runner, left: Callable[[], ResultT], right: Callable[[], ResultT]
 ) -> list[ResultT]:
     """Prove both connections are blocked in PostgreSQL before releasing them."""
-    if connection.vendor != "postgresql":
-        pytest.skip("requires real PostgreSQL row locks")
-    pids: Queue[int] = Queue()
-
-    def worker(fn: Callable[[], ResultT]) -> ResultT:
-        connections.close_all()
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute("SET lock_timeout = '10s'")
-                cursor.execute("SELECT pg_backend_pid()")
-                pids.put(cursor.fetchone()[0])
-            return fn()
-        finally:
-            connections.close_all()
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        with transaction.atomic():
-            lock_runner(runner.id)
-            futures = [pool.submit(worker, fn) for fn in (left, right)]
-            ids = [pids.get(timeout=5), pids.get(timeout=5)]
-            assert ids[0] != ids[1]
-
-            def both_blocked() -> bool:
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT count(*) FROM pg_stat_activity "
-                        "WHERE pid IN (%s, %s) AND wait_event_type = 'Lock'",
-                        ids,
-                    )
-                    return cursor.fetchone()[0] == 2
-
-            assert wait_until(both_blocked), (
-                "both workers must reach real DB lock contention"
-            )
-        return [f.result(timeout=15) for f in futures]
+    return race_behind_lock(lambda: lock_runner(runner.id), (left, right))

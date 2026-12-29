@@ -45,6 +45,11 @@ export function deferred<T>() {
   return { promise, resolve };
 }
 
+/** Lets every reply that is there already be handled, also with fake timers. */
+export async function settled(): Promise<void> {
+  for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+}
+
 export class MockSocket implements RealtimeSocket {
   connected = false;
   id?: string | undefined;
@@ -54,6 +59,8 @@ export class MockSocket implements RealtimeSocket {
   connectCalls = 0;
   /** When set, handshakes fail like a namespace refusal with this message. */
   refusal?: string | undefined;
+  /** When set, the answers to events wait here until the test gives them. */
+  unanswered?: (() => void)[] | undefined;
 
   on(event: string, callback: (...args: unknown[]) => void): this {
     const callbacks = this.handlers.get(event) ?? new Set();
@@ -68,8 +75,10 @@ export class MockSocket implements RealtimeSocket {
     return this;
   }
 
-  emit(event: string, data?: unknown): this {
+  emit(event: string, data?: unknown, answered?: () => void): this {
     this.emitted.push({ event, data });
+    if (answered && this.unanswered) this.unanswered.push(answered);
+    else answered?.();
     return this;
   }
 

@@ -12,9 +12,10 @@ import os
 import stat
 import tarfile
 import tempfile
+import time
 import uuid
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlparse
@@ -25,6 +26,7 @@ import structlog
 from src.models import WorkspaceInfo
 from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
 from src.runtime.fencing import InteractionFence
+from src.runtime.guest_paths import GUEST_TMP
 
 from . import codex_artifact, computer_use_artifact
 from .spec import (
@@ -47,11 +49,14 @@ logger = structlog.get_logger(__name__)
 
 _Result = TypeVar("_Result")
 
+#: Bytes of a cached artifact read into memory at a time while uploading it.
+_UPLOAD_BLOCK_SIZE = 1024 * 1024
+
 #: Fingerprint of the key that signs Claude Code release manifests.
 _CLAUDE_SIGNING_FINGERPRINT = "31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
 #: The release signature's digest.
 _CLAUDE_SIGNATURE_SHA256 = (
-    "0270d98c48cb12c9f956e55d3b0cbae10d7e239f1362bf0ccfaf16c59b20e8a6"
+    "39463a0bea4cb06866ccecae8df2f5cda04477b3ba7d66454edfc80bf44e68e9"
 )
 
 
@@ -158,6 +163,26 @@ def _try_lock(lock_path: Path) -> int | None:
     return fd
 
 
+async def _archive_blocks(files: Mapping[str, Path]) -> AsyncGenerator[bytes, None]:
+    """Yield a TAR of owner-only files, holding one block of them at a time."""
+    for name, path in files.items():
+        entry = tarfile.TarInfo(name)
+        entry.mode = 0o600
+        with path.open("rb") as source:
+            entry.size = remaining = os.fstat(source.fileno()).st_size
+            yield entry.tobuf()
+            while remaining:
+                block = await asyncio.to_thread(
+                    source.read, min(remaining, _UPLOAD_BLOCK_SIZE)
+                )
+                if not block:
+                    raise ArtifactProvisionError("Artifact cache size mismatch")
+                remaining -= len(block)
+                yield block
+        yield bytes(-entry.size % tarfile.BLOCKSIZE)
+    yield bytes(2 * tarfile.BLOCKSIZE)
+
+
 class ArtifactTransfers:
     """Download pinned artifacts once and stage them in guests safely."""
 
@@ -180,7 +205,10 @@ class ArtifactTransfers:
         self.capture_fence: InteractionFence | None = None
         self._locks: dict[tuple[str, str, str], asyncio.Lock] = {}
         self._locks_guard = asyncio.Lock()
+        self._guest_locks: dict[tuple[uuid.UUID, str], asyncio.Lock] = {}
         self._background_guest_tasks: set[asyncio.Task[Any]] = set()
+        #: Hashes of the files in inspected packages, by pinned archive digest.
+        self._package_hashes: dict[str, dict[str, str]] = {}
         self._manifest = _load_manifest(self._manifest_path)
         self._manifest["artifacts"]["computer-use"] = (
             computer_use_artifact.manifest_entry()
@@ -250,6 +278,11 @@ class ArtifactTransfers:
                         ) from None
         return current
 
+    def remove_partial_downloads(self) -> None:
+        """Remove what a hard stop of the last process interrupted (blocking)."""
+        for partial in self._state_dir.glob("artifacts/*/*/*/*/.download-*"):
+            partial.unlink(missing_ok=True)
+
     async def _download(
         self, url: str, expected_size: int, expected_digest: str, destination: Path
     ) -> None:
@@ -257,6 +290,7 @@ class ArtifactTransfers:
         codex = _approve_source(url, expected_size)
         fd, temp_name = tempfile.mkstemp(prefix=".download-", dir=destination.parent)
         temp_path = Path(temp_name)
+        started = time.monotonic()
         try:
             with os.fdopen(fd, "wb") as output:
                 async with (
@@ -265,12 +299,18 @@ class ArtifactTransfers:
                 ):
                     digest = await self._receive(response, output, expected_size)
                 output.flush()
-                os.fsync(output.fileno())
+                await asyncio.to_thread(os.fsync, output.fileno())
             if digest != expected_digest:
                 raise ArtifactProvisionError("Artifact checksum mismatch")
             os.chmod(temp_path, 0o600)
             os.replace(temp_path, destination)
             _fsync_directory(destination.parent)
+            logger.info(
+                "runtime_artifact_downloaded",
+                url=url,
+                size=expected_size,
+                seconds=round(time.monotonic() - started, 1),
+            )
         except ArtifactProvisionError:
             raise
         except Exception as exc:
@@ -341,15 +381,21 @@ class ArtifactTransfers:
             return None
 
     @staticmethod
-    def _make_archive(path: Path, archive_name: str) -> bytes:
-        """Build a TAR archive without separately loading the source binary."""
-        archive = io.BytesIO()
-        with path.open("rb") as source, tarfile.open(fileobj=archive, mode="w") as tar:
-            info = tarfile.TarInfo(archive_name)
-            info.mode = 0o600
-            info.size = path.stat().st_size
-            tar.addfile(info, source)
-        return archive.getvalue()
+    async def _put_files(
+        runtime: RuntimeBackend, instance_id: str, files: Mapping[str, Path]
+    ) -> None:
+        """Stream *files* into the guest's temporary directory by upload name."""
+        started = time.monotonic()
+        async with aclosing(_archive_blocks(files)) as blocks:
+            await asyncio.wait_for(
+                runtime.put_archive(instance_id, GUEST_TMP, blocks), timeout=600
+            )
+        logger.info(
+            "runtime_artifact_uploaded",
+            instance_id=instance_id,
+            files=sorted(files),
+            seconds=round(time.monotonic() - started, 1),
+        )
 
     async def _complete_guest_operation(
         self, awaitable: Awaitable[_Result], timeout: float
@@ -419,9 +465,17 @@ class ArtifactTransfers:
         except (RuntimeError, OSError, asyncio.TimeoutError, ValueError):
             logger.warning("runtime_artifact_temp_cleanup_unverified")
 
+    def _provisioning(self, workspace_id: uuid.UUID, artifact_id: str) -> asyncio.Lock:
+        """Return the lock that serializes provisioning an artifact in one guest."""
+        return self._guest_locks.setdefault((workspace_id, artifact_id), asyncio.Lock())
+
     @asynccontextmanager
     async def _locked(self, key: tuple[str, str, str]) -> AsyncGenerator[None, None]:
-        """Serialize cache publication across tasks and runner processes."""
+        """Serialize cache publication across tasks and runner processes.
+
+        Every workspace of the runner shares the cache: nothing waits for a guest
+        in here, which could keep all others from their agents.
+        """
         async with self._locks_guard:
             lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:

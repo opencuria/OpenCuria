@@ -14,13 +14,40 @@ from apps.runners.enums import RunnerStatus
 from .images import ImageVersionRetention
 
 
+class RunnerSelfUpdateOut(Schema):
+    """The update of a runner to the version of this backend."""
+
+    #: The version to install; null: the runner has nothing to update.
+    available: str | None
+    #: How the last update goes or ended; empty before the first. ``waiting``:
+    #: for running image builds and captures.
+    state: Literal["", "waiting", "preparing", "switching", "done", "failed"]
+    #: The version the last update installs or installed.
+    target: str | None
+    #: Why the last update failed.
+    reason: str | None
+    #: The runner is of an earlier major version, or older than 1.0.
+    too_old: bool
+    #: Whether ``POST /runners/{id}/update/`` would begin an update now. An
+    #: online runner that cannot is updated on its host.
+    can_update: bool
+    #: Whether the runner updates by itself whenever the backend is newer.
+    auto_update: bool
+
+
 class RunnerOut(Schema):
     """Response schema for a runner."""
 
     id: uuid.UUID
     name: str
     status: RunnerStatus
-    organization_id: uuid.UUID
+    #: The owning organization; ``None`` for an instance runner, which serves
+    #: every organization and which only instance admins manage.
+    organization_id: uuid.UUID | None
+    #: The version it runs; null before 1.0 and until it first connected.
+    version: str | None
+    #: Only for those who manage the runner, null for everybody else.
+    update: RunnerSelfUpdateOut | None
     connected_at: datetime | None
     disconnected_at: datetime | None
     qemu_min_vcpus: int
@@ -70,6 +97,8 @@ class RunnerCreateIn(Schema):
     """Request schema for registering a new runner."""
 
     name: str = ""
+    #: Register an instance runner serving every organization (instance admins).
+    instance: bool = False
 
 
 class RunnerCreateOut(Schema):
@@ -97,6 +126,11 @@ class RunnerUpdateIn(Schema):
     qemu_max_active_vcpus: int | None = None
     qemu_max_active_memory_mb: int | None = None
     qemu_max_active_disk_size_gb: int | None = None
+    #: Let the runner update by itself whenever the backend is newer.
+    auto_update: bool | None = None
+    #: Hand the runner to the instance (true) or to the active organization
+    #: (false); instance admins only.
+    instance: bool | None = None
 
 
 class StorageWorkspaceOut(Schema):

@@ -17,7 +17,6 @@ from apps.licensing.services.admission import WindowsLicenseAdmission
 from apps.runners.repositories.lifecycle import WINDOWS_ACTIVATION_KEY
 
 if TYPE_CHECKING:
-    from apps.runners.models.runners import Runner
     from apps.runners.models.workspaces import Workspace
 
 
@@ -33,9 +32,9 @@ class LicensedWorkspaceView:
         return self.workspace.id
 
     @property
-    def runner(self) -> Runner:
-        """The runner whose organization licenses the workspace."""
-        return self.workspace.runner
+    def organization_id(self) -> uuid.UUID:
+        """The organization that owns and licenses the workspace."""
+        return self.workspace.organization_id
 
     @property
     def created_by_id(self) -> int | None:

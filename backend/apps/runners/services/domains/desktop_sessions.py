@@ -4,27 +4,32 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, TypedDict
 
 import structlog
 from asgiref.sync import sync_to_async
+from django.utils import timezone
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import (
     HarnessActionError,
-    RunnerOfflineError,
     WorkspaceStateError,
 )
 from apps.runners.repositories.lifecycle import NewTask
-from apps.runners.services.desktop_tickets import issue_desktop_ticket
-from common.exceptions import ConflictError
+from apps.runners.services.runner_access import reachable
+from common import realtime
+from common.exceptions import ConflictError, ServiceUnavailableError
+from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
 from common.generated.realtime_runner import JsonObject
+from common.tickets import DESKTOP_TICKETS, EntryGrant
 from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
@@ -143,11 +148,13 @@ class DesktopSessionsService:
     ) -> Workspace:
         """Apply shared REST and proxy workspace authorization."""
         workspace = await sync_to_async(self.workspace_access.get_workspace_for_user)(
-            workspace_id, user=user, organization_id=organization_id
+            workspace_id,
+            user=user,
+            organization_id=organization_id,
+            access=WorkspaceAccess.USE,
         )
         self.ownership.ensure_workspace_available(workspace)
-        if not workspace.runner.is_online:
-            raise RunnerOfflineError(str(workspace.runner.id))
+        reachable(workspace.runner)
         return workspace
 
     async def _viewer_rpc(
@@ -161,22 +168,132 @@ class DesktopSessionsService:
                 "Viewer desktop operation could not be confirmed"
             ) from exc
 
-    async def take_desktop_control(
+    async def _held_viewer_claim(
+        self, workspace_id: uuid.UUID, identity: ViewerIdentity
+    ) -> dict[str, object]:
+        """Return the input claim of the viewer's held lease.
+
+        Raises:
+            ConflictError: The viewer holds no lease (its desktop is closed).
+        """
+        own = await self._viewer_rpc(
+            workspace_id, "lease_status", {"lease_id": identity["lease_id"]}
+        )
+        if own.get("lease_state") != "held":
+            raise ConflictError("Open the desktop before taking control")
+        return {
+            "lease_id": identity["lease_id"],
+            "epoch": own.get("epoch"),
+            "revision": own.get("revision"),
+        }
+
+    async def set_desktop_control(
         self,
         workspace_id: uuid.UUID,
         *,
         user: User,
         organization_id: uuid.UUID,
-    ) -> list[uuid.UUID]:
-        """Abort busy computer-use sessions so a viewer can drive the desktop.
+        viewer_client_id: uuid.UUID,
+        take: bool,
+    ) -> JsonObject:
+        """Take the desktop input for the user's viewer, or give it back.
 
-        Returns the ids of the aborted agent sessions.
+        Taking control never stops an agent: its desktop and browser actions
+        wait until the user gives control back, closes the viewer or its
+        lease lapses. Only one user controls the desktop at a time.
         """
-        workspace = await sync_to_async(self.workspace_access.get_workspace_for_user)(
+        await self._viewer_workspace(
             workspace_id, user=user, organization_id=organization_id
         )
-        await sync_to_async(self.ownership.ensure_workspace_available)(workspace)
-        return await self.harness().abort_busy_computeruse(workspace.id)
+        identity = self.viewer_identity(workspace_id, user.id, viewer_client_id)
+        claim = await self._held_viewer_claim(workspace_id, identity)
+        result = await self._viewer_rpc(
+            workspace_id, "input_acquire" if take else "input_release", claim
+        )
+        if not result.get("ok"):
+            raise ConflictError("Another user controls the desktop")
+        control = await self._control(workspace_id, identity)
+        await realtime.emit_to_frontend(
+            frontend_events.DESKTOP_CONTROL,
+            {
+                "workspace_id": str(workspace_id),
+                "user_control": bool(control["user_control"]),
+            },
+            str(workspace_id),
+        )
+        logger.info(
+            "desktop_control_changed",
+            workspace_id=workspace_id,
+            user_id=user.id,
+            user_control=control["user_control"],
+        )
+        return control
+
+    @asynccontextmanager
+    async def user_input(
+        self,
+        workspace_id: uuid.UUID,
+        *,
+        user: User,
+        organization_id: uuid.UUID,
+        viewer_client_id: uuid.UUID,
+    ) -> AsyncGenerator[None]:
+        """Hold the desktop input for the user's viewer while the block runs.
+
+        A viewer that controls the desktop keeps control. Otherwise it takes
+        control for the block and gives it back afterwards: agents wait and
+        drop what they observed meanwhile, as with "Take control". The block
+        is short (filling a login), so the change is not announced.
+
+        Raises:
+            ConflictError: The viewer holds no lease, or another user
+                controls the desktop.
+        """
+        await self._viewer_workspace(
+            workspace_id, user=user, organization_id=organization_id
+        )
+        identity = self.viewer_identity(workspace_id, user.id, viewer_client_id)
+        if (await self._control(workspace_id, identity))["own_control"]:
+            yield
+            return
+        claim = await self._held_viewer_claim(workspace_id, identity)
+        result = await self._viewer_rpc(workspace_id, "input_acquire", claim)
+        if not result.get("ok"):
+            raise ConflictError("Another user controls the desktop")
+        try:
+            yield
+        finally:
+            await self._viewer_rpc(workspace_id, "input_release", claim)
+
+    async def _control(
+        self, workspace_id: uuid.UUID, identity: ViewerIdentity | None
+    ) -> JsonObject:
+        """Whether a user controls the desktop input, and whether it is *identity*."""
+        status = await self._viewer_rpc(workspace_id, "input_status", {})
+        user_control = bool(status.get("user_control"))
+        return {
+            "user_control": user_control,
+            "own_control": user_control
+            and identity is not None
+            and status.get("input_owner") == identity["lease_id"],
+        }
+
+    def _live_desktop(self, workspace: Workspace) -> DesktopInfo | None:
+        """Return the workspace's desktop, None when none runs.
+
+        Raises:
+            ServiceUnavailableError: The runner has not told this process its
+                desktops yet, so a missing one may well run.
+        """
+        info = self.session_store.get_desktop_info(str(workspace.id))
+        runner = workspace.runner
+        if (
+            info is None
+            and workspace.status == WorkspaceStatus.RUNNING.value
+            and not self.session_store.knows_desktops(str(runner.id), runner.sid)
+        ):
+            raise _unreachable()
+        return info
 
     async def viewer_desktop_status(
         self,
@@ -187,10 +304,10 @@ class DesktopSessionsService:
         viewer_client_id: uuid.UUID | None = None,
     ) -> JsonObject:
         """Return global summaries and only the authenticated client's intent."""
-        await self._viewer_workspace(
+        workspace = await self._viewer_workspace(
             workspace_id, user=user, organization_id=organization_id
         )
-        info = self.session_store.get_desktop_info(str(workspace_id)) or {}
+        info = self._live_desktop(workspace) or {}
         result: JsonObject = {
             "active": bool(info),
             "proxy_url": f"/ws/desktop/{workspace_id}/" if info else None,
@@ -202,6 +319,7 @@ class DesktopSessionsService:
             "revision": None,
             "epoch": None,
         }
+        identity = None
         if viewer_client_id is not None:
             identity = self.viewer_identity(workspace_id, user.id, viewer_client_id)
             own = await self._viewer_rpc(
@@ -212,6 +330,8 @@ class DesktopSessionsService:
                 revision=own.get("revision"),
                 epoch=own.get("epoch"),
             )
+        if info:
+            result.update(await self._control(workspace_id, identity))
         return result
 
     async def issue_desktop_ticket(
@@ -220,25 +340,39 @@ class DesktopSessionsService:
         *,
         user: User,
         organization_id: uuid.UUID,
+        session: str,
     ) -> str:
         """Return a single-use ticket that opens the desktop viewer for *user*.
 
         The ticket replaces access tokens in viewer URLs; the proxy re-checks
-        workspace access when redeeming it and on every later request.
+        workspace access and the login *session* that asked for it when
+        redeeming it and on every later request.
         """
         await sync_to_async(self.workspace_access.get_workspace_for_user)(
-            workspace_id, user=user, organization_id=organization_id
+            workspace_id,
+            user=user,
+            organization_id=organization_id,
+            access=WorkspaceAccess.USE,
         )
-        return issue_desktop_ticket(workspace_id, user.id)
+        return DESKTOP_TICKETS.issue_ticket(
+            str(workspace_id), EntryGrant(user_id=user.id, session=session)
+        )
 
     def get_desktop_proxy_target(self, workspace_id: str) -> DesktopProxyTarget | None:
-        """Return the connected runner serving the workspace's active desktop."""
-        desktop_info = self.session_store.get_desktop_info(workspace_id)
+        """Return the connected runner serving the workspace's active desktop.
+
+        Raises:
+            ServiceUnavailableError: The runner is away for a moment, or this
+                process cannot tell yet.
+        """
+        workspace = self.workspaces.get_by_id(uuid.UUID(workspace_id))
+        if workspace is None or not workspace.runner.takes_work(now=timezone.now()):
+            return None
+        desktop_info = self._live_desktop(workspace)
         if desktop_info is None:
             return None
-        workspace = self.workspaces.get_by_id(uuid.UUID(workspace_id))
-        if workspace is None or not workspace.runner.sid:
-            return None
+        if not workspace.runner.sid:
+            raise _unreachable()
         return DesktopProxyTarget(
             runner_id=str(workspace.runner_id),
             runner_sid=workspace.runner.sid,
@@ -439,7 +573,7 @@ class DesktopSessionsService:
         workspace = await self._viewer_workspace(
             workspace_id, user=user, organization_id=organization_id
         )
-        if not self.session_store.is_desktop_active(str(workspace_id)):
+        if self._live_desktop(workspace) is None:
             raise ConflictError(
                 "Desktop session is not active. Start the desktop first."
             )
@@ -469,18 +603,25 @@ class DesktopSessionsService:
         return _clipboard_text(response, copy_selection=read.copy_selection)
 
     async def _ensure_selection_copyable(self, workspace_id: uuid.UUID) -> None:
-        """Refuse to copy a selection while computer use drives the desktop."""
+        """Refuse to copy a selection while computer use drives the desktop.
+
+        A user who took control drives it themselves.
+        """
         info = self.session_store.get_desktop_info(str(workspace_id)) or {}
-        if info.get("computer_use"):
-            raise ConflictError(_SELECTION_UNAVAILABLE)
-        busy = await sync_to_async(self.harness().has_busy_computeruse_session)(
-            workspace_id
-        )
-        if busy:
+        busy = bool(info.get("computer_use")) or await sync_to_async(
+            self.harness().has_busy_computeruse_session
+        )(workspace_id)
+        if busy and not (await self._control(workspace_id, None))["user_control"]:
             raise ConflictError(_SELECTION_UNAVAILABLE)
 
 
 _SELECTION_UNAVAILABLE = "Unable to copy the desktop selection. Try again."
+
+
+def _unreachable() -> ServiceUnavailableError:
+    return ServiceUnavailableError(
+        "The desktop is not reachable for a moment. Try again."
+    )
 
 
 def _clipboard_text(response: Mapping[str, object], *, copy_selection: bool) -> str:

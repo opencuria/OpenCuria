@@ -8,6 +8,7 @@
   row as their main model (`ComputerUseConfigPanel`).
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import AgentConfigRow from './AgentConfigRow.vue'
 import SettingsLoadState from './SettingsLoadState.vue'
 import { computed, onMounted, ref } from 'vue'
@@ -87,7 +88,7 @@ async function loadState(): Promise<void> {
     loadedMaxDepth.value = subagentConfig.max_depth
     maxDepth.value = String(subagentConfig.max_depth)
   } catch (e: unknown) {
-    error.value = e instanceof Error ? e.message : 'Failed to load agent settings'
+    error.value = errorMessage(e, 'Failed to load agent settings')
   } finally {
     loading.value = false
   }

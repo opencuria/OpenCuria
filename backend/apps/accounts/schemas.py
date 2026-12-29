@@ -55,6 +55,66 @@ class AuthProvidersOut(Schema):
 
     password_enabled: bool = True
     sso: SsoProviderOut
+    email_enabled: bool = Field(
+        default=False,
+        description=(
+            "Whether this instance sends email: password reset links and "
+            "invitations by mail"
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Own account schemas
+# ---------------------------------------------------------------------------
+
+
+class ProfileUpdateIn(Schema):
+    """Request schema for renaming oneself; omitted names stay."""
+
+    first_name: str | None = Field(None, max_length=150)
+    last_name: str | None = Field(None, max_length=150)
+
+
+class PasswordChangeIn(Schema):
+    """Request schema for changing one's own password."""
+
+    current_password: str
+    new_password: str
+
+
+class PasswordForgotIn(Schema):
+    """Request schema for asking for a password reset link by email."""
+
+    email: str = Field(..., max_length=254)
+
+
+class PasswordResetLinkIn(Schema):
+    """A password reset link's token, to check before choosing a password."""
+
+    token: str = Field(..., max_length=512)
+
+
+class PasswordResetIn(PasswordResetLinkIn):
+    """Request schema for setting a new password through a reset link."""
+
+    new_password: str
+
+
+class PasswordResetOut(Schema):
+    """The account a password reset link is for."""
+
+    email: str
+
+
+class LoginSessionOut(Schema):
+    """A signed-in device of the user."""
+
+    id: uuid.UUID
+    device: str = Field(..., description="Browser or app and operating system")
+    created_at: datetime
+    last_used_at: datetime
+    current: bool = Field(..., description="The session of this request")
 
 
 # ---------------------------------------------------------------------------

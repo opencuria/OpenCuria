@@ -6,7 +6,7 @@ import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any, Protocol
 
 import anyio
 import structlog
@@ -22,27 +22,55 @@ from apps.harness.models.sessions import (
     HarnessSession,
     HarnessSessionStatus,
 )
-from apps.harness.provider_accounts.events import (
-    register_revocation_listener,
-    unregister_revocation_listener,
-)
+from apps.harness.provider_accounts.events import unregister_revocation_listener
 from apps.harness.provider_turns.service import ProviderTurnService
 from apps.harness.providers.base import LLMMessage
 from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.run_fence import RunOwnershipLostError
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.history import ProviderHistoryService
-from apps.harness.sessions.metadata import SessionMetadataService
 from common.exceptions import ConflictError, NotFoundError
 from common.generated import realtime_frontend as frontend_events
+from common.task_stops import cancel_once
+from common.write_fence import write_fence
 
 from .events import FRONTEND_EVENT_STATUS
+from .final_writes import commit_durably
+from .launch import RunLaunch
 from .preparation import PreparedRun, RunPreparation
+from .run_tree import RunTree
 from .state import RunRegistry
 
 log = structlog.get_logger(__name__)
 
 EmitFn = Callable[[frontend_events.ServerEvent[Any], dict[str, Any]], Awaitable[None]]
-CommitResult = TypeVar("CommitResult")
+
+
+class ReserveRun(Protocol):
+    """Marks a session busy and stores its turn in the same transaction."""
+
+    def __call__(
+        self,
+        session: HarnessSession,
+        persist: Callable[[], StoredTurn],
+        *,
+        scheduled: bool,
+    ) -> StoredTurn | None:
+        """Return what *persist* stored, or None when the session is taken."""
+        ...
+
+
+@dataclass(frozen=True)
+class StoredTurn:
+    """The rows an admitted turn starts with."""
+
+    user_message: HarnessMessage
+    assistant: HarnessMessage
+    ownership: RunOwnership
+    #: Earlier prompts of the chat.
+    prior_user_messages: int
+    #: The messages an edit replaces.
+    edit_suffix_ids: list[uuid.UUID]
 
 
 @dataclass(frozen=True)
@@ -54,23 +82,18 @@ class RunAdmissionPorts:
     commit_message_edit: Callable[..., Any]
     deliver_steers: Callable[..., Any]
     emit_frontend: Callable[..., Any]
-    execute_run: Callable[..., Any]
-    finalize_unstarted_run: Callable[..., Any]
     finish_provider_hold: Callable[..., Any]
+    follow_provider_turn: Callable[[HarnessSession, dict[str, Any]], None]
     forget_run: Callable[..., Any]
-    monitor_provider_turn: Callable[..., Any]
-    on_run_task_done: Callable[[asyncio.Task[None], str], None]
-    provider_turn_roots: dict[str, dict[str, Any]]
     provider_turn_service: ProviderTurnService
     run_service_for_engine: Callable[..., Any]
     session_status_payload: Callable[..., Any]
-    spawn_background: Callable[[Awaitable[None]], asyncio.Task[None]]
+    tree_for: Callable[[str, HarnessSession], RunTree | None]
     user_abort_requested: Callable[..., Any]
-    watch_provider_followup: Callable[..., Any]
     history: ProviderHistoryService
+    launch: RunLaunch
     messages: type[HarnessMessageRepository]
-    metadata: SessionMetadataService
-    reserve_run: Callable[..., Any]
+    reserve_run: ReserveRun
     sessions: type[HarnessSessionRepository]
 
 
@@ -109,46 +132,8 @@ class RunAdmission:
             if active_run.task is None and active_run.context is None:
                 self.ports.forget_run(key)
 
-    async def _reserve(self, prepared: PreparedRun) -> bool:
-        """Release only a successful reservation if its caller was cancelled."""
-        admitted = False
-
-        def capture(reserved: object) -> None:
-            nonlocal admitted
-            admitted = reserved is True
-
-        try:
-            return await commit_durably(
-                sync_to_async(self.ports.reserve_run)(
-                    prepared.session, scheduled=prepared.scheduled
-                ),
-                capture,
-            )
-        except asyncio.CancelledError as cancelled:
-            if admitted:
-
-                def release(_result: object) -> None:
-                    prepared.session.status = HarnessSessionStatus.IDLE
-
-                try:
-                    await commit_durably(
-                        sync_to_async(self.ports.sessions.mark_status)(
-                            prepared.session, HarnessSessionStatus.IDLE
-                        ),
-                        release,
-                    )
-                except BaseException as exc:
-                    raise cancelled from exc
-            raise
-
     async def _admit(self, prepared: PreparedRun) -> HarnessMessage:
         """Own reservation, persistence, task transfer and startup rollback."""
-        if not await self._reserve(prepared):
-            raise ConflictError(
-                "Another chat is already active in this workspace"
-                if prepared.scheduled
-                else f"Harness session '{prepared.session.id}' already has an active run"
-            )
         admission = _Admission(self.ports, prepared)
         key = prepared.key
         owner = asyncio.current_task()
@@ -180,37 +165,6 @@ class RunAdmission:
                 self.ports.run_registry.release_admission(key)
 
 
-async def commit_durably(
-    operation: Awaitable[CommitResult],
-    capture: Callable[[CommitResult], None],
-) -> CommitResult:
-    """Join a write and capture its identity before propagating cancellation.
-
-    A cancelled waiter cannot roll back a database thread. The capture runs
-    synchronously on this loop once the outcome is known, so admission's
-    rollback always sees committed rows/holders/ownership. A simultaneous
-    write failure remains the cause of the caller's cancellation.
-    """
-    task = asyncio.ensure_future(operation)
-    cancelled: asyncio.CancelledError | None = None
-    with anyio.CancelScope(shield=True):
-        while not task.done():
-            try:
-                await asyncio.wait({task})
-            except asyncio.CancelledError as exc:
-                cancelled = cancelled or exc
-    try:
-        result = task.result()
-        capture(result)
-    except BaseException as exc:
-        if cancelled is not None:
-            raise cancelled from exc
-        raise
-    if cancelled is not None:
-        raise cancelled
-    return result
-
-
 #: Admission refuses an inherited answer whose provider turn is gone.
 _TURN_GONE = "The provider account for this answer is no longer available"
 
@@ -225,52 +179,53 @@ class _Admission:
         self.key = prepared.key
         self.prompt = prepared.prompt.strip()
         self.account_ids = dict(prepared.account_ids)
-        self.assistant: HarnessMessage | None = None
-        self.user_message: HarnessMessage | None = None
-        self.edit_suffix_ids: list[uuid.UUID] = []
+        #: Set once the turn is stored and this worker owns its run.
+        self.stored: StoredTurn | None = None
         self.edit_committed = False
         self.original_last_message_at = self.session.last_message_at
         self.original_updated_at = self.session.updated_at
-        self.spawned_task: asyncio.Task[object] | None = None
+        self.spawned_task: asyncio.Task[None] | None = None
         self.provider_turn_id: uuid.UUID | None = None
         self.provider_turn_holder: str | None = None
         self.title_holder: str | None = None
         self.run_context: dict[str, Any] = {}
 
+    def _require_stored(self) -> StoredTurn:
+        if self.stored is None:
+            raise RuntimeError("Admission has not stored its turn yet")
+        return self.stored
+
     def require_assistant(self) -> HarnessMessage:
-        if self.assistant is None:
-            raise RuntimeError("Admission has no assistant message yet")
-        return self.assistant
+        return self._require_stored().assistant
 
     async def admit(self) -> HarnessMessage:
         """Persist the turn, take provider holds and hand it to its task."""
+        stored = await self._reserve()
+        with write_fence(stored.ownership.fence):
+            return await self._start(stored)
+
+    async def _start(self, stored: StoredTurn) -> HarnessMessage:
         prepared = self.prepared
-        prior_user_messages = await self._persist_shells()
-        user_message, assistant = self.user_message, self.require_assistant()
-        if user_message is None:
-            raise RuntimeError("Admission has no user message")
-        await sync_to_async(self.ports.sessions.mark_status)(
-            self.session, HarnessSessionStatus.BUSY
-        )
-        self.session.status = HarnessSessionStatus.BUSY
+        user_message, assistant = stored.user_message, stored.assistant
         history = await self.ports.history.build(
             self.session,
             exclude_message_id=assistant.id,
             exclude_user_message_id=user_message.id,
-            exclude_message_ids=self.edit_suffix_ids,
+            exclude_message_ids=stored.edit_suffix_ids,
         )
-        self._attach_context(user_message, assistant)
+        self._attach_context(stored)
         await self._hold_provider_turn(assistant)
-        if prepared.engine_id != "native":
-            await self._create_attempt(assistant)
         if self.ports.user_abort_requested(self.session):
             raise asyncio.CancelledError()
         if prepared.edit_message_id is not None:
-            await self._commit_edit()
-        if prior_user_messages == 0:
+            await self._commit_edit(stored)
+        if stored.prior_user_messages == 0:
             await self._reserve_title()
         spawned = self._spawn_execution(history, assistant)
-        self._spawn_title()
+        if self.title_holder is not None:
+            self.ports.launch.spawn_title(
+                self.run_context, self.prompt, self.title_holder
+            )
         if self.ports.user_abort_requested(self.session):
             # Stop arrived while this run was being admitted. Cancel a
             # still-running owner. A task already cancelled before its
@@ -297,75 +252,94 @@ class _Admission:
         )
         return assistant
 
-    async def _persist_shells(self) -> int:
-        """Create the user and assistant messages; return earlier user prompts."""
-        prepared, session = self.prepared, self.session
-        if prepared.edit_message_id is not None:
-            # Read the suffix under the same reservation as normal sends;
-            # never delete the provisional messages used for admission.
-            stored = await sync_to_async(self.ports.messages.list_for_session)(
-                session.id
-            )
-            index = next(
-                (
-                    i
-                    for i, row in enumerate(stored)
-                    if row.id == prepared.edit_message_id
-                ),
-                None,
-            )
-            if index is None:
-                raise NotFoundError("HarnessMessage", str(prepared.edit_message_id))
-            self.edit_suffix_ids = [row.id for row in stored[index:]]
-        prior_user_messages = await sync_to_async(
-            self.ports.messages.count_for_session
-        )(session.id, role="user")
+    async def _reserve(self) -> StoredTurn:
+        """Make the session busy with the turn and its run, or with nothing.
 
-        def capture_user(row: HarnessMessage) -> None:
-            self.user_message = row
+        One transaction: a worker that dies leaves either no trace or a run
+        that recovery settles, never a busy session without an owner.
+        """
 
-        def capture_assistant(row: HarnessMessage) -> None:
-            self.assistant = row
+        def capture(stored: StoredTurn | None) -> None:
+            self.stored = stored
+            if stored is not None:
+                self.session.status = HarnessSessionStatus.BUSY
 
-        await commit_durably(
-            sync_to_async(self.ports.messages.create)(
-                session_id=session.id,
-                role="user",
-                content=self.prompt,
-                skill_ids=list(session.skill_ids or []),
-                harness_id=prepared.engine_id,
+        stored = await commit_durably(
+            sync_to_async(self.ports.reserve_run, thread_sensitive=True)(
+                self.session, self._persist, scheduled=self.prepared.scheduled
             ),
-            capture_user,
+            capture,
         )
-        assistant = await commit_durably(
-            sync_to_async(self.ports.messages.create)(
-                session_id=session.id,
-                role="assistant",
-                content="",
-                model=prepared.resolved_model,
-                reasoning_effort=session.reasoning_effort or "",
-                provider=(
-                    "claude"
-                    if prepared.engine_id == "claude"
-                    else prepared.resolved_provider
-                ),
-                harness_id=prepared.engine_id,
+        if stored is None:
+            raise ConflictError(
+                "Another chat is already active in this workspace"
+                if self.prepared.scheduled
+                else f"Harness session '{self.session.id}' already has an active run"
+            )
+        return stored
+
+    def _persist(self) -> StoredTurn:
+        """Store the user and assistant messages and the run (sync)."""
+        prepared, session, messages = self.prepared, self.session, self.ports.messages
+        prior_user_messages = messages.count_for_session(session.id, role="user")
+        edit_suffix_ids = (
+            self._edit_suffix(prepared.edit_message_id)
+            if prepared.edit_message_id is not None
+            else []
+        )
+        user_message = messages.create(
+            session_id=session.id,
+            role="user",
+            content=self.prompt,
+            skill_ids=list(prepared.skills.ids),
+            skill_context=prepared.skills.context,
+            client_message_ids=prepared.client_message_ids,
+            harness_id=prepared.engine_id,
+        )
+        assistant = messages.create(
+            session_id=session.id,
+            role="assistant",
+            content="",
+            model=prepared.resolved_model,
+            reasoning_effort=session.reasoning_effort or "",
+            provider=(
+                "claude"
+                if prepared.engine_id == "claude"
+                else prepared.resolved_provider
             ),
-            capture_assistant,
+            harness_id=prepared.engine_id,
         )
         if prepared.edit_message_id is None:
             if session.parent_id is None:
-                await sync_to_async(self.ports.sessions.clear_summary)(session.id)
+                self.ports.sessions.clear_summary(session.id)
             # Edits defer changes to the existing timeline until admission.
-            await sync_to_async(self.ports.messages.dismiss_prior_notices)(
-                session.id, exclude_ids=[assistant.id]
-            )
-        return prior_user_messages
+            messages.dismiss_prior_notices(session.id, exclude_ids=[assistant.id])
+        ownership = self.ports.run_service_for_engine().create_attempt(
+            session_id=session.id,
+            assistant_message_id=assistant.id,
+            user_id=prepared.run_user_id,
+            harness_id=prepared.engine_id,
+        )
+        return StoredTurn(
+            user_message, assistant, ownership, prior_user_messages, edit_suffix_ids
+        )
 
-    def _attach_context(
-        self, user_message: HarnessMessage, assistant: HarnessMessage
-    ) -> None:
+    def _edit_suffix(self, edit_message_id: uuid.UUID) -> list[uuid.UUID]:
+        """Return the edited message and what follows it.
+
+        Read under the same reservation as normal sends; the provisional
+        messages used for admission are never part of it.
+        """
+        stored = [
+            row.id for row in self.ports.messages.list_for_session(self.session.id)
+        ]
+        if edit_message_id not in stored:
+            raise NotFoundError("HarnessMessage", str(edit_message_id))
+        return stored[stored.index(edit_message_id) :]
+
+    def _attach_context(self, stored: StoredTurn) -> None:
         prepared, session = self.prepared, self.session
+        user_message, assistant = stored.user_message, stored.assistant
         self.run_context = {
             "session_id": self.key,
             "workspace_id": prepared.workspace_id or str(session.workspace_id),
@@ -377,17 +351,27 @@ class _Admission:
             "tool_parts": {},
             "step_parts": {},
             "subtask_parts": {},
-            "skill_bodies": prepared.skill_bodies,
+            "message_skills": prepared.skills,
             "initiated_by_id": prepared.run_user_id,
             "account_ids": dict(self.account_ids),
+            "ownership": stored.ownership,
         }
+        if prepared.engine_id != "native":
+            self.run_context.update(
+                engine_id=prepared.engine_id, cleanup_confirmed=True
+            )
         if session.parent_id is None:
             self.run_context["steering"] = SteeringChannel(
                 deliver=lambda entries: self.ports.deliver_steers(
                     session, assistant, entries
-                )
+                ),
+                user_id=prepared.run_user_id,
             )
-        self.ports.run_registry.attach_context(self.key, self.run_context)
+        self.ports.run_registry.attach_context(
+            self.key,
+            self.run_context,
+            self.ports.tree_for(prepared.engine_id, session),
+        )
 
     async def _hold_provider_turn(self, assistant: HarnessMessage) -> None:
         """Join the inherited answer's provider turn, or admit and monitor one."""
@@ -438,63 +422,16 @@ class _Admission:
             ),
             capture_sidecar,
         )
-        revocation_event = asyncio.Event()
-        watched_accounts = register_revocation_listener(
-            self.account_ids.values(),
-            loop=asyncio.get_running_loop(),
-            event=revocation_event,
-        )
-        self.run_context.update(
-            provider_turn_id=self.provider_turn_id,
-            provider_turn_holder=self.provider_turn_holder,
-            provider_revocation_event=revocation_event,
-            provider_revocation_accounts=watched_accounts,
-            provider_session=self.session,
-            provider_followup_tasks={},
-        )
-        self.ports.provider_turn_roots[str(self.provider_turn_id)] = self.run_context
-        self.run_context["provider_monitor_task"] = self.ports.spawn_background(
-            self.ports.monitor_provider_turn(
-                session=self.session,
-                context=self.run_context,
-                event=revocation_event,
-                watched_accounts=watched_accounts,
-            )
-        )
+        self.ports.follow_provider_turn(self.session, self.run_context)
 
-    async def _create_attempt(self, assistant: HarnessMessage) -> None:
-        """Create the external engine's durable attempt and remember its owner."""
-        prepared = self.prepared
-        self.run_context.update(
-            initiated_by_id=prepared.run_user_id,
-            engine_id=prepared.engine_id,
-            cleanup_confirmed=True,
-        )
-
-        def capture_attempt(ownership: object) -> None:
-            self.run_context["ownership"] = ownership
-
-        await commit_durably(
-            sync_to_async(
-                self.ports.run_service_for_engine().create_attempt,
-                thread_sensitive=True,
-            )(
-                session_id=self.session.id,
-                assistant_message_id=assistant.id,
-                user_id=prepared.run_user_id,
-                harness_id=prepared.engine_id,
-            ),
-            capture_attempt,
-        )
-
-    async def _commit_edit(self) -> None:
+    async def _commit_edit(self, stored: StoredTurn) -> None:
         def capture_edit(_result: object) -> None:
             self.edit_committed = True
 
         await commit_durably(
             self.ports.commit_message_edit(
                 self.session,
-                self.edit_suffix_ids,
+                stored.edit_suffix_ids,
                 model=self.prepared.edit_model,
                 reasoning_effort=self.prepared.edit_effort,
             ),
@@ -525,66 +462,37 @@ class _Admission:
 
     def _spawn_execution(
         self, history: list[LLMMessage], assistant: HarnessMessage
-    ) -> asyncio.Task[object]:
-        prepared, session, key = self.prepared, self.session, self.key
-        active_run = self.ports.run_registry.ensure(key)
-        run_coro = self.ports.execute_run(
-            session=session,
-            prompt=self.prompt,
-            history=history,
-            assistant=assistant,
-            organization_id=prepared.org_id,
-            depth=prepared.depth,
-            max_depth=prepared.max_depth,
+    ) -> asyncio.Task[None]:
+        prepared = self.prepared
+        self.spawned_task = self.ports.launch.execute(
+            {
+                "session": self.session,
+                "prompt": self.prompt,
+                "history": history,
+                "assistant": assistant,
+                "organization_id": prepared.org_id,
+                "depth": prepared.depth,
+                "max_depth": prepared.max_depth,
+            }
         )
-        spawned = self.ports.spawn_background(run_coro)
-        self.spawned_task = spawned
-        self.ports.run_registry.start_execution(key, spawned)
-        self.ports.run_registry.release_admission(key)
-
-        def run_done(task: asyncio.Task[None]) -> None:
-            # A cancelled task may never execute its first instruction, so
-            # neither the run's except nor finally would finalize its shell.
-            if task.cancelled() and not active_run.execution_started:
-                run_coro.close()
-                active_run.begin_finalization()
-                finalizer = self.ports.spawn_background(
-                    self.ports.finalize_unstarted_run(session, assistant)
-                )
-                self.ports.run_registry.start_execution(key, finalizer)
-                finalizer.add_done_callback(
-                    lambda done: self.ports.on_run_task_done(done, key)
-                )
-            self.ports.on_run_task_done(task, key)
-
-        spawned.add_done_callback(run_done)
-        return spawned
-
-    def _spawn_title(self) -> None:
-        turn_id, holder = self.provider_turn_id, self.title_holder
-        if holder is None or turn_id is None:
-            return
-        title_task = self.ports.spawn_background(
-            self.ports.metadata.generate_title(
-                session_id=self.session.id,
-                prompt=self.prompt,
-                organization_id=self.prepared.org_id,
-                provider_turn_id=turn_id,
-                account_ids=dict(self.account_ids),
-                initiated_by_id=self.prepared.run_user_id,
-            )
-        )
-        self.ports.watch_provider_followup(self.run_context, title_task, holder)
-        title_task.add_done_callback(
-            lambda _task: self.ports.spawn_background(
-                self.ports.finish_provider_hold(turn_id, holder)
-            )
-        )
+        return self.spawned_task
 
     async def roll_back(self, exc: BaseException) -> None:
         """Undo an admission that never handed its turn to an execution task."""
+        stored = self.stored
+        try:
+            if stored is not None:
+                with write_fence(stored.ownership.fence):
+                    await self._undo(stored, exc)
+        except RunOwnershipLostError:
+            log.warning("harness_run_ownership_lost", session_id=self.key)
+        finally:
+            self.ports.run_registry.release_context(self.key)
+            self.ports.forget_run(self.key)
+
+    async def _undo(self, stored: StoredTurn, exc: BaseException) -> None:
         user_abort = self.ports.user_abort_requested(self.session)
-        await self._settle_shell(exc, user_abort=user_abort)
+        await self._settle_run(stored, exc, user_abort=user_abort)
         run_context = self.ports.run_registry.get_context(self.key)
         if self.provider_turn_id and self.provider_turn_holder:
             await sync_to_async(self.ports.provider_turn_service.finish_once)(
@@ -595,79 +503,64 @@ class _Admission:
                 self.provider_turn_id, self.title_holder
             )
         monitor_task = run_context.get("provider_monitor_task")
-        if monitor_task is not None and not monitor_task.done():
-            monitor_task.cancel()
+        if monitor_task is not None:
+            cancel_once(monitor_task)
             watched = run_context.get("provider_revocation_accounts")
             event = run_context.get("provider_revocation_event")
             if watched and event is not None:
                 unregister_revocation_listener(watched, event=event)
-        durable_owner = run_context.get("ownership")
-        if durable_owner is not None:
-            await self._close_attempt(durable_owner, user_abort=user_abort)
         if self.prepared.edit_message_id is not None and not self.edit_committed:
             # Failed admission must not leave a replacement turn or alter the
             # original timeline's activity timestamp.
             with anyio.CancelScope(shield=True):
                 await sync_to_async(self.ports.messages.discard_edit_run)(
                     self.session.id,
-                    message_ids=[
-                        row.id
-                        for row in (self.user_message, self.assistant)
-                        if row is not None
-                    ],
+                    message_ids=[stored.user_message.id, stored.assistant.id],
                     last_message_at=self.original_last_message_at,
                     updated_at=self.original_updated_at,
                 )
-        self.ports.run_registry.release_context(self.key)
-        self.ports.forget_run(self.key)
 
-    async def _settle_shell(self, exc: BaseException, *, user_abort: bool) -> None:
-        """Mark the session idle and the assistant shell stopped or failed.
+    def _failure_text(self, exc: BaseException) -> str:
+        """Tell the user why no answer came; an engine's error may be private."""
+        if self.prepared.engine_id != "native":
+            return "Run admission failed"
+        return "Run admission failed before the harness started: " + (
+            str(exc) or type(exc).__name__
+        )
+
+    async def _settle_run(
+        self, stored: StoredTurn, exc: BaseException, *, user_abort: bool
+    ) -> None:
+        """End the run and its answer and idle the session, all or nothing.
 
         sync_to_async re-raises CancelledError after a shielded write when
-        this task is already stopping. Retry until the shell is durable, then
+        this task is already stopping. Retry until the outcome is durable, then
         the caller propagates the original cancellation.
         """
+        error = "aborted by user" if user_abort else self._failure_text(exc)
         with anyio.CancelScope(shield=True):
             for _ in range(4):
                 try:
-                    await sync_to_async(self.ports.sessions.mark_status)(
-                        self.session, HarnessSessionStatus.IDLE
+                    settled = await stored.ownership.finalize_turn(
+                        status=(
+                            HarnessRunStatus.INTERRUPTED.value
+                            if user_abort
+                            else HarnessRunStatus.ERROR.value
+                        ),
+                        finish="aborted" if user_abort else "error",
+                        error=error,
                     )
-                    self.session.status = HarnessSessionStatus.IDLE
-                    if self.assistant is not None:
-                        await sync_to_async(self.ports.messages.complete)(
-                            self.assistant,
-                            finish="aborted" if user_abort else "error",
-                            error=(
-                                "aborted by user"
-                                if user_abort
-                                else "Run admission failed before the "
-                                "harness started: " + (str(exc) or type(exc).__name__)
-                            ),
-                        )
-                    break
                 except asyncio.CancelledError:
                     continue
-
-    async def _close_attempt(self, owner: RunOwnership, *, user_abort: bool) -> None:
-        try:
-            await owner.stop_heartbeat()
-            await owner.begin_close()
-            await owner.finalize_turn(
-                status=(
-                    HarnessRunStatus.INTERRUPTED.value
-                    if user_abort
-                    else HarnessRunStatus.ERROR.value
-                ),
-                finish="aborted" if user_abort else "error",
-                error="aborted by user" if user_abort else "Run admission failed",
-            )
-        except Exception:
-            # Rollback boundary: recovery settles an attempt left open here.
-            log.warning(
-                "harness_run_attempt_finalize_failed",
-                session_id=self.key,
-                exc_info=True,
-                secret_safe=True,
-            )
+                except Exception:
+                    # Rollback boundary: recovery settles a run left open here.
+                    log.warning(
+                        "harness_run_attempt_finalize_failed",
+                        session_id=self.key,
+                        exc_info=True,
+                        secret_safe=True,
+                    )
+                    return
+                if settled:
+                    self.session.status = HarnessSessionStatus.IDLE
+                return

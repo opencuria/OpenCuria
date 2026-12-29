@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from apps.runners.models.runners import Runner
 from apps.runners.services.composition import RunnerService
 from apps.runners.services.domains.process_rpc import ProcessRpc, process_log_paths
 from apps.runners.services.infra.rpc_registry import (
@@ -19,6 +20,7 @@ from common.exceptions import ConflictError
 from common.generated import realtime_runner as protocol
 from common.generated import realtime_runner as runner_events
 from tests.apps.runners.factories import create_runner
+from tests.support.runner_links import RunnerRow
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -169,19 +171,24 @@ async def test_replies_without_a_runner_identity_skip_the_ownership_check(
     ) == _payload(workspace)
 
 
-def _rpc_service(transport=None, ownership=None) -> ProcessRpc:
-    """The process RPC alone, with a real reply registry."""
-    return ProcessRpc(
+def _rpc_service(
+    transport=None, ownership=None, runner: RunnerRow | None = None
+) -> ProcessRpc:
+    """The process RPC alone, with a real reply registry and runner links."""
+    infra: Any = SimpleNamespace(
         ownership=ownership or Mock(),
         rpc_registry=RpcRegistryService(),
+        runner_links=(runner or RunnerRow()).links,
         runner_transport=transport or AsyncMock(),
     )
+    return ProcessRpc(infra)
 
 
 @pytest.mark.parametrize("failure", ["timeout", "transport", "cancel"])
 async def test_unsuccessful_delivery_leaves_no_pending_request(failure):
     transport = AsyncMock()
-    service = _rpc_service(transport)
+    runner = RunnerRow()
+    service = _rpc_service(transport, runner=runner)
     pending = []
 
     async def deliver(*_args):
@@ -203,8 +210,8 @@ async def test_unsuccessful_delivery_leaves_no_pending_request(failure):
             request_id="request",
             event=runner_events.HARNESS_PROCESS_LIST,
             payload={"workspace_id": str(uuid.uuid4()), "request_id": "request"},
-            runner=Runner(id=uuid.uuid4()),
-            budget_seconds=0.001,
+            runner=runner.read(),
+            budget_seconds=0.05,
         )
 
     assert service.rpc_registry.process_pending == {}
@@ -271,3 +278,62 @@ async def test_replies_need_the_workspace_owner_and_a_live_waiter():
     )
     assert future.result() is payload
     assert not service.handle_reply("harness:process_start_result", payload)
+
+
+async def test_a_call_outlives_a_reconnect_and_confirms_its_reply():
+    """The request is sent again with its id; the runner may forget the reply."""
+    transport = AsyncMock()
+    runner = RunnerRow()
+    service = _rpc_service(transport, runner=runner)
+    payload: runner_events.ProcessRequest = {
+        "workspace_id": str(uuid.uuid4()),
+        "request_id": "request",
+    }
+
+    async def deliver(_runner, _event, _payload):
+        if transport.emit_to_runner.await_count == 1:
+            runner.disconnect()
+            runner.connect("process-2")
+            return
+        assert service.handle_reply(
+            "harness:process_list_result", {**payload, "processes": []}
+        )
+
+    transport.emit_to_runner.side_effect = deliver
+    result = await service.call(
+        request_id="request",
+        event=runner_events.HARNESS_PROCESS_LIST,
+        payload=payload,
+        runner=runner.read(),
+        budget_seconds=2,
+    )
+    await asyncio.sleep(0)
+
+    assert result["processes"] == []
+    sent = [call.args[1:] for call in transport.emit_to_runner.await_args_list]
+    assert sent == [(runner_events.HARNESS_PROCESS_LIST, payload)] * 2
+    assert runner.acknowledged == ["request"]
+
+
+async def test_an_interrupted_call_says_that_its_outcome_is_unknown():
+    transport = AsyncMock()
+    runner = RunnerRow()
+    service = _rpc_service(transport, runner=runner)
+    payload: runner_events.ProcessRequest = {
+        "workspace_id": str(uuid.uuid4()),
+        "request_id": "request",
+    }
+
+    async def deliver(*_args):
+        reply = {**payload, "error": "interrupted", "code": "interrupted"}
+        assert service.handle_reply("harness:process_stop_result", reply)
+
+    transport.emit_to_runner.side_effect = deliver
+    result = await service.call(
+        request_id="request",
+        event=runner_events.HARNESS_PROCESS_STOP,
+        payload=payload,
+        runner=runner.read(),
+        budget_seconds=2,
+    )
+    assert "cannot tell whether it took effect" in str(result["error"])

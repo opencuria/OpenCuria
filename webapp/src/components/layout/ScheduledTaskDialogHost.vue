@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { onEvent, onReconnect } from '@/services/socket'
 import { usePolling } from '@/composables/usePolling'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
 import { useAuthStore } from '@/stores/auth'
-const ScheduledTaskDialog = defineAsyncComponent(
+import { lazyDialog } from '@/components/common/lazyComponent'
+const ScheduledTaskDialog = lazyDialog(
   () => import('@/components/scheduled-tasks/ScheduledTaskDialog.vue'),
 )
 

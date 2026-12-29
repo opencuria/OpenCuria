@@ -12,8 +12,8 @@ from apps.harness.providers.models_catalog import ProviderModel
 from .codex.catalog import DEFAULT_CODEX_EFFORT, DEFAULT_CODEX_MODEL
 
 ENGINE_IDS = ("native", "claude", "codex")
-CLAUDE_AGENT_SDK_VERSION = "0.2.180"
-CLAUDE_CODE_CLI_VERSION = "2.1.321"
+CLAUDE_AGENT_SDK_VERSION = "0.2.201"
+CLAUDE_CODE_CLI_VERSION = "2.1.354"
 DEFAULT_CLAUDE_MODEL = "sonnet"
 DEFAULT_CLAUDE_EFFORT = "high"
 # Ultracode is a Claude Code session setting, not a model effort: the CLI's
@@ -59,8 +59,8 @@ class ClaudeModelSpec:
         )
 
 
-# First-party defaults for the aliases resolved by the pinned CLI 2.1.321:
-# Sonnet/Opus/Haiku 5.5 and Fable 5.2, each with a 1M window and 128K output.
+# First-party defaults for the aliases resolved by the pinned CLI 2.1.354:
+# Sonnet/Opus 5.6, Haiku 5.5 and Fable 5.2, each with a 1M window and 128K output.
 CLAUDE_MODELS: tuple[ClaudeModelSpec, ...] = (
     ClaudeModelSpec("sonnet", "Claude Sonnet", 1_000_000, 128_000),
     ClaudeModelSpec("opus", "Claude Opus", 1_000_000, 128_000),

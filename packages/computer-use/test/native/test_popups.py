@@ -13,7 +13,7 @@ class PopupTests(unittest.IsolatedAsyncioTestCase):
     async def test_open_context_menus_of_the_app_join_the_window_tree(self):
         objects: dict[str, dict[str, Any]] = {
             "/f": {"role": "frame", "name": "Files", "children": ["/cell"]},
-            "/cell": {"role": "table cell", "name": "hallo.txt"},
+            "/cell": {"role": "table cell", "name": "hello.txt"},
             "/popup": {
                 "role": "window",
                 "extents": (500, 100, 200, 120),
@@ -42,7 +42,7 @@ class PopupTests(unittest.IsolatedAsyncioTestCase):
         tree = await driver._tree(bound, {})
         text = tree_text(tree)
         assert "menu item Rename..." in text
-        assert text.index("hallo.txt") < text.index("Rename...")
+        assert text.index("hello.txt") < text.index("Rename...")
         rename = next(n for n in tree["nodes"] if n["name"] == "Rename...")
         assert rename.get("popup")
         # Without the popup only the window remains.

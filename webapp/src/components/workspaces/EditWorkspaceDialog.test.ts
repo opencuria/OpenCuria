@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import EditWorkspaceDialog from './EditWorkspaceDialog.vue'
 import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
 import WorkspaceResourcesSection from './WorkspaceResourcesSection.vue'
+import WorkspaceSharingField from './WorkspaceSharingField.vue'
 import type { Workspace } from '@opencuria/client/types/workspaces'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
 import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
@@ -239,6 +240,38 @@ describe('EditWorkspaceDialog single-patch workspace configuration', () => {
     await save(wrapper)
     expect(mocks.updateWorkspace).toHaveBeenCalledTimes(1)
     expect(lastOpen(wrapper)).toBe(true)
+  })
+})
+
+describe('EditWorkspaceDialog sharing', () => {
+  it('lets the owner share the workspace with the organization', async () => {
+    const wrapper = mountDialog()
+    await wrapper.vm.show()
+    await reportSelectionValid(wrapper, true)
+    const field = wrapper.getComponent(WorkspaceSharingField)
+    expect(field.props('modelValue')).toBe('private')
+    field.vm.$emit('update:modelValue', 'use')
+    await nextTick()
+    await save(wrapper)
+    expect(mocks.updateWorkspace).toHaveBeenCalledWith('workspace-1', {
+      name: 'Workspace',
+      credential_ids: ['cred-1'],
+      plugin_ids: ['plugin-1'],
+      sharing: 'use',
+    })
+  })
+
+  it('gives members who manage it the name and resources only', async () => {
+    const wrapper = mountDialog(
+      makeWorkspace({ access: 'manage', sharing: 'manage', credential_ids: [], plugin_ids: [] }),
+    )
+    await wrapper.vm.show()
+    expect(wrapper.findComponent(WorkspaceSharingField).exists()).toBe(false)
+    expect(wrapper.find('[data-testid="edit-workspace-access"]').exists()).toBe(false)
+    expect(selection(wrapper).exists()).toBe(false)
+    await wrapper.get('#edit-workspace-name').setValue('Renamed')
+    await save(wrapper)
+    expect(mocks.updateWorkspace).toHaveBeenCalledWith('workspace-1', { name: 'Renamed' })
   })
 })
 

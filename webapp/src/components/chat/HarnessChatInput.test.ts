@@ -4,6 +4,7 @@ import VoiceInputControl from './VoiceInputControl.vue'
 import type { VueWrapper } from '@vue/test-utils'
 import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
 import { useHarnessStore } from '@/stores/harness'
+import { useUnsentMessageStore } from '@/stores/unsentMessages'
 import {
   composerTask,
   editorCursor,
@@ -18,6 +19,8 @@ import {
 } from './HarnessChatInput.fixtures'
 import { STORED_FAMILIES, readStored, storedFamilyKey, writeStored } from '@/lib/browserStorage'
 import { nth } from '@/components/queries.fixtures'
+import { buildProviderModel } from '@opencuria/chat-core/harnessModels.fixtures'
+import { ConnectionError } from '@opencuria/client/connection'
 
 /** Composer draft of `scope` (`<workspace>-<chat>-<engine>`) in browser storage. */
 const chatDraft = (scope: string) => storedFamilyKey(STORED_FAMILIES.chatInput, scope)
@@ -96,8 +99,7 @@ describe('HarnessChatInput', () => {
   it('renders inline badges and removes only the selected mention via its icon X', async () => {
     const wrapper = mountInput()
     await flushPromises()
-    wrapper.vm.setPrompt('Review @file:/workspace/src/shell.py with @agent:plan please')
-    await wrapper.vm.$nextTick()
+    await setEditorText(wrapper, 'Review @file:/workspace/src/shell.py with @agent:plan please')
     expect(wrapper.get('[data-testid="composer-file-badge"]').text()).toContain('shell.py')
     expect(wrapper.get('[data-testid="composer-file-badge"]').attributes('title')).toBe(
       '/workspace/src/shell.py',
@@ -407,47 +409,77 @@ describe('HarnessChatInput', () => {
       expect(sentDrafts(wrapper)[0]?.prompt).toBe('steer me')
     })
 
-    it('blocks a second send and stop while a request is in flight', async () => {
+    it('blocks a second send, not stop, while a message is on its way', async () => {
       const wrapper = mountInput({ stoppable: true, sending: true })
       await setEditorText(wrapper, 'steer me')
 
       expect(wrapper.get('[data-testid="composer-send"]').attributes('disabled')).toBeDefined()
-      expect(wrapper.get('[data-testid="composer-stop"]').attributes('disabled')).toBeDefined()
       await editor(wrapper).trigger('keydown', { key: 'Enter' })
       expect(wrapper.emitted('send')).toBeUndefined()
+      await wrapper.get('[data-testid="composer-stop"]').trigger('click')
+      expect(wrapper.emitted('stop')).toHaveLength(1)
     })
 
-    it('stays fully locked when the workspace cannot take prompts', () => {
+    it('goes on writing, but sends nothing, while the workspace cannot take prompts', async () => {
       const wrapper = mountInput({
         stoppable: true,
         disabled: true,
         busyMessage: 'Workspace is not ready for prompts.',
+        sessionId: 'session-1',
       })
-
-      expect(editor(wrapper).attributes('contenteditable')).toBe('false')
+      await flushPromises()
+      expect(editor(wrapper).attributes('contenteditable')).not.toBe('false')
       expect(wrapper.text()).toContain('Workspace is not ready for prompts.')
       expect(wrapper.get('[data-testid="composer-attach"]').attributes('disabled')).toBeDefined()
+
+      await setEditorText(wrapper, 'half a thought')
+      expect(readStored(chatDraft('ws-1-session-1-native'))).toBe('half a thought')
+      await editor(wrapper).trigger('keydown', { key: 'Enter' })
+      expect(wrapper.get('[data-testid="composer-send"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.emitted('send')).toBeUndefined()
+      expect(editorText(wrapper)).toBe('half a thought')
     })
 
-    it('restores text without losing a draft: replace by default, append after a blank line', async () => {
+    it('takes no text while a text would belong nowhere', () => {
+      const wrapper = mountInput({ disabled: true, locked: true })
+      expect(editor(wrapper).attributes('contenteditable')).toBe('false')
+    })
+
+    it('adds a returned text to what was written meanwhile, and saves both', async () => {
       const wrapper = mountInput({ stoppable: true, sessionId: 'session-1' })
-      const vm = wrapper.vm
+      await flushPromises()
+      await setEditorText(wrapper, 'first')
+      const unsent = useUnsentMessageStore()
+      unsent.giveBack('session-2', { prompt: 'of another chat', skillIds: [] })
+      unsent.giveBack('session-1', { prompt: 'second', skillIds: [] })
+      await flushPromises()
 
-      vm.setPrompt('first')
-      await wrapper.vm.$nextTick()
-      expect(editorText(wrapper)).toBe('first')
-
-      vm.setPrompt('second', { append: true })
-      await wrapper.vm.$nextTick()
       expect(editorText(wrapper)).toBe('first\n\nsecond')
       expect(readStored(chatDraft('ws-1-session-1-native'))).toBe('first\n\nsecond')
-
-      vm.setPrompt('replaced')
-      await wrapper.vm.$nextTick()
-      expect(editorText(wrapper)).toBe('replaced')
+      wrapper.unmount()
     })
 
-    it('restores a sent draft with its skills after the parent reports a failed send', async () => {
+    it('offers to load the models again after they could not be loaded', async () => {
+      nativeModelsMock.mockRejectedValue(new ConnectionError())
+      const wrapper = mountInput({ sessionId: 'session-1' })
+      await flushPromises()
+      await setEditorText(wrapper, 'Refactor auth')
+      const retry = wrapper.get('[data-testid="composer-models-retry"]')
+
+      nativeModelsMock.mockResolvedValue([
+        buildProviderModel({ id: 'openrouter/model-big', name: 'Big' }),
+      ])
+      await retry.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="composer-models-retry"]').exists()).toBe(false)
+      expect(editorText(wrapper)).toBe('Refactor auth')
+      await editor(wrapper).trigger('keydown', { key: 'Enter' })
+      expect(sentDrafts(wrapper)[0]?.prompt).toBe('Refactor auth')
+      wrapper.unmount()
+    })
+
+    it('shows a message that did not get through with its skills again', async () => {
       const wrapper = mountInput({
         sessionId: 'session-1',
         skillOptions: [
@@ -461,16 +493,17 @@ describe('HarnessChatInput', () => {
           },
         ],
       })
-      const vm = wrapper.vm
-      vm.setPrompt('Refactor auth', { skillIds: ['skill-1'] })
-      await wrapper.vm.$nextTick()
+      const unsent = useUnsentMessageStore()
+      const message = { prompt: 'Refactor auth', skillIds: ['skill-1'] }
+      unsent.giveBack('session-1', message)
+      await flushPromises()
       await editor(wrapper).trigger('keydown', { key: 'Enter' })
       expect(sentDrafts(wrapper)[0]?.prompt).toBe('Refactor auth')
       expect(editorText(wrapper)).toBe('')
       expect(wrapper.find('[data-testid="composer-skill-chip-skill-1"]').exists()).toBe(false)
 
-      vm.setPrompt('Refactor auth', { append: true, skillIds: ['skill-1'] })
-      await wrapper.vm.$nextTick()
+      unsent.giveBack('session-1', message)
+      await flushPromises()
 
       expect(editorText(wrapper)).toBe('Refactor auth')
       expect(readStored(chatDraft('ws-1-session-1-native'))).toBe('Refactor auth')
@@ -501,7 +534,7 @@ describe('HarnessChatInput', () => {
     it('schedules the draft with its run options and clears the composer', async () => {
       const wrapper = mountInput({ sessionId: 'session-1', skillOptions: [linear] })
       await flushPromises()
-      wrapper.vm.setPrompt('Ship it', { skillIds: ['skill-1'] })
+      useUnsentMessageStore().giveBack('session-1', { prompt: 'Ship it', skillIds: ['skill-1'] })
       await flushPromises()
 
       await wrapper.get('[data-testid="send-later-tomorrow"]').trigger('click')

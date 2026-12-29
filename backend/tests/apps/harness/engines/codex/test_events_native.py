@@ -4,10 +4,6 @@ from __future__ import annotations
 
 import base64
 import json
-import shutil
-import sqlite3
-import uuid
-from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -21,20 +17,13 @@ from apps.harness.engines.codex.configuration import runtime_settings
 from apps.harness.engines.codex.engine import CodexEngine
 from apps.harness.engines.codex.events import CodexEventProjector
 from apps.harness.engines.codex.media import image_attachments
-from apps.harness.engines.codex.session_store import (
-    capture,
-    home_for,
-    materialize_skills,
-    restore_snapshot,
-    state_action,
-)
 from apps.harness.engines.codex.tools import ManagedToolInvoker
 from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.tools import default_tool_registry
+from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.engines.codex.codex_fixtures import (
-    LocalAccessor,
     auth,
     codex_engine,
     drop_event,
@@ -67,9 +56,20 @@ def test_codex_keeps_native_capabilities_and_small_stable_extension_surface() ->
         assert key not in settings
     invoker = ManagedToolInvoker(default_tool_registry(), FakeAccessor(), drop_event)
     names = {x["name"] for x in invoker.schemas()}
+    # todowrite is only the ceiling of chats that started with it.
     assert names == {"question", "todowrite"} | {
         x.name for x in default_tool_registry().list() if x.name.startswith("process_")
     }
+
+
+@pytest.mark.parametrize("native_plan", [True, False])
+def test_the_native_plan_tool_is_set_explicitly(native_plan: bool) -> None:
+    settings, _, _ = runtime_settings(
+        auth(), "chatgpt/gpt-6.1-sol", readonly=False, native_plan=native_plan
+    )
+    assert settings["tools.update_plan.enabled"] is native_plan
+    # Codex's question tool stays replaced by OpenCuria's.
+    assert settings["tools.experimental_request_user_input.enabled"] is False
 
 
 async def test_real_runtime_retains_native_base_prompt_search_and_delegation(tmp_path):
@@ -91,9 +91,8 @@ async def test_real_runtime_retains_native_base_prompt_search_and_delegation(tmp
     names = {x.get("name") for x in request["tools"]}
     assert "multi_agent_v1" in names
     assert "exec_command" in names
-    assert "write" not in names
-    assert "task" not in names
-    assert "bash" not in names
+    assert "update_plan" in names
+    assert {"write", "task", "bash", "todowrite"}.isdisjoint(names)
     assert any(x["type"] == "web_search" for x in request["tools"])
 
 
@@ -258,59 +257,6 @@ async def test_image_generation_enriches_prompt_and_uses_authorized_no_follow_me
     )
 
 
-@pytest.mark.parametrize("memory_root", ["memories", "memories_v2"])
-async def test_memory_files_and_selected_skills_survive_cold_restore(
-    tmp_path, memory_root
-):
-    accessor = LocalAccessor(tmp_path / "workspace")
-    home = home_for(str(uuid.uuid4()))
-    await state_action(accessor, "fresh", home)
-    await accessor.write_file(home + "/sessions/2026/10/22/rollout-test.jsonl", b"{}\n")
-    await accessor.write_file(home + f"/{memory_root}/MEMORY.md", b"Project decisions")
-    await accessor.write_file(
-        home + f"/{memory_root}/skills/testing/SKILL.md", b"Testing notes"
-    )
-    await accessor.write_file(home + f"/{memory_root}/.git/config", b"excluded")
-    await accessor.write_file(home + "/auth.json", b"excluded")
-    await materialize_skills(accessor, home, ["A selected skill"])
-    assert (
-        "A selected skill"
-        in accessor.path(home + "/skills/opencuria-skill-001/SKILL.md").read_text()
-    )
-    database = accessor.path(home + f"/{memory_root}_1.sqlite")
-    # Committed WAL data must be included by SQLite backup, not just file copies.
-    with closing(sqlite3.connect(database)) as connection:
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("CREATE TABLE memory (content TEXT)")
-        connection.execute("INSERT INTO memory VALUES ('Remembered decision')")
-        connection.commit()
-        assert database.with_suffix(".sqlite-wal").exists()
-        record = await capture(accessor, home)
-    paths = {x["path"] for x in record["files"]}
-    assert "auth.json" not in paths
-    assert f"{memory_root}/.git/config" not in paths
-    assert f"{memory_root}/skills/testing/SKILL.md" in paths
-    assert f"{memory_root}_1.sqlite" in paths
-    shutil.rmtree(accessor.path(home))
-    await restore_snapshot(accessor, home, record)
-    assert (
-        accessor.path(home + f"/{memory_root}/MEMORY.md").read_text()
-        == "Project decisions"
-    )
-    assert (
-        accessor.path(home + f"/{memory_root}/skills/testing/SKILL.md").read_text()
-        == "Testing notes"
-    )
-    with closing(sqlite3.connect(database)) as connection:
-        assert connection.execute("SELECT content FROM memory").fetchone() == (
-            "Remembered decision",
-        )
-    await materialize_skills(accessor, home, [])
-    assert not accessor.path(home + "/skills/opencuria-skill-001").exists()
-    with pytest.raises(ValueError, match="skill"):
-        await materialize_skills(accessor, home, ["x" * 65537])
-
-
 async def test_native_child_dynamic_tools_use_child_policy_and_timeline():
     root, child = [], []
 
@@ -329,7 +275,6 @@ async def test_native_child_dynamic_tools_use_child_policy_and_timeline():
     engine.agent, engine.model, engine.mode = get_agent("build"), "model", "build"
     engine.opts = RunOptions()
     engine.thread_id, engine.turn_id = "root", "turn"
-    engine.turn_ready.set()
     engine.allowed = {"question"}
     projector(engine).children["child"] = {
         "parent_tool_use_id": "spawn",
@@ -356,23 +301,7 @@ async def test_native_child_dynamic_tools_use_child_policy_and_timeline():
         )
 
 
-@pytest.mark.parametrize("memory_root", ["memories", "memories_v2"])
-async def test_memory_checkpoint_rejects_symlinked_subtrees(tmp_path, memory_root):
-    accessor = LocalAccessor(tmp_path / "workspace")
-    home = home_for(str(uuid.uuid4()))
-    await state_action(accessor, "fresh", home)
-    await accessor.write_file(home + "/sessions/2026/10/22/rollout-test.jsonl", b"{}\n")
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "MEMORY.md").write_text("private")
-    accessor.path(home + f"/{memory_root}").symlink_to(
-        outside, target_is_directory=True
-    )
-    with pytest.raises(AssertionError):
-        await capture(accessor, home)
-
-
-async def test_real_runtime_loads_workspace_native_mcp_docs_and_selected_skills(
+async def test_real_runtime_loads_workspace_native_mcp_docs_and_plugin_skills(
     tmp_path,
 ):
     script = tmp_path / "native_mcp.py"
@@ -405,7 +334,7 @@ async def test_real_runtime_loads_workspace_native_mcp_docs_and_selected_skills(
             ).encode(),
             "AGENTS.md": b"NATIVE_PROJECT_RULES\n",
         },
-        skills=["A selected skill"],
+        skills=[SkillPackage("A plugin skill")],
     )
     request = next(x for x in requests if x.get("model") == "~test/model")
     assert "NATIVE_PROJECT_RULES" in json.dumps(request["input"])

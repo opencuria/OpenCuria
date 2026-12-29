@@ -19,6 +19,7 @@ from src.runtime.diagnostics import OperationRejectedError
 from src.runtime.qemu.network_filter import workspace_bridge_name
 from src.runtime.qemu.runtime import QemuRuntime
 from tests.support.qemu import build, make_runtime, xml_attr
+from tests.support.ssh_guest import ended_stream, mark_of
 
 
 async def test_parallel_builds_have_distinct_networks_and_inventory_stays_available(
@@ -208,11 +209,16 @@ class _ProbeSSH:
         self.commands: list[str] = []
         self.opened: list[SimpleNamespace] = []
 
-    async def create_process(self, command: str) -> SimpleNamespace:
+    async def create_process(self, command: str, *, encoding: None) -> SimpleNamespace:
         self.commands.append(command)
-        completed = await self._outcome()
+        outcome = await self._outcome()
+        output = f"noise of a login shell\n{mark_of(command)}{outcome.stdout}"
         process = SimpleNamespace(
-            wait=AsyncMock(return_value=completed), close=MagicMock()
+            stdout=ended_stream(output.encode()),
+            stderr=ended_stream(),
+            exit_status=outcome.exit_status,
+            wait=AsyncMock(),
+            close=MagicMock(),
         )
         self.opened.append(process)
         return process
@@ -236,7 +242,8 @@ async def test_cloud_init_readonly_probe_retries_running_and_ssh_restart(
     r._get_ssh = AsyncMock(return_value=ssh)
     monkeypatch.setattr(qemu_ssh.asyncio, "sleep", AsyncMock())
     await r._wait_for_cloud_init("build")
-    assert ssh.commands == ["cloud-init status --format=json"] * 3
+    probes = [command.rpartition("; ")[2] for command in ssh.commands]
+    assert probes == ["cloud-init status --format=json"] * 3
     # Each probe that opened waited without check and closed its channel.
     assert len(ssh.opened) == 2
     for process in ssh.opened:

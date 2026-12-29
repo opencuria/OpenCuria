@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from asgiref.sync import sync_to_async
 
+from apps.gateway.services.ports import ProcessRunners, process_view
 from apps.mobile_apps.models import App, AppBlob, AppFile, AppVersion
 from apps.mobile_apps.repositories import AppRepository, NewVersion, VersionFile
 from apps.mobile_apps.runtime import app_runtime
@@ -21,11 +22,7 @@ from apps.mobile_apps.services.export import (
     package_dependencies,
     parse_export,
 )
-from apps.mobile_apps.services.ports import (
-    ExportSource,
-    ProcessRunners,
-    process_view,
-)
+from apps.mobile_apps.services.ports import ExportSource
 from apps.mobile_apps.services.sources import WorkspaceExportReader
 from apps.runners.enums import ProcessKind
 from apps.runners.services.composition import get_runner_service

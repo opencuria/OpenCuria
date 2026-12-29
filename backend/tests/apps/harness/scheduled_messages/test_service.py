@@ -7,21 +7,28 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from asgiref.sync import sync_to_async
 from django.utils import timezone
 
+from apps.harness.contracts.commands import CommandResult, failure
+from apps.harness.json_types import JsonObject
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
-from apps.harness.models.sessions import HarnessSession
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.repositories.commands import HarnessCommandRepository as Commands
 from apps.harness.scheduled_messages.service import (
     INTERRUPTED_ERROR,
     ScheduledMessageService,
 )
 from common.exceptions import ConflictError
+from tests.apps.harness.execution.commands_fixtures import claim, present
 from tests.apps.harness.scheduled_messages.schedule_fixtures import (
     FakeDelivery,
     scheduling_setup,
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+DONE: CommandResult = {"ok": True, "value": "reply"}
 
 
 @pytest.fixture
@@ -98,8 +105,10 @@ async def test_delivery_switches_path_when_the_run_state_changes(setup):
             raise ConflictError("already has an active run")
 
     started = StartsMeanwhile()
-    await service.deliver(_row(setup), harness=started)
+    skill = str(uuid.uuid4())
+    await service.deliver(_row(setup, skill_ids=[skill]), harness=started)
     assert started.steers == [("Ship it", setup.owner.id)]
+    assert started.steered_skills == [[skill]]
 
     refused = FakeDelivery(start_error=ConflictError("Workspace is stopping"))
     with pytest.raises(ConflictError, match="stopping"):
@@ -134,3 +143,42 @@ async def test_stale_deliveries_fail_and_due_messages_are_claimed_once(setup):
     assert service.claim_due(now) == []
     later.refresh_from_db()
     assert later.status == HarnessScheduledMessage.Status.PENDING
+
+
+async def test_a_message_is_sent_under_the_id_of_its_client_or_its_own(setup):
+    """The chat then shows by the id that the message arrived."""
+    service = ScheduledMessageService(session_settings=FakeSettings())
+    chosen = uuid.uuid4()
+    unnamed = _row(setup)
+    delivery = FakeDelivery()
+    await service.deliver(_row(setup, client_message_id=chosen), harness=delivery)
+    await service.deliver(unnamed, harness=delivery)
+    assert delivery.message_ids == [chosen, unnamed.id]
+
+
+@pytest.mark.parametrize("running", [False, True])
+async def test_a_delivery_interrupted_after_it_arrived_is_not_repeated(setup, running):
+    already = ConflictError("sent before", code="message_already_sent")
+    delivery = FakeDelivery(running=running, steer_error=already, start_error=already)
+    service = ScheduledMessageService(session_settings=FakeSettings())
+    await service.deliver(_row(setup), harness=delivery)
+    assert (delivery.starts, delivery.steers) == ([], [])
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_only_a_failed_delivery_is_sent_anew(setup, failed):
+    """Its author read the reason and pressed send again."""
+    row = _row(setup)
+    chat, owner = setup.session.id, await sync_to_async(present)()
+    payload: JsonObject = {"session_id": str(chat), "prompt": "Ship it"}
+    earlier = await sync_to_async(Commands.enqueue_message)(
+        "start", payload, chat, row.id
+    )
+    await sync_to_async(claim)(owner)
+    # The chat got a message of another turn meanwhile, so only the reason tells.
+    await HarnessMessage.objects.acreate(session=setup.session, role="user")
+    outcome = failure("execution_failed", "No provider") if failed else DONE
+    await sync_to_async(Commands.complete)(earlier.id, owner, outcome)
+    service = ScheduledMessageService(session_settings=FakeSettings())
+    await service.deliver(row, harness=FakeDelivery())
+    assert await sync_to_async(Commands.is_message_taken)(chat, row.id) is not failed

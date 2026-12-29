@@ -13,16 +13,17 @@ from typing import Any, NamedTuple, TypedDict, Unpack
 from aiohttp import web
 
 from apps.harness.contracts.engine import RunOptions, RunResult
+from apps.harness.contracts.handover import PauseGate
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
 from apps.harness.contracts.steering import SteeringChannel
 from apps.harness.engines.claude.engine import ClaudeEngine, ClaudeSession
 from apps.harness.engines.shared.observers import EngineObservers
+from apps.harness.engines.shared.session import SessionBinding, read_binding
+from apps.harness.json_types import JsonObject
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.providers.base import LLMMessage
 from apps.harness.tools.base import ToolRegistry
-from tests.apps.harness.engines.claude.claude_fixtures import (
-    FixtureSessionStore,
-    LocalSseWorkspaceAccessor,
-)
+from tests.apps.harness.engines.claude.claude_fixtures import LocalSseWorkspaceAccessor
 
 
 def sse(event_type: str, payload: dict[str, Any]) -> bytes:
@@ -50,34 +51,29 @@ def api_message_start(message_id: str) -> bytes:
 
 
 def api_tool_message(name: str, tool_id: str, arguments: dict[str, Any]) -> bytes:
+    return api_calls_message(f"msg-{tool_id}", [(tool_id, name, arguments)])
+
+
+def api_calls_message(
+    message_id: str, calls: list[tuple[str, str, dict[str, Any]]]
+) -> bytes:
+    """Encode an answer that makes *calls*: (id, tool, arguments) each."""
+    blocks: list[bytes] = []
+    for index, (tool_id, name, arguments) in enumerate(calls):
+        use = {"type": "tool_use", "id": tool_id, "name": name, "input": {}}
+        delta = {"type": "input_json_delta", "partial_json": json.dumps(arguments)}
+        blocks += [
+            sse(kind, {"type": kind, "index": index, **fields})
+            for kind, fields in (
+                ("content_block_start", {"content_block": use}),
+                ("content_block_delta", {"delta": delta}),
+                ("content_block_stop", {}),
+            )
+        ]
     return b"".join(
         [
-            api_message_start(f"msg-{tool_id}"),
-            sse(
-                "content_block_start",
-                {
-                    "type": "content_block_start",
-                    "index": 0,
-                    "content_block": {
-                        "type": "tool_use",
-                        "id": tool_id,
-                        "name": name,
-                        "input": {},
-                    },
-                },
-            ),
-            sse(
-                "content_block_delta",
-                {
-                    "type": "content_block_delta",
-                    "index": 0,
-                    "delta": {
-                        "type": "input_json_delta",
-                        "partial_json": json.dumps(arguments),
-                    },
-                },
-            ),
-            sse("content_block_stop", {"type": "content_block_stop", "index": 0}),
+            api_message_start(message_id),
+            *blocks,
             sse(
                 "message_delta",
                 {
@@ -131,14 +127,24 @@ class CliFixtureOptions(TypedDict, total=False):
     evaluator: PermissionEvaluator | None
     mode: str
     prompt: str
-    store: FixtureSessionStore
     session_id: str
-    external_session_id: str
+    #: What earlier turns stored about the conversation.
+    engine_state: dict[str, Any]
+    #: Collects what this run stores about it, even if it fails.
+    states: list[dict[str, Any]]
+    #: Collects the processes of the CLI with how they were started.
+    opened: list[dict[str, Any]]
     cwd: str
     fixture_files: dict[str, bytes]
     permission_response: str
+    #: Awaited before a permission request is answered.
+    permission_hook: Callable[[], Awaitable[None]]
     steering: SteeringChannel
     question_hook: Callable[[], Awaitable[None]]
+    #: Tells the run when to leave this worker.
+    pause: PauseGate
+    #: State of the run this one goes on with; it has no prompt.
+    resume: JsonObject | None
     effort: str
     #: Builds the model's answer to request number n (1-based).
     responder: Callable[[dict[str, Any], int], bytes]
@@ -146,6 +152,7 @@ class CliFixtureOptions(TypedDict, total=False):
     #: Seconds each emitted event takes to persist (production fan-out).
     emit_delay: float
     history: list[LLMMessage]
+    message_skills: MessageSkills
     refresh_plugins: Callable[[], Awaitable[object]]
 
 
@@ -159,11 +166,17 @@ class CliRun(NamedTuple):
     #: Model requests the CLI sent to the local endpoint.
     requests: list[dict[str, Any]]
     permissions: list[dict[str, Any]]
-    store: FixtureSessionStore
+    #: What the run stored about the conversation, in order.
+    states: list[dict[str, Any]]
     accessor: LocalSseWorkspaceAccessor
 
+    @property
+    def binding(self) -> SessionBinding:
+        """The session the chat goes on with after the run."""
+        return read_binding(self.states[-1], "")
 
-class _FakeAnthropic:
+
+class FakeAnthropic:
     """A loopback Messages API: one tool call (if offered), then an answer."""
 
     def __init__(
@@ -222,6 +235,10 @@ class _CliObservers:
         self.emitted: list[dict[str, Any]] = []
         self.questions: list[str] = []
         self.permissions: list[dict[str, Any]] = []
+        self.states = options.get("states", [])
+
+    async def on_binding(self, engine_state: dict[str, Any]) -> None:
+        self.states.append(engine_state)
 
     async def emit(self, event: dict[str, Any]) -> None:
         self.emitted.append(event)
@@ -237,6 +254,8 @@ class _CliObservers:
 
     async def on_permission(self, **kwargs: object) -> str:
         self.permissions.append(dict(kwargs))
+        if (hook := self.options.get("permission_hook")) is not None:
+            await hook()
         return self.options.get("permission_response", "once")
 
     async def on_child_event(
@@ -247,11 +266,11 @@ class _CliObservers:
 
 
 async def _pinned_cli_artifact(*_args: object) -> dict[str, Any]:
-    return {"ok": True, "path": "/opt/opencuria/runtimes/claude-agent/2.1.321/claude"}
+    return {"ok": True, "path": "/opt/opencuria/runtimes/claude-agent/2.1.354/claude"}
 
 
 def _cli_workspace(
-    tmp_path: Path, port: int, files: dict[str, bytes]
+    tmp_path: Path, port: int, options: CliFixtureOptions
 ) -> LocalSseWorkspaceAccessor:
     """Return the fixture workspace with its CLI environment and files."""
     (tmp_path / "workspace").mkdir(parents=True, exist_ok=True)
@@ -260,12 +279,12 @@ def _cli_workspace(
         {
             "HOME": str(tmp_path),
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "CLAUDE_CONFIG_DIR": f"/workspace/.opencuria/harness/claude/{uuid.uuid4()}/config",
             "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}",
             "MCP_TIMEOUT": "20000",
         },
     )
-    for relative, content in files.items():
+    accessor.opened = options.get("opened", [])
+    for relative, content in options.get("fixture_files", {}).items():
         target = accessor.guest_path(f"/workspace/{relative}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
@@ -282,22 +301,23 @@ async def run_local_cli_fixture(
     **options: Unpack[CliFixtureOptions],
 ) -> CliRun:
     """Run the actual pinned SDK CLI against an in-process local SSE endpoint."""
-    model = _FakeAnthropic(tool_name, tool_arguments, options)
+    model = FakeAnthropic(tool_name, tool_arguments, options)
     server, port = await model.serve()
-    accessor = _cli_workspace(tmp_path, port, options.get("fixture_files", {}))
+    accessor = _cli_workspace(tmp_path, port, options)
     observers = _CliObservers(options)
-    store = options.get("store") or FixtureSessionStore()
     engine = ClaudeEngine(
         tools=tools,
         accessor=accessor,
         observers=EngineObservers(
-            emit=observers.emit, on_child_event=observers.on_child_event
+            emit=observers.emit,
+            on_child_event=observers.on_child_event,
+            on_binding=observers.on_binding,
         ),
         evaluator=options.get("evaluator"),
         session=ClaudeSession(
             auth_env={"ANTHROPIC_API_KEY": "sk-ant-test-fixture-only"},
-            external_session_id=options.get("external_session_id", ""),
-            session_store=store,
+            binding=read_binding(options.get("engine_state", {}), ""),
+            engine_state=options.get("engine_state"),
             effort=options.get("effort", "high"),
             artifact_ensurer=_pinned_cli_artifact,
         ),
@@ -307,10 +327,13 @@ async def run_local_cli_fixture(
         workspace_id=accessor.workspace_id,
         cwd=options.get("cwd") or "/workspace",
         history=options.get("history", []),
+        message_skills=options.get("message_skills", NO_MESSAGE_SKILLS),
         on_question=observers.on_question,
         on_permission=observers.on_permission,
         steering=options.get("steering"),
         refresh_plugins=options.get("refresh_plugins"),
+        pause=options.get("pause") or PauseGate(),
+        resume=options.get("resume"),
     )
     mode = options.get("mode", "build")
     try:
@@ -332,9 +355,31 @@ async def run_local_cli_fixture(
         observers.questions,
         model.requests,
         observers.permissions,
-        store,
+        observers.states,
         accessor,
     )
 
 
 DEFAULT_CLI_PROMPT = "Use the available test tool, then answer fixture."
+
+
+def system_text(request: dict[str, Any]) -> str:
+    """Flatten the system prompt as sent to Anthropic by the real CLI."""
+    system = request.get("system")
+    if isinstance(system, str):
+        return system
+    if isinstance(system, list):
+        return "\n".join(
+            str(block.get("text") or "") for block in system if isinstance(block, dict)
+        )
+    return ""
+
+
+def tool_schemas(request: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the provider-facing schemas captured by the local endpoint."""
+    tools = request.get("tools")
+    return (
+        [item for item in tools if isinstance(item, dict)]
+        if isinstance(tools, list)
+        else []
+    )

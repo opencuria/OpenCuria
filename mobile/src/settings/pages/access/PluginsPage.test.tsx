@@ -9,16 +9,28 @@ jest.mock(
   () => new Proxy({}, { get: () => () => null }),
 );
 
+const mockIcons = jest.fn((...args: unknown[]) => ({
+  p3: `file:///cache/opencuria-plugin-icons/a.png#${String(args.length)}`,
+}));
+jest.mock("./usePluginIcons", () => ({
+  usePluginIcons: (plugins: unknown, absolute: unknown) =>
+    mockIcons(plugins, absolute),
+}));
+jest.mock("./pluginIconCache", () => ({ pluginIconCache: () => ({}) }));
+
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 
 describe("plugins", () => {
-  it("groups plugins by owner and lets members create their own", async () => {
+  it("lists integrations, then own plugins, and lets members create theirs", async () => {
+    const iconUrl = jest.fn(
+      (path: string) => `https://curia.test/api/v1${path}`,
+    );
     const { navigation } = renderSettingsPage(<PluginsPage />, {
       admin: false,
       client: mockClient({
-        plugins: { list: jest.fn(() => Promise.resolve(catalog)) },
+        plugins: { list: jest.fn(() => Promise.resolve(catalog)), iconUrl },
       }),
     });
     expect(await screen.findByText("Your plugins")).toBeTruthy();
@@ -26,10 +38,15 @@ describe("plugins", () => {
       .getAllByTestId(/^form-section-/)
       .map((section) => prop(section, "testID"));
     expect(titles).toEqual([
+      "form-section-catalog",
       "form-section-personal",
       "form-section-organization",
-      "form-section-builtin",
     ]);
+    expect(screen.getByText("Integrations")).toBeTruthy();
+    expect(
+      prop(screen.getByTestId("plugin-p3-image"), "accessibilityHint"),
+    ).toBe("file:///cache/opencuria-plugin-icons/a.png#2");
+    expect(mockIcons).toHaveBeenLastCalledWith(catalog, iconUrl);
     // Release for the organization is an admin setting.
     expect(
       screen.getByRole("button", {

@@ -39,6 +39,9 @@ BACKGROUND_VERIFY_MAX_ENTRIES = protocol.PROCESS_VERIFY_MAX_ENTRIES
 #: concurrent SSH channels.
 BACKGROUND_STATUS_BATCH_SIZE = 100
 
+#: What a start says whose command an earlier one may have started already.
+_CUT_OFF = shlex.quote("An earlier start was cut off, and its process may still run")
+
 #: One process status as reported to the backend.
 ProcessStatus: TypeAlias = JsonObject
 
@@ -95,6 +98,20 @@ def status_dict(
     if error is not None:
         result["error"] = error
     return result
+
+
+def liveness_test(pid: str, exit_path: str) -> str:
+    """Return the shell test whether a PID still is the process of an exit file.
+
+    A PID is given to other programs once its process ended, above all after a
+    reboot, but every process started here names its exit file in its command line.
+    Where the guest shows none, the PID has to do. Both arguments are shell words.
+    """
+    line = f"/proc/{pid}/cmdline"
+    return (
+        f"kill -0 {pid} 2>/dev/null && "
+        f"{{ [ ! -r {line} ] || grep -qF -- {exit_path} {line} 2>/dev/null; }}"
+    )
 
 
 class BackgroundGuest:
@@ -162,9 +179,15 @@ class BackgroundGuest:
         (e.g. ``exit 3``) only terminate the subshell and the outer
         shell still writes ``$?`` to the exit file.
 
+        A repeated start echoes the PID that the first one left next to the
+        exit file, which belongs to this one run of the process. A log without a
+        PID was left by a runner that did not write the PID down: that start is not
+        made again.
+
         ``credential_env_file`` defaults to the runner guest path; manager
         calls pass the configured ``self._credential_env_file``.
         """
+        pid_path = shlex.quote(f"{exit_path.removesuffix('.exit')}.pid")
         env_assignments = " ".join(
             f"{key}={shlex.quote(value)}"
             for key, value in validated_env(extra_env).items()
@@ -179,21 +202,22 @@ class BackgroundGuest:
             runner_cmd = f"{source}; ( {command} )"
         return (
             f"mkdir -p {shlex.quote(BACKGROUND_PROCESS_DIR)} && "
-            f"rm -f {shlex.quote(exit_path)} && "
+            f"{{ cat {pid_path} 2>/dev/null || "
+            f"{{ if [ -e {shlex.quote(log_path)} ]; then echo {_CUT_OFF}; exit 1; fi; "
+            f"rm -f {shlex.quote(exit_path)}; "
             f"setsid bash -c {shlex.quote(runner_cmd + '; echo $? > ' + exit_path)}"
-            f" > {shlex.quote(log_path)} 2>&1 < /dev/null & echo $!"
+            f" > {shlex.quote(log_path)} 2>&1 < /dev/null & "
+            f"echo $! > {pid_path}; echo $!; }}; }}"
         )
 
-    async def _probe_background_pid(
-        self,
-        runtime: RuntimeBackend,
-        instance_id: str,
-        pid: int,
+    async def _is_running(
+        self, runtime: RuntimeBackend, instance_id: str, process: BackgroundProcess
     ) -> bool:
-        """Return True when *pid* is still alive inside the workspace."""
+        """Return whether *process* is still alive inside the workspace."""
+        test = liveness_test(str(process.pid), shlex.quote(process.exit_path))
         exit_code, _ = await runtime.exec_command_wait(
             instance_id,
-            command=["sh", "-lc", f"kill -0 {int(pid)} 2>/dev/null"],
+            command=["sh", "-lc", test],
             workdir="/workspace",
             max_output=PROBE_OUTPUT_LIMIT,
         )
@@ -248,12 +272,12 @@ class BackgroundGuest:
         return await self._background_start_lock_map.get((workspace_id, process_id))
 
     async def _await_background_exit(
-        self, runtime: RuntimeBackend, instance_id: str, pid: int
+        self, runtime: RuntimeBackend, instance_id: str, process: BackgroundProcess
     ) -> bool:
-        """Poll until *pid* is gone or the stop grace ends; return whether gone."""
+        """Poll until *process* is gone or the grace ends; return whether gone."""
         elapsed = 0.0
         while elapsed <= BACKGROUND_STOP_GRACE_S:
-            if not await self._probe_background_pid(runtime, instance_id, pid):
+            if not await self._is_running(runtime, instance_id, process):
                 return True
             await asyncio.sleep(BACKGROUND_STOP_POLL_S)
             elapsed += BACKGROUND_STOP_POLL_S
@@ -263,16 +287,17 @@ class BackgroundGuest:
         self,
         runtime: RuntimeBackend,
         instance_id: str,
-        pid: int,
+        process: BackgroundProcess,
     ) -> None:
-        """Best-effort stop of one background PID (TERM -> grace -> KILL)."""
+        """Best-effort stop of one background process (TERM -> grace -> KILL)."""
+        pid = process.pid
         try:
-            if not await self._probe_background_pid(runtime, instance_id, pid):
+            if not await self._is_running(runtime, instance_id, process):
                 return
             await self._kill_background_pid(runtime, instance_id, pid, "TERM")
-            if await self._await_background_exit(runtime, instance_id, pid):
+            if await self._await_background_exit(runtime, instance_id, process):
                 return
-            if await self._probe_background_pid(runtime, instance_id, pid):
+            if await self._is_running(runtime, instance_id, process):
                 await self._kill_background_pid(runtime, instance_id, pid, "KILL")
         except Exception:
             logger.exception(

@@ -37,11 +37,6 @@ export interface CreateWorkspaceSheetProps {
   initialImageValue?: string;
 }
 
-function repoName(url: string): string {
-  const last = url.replace(/\/+$/, "").split("/").pop() ?? "";
-  return last.replace(/\.git$/, "") || url;
-}
-
 /** A picker entry for an image, e.g. "Windows 11 · Windows". */
 function imagePickerOption(option: WorkspaceImageOption): {
   value: string;
@@ -54,7 +49,7 @@ function imagePickerOption(option: WorkspaceImageOption): {
   };
 }
 
-/** "New workspace": name and image first; repositories, plugins and resources below. */
+/** "New workspace": name and image first; plugins and resources below. */
 export function CreateWorkspaceSheet(
   props: CreateWorkspaceSheetProps,
 ): React.JSX.Element | null {
@@ -62,33 +57,15 @@ export function CreateWorkspaceSheet(
   return <CreateSheet {...props} />;
 }
 
-const REMOVE = {
-  id: "remove",
-  title: "Remove",
-  symbol: "trash",
-  destructive: true,
-} as const;
-
 /** The form's entries and choices. */
 function useCreateForm(initialImageValue: string) {
   const [name, setName] = useState("");
   const [imageValue, setImageValue] = useState(initialImageValue);
   const [runnerId, setRunnerId] = useState("");
   const [resources, setResources] = useState<QemuResources | null>(null);
-  const [repos, setRepos] = useState<string[]>([]);
-  const [repoInput, setRepoInput] = useState("");
   const [pluginIds, setPluginIds] = useState<string[]>([]);
   const [credentialIds, setCredentialIds] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  /** Adds the typed repository; returns the list with it. */
-  const addRepo = (): string[] => {
-    const trimmed = repoInput.trim();
-    if (!trimmed || repos.includes(trimmed)) return repos;
-    const next = [...repos, trimmed];
-    setRepos(next);
-    setRepoInput("");
-    return next;
-  };
   return {
     name,
     setName,
@@ -98,11 +75,6 @@ function useCreateForm(initialImageValue: string) {
     setRunnerId,
     resources,
     setResources,
-    repos,
-    setRepos,
-    repoInput,
-    setRepoInput,
-    addRepo,
     pluginIds,
     setPluginIds,
     credentialIds,
@@ -234,54 +206,6 @@ function imageRows({
   ];
 }
 
-function repositorySection({ form }: CreateContext): NativeFormSection {
-  return {
-    id: "repositories",
-    title: "Repositories",
-    rows: [
-      ...form.repos.map(
-        (repo): NativeFormRow => ({
-          kind: "item",
-          id: `repo-${repo}`,
-          title: repoName(repo),
-          subtitle: repo,
-          actions: [REMOVE],
-          trailingSwipe: [REMOVE],
-          onAction: () => {
-            form.setRepos((current) =>
-              current.filter((entry) => entry !== repo),
-            );
-          },
-        }),
-      ),
-      {
-        kind: "text",
-        id: "repo-input",
-        label: "Repository URL",
-        placeholder: "https://github.com/owner/repo",
-        keyboard: "url",
-        value: form.repoInput,
-        onChange: form.setRepoInput,
-        onSubmit: () => {
-          form.addRepo();
-        },
-        disabled: form.submitting,
-      },
-      {
-        kind: "button",
-        id: "repo-add",
-        title: "Add repository",
-        symbol: "plus",
-        disabled: !form.repoInput.trim() || form.submitting,
-        onPress: () => {
-          form.addRepo();
-        },
-      },
-    ],
-    footer: "Optional. Cloned into /workspace when the workspace is created.",
-  };
-}
-
 function runnerRow({ form, image }: CreateContext): NativeFormRow {
   const { runner, runners } = image;
   if (runners.length <= 1)
@@ -351,7 +275,6 @@ function createSections(
         ? "Clones of a captured image keep its runner and resources."
         : undefined,
     },
-    ...(captured ? [] : [repositorySection(context)]),
     ...selection,
     ...(captured ? [] : [resourcesSection(context)]),
   ];
@@ -360,8 +283,7 @@ function createSections(
 /** Anything the user entered or chose; closing then asks to discard it. */
 function formDirty(form: CreateForm, initialImageValue: string): boolean {
   return (
-    Boolean(form.name.trim() || form.repoInput.trim()) ||
-    form.repos.length > 0 ||
+    Boolean(form.name.trim()) ||
     form.pluginIds.length > 0 ||
     form.credentialIds.length > 0 ||
     form.resources !== null ||
@@ -390,7 +312,6 @@ function requestWorkspace(
   return client.workspaces.create({
     ...common,
     image_id: imageInstanceId,
-    repos: form.addRepo(),
     runner_id: runner?.id ?? null,
     qemu_vcpus: effective.vcpus,
     qemu_memory_mb: effective.memoryMb,

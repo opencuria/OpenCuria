@@ -1,4 +1,4 @@
-"""Pending Git and process waiters: ownership and one-time, thread-safe resolution."""
+"""Pending Git and process waiters: one-time, thread-safe resolution."""
 
 from __future__ import annotations
 
@@ -31,18 +31,6 @@ def _process(
     return future
 
 
-async def test_only_live_waiters_of_the_same_kind_are_owned():
-    registry = RpcRegistryService()
-    _git(registry, "g")
-    done = _process(registry, "p")
-    assert registry.owns_request("git", "g")
-    assert not registry.owns_request("process", "g")
-    assert not registry.owns_request("git", "unknown")
-    assert registry.owns_request("process", "p")
-    done.set_result({})
-    assert not registry.owns_request("process", "p")
-
-
 async def test_a_git_reply_resolves_its_waiter_once():
     registry = RpcRegistryService()
     future = _git(registry, "g")
@@ -71,7 +59,6 @@ async def test_a_cancelled_waiter_takes_no_reply():
     registry = RpcRegistryService()
     future = _git(registry, "g")
     future.cancel()
-    assert not registry.owns_request("git", "g")
     assert not registry.resolve_git_future("g", {"ok": True})
 
 

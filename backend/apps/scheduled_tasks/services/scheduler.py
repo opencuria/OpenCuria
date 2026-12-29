@@ -1,180 +1,214 @@
-"""The single scheduled-work loop of the execution worker."""
+"""The single scheduled-work loop of the execution workers.
+
+Every execution worker has a scheduler; the database lease lets exactly one of
+them work. A worker that is replaced releases it at once and the next one, which
+has been waiting for it, goes on.
+"""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Coroutine
+from dataclasses import dataclass
 from datetime import datetime
+from typing import Protocol
 
 import structlog
 from asgiref.sync import sync_to_async
-from django.utils import timezone
 
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
 from apps.scheduled_tasks.repositories.lease import ScheduledTaskLease
 from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
 from apps.scheduled_tasks.services.messages import ScheduledMessageDispatcher
-from apps.scheduled_tasks.services.ports import RestartRecovery
+from apps.scheduled_tasks.services.ports import LostLaunchRecovery
 from apps.scheduled_tasks.services.recovery import ScheduledTaskRecoveryService
+from common.task_stops import end_task
 
 log = structlog.get_logger(__name__)
 
+#: Launches under way at once; further occurrences stay due until one has ended.
+MAX_LAUNCHES = 10
+
+
+@dataclass(frozen=True)
+class SchedulerTiming:
+    """How often the scheduler looks, in seconds."""
+
+    #: For due work, while it holds the lease.
+    dispatch: float = 5.0
+    #: Whether the lease is free.
+    lease_retry: float = 2.0
+    #: Whether it still holds the lease.
+    lease_renew: float = 15.0
+
+
+class LeaseJob(Protocol):
+    """Work that only the holder of the lease may do."""
+
+    async def start(self) -> None:
+        """Begin; return once dispatching may start."""
+        ...
+
+    async def stop(self) -> None:
+        """End before the lease is released."""
+        ...
+
 
 class ScheduledTaskScheduler:
-    """Single asyncio-loop scheduler started only by the execution worker."""
+    """Dispatch scheduled work while this worker holds the lease."""
 
     def __init__(
         self,
         launcher: ScheduledRunLauncher | None = None,
         *,
-        interval: float = 5.0,
-        recovery: RestartRecovery | None = None,
+        timing: SchedulerTiming | None = None,
+        repair: LeaseJob | None = None,
+        lost_launches: LostLaunchRecovery | None = None,
         messages: ScheduledMessageDispatcher | None = None,
     ) -> None:
         self.launcher = launcher or ScheduledRunLauncher()
-        self.recovery = recovery or ScheduledTaskRecoveryService(
+        self.lost_launches = lost_launches or ScheduledTaskRecoveryService(
             repository=self.launcher.repository
         )
         self.messages = messages or ScheduledMessageDispatcher(self.launcher)
-        self.interval = interval
+        self.timing = timing or SchedulerTiming()
+        self.repair = repair
         self._task: asyncio.Task[None] | None = None
-        self._lease_task: asyncio.Task[None] | None = None
-        self._launch_tasks: set[asyncio.Task[object]] = set()
-        self._lease = None
-        self._started = False
+        self._launches: set[asyncio.Task[object]] = set()
 
-    async def start(
-        self, *, before_dispatch: Callable[[], Awaitable[None]] | None = None
-    ) -> None:
-        """Acquire process ownership before recovery and start one scheduler."""
-        if self._started:
-            return
-        lease = ScheduledTaskLease()
-        if not await lease.acquire():
-            await lease.release()
-            raise RuntimeError(
-                "Another backend process owns the scheduled-task scheduler; "
-                "run exactly one execution worker"
+    @property
+    def busy(self) -> bool:
+        """Whether launches of this worker are still under way."""
+        return bool(self._launches)
+
+    async def start(self) -> None:
+        """Work as soon as the lease is free, and whenever it is held."""
+        if self._task is None:
+            self._task = asyncio.create_task(
+                self._serve(), name="scheduled-task-scheduler"
             )
-        self._lease = lease
-        try:
-            await sync_to_async(self.recovery.recover_backend_restart)()
-            await self.launcher.skip_due_on_startup()
-            if before_dispatch is not None:
-                await before_dispatch()
-        except BaseException:
-            try:
-                await asyncio.shield(lease.release())
-            finally:
-                self._lease = None
-            raise
-        self._started = True
-        self._lease_task = asyncio.create_task(
-            self._renew_lease(), name="scheduled-task-lease-renewal"
-        )
-        self._task = asyncio.create_task(self._run(), name="scheduled-task-scheduler")
+
+    async def drain(self) -> None:
+        """Release the lease at once; launches under way go on."""
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.wait({task})
+
+    async def finish_launches(self) -> None:
+        """Return once every launch under way has begun its run or failed."""
+        while self._launches:
+            await asyncio.wait(tuple(self._launches))
 
     async def stop(self) -> None:
-        """Stop supervised work and release ownership even on teardown errors."""
-        for task in (self._task, self._lease_task):
-            if task is not None:
-                task.cancel()
-        try:
-            pending = [task for task in (self._task, self._lease_task) if task]
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
-            for launch in self._launch_tasks:
-                launch.cancel()
-            if self._launch_tasks:
-                await asyncio.gather(*self._launch_tasks, return_exceptions=True)
-        finally:
-            if self._lease is not None:
-                await asyncio.shield(self._lease.release())
-            self._lease = None
-            self._task = None
-            self._lease_task = None
-            self._started = False
+        """Release the lease and interrupt the launches under way."""
+        await self.drain()
+        launches = tuple(self._launches)
+        for launch in launches:
+            launch.cancel()
+        await asyncio.gather(*launches, return_exceptions=True)
 
-    async def _renew_lease(self) -> None:
+    async def _serve(self) -> None:
+        """Wait for the lease, work while it is held, wait again once it is lost."""
         while True:
-            await asyncio.sleep(15)
             try:
-                held = self._lease is not None and await self._lease.renew()
+                await self._try_to_serve()
             except Exception:
-                log.exception("scheduled_task_lease_renewal_failed", secret_safe=True)
-                held = False
-            if not held:
-                log.critical("scheduled_task_lease_lost")
-                stopping = list(self._launch_tasks)
-                if self._task is not None:
-                    self._task.cancel()
-                    stopping.append(self._task)
-                for launch in stopping:
-                    launch.cancel()
-                if stopping:
-                    await asyncio.gather(*stopping, return_exceptions=True)
-                if self._lease is not None:
-                    await asyncio.shield(self._lease.release())
-                self._lease = None
-                self._task = None
-                self._lease_task = None
-                self._started = False
-                return
+                log.exception("scheduled_task_scheduler_failed", secret_safe=True)
+            await asyncio.sleep(self.timing.lease_retry)
 
-    def _supervise_launch(
-        self,
-        task: ScheduledTask,
-        scheduled_for: datetime,
-        ledger: ScheduledTaskRun,
-    ) -> None:
-        if len(self._launch_tasks) >= 10:
-            launch = asyncio.create_task(
-                sync_to_async(self.launcher.repository.update_run)(
-                    ledger,
-                    status=ScheduledTaskRun.Status.SKIPPED,
-                    reason="scheduler_at_capacity",
-                    finished_at=timezone.now(),
-                    error="Too many scheduled launches are already in progress",
-                ),
-                name=f"scheduled-task-capacity-skip-{task.id}",
+    async def _try_to_serve(self) -> None:
+        lease = ScheduledTaskLease()
+        held = await lease.acquire()  # Closes itself when it fails.
+        try:
+            if held:
+                log.info("scheduled_task_lease_acquired")
+                await self._work_while_held(lease)
+        finally:
+            await self._release(lease)
+
+    @staticmethod
+    async def _release(lease: ScheduledTaskLease) -> None:
+        """Release the lease although the caller is being cancelled."""
+        release = asyncio.create_task(lease.release())
+        cancelled = False
+        while not release.done():
+            try:
+                await asyncio.wait({release})
+            except asyncio.CancelledError:
+                cancelled = True
+        if release.exception() is not None:
+            # Its connection is gone, and the lease with it.
+            log.warning("scheduled_task_lease_release_failed")
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def _work_while_held(self, lease: ScheduledTaskLease) -> None:
+        dispatching: asyncio.Task[None] | None = None
+        try:
+            if self.repair is not None:
+                await self.repair.start()
+            dispatching = asyncio.create_task(
+                self._dispatch(), name="scheduled-task-dispatch"
             )
-            self._launch_tasks.add(launch)
-            launch.add_done_callback(self._launch_tasks.discard)
-            return
-        launch = asyncio.create_task(
+            while True:
+                await asyncio.sleep(self.timing.lease_renew)
+                if not await self._still_held(lease):
+                    log.critical("scheduled_task_lease_lost")
+                    return
+        finally:
+            try:
+                if dispatching is not None:
+                    await end_task(dispatching)
+            finally:
+                if self.repair is not None:
+                    await self.repair.stop()
+
+    @staticmethod
+    async def _still_held(lease: ScheduledTaskLease) -> bool:
+        try:
+            return await lease.renew()
+        except Exception:
+            log.exception("scheduled_task_lease_renewal_failed", secret_safe=True)
+            return False
+
+    def _launch(self, work: Coroutine[object, object, object], name: str) -> None:
+        launch = asyncio.create_task(work, name=name)
+        self._launches.add(launch)
+        launch.add_done_callback(self._launches.discard)
+
+    def _launch_occurrence(
+        self, task: ScheduledTask, scheduled_for: datetime, ledger: ScheduledTaskRun
+    ) -> None:
+        self._launch(
             self.launcher.dispatch_claimed(task, scheduled_for, ledger=ledger),
-            name=f"scheduled-task-launch-{task.id}",
+            f"scheduled-task-launch-{task.id}",
         )
-        self._launch_tasks.add(launch)
-        launch.add_done_callback(self._launch_tasks.discard)
 
-    def _supervise_message(self, message: HarnessScheduledMessage) -> None:
+    def _launch_message(self, message: HarnessScheduledMessage) -> None:
         """Deliver a fenced chat message without blocking the scheduler loop."""
-        launch = asyncio.create_task(
-            self.messages.deliver(message),
-            name=f"scheduled-message-delivery-{message.id}",
+        self._launch(
+            self.messages.deliver(message), f"scheduled-message-delivery-{message.id}"
         )
-        self._launch_tasks.add(launch)
-        launch.add_done_callback(self._launch_tasks.discard)
 
-    async def _run(self) -> None:
+    async def _dispatch(self) -> None:
         while True:
             try:
+                await sync_to_async(self.lost_launches.recover_lost_launches)()
                 await self.launcher.reconcile_runs()
-                await self.launcher.dispatch_due(on_claim=self._supervise_launch)
-            except asyncio.CancelledError:
-                raise
+                await self.launcher.dispatch_due(
+                    on_claim=self._launch_occurrence,
+                    limit=max(0, MAX_LAUNCHES - len(self._launches)),
+                )
             except Exception:
                 log.exception(
                     "scheduled_task_scheduler_iteration_failed", secret_safe=True
                 )
             try:
-                await self.messages.dispatch_due(on_claim=self._supervise_message)
-            except asyncio.CancelledError:
-                raise
+                await self.messages.dispatch_due(on_claim=self._launch_message)
             except Exception:
                 log.exception(
                     "scheduled_message_scheduler_iteration_failed", secret_safe=True
                 )
-            await asyncio.sleep(self.interval)
+            await asyncio.sleep(self.timing.dispatch)

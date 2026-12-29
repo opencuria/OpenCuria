@@ -6,6 +6,7 @@ import type {
   HarnessPart,
   HarnessSession,
 } from "../src/harness";
+import { applyPartDeltaImmutable } from "../src/harnessReducer";
 import { itemAt } from "../src/lists";
 
 function deferred<T>() {
@@ -170,6 +171,45 @@ describe.each([false, true])(
       expect(current[0]?.parts[0]?.state).toBe("completed");
       expect(previous[0]?.content).toBe("live answer");
       expect(current).not.toBe(previous);
+    });
+
+    it("fills lost text of an answer it has loaded before", async () => {
+      const h = harness(immutable);
+      // The server sends texts whole and says so; the others come light.
+      const loaded = (output: string): HarnessMessage =>
+        message(output, { parts: [part({ output, detail_loaded: true })] });
+      const reload = async (output: string) => {
+        const request = h.controller.fetch("session");
+        h.resolveLoad(h.loads.length - 1, { messages: [loaded(output)] });
+        await request;
+      };
+      const receive = (text: string, textOffset: number) => {
+        h.messages.set(
+          "session",
+          applyPartDeltaImmutable(
+            h.transcript(),
+            "session",
+            { text },
+            { partId: "part", messageId: "answer", textOffset },
+          ),
+        );
+      };
+
+      await reload("One ");
+      receive("four ", 14);
+      expect(h.transcript()[0]?.parts[0]).toMatchObject({
+        output: "One four ",
+        missed: { at: 4, length: 10 },
+      });
+      await reload("One two three four ");
+      expect(h.transcript()[0]?.parts[0]?.output).toBe("One two three four ");
+      expect(h.transcript()[0]?.parts[0]).not.toHaveProperty("missed");
+      receive("five ", 19);
+      h.statuses.set("session", "idle");
+      await reload("One two three four five six ");
+      expect(h.transcript()[0]?.parts[0]?.output).toBe(
+        "One two three four five six ",
+      );
     });
 
     it("does not truncate a final stream when a busy request arrives after idle", async () => {

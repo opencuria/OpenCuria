@@ -6,7 +6,8 @@ connection to the checked addresses (:class:`PinnedBackend`,
 never resolves the name again, so DNS rebinding cannot swap the target after
 the check. Callers follow redirects themselves and check every hop. A sync
 :class:`PinnedBackend` may also carry a wall-clock deadline that bounds every
-socket operation, so a slow server cannot hold a request open.
+socket operation, so a slow server cannot hold a request open. Compressed
+bodies are decoded in small steps, so that callers' size limits hold.
 
 Leaf module: no settings, ORM or application imports.
 """
@@ -24,6 +25,8 @@ from dataclasses import dataclass
 import httpcore
 import httpx
 from typing_extensions import override
+
+from common.http_bodies import decode_in_steps
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -312,11 +315,19 @@ class _PinnedHTTPTransport(httpx.HTTPTransport):
         super().__init__(trust_env=False)
         self._pool = pool
 
+    @override
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        return decode_in_steps(super().handle_request(request))
+
 
 class _AsyncPinnedHTTPTransport(httpx.AsyncHTTPTransport):
     def __init__(self, pool: httpcore.AsyncConnectionPool) -> None:
         super().__init__(trust_env=False)
         self._pool = pool
+
+    @override
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return decode_in_steps(await super().handle_async_request(request))
 
 
 def _anyio_backend() -> httpcore.AsyncNetworkBackend:

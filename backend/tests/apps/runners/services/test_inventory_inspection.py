@@ -109,7 +109,10 @@ def test_repository_inputs_project_without_lazy_orm_queries(
     runner, workspace, user, monkeypatch, django_assert_num_queries
 ) -> None:
     """Once repository ports return, even related display fields are in memory."""
-    from apps.runners.repositories.image_lines import ImageLineRepository
+    from apps.runners.repositories.image_lines import (
+        ImageLineRepository,
+        RetentionRepository,
+    )
     from apps.runners.services.image_retention import ImageRetentionService
 
     definition = ImageDefinition.objects.create(
@@ -155,6 +158,7 @@ def test_repository_inputs_project_without_lazy_orm_queries(
     monkeypatch.setattr(InventoryRepository, "load_inspection", lambda _: data)
     monkeypatch.setattr(ImageRetentionService, "keep_for", lambda _: 1)
     monkeypatch.setattr(ImageLineRepository, "latest", lambda _: None)
+    monkeypatch.setattr(RetentionRepository, "owner_of", lambda _: None)
     monkeypatch.setattr(ImageRetentionService, "retention_labels", lambda *_: {})
     monkeypatch.setattr(
         ActivityRepository,

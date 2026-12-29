@@ -14,7 +14,8 @@ from src.operations.executor import COMMANDS
 from src.runtime.base import PtyHandle
 from src.service import WorkspaceService
 from src.services.operation_journal import Journal
-from src.services.sessions.terminals import TerminalSession
+from src.services.sessions.terminals.session import TerminalSession
+from src.services.sessions.terminals.store import TerminalRecord
 from tests.support.interface import make_executor, make_interface
 from tests.support.runtime import runtime_with
 
@@ -104,7 +105,7 @@ async def test_only_scrub_proof_makes_a_capture_clean(service):
         ("files", "write_file_content", ("/workspace/test", "data")),
         ("harness", "exec_harness_command", (["echo", "test"],)),
         ("git", "execute_git_operation", ("list_repos",)),
-        ("terminal_manager", "start_terminal", ()),
+        ("terminal_manager", "start_terminal", ("terminal",)),
         ("desktop", "release_workspace", ()),
         ("desktop", "read_desktop_clipboard", ()),
         ("desktop", "write_desktop_clipboard", ("text",)),
@@ -128,8 +129,10 @@ async def test_composed_manager_interactions_are_guarded(
 
 async def test_session_id_only_writes_use_original_workspace(service):
     svc, ws, runtime = service
+    record = TerminalRecord("terminal", ws, "guest", "/control/t", None, 0, 0)
+    handle = PtyHandle("guest", object())
     svc.terminal_manager._terminals["terminal"] = TerminalSession(
-        handle=PtyHandle("guest", object()), runtime=runtime, workspace_id=ws
+        record, runtime, 0, 0, handle
     )
     svc.streams._streams["stream"] = SimpleNamespace(workspace_id=ws)
     async with svc.capture_fence.capture(ws):
@@ -216,6 +219,8 @@ async def test_stop_closes_active_stream_read_before_capture_drains(service):
         handle="handle",
         runtime=runtime,
         closed=False,
+        owner=None,
+        received={},
     )
 
     async def read(*args):
@@ -242,7 +247,7 @@ async def test_stop_closes_active_stream_read_before_capture_drains(service):
     svc.streams.confirm_workspace_ended = AsyncMock(return_value=True)
     svc.desktop.workspace_ended = AsyncMock()
     svc.streams.close_workspace_streams = AsyncMock(side_effect=close)
-    reader = asyncio.create_task(svc.streams.stream_read_once("stream"))
+    reader = asyncio.create_task(svc.streams.stream_output("stream"))
     await entered.wait()
     stop = asyncio.create_task(svc.lifecycle.stop_workspace(ws))
     await stopping.wait()
@@ -257,7 +262,7 @@ async def test_stop_closes_active_stream_read_before_capture_drains(service):
 
 async def test_admitted_desktop_waiter_is_rechecked_after_stop_epoch(service, tmp_path):
     svc, ws, _ = service
-    svc.configure_desktop_leases(str(tmp_path), "epoch")
+    svc.configure_state(str(tmp_path), "epoch")
     lock = await svc.desktop._desktop_lock(ws)
     async with lock:
         task = asyncio.create_task(

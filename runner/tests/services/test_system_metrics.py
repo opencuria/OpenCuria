@@ -126,12 +126,12 @@ class SystemMetricsPathTests(unittest.TestCase):
 
     def test_storage_root_respects_custom_common_base(self) -> None:
         settings = RunnerSettings(
-            qemu_image_cache_dir="/mnt/kern-store/images",
-            qemu_disk_dir="/mnt/kern-store/disks",
-            qemu_snapshot_dir="/mnt/kern-store/snapshots",
+            qemu_image_cache_dir="/mnt/data-store/images",
+            qemu_disk_dir="/mnt/data-store/disks",
+            qemu_snapshot_dir="/mnt/data-store/snapshots",
         )
         collector = SystemMetricsCollector(settings)
-        assert collector._storage_root_path().as_posix() == "/mnt/kern-store"
+        assert collector._storage_root_path().as_posix() == "/mnt/data-store"
 
     def test_resolve_disk_usage_path_falls_back_to_existing_parent(self) -> None:
         with tempfile.TemporaryDirectory() as existing:

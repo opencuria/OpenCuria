@@ -6,8 +6,11 @@ import { isNewChatModelMissing } from '@opencuria/chat-core/harnessModels'
 
 /** Run state around the composer. */
 export interface ComposerRunState {
-  /** Composer fully locked (e.g. workspace not ready for prompts). */
+  /** Nothing can be sent or attached now (e.g. workspace not ready for prompts). */
   disabled?: boolean | undefined
+  /** Nothing can be written either: it is not known where the text belongs. */
+  locked?: boolean | undefined
+  /** The chat's last message is on its way: another one waits, Stop does not. */
   sending?: boolean | undefined
   /**
    * A run is active. The composer stays editable and sends steer the running
@@ -51,9 +54,7 @@ export function useComposerAvailability(source: ComposerAvailabilitySource) {
       !run.value.stopping &&
       !modelMissing.value,
   )
-  const canStop = computed(
-    () => Boolean(run.value.stoppable) && !run.value.sending && !run.value.stopping,
-  )
+  const canStop = computed(() => Boolean(run.value.stoppable) && !run.value.stopping)
   /** A run is active in a chat composer: sends steer it instead of starting one. */
   const steering = computed(
     () =>

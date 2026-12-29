@@ -22,7 +22,9 @@ vi.mock('@/services/workspaces.api', async () =>
 vi.mock('@/stores/notifications', async () =>
   (await import('./desktopSessionModules.fixtures')).notificationsStoreModule(),
 )
-vi.mock('@/services/socket', () => ({ onEvent: vi.fn(() => () => undefined) }))
+vi.mock('@/services/socket', async () =>
+  (await import('@/services/socketEvents.fixtures')).socketModule(),
+)
 let count = 0
 beforeEach(setupDesktopSessionTest)
 afterEach(teardownDesktopSessionTest)

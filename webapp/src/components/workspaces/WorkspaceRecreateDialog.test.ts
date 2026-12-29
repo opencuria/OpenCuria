@@ -62,12 +62,12 @@ describe('WorkspaceRecreateDialog', () => {
   beforeEach(() => store.recreateWorkspace.mockClear())
 
   it('requires explicit confirmation of the data loss before resetting', async () => {
-    const w = render(workspace({ repos: ['https://github.com/acme/app'] }))
+    const w = render(workspace())
     expect(w.get('[data-testid="recreate-data-loss-warning"]').text()).toContain(
       'permanently deleted',
     )
     expect(w.text()).toContain('Chats, settings, credentials and schedules are kept')
-    expect(w.text()).toContain('https://github.com/acme/app')
+    expect(w.text()).not.toContain('Cloned again')
     const submit = w.get('[data-testid="recreate-submit"]')
     expect(submit.text()).toBe('Reset workspace')
     expect(submit.attributes('disabled')).toBeDefined()

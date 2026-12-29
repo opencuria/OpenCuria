@@ -1,7 +1,7 @@
 """Dead code in the declarative modules the vulture gate leaves out.
 
-``[tool.vulture]`` in pyproject.toml excludes, besides migrations and generated
-code, the modules whose fields, options and settings frameworks read by name:
+``[tool.vulture]`` in pyproject.toml excludes, besides migrations, generated
+code and vendored skill folders, the modules whose fields, options and settings frameworks read by name:
 ORM models, API schemas, admin registrations and ``config/settings``. Vulture
 would report every field there, so the gate cannot scan them. This test scans
 the production code again with the same configuration, those modules
@@ -27,8 +27,8 @@ from django.apps import apps
 from vulture import Vulture
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
-#: Excludes that are written by tools, not declarations: never scanned.
-GENERATED = ("*/migrations/*", "*/generated/*")
+#: Excludes that are written by tools or vendored, not declarations: never scanned.
+GENERATED = ("*/migrations/*", "*/generated/*", "*/bundled/skills/*")
 SETTINGS = "*/config/settings/*"
 MODELS = ("*/models.py", "*/models/*")
 

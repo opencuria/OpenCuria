@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Literal
 
 import structlog
 from asgiref.sync import sync_to_async
+from django.db import InterfaceError, OperationalError
 from django.utils import timezone
 
 from apps.licensing.services.admission import WindowsLicenseAdmission
@@ -16,8 +17,8 @@ from apps.runners.domain.desktop import validate_desktop_geometry
 from apps.runners.domain.provisioning import disk_size_for
 from apps.runners.enums import TaskType
 from apps.runners.exceptions import (
-    RunnerOfflineError,
     WorkspaceNotFoundError,
+    WorkspaceOwnerRequiredError,
     WorkspaceStateError,
 )
 from apps.runners.repositories.lifecycle import NewTask
@@ -29,6 +30,7 @@ from apps.runners.services.qemu_resources import (
     validate_runner_qemu_limits,
 )
 from apps.runners.services.recreate import RecreateResources, RecreateService
+from apps.runners.services.runner_access import reachable
 from apps.runners.services.windows_activation import (
     LicensedWorkspaceView,
     windows_activation_payload,
@@ -43,6 +45,7 @@ from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
 from common.utils import generate_uuid
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
+from common.workspace_sharing import WorkspaceSharing
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
@@ -97,11 +100,22 @@ class WorkspaceEdit:
     resources: ResourceRequest = NO_REQUEST
     #: Desktop framebuffer width and height to change.
     desktop: tuple[int | None, int | None] = (None, None)
+    #: How far to share the workspace with the organization's members.
+    sharing: WorkspaceSharing | None = None
 
     @property
     def requests_resources(self) -> bool:
         """Tell whether any QEMU resource is requested."""
         return any(value is not None for value in self.resources)
+
+    @property
+    def owner_only(self) -> bool:
+        """Whether the edit touches what only the workspace owner may change."""
+        return (
+            self.credential_ids is not None
+            or self.plugin_ids is not None
+            or self.sharing is not None
+        )
 
 
 @dataclass(frozen=True)
@@ -166,11 +180,21 @@ class WorkspaceLifecycleService:
         *,
         at: datetime | None = None,
     ) -> None:
-        """Update the workspace last-activity timestamp."""
-        workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
-        if workspace is None:
-            return
-        await sync_to_async(self.workspaces.touch_activity)(workspace, at=at)
+        """Update the workspace last-activity timestamp, best effort.
+
+        The work it follows is done: a database that is away for a moment must
+        not turn it into a failure.
+        """
+        try:
+            workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
+            if workspace is not None:
+                await sync_to_async(self.workspaces.touch_activity)(workspace, at=at)
+        except (OperationalError, InterfaceError) as exc:
+            logger.warning(
+                "workspace_activity_not_recorded",
+                workspace_id=str(workspace_id),
+                error=type(exc).__name__,
+            )
 
     def get_workspace_launch_state(
         self, workspace_id: uuid.UUID
@@ -190,16 +214,19 @@ class WorkspaceLifecycleService:
 
         ``edit.credential_ids`` replaces the attached credentials (``None``
         keeps them); they are resolved for ``user`` (default: the workspace
-        owner) before anything changes.
+        owner) before anything changes. Only the owner changes credentials,
+        plugins and sharing; members who lose the use of a workspace leave
+        its live events at once.
         """
         workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
         if workspace is None:
             raise WorkspaceNotFoundError(str(workspace_id))
         actor: User = workspace.created_by if user is None else user
+        if edit.owner_only and actor.id != workspace.created_by_id:
+            raise WorkspaceOwnerRequiredError()
+        previous_sharing = workspace.sharing
         org_id: uuid.UUID = (
-            workspace.runner.organization_id
-            if organization_id is None
-            else organization_id
+            workspace.organization_id if organization_id is None else organization_id
         )
         resolved = (
             await self.credential_sync.resolve_credential_selection(
@@ -225,6 +252,7 @@ class WorkspaceLifecycleService:
                 plugin_ids=edit.plugin_ids,
                 qemu_values=qemu_values,
                 desktop_values=desktop_values,
+                sharing=edit.sharing,
             ),
             user=actor,
             organization_id=org_id,
@@ -233,6 +261,8 @@ class WorkspaceLifecycleService:
         # Side effects occur only after the final DB configuration is committed.
         if task is not None and qemu_values is not None:
             await self._dispatch_resource_update(workspace, task, qemu_values)
+        if workspace.sharing != previous_sharing:
+            await self.frontend_bus.announce_sharing(workspace, previous_sharing)
 
         workspace.credentials_present = acknowledged_credentials_present
         if resolved is None or not needs_disk_sync:
@@ -285,8 +315,7 @@ class WorkspaceLifecycleService:
         if current == values:
             return None
         if workspace.status == WorkspaceStatus.RUNNING:
-            if not runner.is_online:
-                raise RunnerOfflineError(str(workspace.runner_id))
+            reachable(runner)
             await sync_to_async(WorkspaceCapacityService.ensure)(
                 runner.id,
                 values,
@@ -385,9 +414,7 @@ class WorkspaceLifecycleService:
                 raise ConflictError(
                     f"Workspace '{workspace_id}' is no longer eligible for auto-stop"
                 )
-            timeout_minutes = (
-                workspace.runner.organization.workspace_auto_stop_timeout_minutes
-            )
+            timeout_minutes = workspace.organization.workspace_auto_stop_timeout_minutes
             if timeout_minutes is None or timeout_minutes <= 0:
                 raise ConflictError(
                     f"Workspace '{workspace_id}' is no longer eligible for auto-stop"
@@ -456,9 +483,7 @@ class WorkspaceLifecycleService:
                 f"must be '{WorkspaceStatus.STOPPED}' to resume"
             )
 
-        runner = workspace.runner
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
+        runner = reachable(workspace.runner)
 
         effective = await sync_to_async(WorkspaceCapacityService.previous_resources)(
             workspace
@@ -534,12 +559,10 @@ class WorkspaceLifecycleService:
         """
         workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
         if workspace is None or (
-            organization_id and workspace.runner.organization_id != organization_id
+            organization_id and workspace.organization_id != organization_id
         ):
             raise WorkspaceNotFoundError(str(workspace_id))
-        runner = workspace.runner
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
+        runner = reachable(workspace.runner)
         target = await sync_to_async(self.image_instances.get_by_id)(image_id)
         if target is None or target.runner_id != runner.id:
             raise NotFoundError("Image version", str(image_id))

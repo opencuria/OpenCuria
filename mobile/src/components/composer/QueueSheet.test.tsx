@@ -5,7 +5,10 @@ import {
   waitFor,
 } from "@testing-library/react-native";
 import type { NoticeSheetState } from "@opencuria/chat-core/composerSheets";
-import type { HarnessScheduledMessage } from "@opencuria/chat-core/harness";
+import type {
+  HarnessScheduledMessage,
+  HarnessSteer,
+} from "@opencuria/chat-core/harness";
 import { buildScheduledMessage } from "@opencuria/chat-core/harness.fixtures";
 import { formatSendTime } from "@opencuria/chat-core/sendLater";
 import { ThemeProvider } from "../../ui/theme";
@@ -37,6 +40,7 @@ function renderQueue(
   scheduled: HarnessScheduledMessage[],
   options: {
     queue?: ComposerQueue;
+    sending?: HarnessSteer[];
     onChangeTime?: (message: HarnessScheduledMessage) => void;
   } = {},
 ) {
@@ -45,6 +49,7 @@ function renderQueue(
     <ThemeProvider>
       <QueueSheet
         steers={[]}
+        sending={options.sending ?? []}
         scheduled={scheduled}
         queue={queue}
         onChangeTime={options.onChangeTime}
@@ -61,6 +66,24 @@ const later = buildScheduledMessage({
 });
 
 describe("QueueSheet", () => {
+  it("shows what is on its way to the server without actions", () => {
+    renderQueue([], {
+      sending: [
+        {
+          id: "message-1",
+          content: "Use\npnpm",
+          skill_ids: [],
+          client_message_ids: [],
+          created_at: "2026-12-26T08:00:00Z",
+        },
+      ],
+    });
+    expect(screen.getByTestId("composer-sending-row")).toBeTruthy();
+    expect(screen.getByText("Sending…")).toBeTruthy();
+    expect(screen.getByText("Use pnpm")).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
   it("previews a message on one line and names its time in the menu", () => {
     renderQueue([later]);
     // Exact texts: the queries' default normalizer collapses whitespace too.

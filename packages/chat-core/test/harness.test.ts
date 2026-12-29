@@ -19,6 +19,13 @@ describe("harnessMessageIn", () => {
     });
   });
 
+  it("names the message so that it may be sent repeatedly", () => {
+    expect(harnessMessageIn("Hi", {}, "m-1")).toStrictEqual({
+      prompt: "Hi",
+      client_message_id: "m-1",
+    });
+  });
+
   it("keeps explicit empty values", () => {
     expect(
       harnessMessageIn("Hi", { model: "", reasoningEffort: "", skillIds: [] }),

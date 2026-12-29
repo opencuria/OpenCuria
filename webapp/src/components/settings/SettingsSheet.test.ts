@@ -78,7 +78,8 @@ const authMock = {
   activeOrganizationId: 'org-1',
   activeOrganization: { id: 'org-1', name: 'Acme', role: 'admin' },
   isAdmin: true,
-  user: { email: 'admin@example.com' },
+  isInstanceAdmin: false,
+  user: { id: 1, email: 'admin@example.com', first_name: 'Ada', last_name: '' },
 }
 
 vi.mock('@/stores/auth', () => ({
@@ -142,6 +143,11 @@ vi.mock('@/stores/runners', () => ({
   }),
 }))
 
+// An update replaced the files of the open tab: this tab's code is gone.
+vi.mock('./CredentialServicesTab.vue', () =>
+  Promise.reject(new TypeError('Importing a module script failed.')),
+)
+
 vi.mock('@/services/workspaces.api', () => ({
   listImageDefinitions: vi.fn(() => Promise.resolve([])),
   listRunnerImageBuilds: vi.fn(() => Promise.resolve([])),
@@ -168,9 +174,11 @@ function mountSheet() {
       plugins: [router],
       stubs: {
         ...dialogStubs,
-        // create-*/edit-Dialoge rendern DialogTrigger ohne DialogRoot (gestubbt)
+        // The create and edit dialogs render DialogTrigger without the stubbed DialogRoot.
         DialogTrigger: { template: '<div><slot /></div>' },
         ScrollArea: { template: '<div><slot /></div>' },
+        MembersPanel: { name: 'MembersPanel', template: '<div />' },
+        InstancePanel: { name: 'InstancePanel', template: '<div />' },
         RunnersPanel: {
           name: 'RunnersPanel',
           props: ['runnerId', 'contextVersion'],
@@ -195,12 +203,13 @@ async function settleAsyncComponents(): Promise<void> {
   await flushPromises()
 }
 
-// Gestoppte Instanzen abmelden, damit `opencuria:open-settings`-Listener
-// früherer Tests nicht in spätere Tests hineinfeuern.
+// Unmount every sheet, so that its `opencuria:open-settings` listener does not react
+// to a later test.
 const mountedWrappers: { unmount: () => void }[] = []
 
 afterEach(() => {
   while (mountedWrappers.length) present(mountedWrappers.pop()).unmount()
+  vi.unstubAllGlobals()
 })
 
 describe('SettingsSheet', () => {
@@ -208,6 +217,7 @@ describe('SettingsSheet', () => {
     vi.restoreAllMocks()
     vi.clearAllMocks()
     authMock.isAdmin = true
+    authMock.isInstanceAdmin = false
     vi.spyOn(providerCatalog, 'loadProviderModelsCached').mockResolvedValue([])
     getProviderConfigMock.mockResolvedValue({
       small_model: 'model-small',
@@ -220,12 +230,15 @@ describe('SettingsSheet', () => {
   it('renders all nav items for admins', () => {
     const wrapper = mountSheet()
     for (const tab of [
+      'account',
       'general',
+      'members',
       'provider',
       'agents',
       'credentials',
       'plugins',
       'api-keys',
+      'connected-apps',
       'images',
       'runners',
       'credential-services',
@@ -243,6 +256,7 @@ describe('SettingsSheet', () => {
     const wrapper = mountSheet()
     for (const tab of [
       'general',
+      'members',
       'agents',
       'runners',
       'credential-services',
@@ -250,7 +264,15 @@ describe('SettingsSheet', () => {
       'windows',
     ])
       expect(wrapper.find(`[data-testid="settings-nav-${tab}"]`).exists()).toBe(false)
-    for (const tab of ['provider', 'credentials', 'plugins', 'api-keys', 'images'])
+    for (const tab of [
+      'account',
+      'provider',
+      'credentials',
+      'plugins',
+      'api-keys',
+      'connected-apps',
+      'images',
+    ])
       expect(wrapper.find(`[data-testid="settings-nav-${tab}"]`).exists()).toBe(true)
     expect(wrapper.find('[data-testid="settings-nav-notifications"]').exists()).toBe(false)
     authMock.isAdmin = true
@@ -262,27 +284,96 @@ describe('SettingsSheet', () => {
     await wrapper.setProps({ open: true, tab: 'general' })
     await settleAsyncComponents()
     expect(wrapper.findComponent({ name: 'WorkspacePolicyTab' }).exists()).toBe(false)
-    expect(wrapper.findComponent({ name: 'ProviderConfigTab' }).exists()).toBe(true)
-    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Provider & Models')
-    for (const tab of ['agents', 'credential-services', 'image-definitions', 'windows'] as const) {
+    expect(wrapper.findComponent({ name: 'AccountPanel' }).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Account')
+    for (const tab of [
+      'agents',
+      'members',
+      'credential-services',
+      'image-definitions',
+      'windows',
+    ] as const) {
       await wrapper.setProps({ tab })
       await settleAsyncComponents()
-      expect(wrapper.findComponent({ name: 'ProviderConfigTab' }).exists()).toBe(true)
+      expect(wrapper.findComponent({ name: 'AccountPanel' }).exists()).toBe(true)
       expect(wrapper.findComponent({ name: 'WindowsLicensingTab' }).exists()).toBe(false)
+      expect(wrapper.findComponent({ name: 'MembersPanel' }).exists()).toBe(false)
     }
     authMock.isAdmin = true
+  })
+
+  it('shows admins the members of the organization', async () => {
+    const wrapper = mountSheet()
+    await wrapper.setProps({ open: true, tab: 'members' })
+    await settleAsyncComponents()
+    expect(wrapper.findComponent({ name: 'MembersPanel' }).exists()).toBe(true)
+    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Members')
+  })
+
+  it('shows the instance to instance admins only, whatever they are in the organization', async () => {
+    authMock.isAdmin = false
+    authMock.isInstanceAdmin = true
+    const wrapper = mountSheet()
+    expect(wrapper.find('[data-testid="settings-nav-instance"]').exists()).toBe(true)
+    await wrapper.setProps({ open: true, tab: 'instance' })
+    await settleAsyncComponents()
+    expect(wrapper.findComponent({ name: 'InstancePanel' }).exists()).toBe(true)
+
+    authMock.isAdmin = true
+    authMock.isInstanceAdmin = false
+    const organizationAdmin = mountSheet()
+    expect(organizationAdmin.find('[data-testid="settings-nav-instance"]').exists()).toBe(false)
+    await organizationAdmin.setProps({ open: true, tab: 'instance' })
+    await settleAsyncComponents()
+    expect(organizationAdmin.findComponent({ name: 'InstancePanel' }).exists()).toBe(false)
   })
 
   it('opens admin-only and unknown tabs as the first member tab for non-admins', async () => {
     authMock.isAdmin = false
     const wrapper = mountSheet()
 
-    for (const tab of ['runners', 'general', 'image-definitions', 'windows', 'nope']) {
+    for (const tab of ['runners', 'general', 'members', 'image-definitions', 'windows', 'nope']) {
       window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab } }))
       await flushPromises()
       await wrapper.vm.$nextTick()
-      expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Provider & Models')
+      expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Account')
     }
     authMock.isAdmin = true
+  })
+
+  it('opens General for admins by default', async () => {
+    const wrapper = mountSheet()
+    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT))
+    await settleAsyncComponents()
+    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('General')
+  })
+
+  it.for([true, false])('opens Account on request (admin: %s)', async (admin) => {
+    authMock.isAdmin = admin
+    const wrapper = mountSheet()
+    window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { tab: 'account' } }))
+    await settleAsyncComponents()
+    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Account')
+    expect(wrapper.findComponent({ name: 'AccountPanel' }).exists()).toBe(true)
+    authMock.isAdmin = true
+  })
+
+  it('shows a tab whose code did not load and reloads the page on that tab', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const wrapper = mountSheet()
+    await wrapper.setProps({ open: true, tab: 'credential-services' })
+    await settleAsyncComponents()
+
+    expect(wrapper.find('[data-testid="settings-sheet-title"]').text()).toBe('Credential Services')
+    expect(wrapper.text()).toContain('Could not load this view')
+    expect(errors).toHaveBeenCalled()
+    expect(warnings).toHaveBeenCalled()
+    const assign = vi.fn()
+    vi.stubGlobal('location', { href: 'https://app.test/workspaces?tab=git', assign })
+    await wrapper.get('[data-testid="lazy-load-reload"]').trigger('click')
+    expect(assign).toHaveBeenCalledWith(
+      'https://app.test/workspaces?tab=git&settings=credential-services',
+    )
   })
 })

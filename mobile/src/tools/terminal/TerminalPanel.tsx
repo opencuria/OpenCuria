@@ -179,7 +179,11 @@ export function TerminalPanel({
       testID="terminal-panel"
       style={[styles.fill, { backgroundColor: terminalTheme.background }]}
     >
-      <TerminalStatusBar status={state.status} menu={menu} />
+      <TerminalStatusBar
+        status={state.status}
+        interrupted={state.interrupted}
+        menu={menu}
+      />
       {failed || (state.status === "idle" && !active) ? (
         <TerminalUnavailable
           failed={failed}

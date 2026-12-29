@@ -1,6 +1,11 @@
 import { act, renderHook } from "@testing-library/react-native";
 import { showToast } from "../ui/toast";
-import { showFailure, showSuccess, usePageActions } from "./feedback";
+import {
+  showFailure,
+  showSuccess,
+  usePageActions,
+  useSavedSwitch,
+} from "./feedback";
 
 jest.mock("../ui/toast", () => ({ showToast: jest.fn() }));
 
@@ -109,5 +114,46 @@ describe("usePageActions", () => {
     expect(failure).toEqual(new Error("Disk full"));
     expect(result.current.busy).toBeNull();
     expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+it("shows a switch's wanted value while it is saved, then what is stored", async () => {
+  let finish: () => void = () => undefined;
+  const save = jest.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const { result } = renderHook(() => useSavedSwitch(save));
+  expect(result.current(false)).toMatchObject({
+    value: false,
+    disabled: false,
+  });
+  act(() => {
+    result.current(false).onChange(true);
+  });
+  expect(save).toHaveBeenCalledWith(true);
+  expect(result.current(false)).toMatchObject({ value: true, disabled: true });
+  await act(async () => {
+    finish();
+    await Promise.resolve();
+  });
+  expect(result.current(true)).toMatchObject({ value: true, disabled: false });
+  expect(toast).not.toHaveBeenCalled();
+});
+
+it("puts a switch back to the stored value when saving fails", async () => {
+  const save = () => Promise.reject(new Error("Not allowed."));
+  const { result } = renderHook(() => useSavedSwitch(save));
+  await act(async () => {
+    result.current(true).onChange(false);
+    await Promise.resolve();
+  });
+  expect(result.current(true)).toMatchObject({ value: true, disabled: false });
+  expect(toast).toHaveBeenCalledWith({
+    title: "Setting not saved",
+    message: "Not allowed.",
+    tone: "error",
   });
 });

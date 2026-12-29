@@ -6,7 +6,7 @@ import {
   createTabState,
   documentKey,
   emptyDocument,
-  errorMessage,
+  fileErrorMessage,
   isDirty,
   isStaleDocument,
   projectTab,
@@ -55,8 +55,8 @@ describe('editor model', () => {
     expect(isStaleDocument(new ApiRequestError(409, 'Busy', 'conflict'))).toBe(false)
     expect(isStaleDocument(new ApiRequestError(400, 'Changed', 'stale_document'))).toBe(false)
     expect(isStaleDocument(new Error('stale_document'))).toBe(false)
-    expect(errorMessage(new Error('Too large'))).toBe('Too large')
-    expect(errorMessage('x')).toBe('Unable to load the file. Please retry.')
+    expect(fileErrorMessage(new Error('Too large'))).toBe('Too large')
+    expect(fileErrorMessage('x')).toBe('Unable to load the file. Please retry.')
   })
 
   it('counts UTF-8 bytes and dirty buffers', () => {

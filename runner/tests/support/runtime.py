@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterable, Callable
 from typing import NoReturn
 
 from typing_extensions import override
@@ -11,6 +11,7 @@ from typing_extensions import override
 from src.models import WorkspaceInfo
 from src.runtime.base import (
     GuestCommand,
+    ProcessHandle,
     PtyHandle,
     PtyLaunch,
     RuntimeBackend,
@@ -18,6 +19,10 @@ from src.runtime.base import (
     RuntimeWorkspaceInfo,
     WorkspaceConfig,
 )
+from src.runtime.managed_process import ProcessLaunch
+
+#: The boot every fake guest is in.
+GUEST_TOKEN = {"boot_id": "boot-1", "init_starttime": "123"}
 
 
 def _unexpected(operation: str) -> NoReturn:
@@ -48,6 +53,10 @@ class FakeRuntime(RuntimeBackend):
         _unexpected("workspace_exists")
 
     @override
+    def stop_inspections(self) -> None:
+        """No fake inspects anything for long."""
+
+    @override
     async def get_workspace_status(self, instance_id: str) -> RuntimeStatus:
         _unexpected("get_workspace_status")
 
@@ -62,18 +71,24 @@ class FakeRuntime(RuntimeBackend):
         _unexpected(f"run {command.argv!r}")
 
     @override
-    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
+    async def probe_managed_token(self, instance_id: str) -> dict[str, str]:
+        return dict(GUEST_TOKEN)
+
+    @override
+    async def put_archive(
+        self, instance_id: str, path: str, data: bytes | AsyncIterable[bytes]
+    ) -> None:
+        if not isinstance(data, bytes):
+            data = b"".join([block async for block in data])
+        await self._extract_archive(instance_id, path, data)
+
+    async def _extract_archive(self, instance_id: str, path: str, data: bytes) -> None:
+        """Take one complete uploaded archive."""
         _unexpected("put_archive")
 
     @override
-    async def exec_pty(
-        self, instance_id: str, launch: PtyLaunch | None = None
-    ) -> PtyHandle:
+    async def exec_pty(self, instance_id: str, launch: PtyLaunch) -> PtyHandle:
         _unexpected("exec_pty")
-
-    @override
-    async def pty_read(self, handle: PtyHandle, size: int = 4096) -> bytes:
-        _unexpected("pty_read")
 
     @override
     async def pty_write(self, handle: PtyHandle, data: bytes) -> None:
@@ -84,8 +99,56 @@ class FakeRuntime(RuntimeBackend):
         _unexpected("pty_resize")
 
     @override
-    async def pty_close(self, handle: PtyHandle) -> None:
+    async def pty_close(self, handle: PtyHandle) -> bool:
         _unexpected("pty_close")
+
+
+class ProbedRuntime(FakeRuntime):
+    """A guest that is asked for its incarnation, as the real ones are."""
+
+    @override
+    async def probe_managed_token(self, instance_id: str) -> dict[str, str]:
+        return await RuntimeBackend.probe_managed_token(self, instance_id)
+
+
+class SilentStreamRuntime(FakeRuntime):
+    """Processes without output that take every input and exit at once with 0."""
+
+    def __init__(self) -> None:
+        self.written: list[bytes] = []
+
+    @override
+    async def spawn_process(
+        self, instance_id: str, launch: ProcessLaunch
+    ) -> ProcessHandle:
+        return ProcessHandle(instance_id=instance_id, handle=object())
+
+    @override
+    async def process_read(
+        self, handle: ProcessHandle, stream: str = "stdout", size: int = 65536
+    ) -> bytes:
+        return b""
+
+    @override
+    async def process_write(
+        self, handle: ProcessHandle, data: bytes, sequence: int | None = None
+    ) -> None:
+        self.written.append(bytes(data))
+
+    @override
+    async def process_write_eof(
+        self, handle: ProcessHandle, sequence: int | None = None
+    ) -> None:
+        return None
+
+    @override
+    async def process_wait(self, handle: ProcessHandle) -> int | None:
+        return 0
+
+    @override
+    async def process_close(self, handle: ProcessHandle) -> bool | None:
+        handle.closed = True
+        return None
 
 
 def running(instance_id: str = "instance") -> Callable[[uuid.UUID], WorkspaceInfo]:

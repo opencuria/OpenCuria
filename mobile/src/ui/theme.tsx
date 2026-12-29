@@ -8,6 +8,7 @@ import React, {
 } from "react";
 import { useColorScheme } from "react-native";
 import * as SecureStore from "expo-secure-store";
+import { readWhenUnlocked } from "../platform/keychainLock";
 
 /** User preference for resolving the native appearance. */
 export type ThemeMode = "system" | "light" | "dark";
@@ -149,14 +150,18 @@ export function ThemeProvider({
   const [mode, setModeState] = useState<ThemeMode>(initialMode);
   useEffect(() => {
     if (!persist) return;
-    let active = true;
-    SecureStore.getItemAsync(APPEARANCE_KEY)
+    // Started in the background on a locked phone, the keychain opens later.
+    const stop = new AbortController();
+    readWhenUnlocked(
+      () => SecureStore.getItemAsync(APPEARANCE_KEY),
+      stop.signal,
+    )
       .then((saved) => {
-        if (active && isThemeMode(saved)) setModeState(saved);
+        if (!stop.signal.aborted && isThemeMode(saved)) setModeState(saved);
       })
       .catch(() => undefined);
     return () => {
-      active = false;
+      stop.abort();
     };
   }, [persist]);
   const setMode = useCallback(

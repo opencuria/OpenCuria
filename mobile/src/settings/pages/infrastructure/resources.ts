@@ -1,9 +1,14 @@
 /** Server data shared by the image and runner pages. */
+import { useEffect } from "react";
 import { visibleImageDefinitions } from "@opencuria/chat-core/imageDefinitionLifecycle";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { RunnerSystemMetrics } from "@opencuria/client/types/runners";
+import type {
+  Runner,
+  RunnerSystemMetrics,
+} from "@opencuria/client/types/runners";
 import { useResource, type ResourceStore } from "../../resources";
 import { useSettings } from "../../SettingsContext";
+import { usePolling } from "../../usePolling";
 
 const CAPTURED_IMAGES = "captured-images";
 const IMAGE_DEFINITIONS = "image-definitions";
@@ -51,10 +56,33 @@ export function invalidateBuilds(
   resources.invalidate(IMAGE_DEFINITIONS);
 }
 
-/** The organization's runners. */
+/** The organization's runners and the instance runners. */
 export function useRunners() {
   const { client, resources } = useSettings();
   return useResource(resources, RUNNERS, () => client.runners.list());
+}
+
+/** Keeps the runners of a page current; the steps of an update show at once. */
+export function useLiveRunners({
+  data,
+  reload,
+}: ReturnType<typeof useRunners>): void {
+  const { client } = useSettings();
+  usePolling(reload, 10000, Boolean(data));
+  useEffect(
+    () => client.realtime.on("runner:update_changed", () => void reload()),
+    [client, reload],
+  );
+}
+
+/** Puts a runner the server saved in place of its listed copy. */
+export function replaceRunner(
+  runners: ReturnType<typeof useRunners>,
+  saved: Runner,
+): void {
+  runners.set((current) =>
+    (current ?? []).map((entry) => (entry.id === saved.id ? saved : entry)),
+  );
 }
 
 /** The runners and the one with `runnerId`, once loaded. */
@@ -76,11 +104,17 @@ export function useRunnerMetrics(runnerId: string) {
 
 const runnerStorage = (runnerId: string) => `runner-storage:${runnerId}`;
 
-/** What one runner stores: generations, images and workspaces. */
-export function useRunnerStorage(runnerId: string) {
+/**
+ * What one runner stores: generations, images and workspaces; loads only
+ * when `enabled`, for those who manage the runner.
+ */
+export function useRunnerStorage(runnerId: string, enabled: boolean) {
   const { client, resources } = useSettings();
-  return useResource(resources, runnerStorage(runnerId), () =>
-    client.runners.storage(runnerId),
+  return useResource(
+    resources,
+    runnerStorage(runnerId),
+    () => client.runners.storage(runnerId),
+    { enabled },
   );
 }
 

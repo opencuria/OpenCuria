@@ -1,4 +1,5 @@
 /** Bounded, cancellable microphone lifecycle shared by the voice composer UI. */
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onBeforeUnmount, ref, shallowRef, type Ref, type ShallowRef } from 'vue'
 import {
   VOICE_BITS_PER_SECOND,
@@ -13,11 +14,13 @@ import {
   VoiceTranscriptionError,
   runVoiceTranscription,
   type VoiceConnectivity,
+  type VoiceWait,
 } from '@opencuria/chat-core/voiceTranscriptions'
 import { fileToBase64 } from '@/lib/chatUpload'
 import { createSecureUuid } from '@/lib/secureUuid'
 import { definedProps } from '@/lib/utils'
 import { monitorVoiceAudio, type VoiceAudioMonitor } from '@/lib/voiceAudio'
+import type { VoiceWaitNotice } from '@/lib/voiceCaptureControls'
 import type { PointingResult } from '@opencuria/chat-core/visualRecording'
 import { startPointing } from '@/services/voicePointing'
 import { saveVoiceRecording, transcribeVoice } from '@/services/voice.api'
@@ -36,8 +39,8 @@ interface VoiceView {
   audioLevels: ShallowRef<readonly number[]>
   audio: ShallowRef<Blob | null>
   pointingFailed: Ref<boolean>
-  /** Processing waits for the connection; the recording stays in memory. */
-  waiting: Ref<boolean>
+  /** Processing waits before its next attempt; the recording stays in memory. */
+  waiting: ShallowRef<VoiceWaitNotice | null>
 }
 
 interface VoiceStartOptions {
@@ -87,9 +90,13 @@ const APPROXIMATE_TIMING =
 
 let microphoneOwner: symbol | null = null
 
-/** The browser's network state; a recording waits for it instead of failing. */
+/**
+ * Retries as soon as the browser regains its network. Attempts never wait for
+ * `navigator.onLine`: browsers may report offline while the server is reachable
+ * (VPNs, some Linux setups), and a truly offline attempt fails at once.
+ */
 const browserConnectivity: VoiceConnectivity = {
-  online: () => browser.navigator?.onLine !== false,
+  online: () => true,
   watch(listener) {
     const online = () => {
       listener(true)
@@ -145,15 +152,31 @@ function microphoneError(cause: unknown): string {
 
 function processingError(cause: unknown): string {
   if (cause instanceof VoiceTranscriptionError) return cause.failure.message
-  return cause instanceof Error
-    ? cause.message
-    : 'Voice input could not be processed. Retry or discard the recording.'
+  return errorMessage(cause, 'Voice input could not be processed. Retry or discard the recording.')
+}
+
+/** What the composer shows while a transcription waits for its next attempt. */
+function waitNotice(wait: VoiceWait | null): VoiceWaitNotice | null {
+  if (!wait) return null
+  if (wait.failure.kind !== 'offline') {
+    // The server answered: show its reason instead of blaming the connection.
+    const reason = wait.failure.message.trim()
+    return {
+      offline: false,
+      message: `${/[.!?…]$/.test(reason) ? reason : `${reason}.`} Trying again…`,
+    }
+  }
+  return {
+    offline: true,
+    message:
+      browser.navigator?.onLine === false
+        ? 'Waiting for connection… The recording is kept.'
+        : 'OpenCuria could not be reached. Trying again… The recording is kept.',
+  }
 }
 
 function stopError(cause: unknown): string {
-  return cause instanceof Error
-    ? cause.message
-    : 'The pointing recording could not be saved. Please try again.'
+  return errorMessage(cause, 'The pointing recording could not be saved. Please try again.')
 }
 
 function cleanupWarning(transcript: VoiceTranscript, pointing: PointingResult | null): string {
@@ -191,7 +214,7 @@ function createVoiceView(): VoiceView {
     audioLevels: shallowRef<readonly number[]>([]),
     audio: shallowRef<Blob | null>(null),
     pointingFailed: ref(false),
-    waiting: ref(false),
+    waiting: shallowRef<VoiceWaitNotice | null>(null),
   }
 }
 
@@ -272,7 +295,7 @@ class VoiceSession {
     this.view.audio.value = null
     this.view.audioLevels.value = []
     this.view.pointingFailed.value = false
-    this.view.waiting.value = false
+    this.view.waiting.value = null
     this.view.state.value = 'idle'
     this.view.error.value = ''
     this.view.warning.value = ''
@@ -440,7 +463,7 @@ class VoiceSession {
       signal,
       connectivity: browserConnectivity,
       onWait: (wait) => {
-        if (current === this.generation) this.view.waiting.value = Boolean(wait)
+        if (current === this.generation) this.view.waiting.value = waitNotice(wait)
       },
     })
     return current === this.generation ? result : null
@@ -491,7 +514,7 @@ class VoiceSession {
     } catch (cause) {
       if (current !== this.generation) return
       this.view.state.value = 'error'
-      this.view.waiting.value = false
+      this.view.waiting.value = null
       this.view.error.value = processingError(cause)
     }
   }

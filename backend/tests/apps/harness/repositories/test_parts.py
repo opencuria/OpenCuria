@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import uuid
+from unittest.mock import Mock
 
 import pytest
+from django.db import OperationalError
 
 from apps.harness.json_types import JsonObject
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
@@ -46,6 +48,16 @@ def test_parts_are_numbered_per_message_with_safe_defaults(harness_session) -> N
         "",
     )
     assert (stored.input, stored.meta) == ({}, {})
+
+
+def test_a_title_longer_than_its_column_is_cut(harness_session) -> None:
+    """A model may describe a subagent with its whole task."""
+    part = Parts.create(
+        message_id=_message(harness_session).id, type="subtask", title="a" * 600
+    )
+    assert _fresh(part).title == "a" * 512
+    Parts.mark_state(part, "completed", title="b" * 600)
+    assert _fresh(part).title == "b" * 512
 
 
 def test_a_tool_part_stores_copies_and_its_display(harness_session) -> None:
@@ -227,9 +239,12 @@ def test_latest_completed_compaction_of_assistant_messages(harness_session) -> N
     expected = Parts.create(
         message_id=newer.id, type="compaction", state="completed", output="b"
     )
+    Parts.create(message_id=newer.id, type="compaction", state="completed")
     Parts.create(message_id=newer.id, type="compaction", state="running", output="c")
-    Parts.create(message_id=excluded.id, type="compaction", state="completed")
-    Parts.create(message_id=user.id, type="compaction", state="completed")
+    Parts.create(
+        message_id=excluded.id, type="compaction", state="completed", output="d"
+    )
+    Parts.create(message_id=user.id, type="compaction", state="completed", output="e")
 
     found = Parts.get_latest_completed_compaction(
         harness_session.id, exclude_message_ids={excluded.id}
@@ -318,6 +333,22 @@ def test_stream_deltas_append_output_and_advance_the_summary(harness_session) ->
     assert _fresh(part).display["summary"] == "Done"
 
 
+def test_output_that_could_not_be_stored_is_appended_once(
+    harness_session, monkeypatch
+) -> None:
+    message = _message(harness_session)
+    part = Parts.create(message_id=message.id, type="text", output="a ")
+    save = Mock(side_effect=OperationalError("server closed the connection"))
+    with monkeypatch.context() as outage:
+        outage.setattr(HarnessPart, "save", save)
+        with pytest.raises(OperationalError):
+            Parts.append_output(part, "tail")
+
+    Parts.append_output(part, "tail")
+
+    assert _fresh(part).output == "a tail"
+
+
 def test_mark_state_updates_given_fields_and_merges_meta(harness_session) -> None:
     message = _message(harness_session)
     part = Parts.create(
@@ -356,3 +387,13 @@ def test_mark_state_strips_patch_contents_with_or_without_new_meta(
 
     Parts.mark_state(part, "completed", meta={"new_content": "z", "tool": "edit"})
     assert _fresh(part).meta == {"path": "a", "tool": "edit"}
+
+
+def test_a_part_with_a_given_id_is_created_once(harness_session) -> None:
+    """Repeating the write after a lost connection changes nothing."""
+    message, part_id = _message(harness_session), str(uuid.uuid4())
+    first = Parts.create(message_id=message.id, type="text", id=part_id, output="a")
+    again = Parts.create(message_id=message.id, type="text", id=part_id, output="b")
+    assert str(first.id) == part_id
+    assert (again.id, again.output, again.position) == (first.id, "a", 0)
+    assert HarnessPart.objects.count() == 1

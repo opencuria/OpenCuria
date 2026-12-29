@@ -7,15 +7,53 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+import structlog
 
 from src.config import RunnerSettings
+from src.runtime import guest_paths
 from src.services.operation_journal import Journal
+from tests.support.guest import LocalGuest, short_directory
+
+# This host may be a guest itself. Paths that are computed before a test has its
+# own directory, as constants of modules are, can never be created.
+guest_paths.GUEST_CONTROL_ROOT = "/dev/null/streams"
+
+# The default prints the variables of every frame, which takes the event loop
+# seconds on a busy machine. The runner's own configuration does not do it either.
+structlog.configure(
+    processors=[
+        *structlog.get_config()["processors"][:-1],
+        structlog.dev.ConsoleRenderer(
+            exception_formatter=structlog.dev.plain_traceback
+        ),
+    ]
+)
 
 
 @pytest.fixture(autouse=True)
 def isolated_runner_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep unit tests independent of the deployment's private dotenv file."""
     monkeypatch.setitem(RunnerSettings.model_config, "env_file", None)
+
+
+@pytest.fixture(autouse=True)
+def guest_control_root(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Give managed processes a directory; what a test leaves running ends here."""
+    with short_directory() as root:
+        monkeypatch.setattr("src.runtime.guest_paths.GUEST_CONTROL_ROOT", str(root))
+        yield root
+        LocalGuest(root).close_all()
+
+
+@pytest.fixture(autouse=True)
+def no_foreign_disk_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep recovery from waiting for the disk helpers of other tests and programs.
+
+    The runner looks for them (``qemu-img`` and the like) among all processes of the
+    host. A test of that wait replaces the answer itself.
+    """
+    for module in ("src.operations.executor", "src.service"):
+        monkeypatch.setattr(f"{module}.disk_helpers_active", lambda: False)
 
 
 @pytest.fixture(autouse=True)

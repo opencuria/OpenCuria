@@ -10,6 +10,7 @@ import {
   makeClient,
   openRoot,
 } from "./chatController.fixtures";
+import { sameFields } from "../same";
 import type { HarnessTimeline } from "@opencuria/client/types/harness";
 
 describe("ChatEvents", () => {
@@ -54,6 +55,123 @@ describe("ChatEvents", () => {
     ]);
     expect(afterText.messages[0]?.parts).toHaveLength(1);
     expect(controller.getSnapshot()).toBe(afterTool);
+    controller.dispose();
+  });
+
+  it("loads the chat again when streamed text got lost on the way", async () => {
+    const root = session("root", { status: "busy" });
+    const { client, realtime } = makeClient([root]);
+    const reply = message("a1", "assistant", "");
+    vi.mocked(client.harness.timeline).mockResolvedValue(
+      timeline(root, [reply]),
+    );
+    const controller: ChatEvents = new ChatController(client);
+    await openRoot(controller);
+    const piece = (text: string, text_offset: number) => {
+      realtime.emit("harness.part_updated", {
+        workspace_id: "workspace-a",
+        session_id: "root",
+        message_id: "a1",
+        part_id: "text-1",
+        part_position: 1,
+        text_offset,
+        delta: { text },
+      });
+    };
+    const loads = () => vi.mocked(client.harness.timeline).mock.calls.length;
+    const before = loads();
+
+    piece("Hello", 0);
+    piece(" world", 5);
+    expect(loads()).toBe(before);
+
+    // " and" never arrived; the server's copy of the part has it.
+    vi.mocked(client.harness.timeline).mockResolvedValue(
+      timeline(root, [
+        {
+          ...reply,
+          content: "Hello world and all",
+          parts: [
+            {
+              id: "text-1",
+              session_id: "root",
+              type: "text",
+              state: "running",
+              title: "",
+              output: "Hello world and all",
+            },
+          ],
+        },
+      ]),
+    );
+    piece(" all", 15);
+    piece("!", 19);
+    await vi.waitFor(() => {
+      expect(controller.getSnapshot().messages[0]?.parts).toEqual([
+        expect.objectContaining({ output: "Hello world and all!" }),
+      ]);
+    });
+    expect(loads()).toBe(before + 1);
+    controller.dispose();
+  });
+
+  it("changes only the messages for a token of a streaming reply", async () => {
+    const root = session("root", { status: "busy" });
+    const child = session("child", { parent_id: "root", status: "busy" });
+    const { client, realtime } = makeClient([root, child, session("other")]);
+    const permission = {
+      request_id: "gate-1",
+      session_id: "child",
+      workspace_id: "workspace-a",
+      tool: "shell",
+      pattern: "ls",
+      title: "List files",
+    };
+    const todo = {
+      id: "t1",
+      content: "Test",
+      status: "pending" as const,
+      priority: "medium" as const,
+      order: 0,
+    };
+    vi.mocked(client.harness.timeline).mockImplementation((id) =>
+      Promise.resolve(
+        id === "root"
+          ? {
+              ...timeline(root, [message("a1", "assistant", "")], [permission]),
+              todos: [todo],
+            }
+          : timeline(child, [], [permission]),
+      ),
+    );
+    const controller = new ChatController(client);
+    await openRoot(controller);
+    const { messages: before, ...shell } = controller.getSnapshot();
+    expect(shell).toMatchObject({ permissions: [permission], busy: true });
+    const token = (sessionId: string, messageId: string) => {
+      realtime.emit("harness.part_updated", {
+        workspace_id: "workspace-a",
+        session_id: sessionId,
+        message_id: messageId,
+        part_id: `${sessionId}-text`,
+        part_position: 1,
+        delta: { text: "Hello" },
+      });
+    };
+
+    token("root", "a1");
+    const { messages: after, ...shellAfter } = controller.getSnapshot();
+    expect(after[0]?.content).toBe("Hello");
+    expect(after).not.toBe(before);
+    expect(sameFields(shell, shellAfter)).toBe(true);
+    // A subtask's reply changes nothing of the chat on screen.
+    token("child", "c1");
+    expect(
+      sameFields(controller.getSnapshot(), {
+        ...shellAfter,
+        messages: after,
+      }),
+    ).toBe(true);
     controller.dispose();
   });
 
@@ -132,6 +250,42 @@ describe("ChatEvents", () => {
     controller.dispose();
   });
 
+  it("leaves gates settled that came and went while the chat was loading", async () => {
+    const root = session("root", { status: "busy" });
+    const loading = deferred<HarnessTimeline>();
+    const { client, realtime } = makeClient([root]);
+    vi.mocked(client.harness.timeline).mockImplementation(
+      () => loading.promise,
+    );
+    const controller: ChatEvents = new ChatController(client);
+    await controller.openWorkspace("workspace-a");
+    const opening = controller.openSession("root");
+    await Promise.resolve();
+    const chat = { session_id: "root", workspace_id: "workspace-a" };
+    const permission = { request_id: "p1", ...chat, tool: "shell" };
+    const question = { request_id: "q1", ...chat, questions: [] };
+    const listed = {
+      ...timeline(root),
+      permissions: [
+        { ...permission, pattern: "ls", title: "ls", status: "pending" },
+      ],
+      questions: [{ ...question, status: "pending" }],
+    };
+    realtime.emit("harness.permission_required", permission);
+    realtime.emit("harness.question_required", listed.questions[0]);
+    const decision = "once";
+    realtime.emit("harness.permission_required", { ...permission, decision });
+    const status = "answered";
+    realtime.emit("harness.question_required", { ...question, status });
+    loading.resolve(listed as HarnessTimeline);
+    await opening;
+    expect(controller.getSnapshot()).toMatchObject({
+      permissions: [],
+      questions: [],
+    });
+    controller.dispose();
+  });
+
   it("waits for an in-flight busy timeline before taking the post-idle snapshot", async () => {
     const root = session("root", { status: "busy" });
     const first = deferred<HarnessTimeline>();
@@ -163,6 +317,52 @@ describe("ChatEvents", () => {
     });
     controller.dispose();
   });
+
+  it.each([
+    { ran: "ended", listed: "busy", status: "idle", unread: true },
+    { ran: "began", listed: "idle", status: "busy", unread: false },
+  ] as const)(
+    "knows that a subagent $ran before the list had its chat",
+    async ({ listed, status, unread }) => {
+      const root = session("root", { status: "busy" });
+      const { client, realtime } = makeClient([root]);
+      const controller: ChatEvents = new ChatController(client);
+      await openRoot(controller);
+      const child = () =>
+        controller.getSnapshot().sessions.find(({ id }) => id === "child");
+      const list = deferred<HarnessSession[]>();
+      vi.mocked(client.harness.listSessions).mockReturnValueOnce(list.promise);
+      const chat = { workspace_id: "workspace-a", message_id: "a1" };
+      realtime.emit("harness.subtask_started", {
+        ...chat,
+        session_id: "root",
+        part_id: "task-1",
+        subtask_id: "task-1",
+        child_session_id: "child",
+        agent: "explore",
+        description: "Look around",
+      });
+      realtime.emit("harness.session_status", {
+        ...chat,
+        session_id: "child",
+        message_id: "c1",
+        status,
+      });
+      // The server read the list before that.
+      const row = session("child", { parent_id: "root", status: listed });
+      list.resolve([root, row]);
+      await vi.waitFor(() => {
+        expect(child()).toMatchObject({ status, unread });
+      });
+      expect(client.harness.listSessions).toHaveBeenCalledTimes(2);
+
+      // The next list is newer than the event.
+      vi.mocked(client.harness.listSessions).mockResolvedValueOnce([root, row]);
+      await controller.refresh();
+      expect(child()?.status).toBe(listed);
+      controller.dispose();
+    },
+  );
 
   it("reconciles the current workspace after a realtime reconnect", async () => {
     const root = session("root");

@@ -32,6 +32,15 @@ describe('useVirtualRows', () => {
     expect(rows.knownHeight('row-1')).toBe(100)
   })
 
+  it('keeps the same rows rendered when rows are added in front', () => {
+    const rows = useVirtualRows({ estimate: 100, gap: 0 })
+    const shown = keys(30)
+    rows.sync(shown)
+    rows.setRange({ start: 2, end: 12 })
+    rows.sync(['older-0', 'older-1', 'older-2', ...shown])
+    expect(rows.range.value).toEqual({ start: 5, end: 15 })
+  })
+
   it('computes the range around the viewport with overscan', () => {
     const rows = useVirtualRows({ estimate: 100, gap: 0 })
     rows.sync(keys(100))

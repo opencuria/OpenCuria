@@ -12,12 +12,16 @@ from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.services import HarnessService
 from apps.mcp_app.tools import chat_transcripts, chats
 from apps.organizations.models import Membership, MembershipRole
+from apps.runners.models.workspaces import Workspace
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.accounts.factories import create_user
 from tests.apps.mcp_app.conftest import fails, ok
+from tests.apps.runners.factories import create_member
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -169,6 +173,40 @@ async def test_pending_question_is_answered_with_chat_respond(world):
     assert "No pending request" in stale
 
 
+async def test_chat_respond_leaves_another_members_run_alone(world):
+    """The answer would steer a run that has that member's rights."""
+
+    def ask() -> tuple[HarnessSession, QuestionRequest]:
+        session = _chat(world)
+        message = HarnessMessage.objects.create(
+            session=session, role="assistant", position=2
+        )
+        HarnessRunRepository.create_attempt(
+            session_id=session.id,
+            assistant_message_id=message.id,
+            user_id=create_user(f"asker-{uuid.uuid4()}@example.com").id,
+        )
+        return session, QuestionRequest.objects.create(
+            organization_id=world.org.id,
+            workspace_id=world.workspace.id,
+            session_id=session.id,
+            message_id=message.id,
+            questions=[{"question": "Which database?"}],
+        )
+
+    session, request = await sync_to_async(ask)()
+    refused = await fails(
+        world.ctx(),
+        "chat_respond",
+        chat_id=str(session.id),
+        request_id=str(request.id),
+        answers=["Postgres"],
+    )
+    assert "started this run" in refused
+    await sync_to_async(request.refresh_from_db)()
+    assert request.status == "pending"
+
+
 async def test_chat_read_keeps_mixed_child_gates_ordered_and_scoped(world):
     """Combined reads keep MCP's permission-first contract and child identity."""
     root = await sync_to_async(_chat)(world, status="busy")
@@ -211,20 +249,34 @@ async def test_chat_send_steers_a_running_agent(world, monkeypatch):
     session = await sync_to_async(_chat)(world, status="busy")
     steered = []
 
-    async def steer_run(self, target, prompt, *, user_id=None):
-        steered.append((target.id, prompt, user_id))
+    async def steer_run(self, target, prompt, *, user_id=None, skill_ids=None):
+        steered.append((target.id, prompt, user_id, skill_ids))
 
     monkeypatch.setattr(HarnessService, "is_running", lambda self, sid: True)
     monkeypatch.setattr(HarnessService, "steer_run", steer_run)
     ctx = world.ctx()
 
-    result = await ok(ctx, "chat_send", chat_id=str(session.id), prompt="Use Postgres")
+    plugin = await ok(
+        ctx,
+        "plugin_create",
+        name="House rules",
+        skills=[{"name": "Conventions", "body": "Be terse."}],
+        enable=False,
+    )
+    result = await ok(
+        ctx,
+        "chat_send",
+        chat_id=str(session.id),
+        prompt="Use Postgres",
+        skills=["Conventions"],
+    )
     blocked = await fails(
         ctx, "chat_send", chat_id=str(session.id), prompt="x", model="other"
     )
 
     assert result["delivery"] == "delivered_into_running_turn"
-    assert steered == [(session.id, "Use Postgres", world.user.id)]
+    skill_id = plugin["skills"][0]["skill_id"]
+    assert steered == [(session.id, "Use Postgres", world.user.id, [skill_id])]
     assert "chat_stop" in blocked
 
 
@@ -302,7 +354,6 @@ async def test_chat_start_creates_a_chat_with_skills(world, monkeypatch):
     )
 
     assert result["chat"]["title"] == "Health check"
-    assert result["chat"]["skills"] == ["Conventions"]
     assert result["chat"]["engine"] == "native"
     assert runs == [("Add a health check", [skill_id])]
 
@@ -318,7 +369,7 @@ async def test_codex_effort_is_discoverable_and_applied_to_start_and_followups(
     monkeypatch.setattr(HarnessService, "start_run", start_run)
     ctx = world.ctx()
     models = await ok(ctx, "model_list", engine="codex")
-    model = next(m for m in models["models"] if m["model"] == "chatgpt/gpt-6.1-sol")
+    model = next(m for m in models["models"] if m["model"] == "chatgpt/gpt-6.3-astra")
     assert "ultra" in model["reasoning_efforts"]
     assert model["default_effort"] == "high"
     created = await ok(
@@ -463,3 +514,62 @@ async def test_saved_part_detail_does_not_resolve_live_harness(
         world.ctx(), "chat_read", chat_id=str(other.id), part_id=str(part.id)
     )
     assert f"Step {part.id} does not belong to chat {other.id}" in error
+
+
+async def _share(world, sharing: WorkspaceSharing) -> None:
+    await sync_to_async(Workspace.objects.filter(id=world.workspace.id).update)(
+        sharing=sharing
+    )
+
+
+def _member_chat(world, member, title: str) -> HarnessSession:
+    return HarnessSession.objects.create(
+        workspace=world.workspace,
+        organization_id=world.org.id,
+        title=title,
+        created_by=member,
+        last_message_at=timezone.now(),
+    )
+
+
+async def test_members_list_and_read_chats_only_where_shared_for_use(world):
+    owners = await sync_to_async(_chat)(world, title="Owner chat")
+    member = world.ctx(user=await sync_to_async(create_member)(world.org))
+
+    await _share(world, WorkspaceSharing.PREVIEWS)
+    assert (await ok(member, "chat_list"))["chats"] == []
+    assert "this needs use" in await fails(member, "chat_list", workspace="billing-api")
+    assert "not found" in await fails(member, "chat_read", chat_id=str(owners.id))
+
+    await _share(world, WorkspaceSharing.USE)
+    listed = await ok(member, "chat_list", workspace="billing-api")
+    read = await ok(member, "chat_read", chat_id=str(owners.id))
+    assert [chat["title"] for chat in listed["chats"]] == ["Owner chat"]
+    assert read["chat"]["workspace"]["name"] == "billing-api"
+    assert read["total_messages"] == 2
+
+
+async def test_chat_delete_needs_the_starter_or_a_manager(world):
+    owners = await sync_to_async(_chat)(world, title="Owner chat")
+    user = await sync_to_async(create_member)(world.org)
+    theirs = await sync_to_async(_member_chat)(world, user, "Member chat")
+    member = world.ctx(user=user)
+    await _share(world, WorkspaceSharing.USE)
+
+    refused = await fails(member, "chat_delete", chat_id=str(owners.id))
+    deleted = await ok(member, "chat_delete", chat_id=str(theirs.id))
+
+    assert refused == (
+        "Error: Only whoever started this chat, or a member who manages its "
+        "workspace, can delete it."
+    )
+    assert deleted["deleted"] is True
+    assert await sync_to_async(HarnessSession.objects.filter(id=owners.id).exists)()
+
+    await _share(world, WorkspaceSharing.MANAGE)
+    assert (await ok(member, "chat_delete", chat_id=str(owners.id)))["deleted"]
+    again = await sync_to_async(_member_chat)(world, user, "Member chat again")
+    assert (await ok(world.ctx(), "chat_delete", chat_id=str(again.id)))["deleted"]
+    assert not await sync_to_async(
+        HarnessSession.objects.filter(workspace=world.workspace).exists
+    )()

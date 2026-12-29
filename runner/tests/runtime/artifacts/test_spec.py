@@ -43,7 +43,7 @@ def test_every_pinned_platform_has_a_shipped_download_of_its_binary():
         assert size <= artifacts.ARTIFACT_MAX_DOWNLOAD_SIZE
 
 
-# Entries of the signed 2.1.321 release manifest (sha256 pinned in artifacts.py).
+# Entries of the signed 2.1.354 release manifest (sha256 pinned in artifacts.py).
 class _ReleaseEntry(TypedDict):
     binary: str
     checksum: str
@@ -52,8 +52,8 @@ class _ReleaseEntry(TypedDict):
 
 CLAUDE_RELEASE_WIN32_X64: _ReleaseEntry = {
     "binary": "claude.exe",
-    "checksum": "e6dae5fc45902b15751f2591a02f51760351c4788c5fd8291b3f1443d40c13a4",
-    "size": 346487456,
+    "checksum": "93abcc68fac0d2ae8fd38ad83a4e87318b899e441faf9ab1403632f380bd874f",
+    "size": 328441504,
 }
 
 
@@ -67,7 +67,7 @@ def test_shipped_claude_manifest_pins_win32_x64_release_entry(tmp_path):
     manifest = json.loads(artifacts.ARTIFACT_MANIFEST_PATH.read_text("utf-8"))
     entry = manifest["artifacts"]["claude-agent"]
     assert entry["platforms"]["win32-x64"] == {
-        "url": "https://downloads.claude.ai/claude-code-releases/2.1.321/win32-x64/claude.exe",
+        "url": "https://downloads.claude.ai/claude-code-releases/2.1.354/win32-x64/claude.exe",
         "sha256": CLAUDE_RELEASE_WIN32_X64["checksum"],
         "size": CLAUDE_RELEASE_WIN32_X64["size"],
     }
@@ -86,7 +86,7 @@ def test_shipped_claude_manifest_pins_win32_x64_release_entry(tmp_path):
 
 @pytest.mark.skipif(
     not os.environ.get("CLAUDE_TEST_RELEASE_MANIFEST"),
-    reason="set CLAUDE_TEST_RELEASE_MANIFEST to the downloaded 2.1.321 manifest.json",
+    reason="set CLAUDE_TEST_RELEASE_MANIFEST to the downloaded 2.1.354 manifest.json",
 )
 def test_claude_pins_match_downloaded_release_manifest():
     raw = Path(os.environ["CLAUDE_TEST_RELEASE_MANIFEST"]).read_bytes()
@@ -101,5 +101,5 @@ def test_claude_pins_match_downloaded_release_manifest():
             "size": size,
         }
         assert shipped["artifacts"]["claude-agent"]["platforms"][platform]["url"] == (
-            f"https://downloads.claude.ai/claude-code-releases/2.1.321/{platform}/{binary}"
+            f"https://downloads.claude.ai/claude-code-releases/2.1.354/{platform}/{binary}"
         )

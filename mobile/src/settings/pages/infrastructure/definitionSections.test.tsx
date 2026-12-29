@@ -37,6 +37,7 @@ function view(overrides: Partial<BuildView> = {}): BuildView {
     definition,
     locked: false,
     isAdmin: true,
+    isInstanceAdmin: false,
     busy: null,
     act: jest.fn(),
     push: jest.fn(),
@@ -166,6 +167,33 @@ describe("buildSection", () => {
     expect(
       rowOfKind(section.rows, "version-g1", "item").actions,
     ).toBeUndefined();
+  });
+
+  it("leaves a global recipe's build on an instance runner to instance admins", () => {
+    const instance = { ...online, organization_id: null };
+    const readOnly = buildSection(instance, active, view());
+    expect(rowIds(readOnly.rows)).toEqual([
+      "status-runner-abcdef123",
+      "latest-runner-abcdef123",
+      "version-g2",
+      "version-g1",
+    ]);
+    expect(
+      rowOfKind(readOnly.rows, "version-g1", "item").actions,
+    ).toBeUndefined();
+    const managed = buildSection(
+      instance,
+      active,
+      view({ isAdmin: false, isInstanceAdmin: true }),
+    );
+    expect(rowIds(managed.rows)).toContain("runner-abcdef123-rebuild");
+    // The organization's own recipes stay its admins' on instance runners.
+    const recipe = view({
+      definition: { ...definition, organization_id: "org-1" },
+    });
+    expect(rowIds(buildSection(instance, active, recipe).rows)).toContain(
+      "runner-abcdef123-rebuild",
+    );
   });
 
   it("marks the running action busy and disables the others", () => {

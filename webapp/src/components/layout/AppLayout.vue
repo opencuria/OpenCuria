@@ -10,6 +10,7 @@ import WorkspaceDraftResumeHost from '@/components/workspaces/WorkspaceDraftResu
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { Separator } from '@/components/ui/separator'
 import { useAttentionTabTitle } from '@/composables/useAttentionTabTitle'
+import { useNewVersion } from '@/composables/useNewVersion'
 import { useHarnessConversationStore } from '@/stores/harnessConversations'
 import { useEditorStore } from '@/stores/editor'
 import { sidebarChatTargetKey } from '@/stores/workspaceLayout'
@@ -20,6 +21,7 @@ const editorStore = useEditorStore()
 provide(sidebarChatTargetKey, ref<HTMLElement | null>(null))
 const { attentionCount } = storeToRefs(conversationStore)
 useAttentionTabTitle(attentionCount)
+useNewVersion()
 
 const showMobileTopBar = computed(() => !route.meta.hideTopBar)
 // Chat home ("/", meta.fullBleed) and the thread (workspace-detail) are full
@@ -65,7 +67,7 @@ onUnmounted(() => {
         <RouterView />
       </main>
     </SidebarInset>
-    <!-- Globales Settings-Sheet (Schritt 5): einmal hosten, überall öffnen. -->
+    <!-- One settings sheet for the whole app: hosted here, opened from anywhere. -->
     <SettingsSheetHost />
     <ScheduledTaskDialogHost />
     <WorkspaceDraftResumeHost />

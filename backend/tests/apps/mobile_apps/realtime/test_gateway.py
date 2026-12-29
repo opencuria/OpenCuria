@@ -1,4 +1,4 @@
-"""Gateway sessions over REST, the ASGI gateway and publish-time backend hints."""
+"""Gateway sessions over REST, the app gateway ingress and publish-time hints."""
 
 from __future__ import annotations
 
@@ -11,18 +11,22 @@ import pytest
 from asgiref.sync import async_to_sync
 
 from apps.accounts.models import APIKeyPermission
+from apps.accounts.services.sessions import LoginSessionService
+from apps.gateway.addresses import ProcessAddress
+from apps.gateway.proxy import ASGIMessage
+from apps.gateway.services.backends import BackendError, BackendGrant, BackendTarget
 from apps.mobile_apps.gateway_protocol import SESSION_HEADER
 from apps.mobile_apps.realtime import gateway
-from apps.mobile_apps.realtime.proxy import ASGIMessage
-from apps.mobile_apps.services.backends import (
-    AppBackendService,
-    BackendError,
-    BackendTarget,
-)
+from apps.mobile_apps.services.backends import AppBackendService
 from apps.mobile_apps.services.export import backend_labels
 from apps.mobile_apps.services.published_apps import AppService, PublishRequest
-from tests.apps.mobile_apps.conftest import FakeReader, SocketStream, build_files
-from tests.apps.mobile_apps.services.test_backends import FakeRunners, make_app, process
+from common.session_watch import announce_changed_sharing, announce_ended_session
+from tests.apps.accounts.factories import login_grant
+from tests.apps.gateway.backend_fixtures import FakeRunners, process
+from tests.apps.gateway.browser_fixtures import BrowserSocket
+from tests.apps.gateway.upstream_fixtures import KeptSocketStream, SocketStream
+from tests.apps.mobile_apps.conftest import FakeReader, build_files
+from tests.apps.mobile_apps.services.test_backends import make_app
 
 RUN = APIKeyPermission.WORKSPACES_PROCESSES_RUN.value
 
@@ -39,7 +43,7 @@ def test_owner_gets_a_gateway_session(app_world):
     assert body["path"] == f"/ws/app-backends/{app.id}"
     assert body["domain"] == "opencuria.local"
     claims = AppBackendService.verify_session(body["token"], str(app.id))
-    assert claims.owner_id == app_world.owner.id
+    assert claims.entry.user_id == app_world.owner.id
 
 
 def test_gateway_sessions_need_permission_ownership_and_a_workspace(app_world):
@@ -61,19 +65,21 @@ def test_gateway_sessions_need_permission_ownership_and_a_workspace(app_world):
 
 
 class StubService:
-    """Backend service double for the ASGI adapter."""
+    """Gateway backend service double for the app ingress."""
 
     def __init__(self, port: int, *, error: BackendError | None = None) -> None:
         self.port = port
         self.error = error
+        self.admitted = True
         self.forgotten: list[BackendTarget] = []
+        self.resolved: list[tuple[BackendGrant, ProcessAddress]] = []
 
-    verify_session = staticmethod(AppBackendService.verify_session)
-
-    async def resolve(self, claims, address):
+    async def resolve(self, grant: BackendGrant, address: ProcessAddress):
+        self.resolved.append((grant, address))
         if self.error:
             raise self.error
         return BackendTarget(
+            user_id=grant.user_id,
             workspace_id=uuid.uuid4(),
             process_id=uuid.uuid4(),
             process_name="api",
@@ -82,9 +88,18 @@ class StubService:
             address=address,
         )
 
-    async def open_stream(self, target, *, websocket=False):
+    async def admits(self, grant: BackendGrant) -> bool:
+        return self.admitted
+
+    async def open_stream(self, target):
         reader, writer = await asyncio.open_connection("127.0.0.1", target.port)
         return SocketStream(reader, writer)
+
+    open_websocket = open_stream
+
+    async def reuse_stream(self, target):
+        stream = await self.open_stream(target)
+        return KeptSocketStream(stream.reader, stream.writer)
 
     def forget(self, target):
         self.forgotten.append(target)
@@ -120,7 +135,9 @@ async def call_gateway(
 def token_for(world, app) -> str:
     return (
         AppBackendService(runners=FakeRunners)
-        .issue_session(app.id, organization_id=world.org.id, owner_id=world.owner.id)
+        .issue_session(
+            app.id, organization_id=world.org.id, entry=login_grant(world.owner)
+        )
         .token
     )
 
@@ -134,13 +151,21 @@ async def test_gateway_forwards_authorized_requests(workspace_process, monkeypat
     world = await sync_to_async(build_world)()
     app = await sync_to_async(make_app)(world)
     token = await sync_to_async(token_for)(world, app)
-    monkeypatch.setattr(
-        gateway, "get_app_backend_service", lambda: StubService(workspace_process.port)
-    )
+    stub = StubService(workspace_process.port)
+    monkeypatch.setattr(gateway, "get_backend_service", lambda: stub)
 
     sent = await call_gateway(f"/ws/app-backends/{app.id}/api/80/echo", token)
     assert sent[0]["status"] == 200
-    assert workspace_process.requests[0]["path_qs"] == "/echo"
+    seen = workspace_process.requests[0]
+    assert seen["path_qs"] == "/echo"
+    # The app session token stays with the gateway.
+    assert SESSION_HEADER not in {name.lower() for name in seen["headers"]}
+    assert stub.resolved == [
+        (
+            BackendGrant(world.workspace.id, world.org.id, world.owner.id),
+            ProcessAddress("api", None),
+        )
+    ]
 
     refused = await call_gateway(f"/ws/app-backends/{app.id}/api/80/echo")
     assert refused[0]["status"] == 401
@@ -161,7 +186,7 @@ async def test_gateway_reports_backend_errors_and_unreachable_ports(monkeypatch)
     token = await sync_to_async(token_for)(world, app)
     starting = BackendError("Starting", status=503, code="busy", retry_after=3)
     monkeypatch.setattr(
-        gateway, "get_app_backend_service", lambda: StubService(1, error=starting)
+        gateway, "get_backend_service", lambda: StubService(1, error=starting)
     )
     sent = await call_gateway(f"/ws/app-backends/{app.id}/api/80/", token)
     assert sent[0]["status"] == 503
@@ -169,10 +194,44 @@ async def test_gateway_reports_backend_errors_and_unreachable_ports(monkeypatch)
 
     # Nothing listens on the resolved port: 502 and the port is re-detected.
     stub = StubService(_free_port())
-    monkeypatch.setattr(gateway, "get_app_backend_service", lambda: stub)
+    monkeypatch.setattr(gateway, "get_backend_service", lambda: stub)
     sent = await call_gateway(f"/ws/app-backends/{app.id}/api/80/", token)
     assert sent[0]["status"] == 502
     assert len(stub.forgotten) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("ends", ["sign-out", "sharing", "deleted app"])
+async def test_an_open_websocket_closes_with_its_login_or_access(
+    workspace_process, monkeypatch, ends
+):
+    from asgiref.sync import sync_to_async
+
+    from tests.apps.mobile_apps.conftest import build_world
+
+    world = await sync_to_async(build_world)()
+    app = await sync_to_async(make_app)(world)
+    token = await sync_to_async(token_for)(world, app)
+    stub = StubService(workspace_process.port)
+    monkeypatch.setattr(gateway, "get_backend_service", lambda: stub)
+    browser = BrowserSocket()
+    socket = await browser.open(
+        gateway.app_backend_gateway,
+        f"/ws/app-backends/{app.id}/api/80/socket",
+        [(SESSION_HEADER.encode(), token.encode())],
+    )
+
+    if ends == "sign-out":
+        await sync_to_async(LoginSessionService().end_all)(world.owner)
+    elif ends == "sharing":
+        stub.admitted = False
+        announce_changed_sharing(str(world.workspace.id))
+    else:
+        await sync_to_async(app.delete)()
+        announce_ended_session(world.owner.id)
+
+    await asyncio.wait_for(socket, 5)
+    assert browser.sent[-1] == {"type": "websocket.close", "code": 4401}
 
 
 def _free_port() -> int:
@@ -181,6 +240,36 @@ def _free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("http://localhost:3000/x", "{app}/api/80/x"),
+        ("http://localhost:9229/x", "{app}/api/9229/x"),
+        ("http://chat.opencuria.local:81/ws", "{app}/chat/81/ws"),
+        ("https://example.com/", "https://example.com/"),
+    ],
+)
+def test_redirects_reach_the_other_backends_of_the_app(location, expected):
+    app_id = str(uuid.uuid4())
+    locate = gateway.backend_locator(
+        app_id, gateway.parse_address("api", "80"), own_port=3000
+    )
+    from apps.gateway.proxy import Upstream, rewrite_location
+
+    async def never_opened() -> SocketStream:
+        raise AssertionError("redirects map without a connection")
+
+    upstream = Upstream(
+        open_stream=never_opened,
+        port=3000,
+        public_host="api.opencuria.local",
+        base_path=f"/ws/app-backends/{app_id}/api/80",
+        locate=locate,
+    )
+    app = f"/ws/app-backends/{app_id}"
+    assert rewrite_location(location, upstream) == expected.format(app=app)
 
 
 # -- Publishing -------------------------------------------------------------

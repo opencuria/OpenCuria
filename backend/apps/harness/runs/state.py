@@ -12,19 +12,24 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
+
+from apps.harness.contracts.handover import PauseGate
 
 if TYPE_CHECKING:
     import uuid
 
+    from apps.harness.json_types import JsonObject
     from apps.harness.models.sessions import HarnessMessage, HarnessSession
     from apps.harness.providers.base import LLMMessage
+
+    from .run_tree import RunTree
 
 
 class AdmittedTurn(TypedDict):
     """One admitted turn handed from admission to its execution task.
 
-    Every key is required.
+    Every key but ``resume`` is required.
     """
 
     #: The admitted session (required).
@@ -41,6 +46,8 @@ class AdmittedTurn(TypedDict):
     depth: int
     #: Deepest subagent level allowed (required).
     max_depth: int
+    #: What the engine continues from in this worker; absent: a new turn.
+    resume: NotRequired[JsonObject]
 
 
 class RunPhase(str, Enum):
@@ -64,6 +71,8 @@ class ActiveRun:
     abort_requested: bool = False
     execution_started: bool = False
     context: dict[str, Any] | None = None
+    #: The runs it may move to another worker with; None if it cannot move.
+    tree: RunTree | None = None
     event_lock: asyncio.Lock | None = None
     indexed: bool = False
 
@@ -134,10 +143,18 @@ class RunRegistry:
             run.task = None
             self.prune(key)
 
-    def attach_context(self, key: str, context: dict[str, Any]) -> None:
-        """Attach engine/timeline data to the existing typed ownership record."""
+    def attach_context(
+        self, key: str, context: dict[str, Any], tree: RunTree | None = None
+    ) -> None:
+        """Attach engine/timeline data to the existing typed ownership record.
+
+        The run stays in *tree* until its context is released.
+        """
         run = self.ensure(key)
         run.context = context
+        if tree is not None:
+            run.tree = tree
+            tree.enter(key)
         message_id = context.get("message_id")
         run.assistant_message_id = str(message_id) if message_id is not None else None
 
@@ -146,7 +163,10 @@ class RunRegistry:
         run = self.get(key)
         if run is not None:
             run.context = None
+            tree, run.tree = run.tree, None
             self.prune(key)
+            if tree is not None:
+                tree.leave(key)
 
     def link_parent(self, key: str, parent: str | None) -> None:
         """Index ancestry before a run can suspend or spawn descendants."""
@@ -204,10 +224,29 @@ class RunRegistry:
         run = self.get(key)
         return run.admission if run is not None else None
 
+    def drives(self, key: object) -> bool:
+        """Tell whether a run goes on or settles here; one being admitted is none."""
+        run = self.get(str(key))
+        return run is not None and (run.task is not None or run.context is not None)
+
     def get_context(self, key: str) -> dict[str, Any]:
         """Read attached timeline data; missing runs yield an untracked empty dict."""
         run = self.get(key)
         return run.context if run is not None and run.context is not None else {}
+
+    def get_tree(self, key: str) -> RunTree | None:
+        """Return the tree the run *key* may move with; None if it cannot move."""
+        run = self.get(key)
+        return run.tree if run is not None else None
+
+    def pause_gate(self, key: str) -> PauseGate:
+        """Return the gate the run *key* leaves through; never asked if it cannot."""
+        tree = self.get_tree(key)
+        return tree.gate if tree is not None else PauseGate()
+
+    def trees(self) -> set[RunTree]:
+        """Return the trees that may move to another worker."""
+        return {run.tree for run in self._records.values() if run.tree is not None}
 
     def get_parent(self, key: str, default: str | None = None) -> str | None:
         """Return indexed ancestry, preserving an explicitly linked root's None."""

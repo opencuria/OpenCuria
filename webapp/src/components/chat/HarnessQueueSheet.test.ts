@@ -9,7 +9,13 @@ import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { nth } from '@/components/queries.fixtures'
 
 function makeSteer(id: string, content: string): HarnessSteer {
-  return { id, content, created_at: '2026-10-16T10:00:00Z' }
+  return {
+    id,
+    content,
+    skill_ids: [],
+    client_message_ids: [],
+    created_at: '2026-10-16T10:00:00Z',
+  }
 }
 
 /** Monday, 16 Nov 2026, 14:00 local time. */
@@ -28,6 +34,7 @@ function makeScheduled(
     status: 'pending',
     error: '',
     skill_ids: [],
+    client_message_ids: [],
     created_at: '2026-11-16T10:00:00Z',
     ...overrides,
   }
@@ -68,6 +75,16 @@ describe('HarnessQueueSheet', () => {
     expect(wrapper.get('[data-testid="composer-queue-sheet"]').attributes('aria-label')).toBe(
       'Queued messages',
     )
+  })
+
+  it('shows a steer on its way to the server without anything to press', () => {
+    const wrapper = mount(HarnessQueueSheet, {
+      props: { steers: [], sending: [makeSteer('a', 'Use pnpm')] },
+    })
+
+    const row = wrapper.get('[data-testid="composer-sending-row"]')
+    expect(row.text()).toMatch(/^Sending….*Use pnpm$/)
+    expect(row.find('button').exists()).toBe(false)
   })
 
   describe('scheduled messages', () => {

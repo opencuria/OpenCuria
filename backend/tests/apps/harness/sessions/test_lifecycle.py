@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
@@ -38,7 +39,7 @@ def _create(harness_workspace: Any, **fields: Any) -> HarnessSession:
     return _lifecycle().create(
         NewSession(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             prompt="hello",
             **fields,
         ),
@@ -127,7 +128,7 @@ def test_create_session_child_rejects_hidden_agent(
     parent = lifecycle.create(
         NewSession(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             prompt="parent",
         ),
     )
@@ -135,7 +136,7 @@ def test_create_session_child_rejects_hidden_agent(
         lifecycle.create(
             NewSession(
                 workspace_id=harness_workspace.id,
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 prompt="child",
                 parent_id=parent.id,
                 agent_name=hidden_agent,
@@ -154,7 +155,7 @@ def test_create_session_uses_agent_effort_unless_explicit(
     """Agent-specific defaults apply without a ProviderConfig row."""
     from apps.harness.agent_settings.service import AgentConfigService
 
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     AgentConfigService().save_configs(
         org_id,
         [
@@ -173,3 +174,17 @@ def test_create_session_uses_agent_effort_unless_explicit(
         ),
     )
     assert session.reasoning_effort == expected_effort
+
+
+def test_a_repeated_creation_returns_the_session_as_it_is_now(
+    harness_workspace: Any,
+) -> None:
+    """Also when the request would be refused by now, here for its engine."""
+    chosen = uuid.uuid4()
+    created = _create(harness_workspace, id=chosen, reasoning_effort="low")
+    HarnessSession.objects.filter(id=chosen).update(title="Renamed")
+    repeated = _create(harness_workspace, id=chosen, harness_id="unknown-engine")
+    assert (created.id, repeated.id) == (chosen, chosen)
+    assert (repeated.title, repeated.reasoning_effort) == ("Renamed", "low")
+    with pytest.raises((ValueError, KeyError)):
+        _create(harness_workspace, id=uuid.uuid4(), harness_id="unknown-engine")

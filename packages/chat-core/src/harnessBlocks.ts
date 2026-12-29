@@ -17,11 +17,11 @@
  * into separate slices.
  */
 
+import { desktopControlRequest } from "./desktopControl";
 import type { HarnessPart, HarnessPartType } from "./harness";
 import { isTaskToolPart } from "./harnessSubtaskActivity";
 import { resolveToolName } from "./toolDisplay";
 
-const GROUPABLE_TYPES = new Set<HarnessPartType>(["tool"]);
 const SKIP_TYPES = new Set<HarnessPartType>(["step-start", "step-finish"]);
 const PATCHED_FILE_TOOLS = new Set(["edit", "write"]);
 
@@ -46,15 +46,14 @@ function questionToolName(part: HarnessPart): string {
 /** True while the question is still open (no answers yet). */
 function isPendingQuestionPart(part: HarnessPart): boolean {
   return (
-    isQuestionToolPart(part) &&
-    (part.state === "running" || part.state === "pending")
+    (part.state === "running" || part.state === "pending") &&
+    isQuestionToolPart(part)
   );
 }
 
 /** A simple tool call that can join a consecutive "Worked" run. */
 export function isWorkItem(part: HarnessPart): boolean {
-  if (isQuestionToolPart(part)) return false;
-  return GROUPABLE_TYPES.has(part.type) && part.state !== "error";
+  return blockKindOf(part) === "work";
 }
 
 interface TextRenderBlock {
@@ -98,23 +97,21 @@ export type RenderBlock =
 /** Top-level blocks after a finished turn may wrap work in `workedFor`. */
 export type MessageRenderBlock = RenderBlock | WorkedForRenderBlock;
 
+/**
+ * A text the model never filled. The running text starts with its first
+ * delta, so its output stays unread: a reactive caller would otherwise build
+ * the blocks of the whole turn again for every streamed token.
+ */
 function isEmptyText(part: HarnessPart): boolean {
-  return part.type === "text" && !part.output;
-}
-
-function isStandaloneWork(part: HarnessPart): boolean {
-  if (isQuestionToolPart(part)) return false;
-  return (
-    part.type === "reasoning" ||
-    (part.type === "tool" && part.state === "error")
-  );
+  return part.type === "text" && part.state !== "running" && !part.output;
 }
 
 function patchCallIds(parts: HarnessPart[]): Set<string> {
   const ids = new Set<string>();
   for (const part of parts) {
+    if (part.type !== "patch") continue;
     const callId = (part.call_id ?? "").trim();
-    if (part.type === "patch" && callId) ids.add(callId);
+    if (callId) ids.add(callId);
   }
   return ids;
 }
@@ -143,7 +140,7 @@ export function visibleTimelineParts(parts: HarnessPart[]): HarnessPart[] {
     (part) =>
       !SKIP_TYPES.has(part.type) &&
       !isEmptyText(part) &&
-      !isPatchedFileTool(part, patchedCalls) &&
+      !(patchedCalls.size > 0 && isPatchedFileTool(part, patchedCalls)) &&
       !(hasSubtask && isTaskToolPart(part)) &&
       !isPendingQuestionPart(part),
   );
@@ -187,20 +184,21 @@ function buildRenderBlocks(parts: HarnessPart[]): RenderBlock[] {
  * How a visible part renders. Answered/skipped/failed questions are compact
  * Q/A cards on patch level. A steer is a user message sent while the agent
  * ran: it breaks tool runs so the work before and after it never merges
- * into one group. Groupable work joins the current run.
+ * into one group. Successful and running tools join the current run.
  */
 function blockKindOf(
   part: HarnessPart,
 ): Exclude<RenderBlock["kind"], "group"> | "work" {
-  if (isQuestionToolPart(part)) return "card";
+  if (isQuestionToolPart(part) || desktopControlRequest(part)) return "card";
   if (
     part.type === "text" ||
     part.type === "compaction" ||
     part.type === "steer"
   )
     return part.type;
-  if (isStandaloneWork(part)) return "single";
-  return isWorkItem(part) ? "work" : "card";
+  if (part.type === "reasoning") return "single";
+  if (part.type !== "tool") return "card";
+  return part.state === "error" ? "single" : "work";
 }
 
 /** Blocks that always stay visible outside "Worked for" and split its slices. */

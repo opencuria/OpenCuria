@@ -8,12 +8,12 @@ import {
   formatResource,
   hostCapacity,
   initialCap,
-  metricsSummary,
   percent,
   qemuLimitsForm,
   qemuLimitsPayload,
   qemuLimitsValid,
   runnerConnection,
+  runnerSummary,
   setQemuBound,
   usageTone,
 } from "./runners";
@@ -73,10 +73,24 @@ describe("usage", () => {
       "danger",
     ]);
   });
+});
 
-  it("sums up CPU, memory and disk", () => {
+describe("runnerSummary", () => {
+  const recently = new Date(Date.now() - 5 * 60_000).toISOString();
+
+  it("puts what an online runner runs before how long it is connected", () => {
+    const online = buildRunner({
+      organization_id: "org-1",
+      status: "online",
+      connected_at: recently,
+      version: "1.4",
+    });
+    expect(runnerSummary(online, null)).toBe(
+      "Online · Version 1.4 · Connected 5m ago",
+    );
     expect(
-      metricsSummary(
+      runnerSummary(
+        online,
         buildRunnerSystemMetrics({
           cpu_usage_percent: 12.4,
           ram_used_bytes: 4 * GIB,
@@ -85,7 +99,30 @@ describe("usage", () => {
           disk_total_bytes: 100,
         }),
       ),
-    ).toBe("CPU 12% · RAM 40% · Disk 55%");
+    ).toBe(
+      "Online · Version 1.4 · Connected 5m ago · CPU 12% · RAM 40% · Disk 55%",
+    );
+    expect(runnerSummary({ ...online, organization_id: null }, undefined)).toBe(
+      "Instance · all organizations · Online · Version 1.4 · Connected 5m ago",
+    );
+  });
+
+  it("puts how long a runner is gone first, and leaves out what is unknown", () => {
+    const offline = buildRunner({
+      organization_id: "org-1",
+      status: "offline",
+      disconnected_at: recently,
+      version: "1.4",
+    });
+    expect(runnerSummary(offline, null)).toBe(
+      "Offline · Last seen 5m ago · Version 1.4",
+    );
+    expect(
+      runnerSummary(
+        { ...offline, disconnected_at: null, version: "" },
+        undefined,
+      ),
+    ).toBe("Never connected");
   });
 });
 

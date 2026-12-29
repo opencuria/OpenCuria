@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 from apps.harness.providers.base import Usage
 from apps.harness.redaction import StreamingRedactor
 
+from .carry import CodexState
 from .events import CodexEventProjector
 
 #: Bounds for streamed and completed item text (per item and per turn).
@@ -20,6 +21,9 @@ _TEXT_DELTAS = {
     "item/reasoning/textDelta",
     "item/reasoning/summaryTextDelta",
 }
+
+#: Codex plan step states whose name differs from the todo status.
+_PLAN_STATUSES = {"inProgress": "in_progress", "completed": "completed"}
 
 
 def token_usage(value: object) -> Usage | None:
@@ -39,9 +43,10 @@ def token_usage(value: object) -> Usage | None:
 class CodexTurnStream:
     """Accumulate one root turn's streamed text, usage and items.
 
-    *usage_total* is the thread's cumulative token snapshot when the turn
-    starts; later snapshots are absolute totals, so the turn's own usage is
-    their difference to this baseline.
+    Codex reports the tokens of the whole thread: first what a resumed one has
+    used before (:meth:`count_from`), then absolute totals. The turn's own usage is
+    their difference. A turn *resumed* from another worker goes on with the usage
+    and the text it had there.
     """
 
     def __init__(
@@ -50,7 +55,7 @@ class CodexTurnStream:
         send: Callable[[dict[str, Any]], Awaitable[None]],
         projector: CodexEventProjector,
         secret_values: list[str],
-        usage_total: dict[str, Any] | None = None,
+        resumed: CodexState | None = None,
     ) -> None:
         self.send = send
         self.projector = projector
@@ -59,19 +64,33 @@ class CodexTurnStream:
         self.streamed: dict[str, str] = {}
         self.redactors: dict[str, StreamingRedactor] = {}
         self.total_text_bytes = 0
-        totals = usage_total or {}
-        self.usage_total: dict[str, Any] = totals
-        self.usage_baseline = Usage(
-            prompt_tokens=int(totals.get("inputTokens", 0)),
-            completion_tokens=int(totals.get("outputTokens", 0)),
-            total_tokens=int(totals.get("totalTokens", 0)),
-        )
-        self.usage = Usage()
+        self.usage = resumed.usage if resumed else Usage()
+        self._counts = True
+        self.count_from({})
+        self.output_before = resumed.output if resumed else ""
+        #: Text only shows once it is complete: the turn leaves, and the model
+        #: writes again elsewhere what it did not finish here.
+        self.whole_text_only = False
         self.context_usage: dict[str, int] = {}
+
+    def count_from(self, total: dict[str, Any]) -> None:
+        """Count what the turn uses from here on from the thread's *total*."""
+        before, used = token_usage(total) or Usage(), self.usage
+        self.usage_baseline = Usage(
+            prompt_tokens=before.prompt_tokens - used.prompt_tokens,
+            completion_tokens=before.completion_tokens - used.completion_tokens,
+            total_tokens=before.total_tokens - used.total_tokens,
+        )
+
+    def leave(self, unreported: Iterable[Usage]) -> None:
+        """Add what Codex has yet to report; it may or may not do so any more."""
+        for usage in unreported:
+            self.usage = self.usage.merge(usage)
+        self._counts = False
 
     def output(self) -> str:
         """Return the turn's final agent message text."""
-        return "".join(
+        return self.output_before + "".join(
             value["text"]
             for value in self.items.values()
             if value["type"] == "agentMessage"
@@ -94,6 +113,8 @@ class CodexTurnStream:
     async def notification(self, method: str, params: dict[str, Any]) -> None:
         """Project one current-turn text, item or token-usage notification."""
         if method in _TEXT_DELTAS:
+            if self.whole_text_only:
+                return
             key = params.get("itemId")
             text = params.get("delta")
             if isinstance(key, str) and isinstance(text, str):
@@ -105,7 +126,7 @@ class CodexTurnStream:
             )
         elif method == "thread/tokenUsage/updated":
             snapshot = params.get("tokenUsage")
-            if isinstance(snapshot, dict):
+            if isinstance(snapshot, dict) and self._counts:
                 await self._token_usage(snapshot)
         # ``turn/diff/updated`` is a cumulative snapshot, repeated even after
         # the final answer. Native fileChange items already project each edit
@@ -131,7 +152,6 @@ class CodexTurnStream:
         """Track turn usage against the baseline and stream context occupancy."""
         total = token_usage(snapshot.get("total"))
         if total is not None:
-            self.usage_total = snapshot["total"]
             baseline = self.usage_baseline
             self.usage = Usage(
                 prompt_tokens=max(0, total.prompt_tokens - baseline.prompt_tokens),
@@ -159,20 +179,25 @@ class CodexTurnStream:
 
     async def plan(self, params: dict[str, Any]) -> None:
         """Project the native plan as the session's todo list."""
+        plan = params.get("plan")
+        if not isinstance(plan, list):
+            # Only a plan without steps clears the list.
+            return
         await self.send(
             {
                 "type": "todo_updated",
+                "step": 1,
+                "native": True,
                 "todos": [
                     {
-                        "content": str(x.get("step", "")),
-                        "status": {
-                            "inProgress": "in_progress",
-                            "completed": "completed",
-                        }.get(x.get("status"), "pending"),
-                        "priority": "medium",
-                        "order": i,
+                        "content": step.get("step"),
+                        "status": _PLAN_STATUSES.get(
+                            str(step.get("status")), "pending"
+                        ),
                     }
-                    for i, x in enumerate(params.get("plan", []))
+                    if isinstance(step, dict)
+                    else {}
+                    for step in plan
                 ],
             }
         )

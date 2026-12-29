@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { splitMarkdownMedia, type MarkdownPiece } from "./markdownMedia";
+import {
+  isSafeExternalUrl,
+  splitMarkdownMedia,
+  type MarkdownPiece,
+} from "./markdownMedia";
 
 /** Compact view: markdown text, or `[media:<path|uri>]`. */
 function shape(markdown: string): string[] {
@@ -16,23 +20,36 @@ function mediaPaths(markdown: string): string[] {
   );
 }
 
+describe("isSafeExternalUrl", () => {
+  it("only opens complete links without credentials or token parameters", () => {
+    expect(isSafeExternalUrl("https://example.com/image?size=small")).toBe(
+      true,
+    );
+    expect(isSafeExternalUrl("relative/path")).toBe(false);
+    expect(isSafeExternalUrl("https://user@example.com/")).toBe(false);
+    expect(isSafeExternalUrl("https://example.com/?access_token=example")).toBe(
+      false,
+    );
+  });
+});
+
 describe("splitMarkdownMedia", () => {
   it("splits paragraphs at workspace images and keeps the prose", () => {
     expect(
       shape(
-        "Hier ist der Screenshot:\n\n![Ergebnis](/workspace/screenshots/result.png)\n\nFertig.",
+        "Here is the screenshot:\n\n![Result](/workspace/screenshots/result.png)\n\nDone.",
       ),
     ).toEqual([
-      "Hier ist der Screenshot:\n\n",
+      "Here is the screenshot:\n\n",
       "[image:/workspace/screenshots/result.png]",
-      "\n\nFertig.",
+      "\n\nDone.",
     ]);
     expect(
-      shape("Vorher ![a](/workspace/a.png) und ![b](/workspace/b.png)"),
+      shape("Before ![a](/workspace/a.png) and ![b](/workspace/b.png)"),
     ).toEqual([
-      "Vorher ",
+      "Before ",
       "[image:/workspace/a.png]",
-      "und ",
+      "and ",
       "[image:/workspace/b.png]",
     ]);
   });
@@ -40,32 +57,32 @@ describe("splitMarkdownMedia", () => {
   it("finds images on continuation lines of ordered and nested list items", () => {
     expect(
       shape(
-        "Ergebnisse:\n\n1. Startseite\n   ![Start](/workspace/screenshots/start.png)\n2. Login\n   ![Login](/workspace/screenshots/login.png)\n",
+        "Results:\n\n1. Home page\n   ![Start](/workspace/screenshots/start.png)\n2. Login\n   ![Login](/workspace/screenshots/login.png)\n",
       ),
     ).toEqual([
-      "Ergebnisse:\n\n1. Startseite\n   ",
+      "Results:\n\n1. Home page\n   ",
       "[image:/workspace/screenshots/start.png]",
       "\n2. Login\n   ",
       "[image:/workspace/screenshots/login.png]",
     ]);
     expect(
       shape(
-        "- Item\n  - Sub\n    ![n](/workspace/n.png)\n    Beschreibung\n- Next",
+        "- Item\n  - Sub\n    ![n](/workspace/n.png)\n    Description\n- Next",
       ),
     ).toEqual([
       "- Item\n  - Sub\n    ",
       "[image:/workspace/n.png]",
-      "\nBeschreibung\n- Next",
+      "\nDescription\n- Next",
     ]);
   });
 
   it("keeps tables intact and shows table images below them", () => {
     expect(
       shape(
-        "| Vorher | Nachher |\n|---|---|\n| ![alt](/workspace/a.png) | ![neu](/workspace/b.png) |\n",
+        "| Before | After |\n|---|---|\n| ![alt](/workspace/a.png) | ![new](/workspace/b.png) |\n",
       ),
     ).toEqual([
-      "| Vorher | Nachher |\n|---|---|\n| alt | neu |\n",
+      "| Before | After |\n|---|---|\n| alt | new |\n",
       "[image:/workspace/a.png]",
       "[image:/workspace/b.png]",
     ]);
@@ -86,11 +103,11 @@ describe("splitMarkdownMedia", () => {
     // Destinations are URLs: decoded once into the file path the cache loads.
     expect(
       mediaPaths(
-        '![s](</workspace/screenshots/Bild 1.png>)\n\n![u](/workspace/übersicht.png)\n\n![r](screenshots/rel.png)\n\n![ref][shot]\n\n![e](/workspace/a%20b.png)\n\n![p](/workspace/100%25%20done%231.png)\n\n<img src="/workspace/c d.png">\n\n[shot]: /workspace/ref.png',
+        '![s](</workspace/screenshots/Image 1.png>)\n\n![u](/workspace/plan-ä.png)\n\n![r](screenshots/rel.png)\n\n![ref][shot]\n\n![e](/workspace/a%20b.png)\n\n![p](/workspace/100%25%20done%231.png)\n\n<img src="/workspace/c d.png">\n\n[shot]: /workspace/ref.png',
       ),
     ).toEqual([
-      "/workspace/screenshots/Bild 1.png",
-      "/workspace/übersicht.png",
+      "/workspace/screenshots/Image 1.png",
+      "/workspace/plan-ä.png",
       "/workspace/screenshots/rel.png",
       "/workspace/ref.png",
       "/workspace/a b.png",
@@ -98,12 +115,12 @@ describe("splitMarkdownMedia", () => {
       "/workspace/c d.png",
     ]);
     for (const markdown of [
-      "![](</workspace/Bild 1.png>)",
-      "![](/workspace/Bild%201.png)",
+      "![](</workspace/Image 1.png>)",
+      "![](/workspace/Image%201.png)",
     ]) {
       const [piece] = splitMarkdownMedia(markdown);
       expect(piece).toMatchObject({
-        media: { path: "/workspace/Bild 1.png", label: "Bild 1.png" },
+        media: { path: "/workspace/Image 1.png", label: "Image 1.png" },
       });
     }
   });
@@ -113,12 +130,15 @@ describe("splitMarkdownMedia", () => {
       "```md\n![x](/workspace/x.png)\n```",
     ]);
     expect(
-      shape("`![a](/workspace/a.png)` ergibt ![a](/workspace/a.png)"),
-    ).toEqual(["`![a](/workspace/a.png)` ergibt ", "[image:/workspace/a.png]"]);
+      shape("`![a](/workspace/a.png)` renders ![a](/workspace/a.png)"),
+    ).toEqual([
+      "`![a](/workspace/a.png)` renders ",
+      "[image:/workspace/a.png]",
+    ]);
   });
 
   it("shows alt text for unsupported or unsafe destinations", () => {
-    expect(shape("![Bericht](/workspace/report.pdf)")).toEqual(["Bericht"]);
+    expect(shape("![Report](/workspace/report.pdf)")).toEqual(["Report"]);
     expect(shape("![x](/etc/passwd)")).toEqual(["x"]);
     expect(shape("![x](javascript:alert(1))")).toEqual(["x"]);
     expect(shape("![remote](https://example.com/a.png)")).toEqual([

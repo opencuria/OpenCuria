@@ -1,5 +1,6 @@
 """The asyncio client of redis-py, as far as the backend uses it."""
 
+from collections.abc import Mapping
 from types import TracebackType
 from typing import Self
 
@@ -14,6 +15,8 @@ class Redis:
         decode_responses: bool = False,
         socket_connect_timeout: float | None = None,
         socket_timeout: float | None = None,
+        socket_keepalive: bool | None = None,
+        socket_keepalive_options: Mapping[int, int | bytes] | None = None,
     ) -> Self: ...
     async def ping(self) -> bool: ...
     async def publish(self, channel: str, message: str | bytes) -> int: ...

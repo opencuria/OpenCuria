@@ -1,12 +1,12 @@
 {
-  "src/lib/browserStorage.ts:104:20 ArithmeticOperator: storage.length + 1": {
+  "src/lib/browserStorage.ts:112:20 ArithmeticOperator: storage.length + 1": {
     "mutation": [
       "- for (let index = storage.length - 1; index >= 0; index -= 1) {",
       "+ for (let index = storage.length + 1; index >= 0; index -= 1) {"
     ],
     "reason": "key() past the end is null and skipped, the loop still visits every index"
   },
-  "src/lib/browserStorage.ts:106:9 OptionalChaining: key.startsWith": {
+  "src/lib/browserStorage.ts:114:9 OptionalChaining: key.startsWith": {
     "mutation": [
       "- if (key?.startsWith(family.prefix) && matches(key.slice(family.prefix.length)))",
       "+ if (key.startsWith(family.prefix) && matches(key.slice(family.prefix.length)))"

@@ -2,12 +2,15 @@
 
 ``tools/call`` validates arguments against the tool's JSON Schema, runs the
 handler and turns every expected failure into an ``isError`` result whose
-text tells the model how to recover.
+text tells the model how to recover; the public server (:mod:`.public`)
+shares this dispatch.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import json
+from collections.abc import Awaitable, Sequence
+from dataclasses import replace
 from typing import Any
 
 import jsonschema
@@ -16,6 +19,7 @@ from asgiref.sync import sync_to_async
 from mcp.server.lowlevel import Server
 from mcp.types import CallToolResult, TextContent, Tool
 
+from apps.harness.permissions.approvals import Approval
 from common.exceptions import (
     AuthenticationError,
     ConflictError,
@@ -25,7 +29,7 @@ from common.exceptions import (
 
 from .context import ToolContext
 from .errors import ToolError
-from .registry import ToolSpec
+from .registry import ToolSpec, exactly
 from .results import dump, json_safe_object
 from .tools import TOOLS
 
@@ -49,7 +53,7 @@ next step. Skills can also be selected per chat or scheduled task.
 """
 
 
-def _error(message: str) -> CallToolResult:
+def error_result(message: str) -> CallToolResult:
     """Return an MCP tool execution error the model can act on."""
     return CallToolResult(
         content=[TextContent(type="text", text=f"Error: {message}")],
@@ -57,7 +61,7 @@ def _error(message: str) -> CallToolResult:
     )
 
 
-def _success(result: dict[str, Any]) -> CallToolResult:
+def success_result(result: dict[str, Any]) -> CallToolResult:
     """Return the handler result as JSON text plus structured content."""
     payload = json_safe_object(result)
     return CallToolResult(
@@ -67,14 +71,18 @@ def _success(result: dict[str, Any]) -> CallToolResult:
     )
 
 
-def _validation_message(spec: ToolSpec, error: jsonschema.ValidationError) -> str:
-    """Describe a schema violation with its argument path."""
-    path = ".".join(str(part) for part in error.absolute_path)
-    where = f" (argument '{path}')" if path else ""
-    return (
-        f"Invalid arguments for {spec.name}{where}: {error.message}. "
-        "Check the tool's input schema and retry."
-    )
+def invalid_arguments(spec: ToolSpec, args: dict[str, Any]) -> CallToolResult | None:
+    """Return the error result for arguments *spec*'s schema rejects, or None."""
+    try:
+        jsonschema.validate(args, spec.input_schema)
+    except jsonschema.ValidationError as error:
+        path = ".".join(str(part) for part in error.absolute_path)
+        where = f" (argument '{path}')" if path else ""
+        return error_result(
+            f"Invalid arguments for {spec.name}{where}: {error.message}. "
+            "Check the tool's input schema and retry."
+        )
+    return None
 
 
 def _gap_hint(gaps: list[dict[str, Any]] | None) -> str:
@@ -102,12 +110,14 @@ def tools_for(ctx: ToolContext) -> list[ToolSpec]:
     return [spec for tool in TOOLS if (spec := tool.for_role(admin=ctx.is_admin))]
 
 
-async def approval_reason(
+async def required_approval(
     ctx: ToolContext, name: str, arguments: dict[str, Any] | None
-) -> str | None:
-    """Return why *ctx*'s user must approve this call, or None.
+) -> Approval | None:
+    """Return what *ctx*'s user must approve before this call, or None.
 
-    Unknown tools and invalid arguments need no approval: the call fails.
+    The approval holds for this user alone: a workspace's members share its
+    remembered approvals, but not what each may do. Unknown tools and invalid
+    arguments need none: the call fails.
     """
     spec = next((tool for tool in tools_for(ctx) if tool.name == name), None)
     if spec is None or spec.approval is None:
@@ -117,7 +127,11 @@ async def approval_reason(
         jsonschema.validate(args, spec.input_schema)
     except jsonschema.ValidationError:
         return None
-    return await sync_to_async(spec.approval)(ctx, args)
+    approval = await sync_to_async(spec.approval)(ctx, args)
+    if approval is None:
+        return None
+    call = [str(ctx.organization_id), name, approval.subject or exactly(args)]
+    return replace(approval, subject=json.dumps([ctx.user.id, *call]))
 
 
 #: Failures a handler raises on purpose or on bad input; they become tool
@@ -146,6 +160,26 @@ def _failure(exc: Exception) -> str:
     return f"Invalid input: {exc}"
 
 
+async def outcome(
+    name: str, call: Awaitable[dict[str, Any]], **log_fields: object
+) -> CallToolResult:
+    """Await a tool handler and return its result or the model-facing error.
+
+    Unexpected failures are logged with *log_fields* (never secrets).
+    """
+    try:
+        result = await call
+    except _EXPECTED as exc:
+        return error_result(_failure(exc))
+    except Exception:
+        log.exception("mcp_tool_failed", tool=name, secret_safe=True, **log_fields)
+        return error_result(
+            f"{name} failed unexpectedly. The error was logged on the server; "
+            "retry once, then report the problem to the user."
+        )
+    return success_result(result)
+
+
 async def call_tool(
     ctx: ToolContext,
     name: str,
@@ -157,30 +191,17 @@ async def call_tool(
     available = tools_for(ctx) if tools is None else tools
     spec = next((tool for tool in available if tool.name == name), None)
     if spec is None:
-        return _error(f"Unknown tool '{name}'.")
+        return error_result(f"Unknown tool '{name}'.")
     args = dict(arguments or {})
-    try:
-        jsonschema.validate(args, spec.input_schema)
-    except jsonschema.ValidationError as exc:
-        return _error(_validation_message(spec, exc))
-
-    try:
-        result = await spec.handler(ctx, args)
-    except _EXPECTED as exc:
-        return _error(_failure(exc))
-    except Exception:
-        log.exception(
-            "mcp_tool_failed",
-            tool=name,
-            organization_id=str(ctx.organization_id),
-            user_id=ctx.user.id,
-            secret_safe=True,
-        )
-        return _error(
-            f"{name} failed unexpectedly. The error was logged on the server; "
-            "retry once, then report the problem to the user."
-        )
-    return _success(result)
+    invalid = invalid_arguments(spec, args)
+    if invalid is not None:
+        return invalid
+    return await outcome(
+        name,
+        spec.handler(ctx, args),
+        organization_id=str(ctx.organization_id),
+        user_id=ctx.user.id,
+    )
 
 
 def create_mcp_server(ctx: ToolContext) -> Server:

@@ -1,56 +1,55 @@
-"""Commands, PTYs and managed processes inside guests over SSH."""
+"""Commands and unmanaged processes inside guests as SSH sessions."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
 import contextlib
-import dataclasses
 import shlex
 import uuid
-from typing import TypeGuard
+from collections.abc import AsyncGenerator, AsyncIterable, Awaitable
+from typing import TypeGuard, TypeVar
 
 import asyncssh
 import structlog
-from asyncssh.constants import PTY_IUTF8
 from typing_extensions import override
 
-from src.runtime.agent_env import isolated_agent_env_preamble
 from src.runtime.base import (
-    CommandOutputLimitError,
+    PROBE_OUTPUT_LIMIT,
     GuestCommand,
     ProcessHandle,
-    PtyHandle,
-    PtyLaunch,
 )
 from src.runtime.guest_paths import guest_temp_path
-from src.runtime.managed_process import (
-    ProcessLaunch,
-    managed_argv,
-    managed_isolated_argv,
-)
+from src.runtime.managed_process import ProcessLaunch
 from src.runtime.stream_wrapper import (
     shell_quote_argv,
     stream_wrapper_argv,
     validated_env,
 )
 
-from .guest_os import LINUX, WINDOWS
-from .ssh import QemuSSH, open_channel
+from .guest_os import WINDOWS
+from .ssh import (
+    GuestProcess,
+    LoginShellError,
+    OutputMark,
+    QemuSSH,
+    open_channel,
+    read_bounded,
+)
 
 logger = structlog.get_logger(__name__)
 
-
-# Terminal clients send UTF-8. Without IUTF8 the guest line discipline erases
-# one byte per Backspace and leaves invisible fragments in line-buffered input.
-_TERMINAL_MODES = {PTY_IUTF8: 1}
-
-#: Bytes read per call from a bounded command's stdout or stderr.
-_EXEC_READ_CHUNK = 64 * 1024
+_Result = TypeVar("_Result")
 
 
-#: The SSH processes this runtime opens: binary mode on every stream.
-GuestProcess = asyncssh.SSHClientProcess[bytes]
+#: Bytes of an in-memory archive handed to the SSH channel at a time.
+_UPLOAD_BLOCK = 1024 * 1024
+#: Longest wait (seconds) for a guest to take the next block of an upload, or to
+#: finish a step of it. A slow upload goes on as long as the guest takes some of it.
+_UPLOAD_STALL_TIMEOUT = 60
+#: Longest wait (seconds) for a stream process to take its input, below the 15 s
+#: the backend waits for the acknowledgement of a write.
+_STDIN_DRAIN_TIMEOUT = 5
 
 
 def _is_guest_process(value: object) -> TypeGuard[GuestProcess]:
@@ -58,7 +57,7 @@ def _is_guest_process(value: object) -> TypeGuard[GuestProcess]:
     return isinstance(value, asyncssh.SSHClientProcess)
 
 
-def _guest_process(handle: ProcessHandle | PtyHandle) -> GuestProcess:
+def _guest_process(handle: ProcessHandle) -> GuestProcess:
     """Return the SSH process behind a handle this runtime created."""
     process = handle.handle
     if not _is_guest_process(process):
@@ -66,44 +65,39 @@ def _guest_process(handle: ProcessHandle | PtyHandle) -> GuestProcess:
     return process
 
 
-async def _read_bounded(process: GuestProcess, max_output: int) -> tuple[bytes, bytes]:
-    """Drain stdout and stderr; raise once together they exceed *max_output*."""
-    remaining = max_output
-
-    async def drain(stream: asyncssh.SSHReader[bytes]) -> bytes:
-        nonlocal remaining
-        data = bytearray()
-        while chunk := await stream.read(_EXEC_READ_CHUNK):
-            remaining -= len(chunk)
-            if remaining < 0:
-                raise CommandOutputLimitError(max_output)
-            data += chunk
-        return bytes(data)
-
-    readers = [
-        asyncio.ensure_future(drain(process.stdout)),
-        asyncio.ensure_future(drain(process.stderr)),
-    ]
+async def _before_stall(step: Awaitable[_Result]) -> _Result:
+    """Await one step of an upload; a guest that lets it wait fails the upload."""
     try:
-        stdout, stderr = await asyncio.gather(*readers)
-    finally:
-        for reader in readers:
-            reader.cancel()
-        await asyncio.gather(*readers, return_exceptions=True)
-    return stdout, stderr
+        return await asyncio.wait_for(step, _UPLOAD_STALL_TIMEOUT)
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError("The workspace stopped taking the upload") from exc
+
+
+async def _archive_blocks(
+    data: bytes | AsyncIterable[bytes],
+) -> AsyncGenerator[bytes, None]:
+    """Yield an archive in blocks, so the SSH send buffer never holds it whole."""
+    if isinstance(data, bytes):
+        for start in range(0, len(data), _UPLOAD_BLOCK):
+            yield data[start : start + _UPLOAD_BLOCK]
+        return
+    async for block in data:
+        yield block
 
 
 #: Longest transport command for Windows guests: Win32-OpenSSH truncates exec
 #: commands near 8 KiB (measured), far below the CreateProcess limit.
 _WINDOWS_COMMAND_LIMIT = 7500
+#: Reads as much as it gets: Win32-OpenSSH now and then loses the end of an input
+#: when several sessions start at once.
 _UPLOAD_SCRIPT = (
     'export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n'
-    "umask 077 && cat > {path} && chmod 700 {path}\n"
+    "umask 077 && head -c {size} > {path} && chmod 700 {path}\n"
 )
 
 
 class QemuGuestExec(QemuSSH):
-    """Run bounded commands, terminals and process streams in guests."""
+    """Run bounded commands and process streams in guests."""
 
     @override
     async def _run_command(
@@ -115,14 +109,15 @@ class QemuGuestExec(QemuSSH):
         the SSH channel, which ends the guest command with SIGPIPE/SIGHUP.
         """
         ssh = await self._get_ssh(instance_id)
-        cmd_str = await self._guest_command(
-            instance_id,
-            self._build_shell_command(command.argv, command.workdir, command.env),
+        shell = self._build_shell_command(command.argv, command.workdir, command.env)
+        mark = OutputMark()
+        cmd_str = await self._guest_command(instance_id, mark.before(shell))
+        process: GuestProcess = await open_channel(
+            ssh.create_process(cmd_str, encoding=None)
         )
-        process = await open_channel(ssh.create_process(cmd_str, encoding=None))
         try:
             process.stdin.write_eof()
-            stdout, stderr = await _read_bounded(process, command.max_output)
+            stdout, stderr = await read_bounded(process, command.max_output, mark)
             await process.wait_closed()
         finally:
             process.close()
@@ -141,17 +136,22 @@ class QemuGuestExec(QemuSSH):
         """Run a command with ``data`` on stdin; return exit code, stdout, stderr.
 
         For secrets that must not appear in a command line or a guest file.
-        Output is bounded like :meth:`exec_command_wait`.
+        Output is bounded like :meth:`exec_command_wait`. As for a script, the end
+        of the input is where it was announced.
         """
         ssh = await self._get_ssh(instance_id)
+        mark = OutputMark()
+        shell = self._build_shell_command(command, workdir)
         guest_command = await self._guest_command(
-            instance_id, self._build_shell_command(command, workdir)
+            instance_id, mark.before(f"head -c {len(data)} | {{ {shell}; }}")
         )
-        process = await open_channel(ssh.create_process(guest_command, encoding=None))
+        process: GuestProcess = await open_channel(
+            ssh.create_process(guest_command, encoding=None)
+        )
         try:
             process.stdin.write(data)
             process.stdin.write_eof()
-            stdout, stderr = await _read_bounded(process, max_output)
+            stdout, stderr = await read_bounded(process, max_output, mark)
             await process.wait_closed()
         finally:
             process.close()
@@ -169,14 +169,15 @@ class QemuGuestExec(QemuSSH):
         command through a Windows command line that mangles quotes and
         backslashes in larger scripts, so Windows guests receive a base64
         payload run through process substitution (stdin stays the command's
-        own) with the GNU tools ahead of System32's find, sort and tar.
+        own) with the GNU tools ahead of System32's find, sort and tar. The full
+        path keeps clear of the bash that WSL puts there.
         Commands beyond the command-line limit are uploaded as a script first.
         """
         if (await self._resolve_guest(instance_id)).name != WINDOWS:
             return cmd_str
         script = f'export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n{cmd_str}\n'
         encoded = base64.b64encode(script.encode()).decode("ascii")
-        wrapped = f"bash <(printf %s {encoded}|base64 -d)"
+        wrapped = f"/bin/bash <(printf %s {encoded}|base64 -d)"
         if len(wrapped) <= _WINDOWS_COMMAND_LIMIT:
             return wrapped
         return await self._guest_script(instance_id, script)
@@ -184,13 +185,17 @@ class QemuGuestExec(QemuSSH):
     async def _guest_script(self, instance_id: str, script: str) -> str:
         """Upload a self-deleting script over stdin; return its single-token path."""
         path = guest_temp_path(f"opencuria-cmd-{uuid.uuid4().hex}.sh")
+        content = f'#!/bin/bash\nrm -f "$0"\n{script}'.encode()
         ssh = await self._get_ssh(instance_id)
-        uploader = base64.b64encode(_UPLOAD_SCRIPT.format(path=path).encode()).decode()
-        upload = await open_channel(
-            ssh.create_process(f"bash <(printf %s {uploader}|base64 -d)", encoding=None)
+        upload_script = _UPLOAD_SCRIPT.format(path=path, size=len(content))
+        uploader = base64.b64encode(upload_script.encode()).decode()
+        upload: GuestProcess = await open_channel(
+            ssh.create_process(
+                f"/bin/bash <(printf %s {uploader}|base64 -d)", encoding=None
+            )
         )
         try:
-            upload.stdin.write(f'#!/bin/bash\nrm -f "$0"\n{script}'.encode())
+            upload.stdin.write(content)
             upload.stdin.write_eof()
             await upload.wait_closed()
         finally:
@@ -201,7 +206,9 @@ class QemuGuestExec(QemuSSH):
 
     @staticmethod
     def _require_exit_status(
-        process: GuestProcess | asyncssh.SSHCompletedProcess,
+        process: GuestProcess
+        | asyncssh.SSHClientProcess[str]
+        | asyncssh.SSHCompletedProcess,
     ) -> int:
         """Require exit evidence where the execution contract promises an int."""
         try:
@@ -234,40 +241,6 @@ class QemuGuestExec(QemuSSH):
         parts.append(shell_quote_argv([str(word) for word in command]))
         return " && ".join(parts)
 
-    async def exec_pty(
-        self, instance_id: str, launch: PtyLaunch | None = None
-    ) -> PtyHandle:
-        """Open an interactive PTY session via SSH."""
-        launch = launch or PtyLaunch()
-        ssh = await self._get_ssh(instance_id)
-        cmd_str = self._build_shell_command(
-            launch.command or ["/bin/bash", "-l"],
-            workdir=launch.workdir or "/workspace",
-            env=launch.env,
-        )
-        if (await self._resolve_guest(instance_id)).name != LINUX:
-            # Win32-OpenSSH appends a PTY command to the shell's command line
-            # without quoting; a single-token launcher keeps it intact.
-            cmd_str = await self._guest_script(
-                instance_id,
-                f'export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"\n{cmd_str}\n',
-            )
-        process = await open_channel(
-            ssh.create_process(
-                cmd_str,
-                term_type="xterm-256color",
-                term_size=(launch.cols, launch.rows),
-                term_modes=_TERMINAL_MODES,
-                encoding=None,  # binary mode
-            )
-        )
-
-        return PtyHandle(
-            instance_id=instance_id,
-            handle=process,
-            metadata={"cols": launch.cols, "rows": launch.rows},
-        )
-
     def is_transport_failure(self, error: BaseException) -> bool:
         """Refused SSH channels and lost connections are transport failures."""
         seen: set[int] = set()
@@ -281,40 +254,6 @@ class QemuGuestExec(QemuSSH):
                 return True
             current = current.__cause__ or current.__context__
         return False
-
-    async def pty_read(self, handle: PtyHandle, size: int = 4096) -> bytes:
-        """Read raw bytes from the PTY. Returns b'' on EOF."""
-        process = _guest_process(handle)
-        if process.stdout.at_eof():
-            return b""
-        try:
-            chunk = await process.stdout.read(size)
-        except (asyncssh.Error, OSError):
-            return b""
-        return chunk or b""
-
-    async def pty_write(self, handle: PtyHandle, data: bytes) -> None:
-        """Send data to the PTY's stdin."""
-        process = _guest_process(handle)
-        process.stdin.write(data)
-
-    async def pty_resize(self, handle: PtyHandle, cols: int, rows: int) -> None:
-        """Resize the PTY terminal."""
-        process = _guest_process(handle)
-        process.change_terminal_size(cols, rows)
-        handle.metadata["cols"] = cols
-        handle.metadata["rows"] = rows
-
-    async def pty_close(self, handle: PtyHandle) -> None:
-        """Close the PTY SSH session and release its guest session slot."""
-        process = _guest_process(handle)
-        handle.closed = True
-        # A half-closed channel rejects EOF; it must still be closed.
-        with contextlib.suppress(Exception):
-            process.stdin.write_eof()
-        with contextlib.suppress(asyncssh.Error, OSError):
-            process.close()
-            await process.wait_closed()
 
     def _stream_pidfile(self) -> str:
         """Return a fresh pidfile path for one stream process."""
@@ -352,7 +291,9 @@ class QemuGuestExec(QemuSSH):
             ssh = await self._get_ssh(instance_id)
             kill_cmd = self._build_stream_kill_command(pidfile)
             guest_command = await self._guest_command(instance_id, kill_cmd)
-            proc = await open_channel(ssh.create_process(guest_command))
+            proc: asyncssh.SSHClientProcess[str] = await open_channel(
+                ssh.create_process(guest_command)
+            )
             try:
                 await proc.wait_closed()
             finally:
@@ -361,42 +302,27 @@ class QemuGuestExec(QemuSSH):
             # Best effort: the caller closes the channel either way.
             logger.warning("qemu_stream_kill_failed", exc_info=True)
 
-    @property
-    def supports_managed_process(self) -> bool:
-        """Support durable guest stream supervision and fenced recovery."""
-        return True
-
     async def spawn_process(
         self, instance_id: str, launch: ProcessLaunch
     ) -> ProcessHandle:
-        """Spawn a non-TTY bidirectional process (stdin/stdout/stderr split)."""
+        """Spawn a process that lives and ends with its SSH session."""
         if not launch.command:
             raise ValueError("command must be a non-empty argv list of str")
         if any("\x00" in part for part in launch.command):
             raise ValueError("command must not contain NUL bytes")
-        ssh = await self._get_ssh(instance_id)
-        if launch.control_path and launch.expected_token is None:
-            launch = dataclasses.replace(
-                launch, expected_token=await self.probe_managed_token(instance_id)
-            )
-        pidfile = self._stream_pidfile()
         if launch.process_profile is not None:
-            if (
-                not launch.control_path
-                or launch.expected_token is None
-                or launch.isolated_home is None
-            ):
-                raise ValueError("Isolated agent streams require managed identity")
-            argv = managed_isolated_argv(launch)
-        elif launch.control_path:
-            argv = managed_argv(launch)
-        else:
-            argv = stream_wrapper_argv(
-                pidfile, launch.workdir, launch.env, list(launch.command)
-            )
+            raise ValueError("Isolated agent streams require managed identity")
+        ssh = await self._get_ssh(instance_id)
+        pidfile = self._stream_pidfile()
+        argv = stream_wrapper_argv(
+            pidfile, launch.workdir, launch.env, list(launch.command)
+        )
         # Same quoting discipline as _build_shell_command: every argv
         # word is single-quoted so user values stay opaque to the shell.
-        cmd_str = await self._guest_command(instance_id, shell_quote_argv(argv))
+        mark = OutputMark()
+        cmd_str = await self._guest_command(
+            instance_id, mark.before(f"exec {shell_quote_argv(argv)}")
+        )
         process: GuestProcess = await open_channel(
             ssh.create_process(
                 cmd_str,
@@ -405,27 +331,6 @@ class QemuGuestExec(QemuSSH):
                 stderr=asyncssh.PIPE,
                 encoding=None,  # binary mode: bytes on all three streams
             )
-        )
-        if launch.process_profile is not None:
-            try:
-                process.stdin.write(
-                    isolated_agent_env_preamble(
-                        launch.env, process_profile=launch.process_profile
-                    )
-                )
-                await process.stdin.drain()
-            except Exception:
-                process.close()
-                raise
-        handle = ProcessHandle(instance_id=instance_id, handle=process)
-        handle.metadata.update(
-            {
-                "pidfile": pidfile,
-                "control_path": launch.control_path,
-                "expected_token": launch.expected_token,
-                "pending_stdout": b"",
-                "pending_stderr": b"",
-            }
         )
         logger.info(
             "qemu_stream_spawned",
@@ -437,7 +342,17 @@ class QemuGuestExec(QemuSSH):
             command=launch.command[0],
             workdir=launch.workdir or "",
         )
-        return handle
+        return ProcessHandle(
+            instance_id=instance_id,
+            handle=process,
+            metadata={
+                "pidfile": pidfile,
+                "pending_stdout": b"",
+                "pending_stderr": b"",
+                "mark_stdout": mark,
+                "mark_stderr": mark,
+            },
+        )
 
     async def _stream_read_split(
         self, handle: ProcessHandle, stream: str, size: int
@@ -453,11 +368,15 @@ class QemuGuestExec(QemuSSH):
             return out
         process = _guest_process(handle)
         reader = process.stdout if stream == "stdout" else process.stderr
+        mark = handle.metadata.get(f"mark_{stream}")
         try:
             if reader.at_eof():
                 return b""
+            if isinstance(mark, OutputMark):
+                await mark.skip_to(reader)
+                del handle.metadata[f"mark_{stream}"]
             chunk = await reader.read(size)
-        except (asyncssh.Error, OSError):
+        except (asyncssh.Error, OSError, LoginShellError):
             return b""
         if not chunk:
             return b""
@@ -476,18 +395,31 @@ class QemuGuestExec(QemuSSH):
             return b""
         return await self._stream_read_split(handle, stream, size)
 
-    async def process_write(self, handle: ProcessHandle, data: bytes) -> None:
-        """Write raw bytes to the process stdin."""
+    async def process_write(
+        self, handle: ProcessHandle, data: bytes, sequence: int | None = None
+    ) -> None:
+        """Write raw bytes to the process stdin; nothing here counts them.
+
+        The write waits while the guest reads slower than the sender writes, so
+        input does not pile up here. The wait is bounded: a process that pauses
+        reading slows its sender down but keeps its stream.
+        """
+        del sequence
         if handle.closed or not data:
             return
         process = _guest_process(handle)
         try:
             process.stdin.write(bytes(data))
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(process.stdin.drain(), _STDIN_DRAIN_TIMEOUT)
         except (asyncssh.Error, OSError, ValueError) as exc:
             raise RuntimeError(f"stream write failed: {exc}") from exc
 
-    async def process_write_eof(self, handle: ProcessHandle) -> None:
+    async def process_write_eof(
+        self, handle: ProcessHandle, sequence: int | None = None
+    ) -> None:
         """Half-close the process stdin (graceful EOF)."""
+        del sequence
         if handle.closed:
             return
         process = _guest_process(handle)
@@ -530,11 +462,8 @@ class QemuGuestExec(QemuSSH):
         never again after ``close()`` (which already implies closure), so
         a channel the kill already tore down cannot hang the close.
         """
-        control_path = handle.metadata.get("control_path")
-        if isinstance(control_path, str) and control_path:
-            await self.close_managed_process(handle.instance_id, control_path)
         if handle.closed:
-            return True if control_path else None
+            return None
         handle.closed = True
         process = _guest_process(handle)
         pidfile = str(handle.metadata.get("pidfile", ""))
@@ -555,7 +484,7 @@ class QemuGuestExec(QemuSSH):
             exited_early = True
         except (asyncio.TimeoutError, asyncssh.Error, OSError):
             exited_early = False
-        if pidfile and not control_path:
+        if pidfile:
             await self._kill_stream_tree(handle.instance_id, pidfile)
         with contextlib.suppress(asyncssh.Error, OSError):
             process.close()
@@ -575,27 +504,39 @@ class QemuGuestExec(QemuSSH):
             exit_status_at_close=exit_status,
             exit_status_final=final_status,
         )
-        return True if control_path else None
+        return None
 
-    async def put_archive(self, instance_id: str, path: str, data: bytes) -> None:
-        """Upload a tar archive to the VM and extract it at the given path."""
+    async def put_archive(
+        self, instance_id: str, path: str, data: bytes | AsyncIterable[bytes]
+    ) -> None:
+        """Upload a tar archive to the VM and extract it at the given path.
+
+        A guest that stops taking the archive, never finishes or prints without
+        end fails the upload.
+        """
         ssh = await self._get_ssh(instance_id)
         quoted_path = shlex.quote(path)
         # Ensure target directory exists
-        await self._run_guest(
-            ssh,
-            await self._guest_command(instance_id, f"mkdir -p {quoted_path}"),
-            check=True,
-        )
+        mkdir = await self._guest_command(instance_id, f"mkdir -p {quoted_path}")
+        await _before_stall(self._run_guest(ssh, mkdir, check=True))
         # Upload and extract via stdin pipe
         # encoding=None is required to write raw bytes (binary mode)
         extract = await self._guest_command(instance_id, f"tar xf - -C {quoted_path}")
-        process = await open_channel(
+        process: GuestProcess = await open_channel(
             ssh.create_process(extract, stdin=asyncssh.PIPE, encoding=None)
         )
+        reading = asyncio.ensure_future(read_bounded(process, PROBE_OUTPUT_LIMIT))
         try:
-            process.stdin.write(data)
-            process.stdin.write_eof()
-            await process.wait()
+            # A tar that ended early closes the pipe; as for one that failed on
+            # the last bytes, callers check what they uploaded.
+            with contextlib.suppress(BrokenPipeError):
+                async for block in _archive_blocks(data):
+                    process.stdin.write(block)
+                    await _before_stall(process.stdin.drain())
+                process.stdin.write_eof()
+            await _before_stall(reading)
+            await _before_stall(process.wait_closed())
         finally:
+            reading.cancel()
+            await asyncio.gather(reading, return_exceptions=True)
             process.close()

@@ -2,7 +2,7 @@ import { defineComponent } from 'vue'
 import type { HarnessSession } from '@opencuria/chat-core/harness'
 import { buildHarnessSession } from '@opencuria/chat-core/harness.fixtures'
 
-/** Stand-in for the composer: records props and turns setPrompt into a `prefill` event. */
+/** Stand-in for the composer: records props and turns `focus` into a `focused` event. */
 export const HarnessChatInputStub = defineComponent({
   name: 'HarnessChatInput',
   props: {
@@ -12,10 +12,10 @@ export const HarnessChatInputStub = defineComponent({
     uploadDrag: { type: Object, default: undefined },
     context: { type: Object, default: undefined },
   },
-  emits: ['prefill', 'send', 'schedule', 'stop', 'update:harnessId', 'update:mode'],
+  emits: ['focused', 'send', 'schedule', 'stop', 'update:harnessId', 'update:mode'],
   methods: {
-    setPrompt(prompt: string, options?: { append?: boolean; focus?: boolean }): void {
-      this.$emit('prefill', prompt, ...(options ? [options] : []))
+    focus(): void {
+      this.$emit('focused')
     },
     uploadChatFiles(): Promise<void> {
       return Promise.resolve()

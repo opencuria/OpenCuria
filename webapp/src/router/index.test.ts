@@ -22,6 +22,10 @@ vi.mock('@/views/ChatHomeView.vue', () => page)
 vi.mock('@/views/WorkspacesView.vue', () => page)
 vi.mock('@/views/ScheduledTasksView.vue', () => page)
 vi.mock('@/views/WorkspaceDetailView.vue', () => page)
+vi.mock('@/views/PreviewEntryView.vue', () => page)
+vi.mock('@/views/ForgotPasswordView.vue', () => page)
+vi.mock('@/views/ResetPasswordView.vue', () => page)
+vi.mock('@/views/InvitationView.vue', () => page)
 
 const { router } = await import('./index')
 
@@ -64,6 +68,40 @@ describe('router guard', () => {
     expect(await land('/workspaces/ws-1')).toBe('/login')
     expect(await land('/create-organization')).toBe('/login')
     expect(await land('/sso/callback')).toBe('/sso/callback')
+    expect(await land('/forgot-password')).toBe('/forgot-password')
+    expect(await land('/reset-password/tok')).toBe('/reset-password/tok')
+  })
+
+  it('opens invitations signed in or out, with or without an organization', async () => {
+    expect(await land('/invite/tok')).toBe('/invite/tok')
+    Object.assign(auth, { isAuthenticated: true })
+    expect(await land('/invite/tok')).toBe('/invite/tok')
+    expect(await land('/reset-password/tok')).toBe('/create-organization')
+    Object.assign(auth, { hasOrganizations: true })
+    expect(await land('/invite/tok')).toBe('/invite/tok')
+    expect(await land('/forgot-password')).toBe('/')
+  })
+
+  it('keeps the way back of a preview that asks for a login', async () => {
+    await router.push('/preview/k3x7?path=%2Ftodos')
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query['next']).toBe('/preview/k3x7?path=%2Ftodos')
+    // Signed in, the preview's entry page opens on its own (outside the layout).
+    Object.assign(auth, { isAuthenticated: true, hasOrganizations: true })
+    expect(await land('/preview/k3x7?path=%2Ftodos')).toBe('/preview/k3x7?path=%2Ftodos')
+    expect(router.currentRoute.value.matched.map((route) => route.name)).toEqual(['preview-entry'])
+  })
+
+  it('keeps the way back of an app that asks to connect', async () => {
+    await router.push('/oauth/authorize?request=r1')
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query['next']).toBe('/oauth/authorize?request=r1')
+    // Signed in, the consent page needs no organization.
+    Object.assign(auth, { isAuthenticated: true })
+    expect(await land('/oauth/authorize?request=r1')).toBe('/oauth/authorize?request=r1')
+    expect(router.currentRoute.value.matched.map((route) => route.name)).toEqual([
+      'oauth-authorize',
+    ])
   })
 
   it('sends signed-in users away from guest pages', async () => {
@@ -78,6 +116,7 @@ describe('router guard', () => {
     expect(await land('/workspaces')).toBe('/create-organization')
     auth.activeOrganizationId = 'org-1'
     expect(await land('/workspaces')).toBe('/workspaces')
+    expect(await land('/workspaces/ws-1')).toBe('/workspaces/ws-1')
   })
 
   it('keeps users with organizations out of the organization setup', async () => {
@@ -110,10 +149,11 @@ describe('failed navigation', () => {
     expect(router.currentRoute.value.fullPath).toBe('/login')
     expect(notifications.add).toHaveBeenCalledOnce()
     const [type, title, details] = notifications.add.mock.calls[0] ?? []
-    expect([type, title, details?.message]).toEqual([
+    expect([type, title, details?.message, details?.duration]).toEqual([
       'error',
       'Could not open the page',
       'Its code did not load. Check your connection and reload.',
+      15000,
     ])
     const assign = vi.fn()
     vi.stubGlobal('location', { assign })
@@ -140,5 +180,66 @@ describe('failed navigation', () => {
     expect(notifications.add).not.toHaveBeenCalled()
     // Only error objects can be remembered; the notice handles their rejection.
     expect(rejectionHandled(failure)).toBe(remembered)
+  })
+})
+
+describe('preloading the opened page', () => {
+  type Page = typeof page
+
+  /** A fresh router opened at `path`, whose `route` page is `component`. */
+  async function openedAt(
+    path: string,
+    route: string,
+    component: Page['default'] | (() => Promise<Page>),
+  ) {
+    vi.resetModules()
+    window.history.replaceState({}, '', path)
+    const opened = await import('./index')
+    const record = opened.router.getRoutes().find(({ name }) => name === route)
+    if (!record) throw new Error(`No route ${route}`)
+    record.components = { default: component }
+    return opened
+  }
+
+  it("loads the opened page's code without navigating", async () => {
+    const load = vi.fn(() => Promise.resolve(page))
+    const opened = await openedAt('/workspaces/ws-1?session=s-1', 'workspace-detail', load)
+    opened.preloadOpenedPage()
+    expect(load).toHaveBeenCalledOnce()
+    expect(opened.router.currentRoute.value.matched).toEqual([])
+  })
+
+  it('leaves a page alone that is already loaded', async () => {
+    const opened = await openedAt('/workspaces', 'workspaces', page.default)
+    expect(() => {
+      opened.preloadOpenedPage()
+    }).not.toThrow()
+  })
+
+  it('keeps the notice while no page is there at all', async () => {
+    Object.assign(auth, { initialized: true, isAuthenticated: true, hasOrganizations: true })
+    const load = () => Promise.reject(new Error('Importing a module script failed'))
+    const { router: opened } = await openedAt('/workspaces', 'workspaces', load)
+    notifications.add.mockClear()
+    await expect(opened.push('/workspaces')).rejects.toThrow('Importing a module script failed')
+    expect(notifications.add).toHaveBeenCalledOnce()
+    expect(notifications.add.mock.calls[0]?.[2]?.duration).toBe(Infinity)
+  })
+
+  it('leaves a page that does not load to the navigation', async () => {
+    const load = vi.fn(() => Promise.reject(new Error('Importing a module script failed')))
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    try {
+      const opened = await openedAt('/workspaces', 'workspaces', load)
+      notifications.add.mockClear()
+      opened.preloadOpenedPage()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(load).toHaveBeenCalledOnce()
+      expect(unhandled).not.toHaveBeenCalled()
+      expect(notifications.add).not.toHaveBeenCalled()
+    } finally {
+      process.off('unhandledRejection', unhandled)
+    }
   })
 })

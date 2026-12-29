@@ -1,6 +1,13 @@
 import React, { useState } from "react";
 import { Linking } from "react-native";
 import type { CredentialService } from "@opencuria/chat-core/plugins";
+import {
+  emptyWebsiteLoginForm,
+  websiteLoginComplete,
+  websiteLoginInput,
+  type WebsiteLoginForm,
+} from "@opencuria/chat-core/websiteLogins";
+import type { CredentialCreateInput } from "@opencuria/client/types/credentials";
 import type {
   NativeFormRow,
   NativeFormSection,
@@ -16,6 +23,7 @@ import { BROWSER_HANDOFF_NOTE } from "./CredentialPage";
 import { oauthHandoffUrl, serviceUnavailableReason } from "./credentials";
 import { serviceTypeLabel } from "./credentialServices";
 import { useActiveServices, useCredentials } from "./resources";
+import { WEBSITE_LOGIN_NOTE, websiteLoginRows } from "./websiteLoginSections";
 import { showFailure, showSuccess } from "../../feedback";
 
 const NO_SERVICES = "No active services. Ask an admin to add or activate one.";
@@ -24,7 +32,19 @@ interface CredentialDraft {
   serviceId: string;
   name: string;
   value: string;
+  /** User name, secrets and origins of a website login. */
+  login: WebsiteLoginForm;
   shared: boolean;
+}
+
+function emptyDraft(serviceId: string): CredentialDraft {
+  return {
+    serviceId,
+    name: "",
+    value: "",
+    login: emptyWebsiteLoginForm(),
+    shared: false,
+  };
 }
 
 /** The value field of a service type: file contents or a secret; none otherwise. */
@@ -71,6 +91,8 @@ function credentialFooter(service: CredentialService): string {
       return "An Ed25519 SSH key pair is generated automatically.";
     case "file":
       return `Written to ${service.target_path}. Encrypted and never shown again.`;
+    case "website_login":
+      return WEBSITE_LOGIN_NOTE;
     default:
       return "Encrypted and never shown again.";
   }
@@ -99,9 +121,17 @@ function credentialSections(
           edit({ name });
         },
       },
-      ...valueRows(service, draft.value, (value) => {
-        edit({ value });
-      }),
+      ...(service.credential_type === "website_login"
+        ? websiteLoginRows(
+            draft.login,
+            (login) => {
+              edit({ login: { ...draft.login, ...login } });
+            },
+            false,
+          )
+        : valueRows(service, draft.value, (value) => {
+            edit({ value });
+          })),
     ],
   };
   if (!isAdmin) return [credential];
@@ -124,6 +154,21 @@ function credentialSections(
   ];
 }
 
+/** What a new credential holds: a value, a website login or (SSH) nothing. */
+function secretInput(
+  service: CredentialService,
+  draft: CredentialDraft,
+): Pick<CredentialCreateInput, "value" | "website_login"> {
+  switch (service.credential_type) {
+    case "ssh_key":
+      return {};
+    case "website_login":
+      return { website_login: websiteLoginInput(draft.login, false) };
+    default:
+      return { value: draft.value };
+  }
+}
+
 /** Creates the credential, or hands an OAuth service over to the browser. */
 function useAddCredential() {
   const { client, isAdmin, serverUrl } = useSettings();
@@ -143,9 +188,7 @@ function useAddCredential() {
       await client.credentials.create({
         service_id: service.id,
         ...(draft.name.trim() ? { name: draft.name.trim() } : {}),
-        ...(service.credential_type === "ssh_key"
-          ? {}
-          : { value: draft.value }),
+        ...secretInput(service, draft),
         organization_credential: isAdmin && draft.shared,
       });
       await credentials.reload();
@@ -220,11 +263,12 @@ function chosenService(
 
 function isComplete(
   usable: CredentialService | undefined,
-  value: string,
+  draft: CredentialDraft,
 ): boolean {
   if (!usable) return false;
   const type = usable.credential_type;
-  return (type !== "env" && type !== "file") || Boolean(value.trim());
+  if (type === "website_login") return websiteLoginComplete(draft.login);
+  return (type !== "env" && type !== "file") || Boolean(draft.value.trim());
 }
 
 /** The draft of a new credential and the chosen service it refers to. */
@@ -232,18 +276,15 @@ function useCredentialDraft(
   initialServiceId: string | undefined,
   services: CredentialService[] | undefined,
 ) {
-  const [draft, setDraft] = useState<CredentialDraft>({
-    serviceId: initialServiceId ?? "",
-    name: "",
-    value: "",
-    shared: false,
-  });
+  const [draft, setDraft] = useState<CredentialDraft>(() =>
+    emptyDraft(initialServiceId ?? ""),
+  );
   const edit = (next: Partial<CredentialDraft>) => {
     setDraft((current) => ({ ...current, ...next }));
   };
   /** Another service starts a new draft. */
   const pick = (serviceId: string) => {
-    setDraft({ serviceId, name: "", value: "", shared: false });
+    setDraft(emptyDraft(serviceId));
   };
   const chosen = chosenService(services, draft.serviceId);
   return {
@@ -251,14 +292,15 @@ function useCredentialDraft(
     edit,
     pick,
     ...chosen,
-    valid: isComplete(chosen.usable, draft.value),
+    valid: isComplete(chosen.usable, draft),
   };
 }
 
 /**
  * Adds a credential for an active service: a value for environment and
- * file credentials, a generated key pair for SSH, and a browser handoff
- * for MCP OAuth, whose flow the server binds to a browser session.
+ * file credentials, a generated key pair for SSH, user name, secrets and
+ * origins for a website login, and a browser handoff for MCP OAuth, whose
+ * flow the server binds to a browser session.
  */
 export function NewCredentialPage({
   serviceId: initialServiceId,

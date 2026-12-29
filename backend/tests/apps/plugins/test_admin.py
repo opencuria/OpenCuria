@@ -1,4 +1,4 @@
-"""Django admin of plugins: the built-in plugins and their servers stay."""
+"""Django admin of plugins: shipped plugins and their servers stay."""
 
 from __future__ import annotations
 
@@ -9,13 +9,15 @@ from django.contrib.admin.sites import site
 from django.test import RequestFactory
 
 from apps.plugins.admin import (
-    BUILTIN_PLUGIN_IDS,
+    SHIPPED_PLUGIN_IDS,
     PluginAdmin,
     PluginMcpServerAdmin,
     PluginMcpServerInline,
 )
+from apps.plugins.bundled import apps as bundled_apps
+from apps.plugins.bundled import control
 from apps.plugins.models import Plugin, PluginMcpServer
-from apps.plugins.services.catalog import OPENCURIA_PLUGIN_ID, seed_plugins
+from apps.plugins.services.catalog import PLAYWRIGHT_PLUGIN_ID, seed_plugins
 from tests.apps.accounts.factories import create_user
 
 pytestmark = pytest.mark.django_db
@@ -33,7 +35,7 @@ def request_of_staff():
 @pytest.fixture
 def builtin() -> Plugin:
     seed_plugins("default")
-    return Plugin.objects.get(id=OPENCURIA_PLUGIN_ID)
+    return Plugin.objects.get(id=control.PLUGIN_ID)
 
 
 def global_plugin(slug: str = "tools") -> Plugin:
@@ -44,8 +46,10 @@ def global_plugin(slug: str = "tools") -> Plugin:
     return plugin
 
 
-def test_the_built_in_plugin_ids_are_the_seeded_ones(builtin):
-    assert OPENCURIA_PLUGIN_ID in BUILTIN_PLUGIN_IDS
+def test_the_shipped_plugin_ids_are_core_control_and_catalog(builtin):
+    assert {control.PLUGIN_ID, bundled_apps.PLUGIN_ID, PLAYWRIGHT_PLUGIN_ID} <= (
+        SHIPPED_PLUGIN_IDS
+    )
     assert builtin.organization_id is None
 
 

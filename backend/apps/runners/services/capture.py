@@ -65,7 +65,7 @@ class CaptureService:
         """
         with CaptureRepository.lock_workspace(workspace_id) as ws:
             if WorkspaceOperationRepository.reserved_by_forced_deletion(
-                ws.runner.organization_id, ws.id
+                ws.organization_id, ws.id
             ):
                 raise ConflictError("Workspace is reserved by approved image deletion")
             if (
@@ -125,7 +125,7 @@ class CaptureService:
             if not name:
                 raise ConflictError("A name is required for a new image")
             return CaptureRepository.create_line(ws, name[:255])
-        line = CaptureRepository.lock_line(captured_image_id, ws.runner.organization_id)
+        line = CaptureRepository.lock_line(captured_image_id, ws.organization_id)
         if line is None or line.created_by_id != ws.created_by_id:
             raise NotFoundError("Captured image", str(captured_image_id))
         if line.status != CapturedImage.Status.ACTIVE.value:
@@ -371,8 +371,6 @@ class CaptureService:
         """Atomically finish the capture and recreate the source on the new version."""
         request.phase = "completed"
         CaptureRepository.save_request(request, ["phase", "diagnostic"])
-        # Cloned repositories are part of the captured image from now on.
-        CaptureRepository.clear_repos(ws)
         RecreateService.begin(
             ws,
             CaptureRepository.image(request.image_id),

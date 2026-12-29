@@ -14,7 +14,11 @@ import type {
   WorkspaceUpdateInput,
   WorkspaceUpdateResult,
 } from '@opencuria/client/types/workspaces'
-import { createDesktopApi, type DesktopRenewal } from '@opencuria/client/desktop'
+import {
+  createDesktopApi,
+  type DesktopControl,
+  type DesktopRenewal,
+} from '@opencuria/client/desktop'
 import { createImagesApi } from '@opencuria/client/settings'
 import type { DesktopStatus, DesktopViewerIntent } from '@opencuria/chat-core/desktopViewer'
 import {
@@ -132,8 +136,12 @@ export function getDesktopStatus(
   return desktopApi.status(id, viewerClientId, signal)
 }
 
-export function takeDesktopControl(id: string): Promise<{ aborted_session_ids: string[] }> {
-  return desktopApi.takeControl(id)
+export function takeDesktopControl(id: string, viewerClientId: string): Promise<DesktopControl> {
+  return desktopApi.takeControl(id, viewerClientId)
+}
+
+export function releaseDesktopControl(id: string, viewerClientId: string): Promise<DesktopControl> {
+  return desktopApi.releaseControl(id, viewerClientId)
 }
 
 export function writeDesktopClipboard(id: string, text: string): Promise<{ text: string }> {

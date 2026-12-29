@@ -4,8 +4,13 @@ import {
   type CreateClientOptions,
   type OpenCuriaClient,
 } from "@opencuria/client/client";
-import type { AuthUser } from "@opencuria/client/types/account";
+import type {
+  AuthUser,
+  ProfileUpdateInput,
+} from "@opencuria/client/types/account";
+import { ConnectionError } from "@opencuria/client/connection";
 import * as SecureStore from "expo-secure-store";
+import { AppState, type AppStateStatus } from "react-native";
 import { mockClient } from "../../settings/testUtils";
 import {
   orgA,
@@ -26,7 +31,21 @@ jest.mock("@opencuria/client/client", () =>
 jest.mock("expo-secure-store", () =>
   jest.requireActual<Fixtures>("./session.fixtures").secureStoreModule(),
 );
+jest.mock("expo-constants", () => ({
+  __esModule: true,
+  default: { expoConfig: { extra: { opencuriaVersion: "1.4" } } },
+}));
 jest.mock("../../voice/voiceClipStore", () => ({ clearVoiceClips: jest.fn() }));
+const mockAccount = {
+  logout: jest.fn<Promise<void>, [AbortSignal?]>(),
+  endAllSessions: jest.fn<Promise<void>, []>(),
+  updateProfile: jest.fn((input: ProfileUpdateInput) =>
+    Promise.resolve({ ...profile, first_name: input.first_name ?? "" }),
+  ),
+  changePassword: jest.fn(() =>
+    Promise.resolve({ access_token: "a2", refresh_token: "r2" }),
+  ),
+};
 const mockSaved = {
   loadProfile: jest.fn(() => Promise.resolve(null as unknown)),
   saveProfile: jest.fn(() => Promise.resolve()),
@@ -38,8 +57,8 @@ jest.mock("../../offline/offlineStore", () => ({
   }),
 }));
 
-const SESSION_KEY = "opencuria.auth-session.v1";
-const unreachable = () => new TypeError("Network request failed");
+const SESSION_KEY = "opencuria.auth-session.v2";
+const unreachable = () => new ConnectionError();
 const answered = (message: string, status: number) =>
   Object.assign(new Error(message), { status });
 
@@ -64,6 +83,7 @@ function clientMocks(options: CreateClientOptions) {
     }),
     refresh: jest.fn(() => Promise.resolve(true)),
     connect: jest.fn(),
+    version: jest.fn(() => Promise.resolve({ version: "1.4", major: 1 })),
     create: jest.fn((name: string) =>
       Promise.resolve({
         ...orgA,
@@ -83,7 +103,9 @@ function fakeClient(options: CreateClientOptions): OpenCuriaClient {
       auth: { me: mocks.me, login: mocks.login },
       api: { refreshAccessToken: mocks.refresh },
       realtime: { connect: mocks.connect },
+      instance: { version: mocks.version },
       organizations: { create: mocks.create },
+      account: mockAccount,
     },
     realCreateClient,
   );
@@ -101,14 +123,15 @@ function setup({ organizations = [orgA, orgB] } = {}) {
   const handles = sessionHandles();
   const disposeScope = jest.fn();
   const revokeDevices = jest.fn(() => Promise.resolve(true));
+  const restoreDevices = jest.fn();
   const auth = new SessionAuth(handles, disposeScope);
   const hook = renderHook(() =>
     useSessionActions(
-      { handles, disposeScope, revokeDevices, auth },
+      { handles, disposeScope, revokeDevices, restoreDevices, auth },
       organizations,
     ),
   );
-  return { handles, disposeScope, revokeDevices, hook };
+  return { handles, disposeScope, revokeDevices, restoreDevices, hook };
 }
 
 /** A setup that restored the saved sign-in and went live. */
@@ -128,6 +151,8 @@ beforeEach(() => {
   jest.mocked(SecureStore.deleteItemAsync).mockReset().mockResolvedValue();
   saveSessionInStore(null);
   mockSaved.loadProfile.mockReset().mockResolvedValue(null);
+  mockAccount.logout.mockReset().mockResolvedValue();
+  mockAccount.endAllSessions.mockReset().mockResolvedValue();
 });
 
 describe("restoring the saved sign-in", () => {
@@ -170,6 +195,61 @@ describe("restoring the saved sign-in", () => {
     expect(broken.handles.values.booting).toBe(false);
   });
 
+  describe("on a phone locked when the app starts in the background", () => {
+    // jest's AppState is not "active": the app runs in the background.
+    const listeners = new Set<(state: AppStateStatus) => void>();
+    const locked = () =>
+      new Error(
+        "Calling the 'getValueWithKeyAsync' function has failed\n→ Caused by: KeyChainException: User interaction is not allowed.",
+      );
+
+    beforeEach(() => {
+      listeners.clear();
+      jest
+        .spyOn(AppState, "addEventListener")
+        .mockImplementation((_, listener) => {
+          listeners.add(listener);
+          return {
+            remove: () => {
+              listeners.delete(listener);
+            },
+          };
+        });
+      saveSessionInStore(signedIn());
+      jest.mocked(SecureStore.getItemAsync).mockRejectedValueOnce(locked());
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it("keeps booting without an error and restores once the app is opened", async () => {
+      const { handles } = setup();
+      await waitFor(() => {
+        expect(listeners.size).toBe(1);
+      });
+      expect(handles.values).toMatchObject({ booting: true, error: null });
+      expect(made).toHaveLength(0);
+      act(() => {
+        for (const listener of [...listeners]) listener("active");
+      });
+      await waitFor(() => {
+        expect(handles.values.booting).toBe(false);
+      });
+      expect(handles.values).toMatchObject({ user: profile, error: null });
+      expect(listeners.size).toBe(0);
+    });
+
+    it("stops waiting when the provider unmounts", async () => {
+      const { hook } = setup();
+      await waitFor(() => {
+        expect(listeners.size).toBe(1);
+      });
+      hook.unmount();
+      expect(listeners.size).toBe(0);
+    });
+  });
+
   it("shows saved data when the server cannot be reached, else the reason", async () => {
     jest.mocked(createClient).mockImplementation((options) => {
       const client = fakeClient(options);
@@ -179,7 +259,9 @@ describe("restoring the saved sign-in", () => {
     saveSessionInStore(signedIn());
     const unsaved = setup();
     await waitFor(() => {
-      expect(unsaved.handles.values.error).toBe("Network request failed");
+      expect(unsaved.handles.values.error).toBe(
+        "The server did not answer. Check your connection and try again.",
+      );
     });
     mockSaved.loadProfile.mockResolvedValue({
       user: profile,
@@ -328,6 +410,34 @@ describe("login", () => {
     expect(refused.handles.values.error).toBe("Profile failed");
     expect(refused.handles.values.session?.accessToken).toBe("a1");
   });
+
+  it("explains a refusal by a server this app does not work with", async () => {
+    jest.mocked(createClient).mockImplementation((options) => {
+      const client = fakeClient(options);
+      const { login, version } = latest().mocks;
+      login.mockRejectedValue(answered("Unknown field: device", 422));
+      version.mockResolvedValue({ version: "2.0", major: 2 });
+      return client;
+    });
+    const { handles, hook } = setup();
+    await act(() =>
+      hook.result.current.actions.login("https://curia.example", "a@b.c", "pw"),
+    );
+    expect(handles.values.error).toMatch(/^Please update the app\. .* 2\.0/);
+
+    // Without an answer about its version, the refusal itself shows.
+    jest.mocked(createClient).mockImplementation((options) => {
+      const client = fakeClient(options);
+      const { login, version } = latest().mocks;
+      login.mockRejectedValue(answered("Wrong password", 400));
+      version.mockRejectedValue(unreachable());
+      return client;
+    });
+    await act(() =>
+      hook.result.current.actions.login("https://curia.example", "a@b.c", "pw"),
+    );
+    expect(handles.values.error).toBe("Wrong password");
+  });
 });
 
 describe("retry, reconnect and sign-out", () => {
@@ -416,6 +526,51 @@ describe("retry, reconnect and sign-out", () => {
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(SESSION_KEY);
   });
 
+  it("ends the session on the server after revoking the devices and before forgetting it", async () => {
+    const { handles, hook, revokeDevices } = await restored();
+    const steps: string[] = [];
+    revokeDevices.mockImplementationOnce(() => {
+      steps.push("revoke");
+      return Promise.resolve(true);
+    });
+    mockAccount.logout.mockImplementationOnce((signal) => {
+      steps.push(signal ? "logout" : "logout without a deadline");
+      return Promise.resolve();
+    });
+    jest.mocked(SecureStore.deleteItemAsync).mockImplementationOnce(() => {
+      steps.push("clear");
+      return Promise.resolve();
+    });
+    await act(() => hook.result.current.actions.signOut());
+    expect(steps).toEqual(["revoke", "logout", "clear"]);
+    expect(handles.values).toMatchObject({ user: null, session: null });
+  });
+
+  it("signs out here when the server refuses or does not answer in time", async () => {
+    const { handles, hook } = await restored();
+    mockAccount.logout.mockRejectedValueOnce(unreachable());
+    await act(() => hook.result.current.actions.signOut());
+    expect(handles.values).toMatchObject({ user: null, error: null });
+
+    const silent = await restored();
+    jest.useFakeTimers();
+    mockAccount.logout.mockImplementationOnce(
+      (signal) =>
+        new Promise((_, reject) => {
+          signal?.addEventListener("abort", () => {
+            reject(new Error("Aborted"));
+          });
+        }),
+    );
+    await act(async () => {
+      const signingOut = silent.hook.result.current.actions.signOut();
+      await jest.advanceTimersByTimeAsync(3000);
+      await signingOut;
+    });
+    jest.useRealTimers();
+    expect(silent.handles.values).toMatchObject({ user: null, session: null });
+  });
+
   it("reports a saved session it could not clear on sign-out", async () => {
     const { handles, hook } = await restored();
     jest
@@ -493,5 +648,96 @@ describe("organizations", () => {
     await expect(
       hook.result.current.actions.createOrganization("Lab"),
     ).rejects.toThrow("Sign in to create an organization.");
+  });
+});
+
+describe("the account", () => {
+  it("signs out every device, this one last", async () => {
+    const { handles, hook, revokeDevices } = await restored();
+    await act(() => hook.result.current.actions.signOutEverywhere());
+    expect(revokeDevices).toHaveBeenCalledTimes(1);
+    expect(mockAccount.endAllSessions).toHaveBeenCalledTimes(1);
+    expect(mockAccount.logout).not.toHaveBeenCalled();
+    expect(handles.values).toMatchObject({ user: null, session: null });
+    expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith(SESSION_KEY);
+  });
+
+  it("stays signed in when the other devices could not be signed out", async () => {
+    const { handles, hook, revokeDevices, restoreDevices } = await restored();
+    mockAccount.endAllSessions.mockRejectedValueOnce(new Error("Busy"));
+    await act(async () => {
+      await expect(
+        hook.result.current.actions.signOutEverywhere(),
+      ).rejects.toThrow("Busy");
+    });
+    expect(handles.values.user).toBe(profile);
+    expect(restoreDevices).toHaveBeenCalledTimes(1);
+    revokeDevices.mockResolvedValueOnce(false);
+    await act(() => hook.result.current.actions.signOutEverywhere());
+    expect(mockAccount.endAllSessions).toHaveBeenCalledTimes(1);
+    expect(SecureStore.deleteItemAsync).not.toHaveBeenCalled();
+  });
+
+  it("shows a saved name at once and keeps it for offline use", async () => {
+    const { handles, hook } = await restored();
+    await act(() =>
+      hook.result.current.actions.updateProfile({ first_name: "Grace" }),
+    );
+    expect(mockAccount.updateProfile).toHaveBeenCalledWith({
+      first_name: "Grace",
+    });
+    expect(handles.values.user?.first_name).toBe("Grace");
+    expect(mockSaved.saveProfile).toHaveBeenLastCalledWith(
+      expect.objectContaining({ first_name: "Grace" }),
+      [orgA, orgB],
+    );
+  });
+
+  it("continues with the new session after a password change", async () => {
+    const { handles, hook } = await restored();
+    const notify = jest.spyOn(latest().client.api, "notifyTokensChanged");
+    const input = { current_password: "old", new_password: "new" };
+    await act(() => hook.result.current.actions.changePassword(input));
+    expect(mockAccount.changePassword).toHaveBeenCalledWith(input);
+    expect(handles.values.session).toMatchObject({
+      accessToken: "a2",
+      refreshToken: "r2",
+    });
+    expect(SecureStore.setItemAsync).toHaveBeenLastCalledWith(
+      SESSION_KEY,
+      expect.stringContaining('"accessToken":"a2"'),
+      expect.anything(),
+    );
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the tokens when the password could not be changed", async () => {
+    const { handles, hook } = await restored();
+    mockAccount.changePassword.mockRejectedValueOnce(
+      answered("The current password is wrong.", 400),
+    );
+    await act(async () => {
+      await expect(
+        hook.result.current.actions.changePassword({
+          current_password: "wrong",
+          new_password: "new",
+        }),
+      ).rejects.toThrow("The current password is wrong.");
+    });
+    expect(handles.values.session?.accessToken).toBe("access");
+  });
+
+  it.each([
+    ["updateProfile", "Sign in to change your name."],
+    ["changePassword", "Sign in to change your password."],
+    ["signOutEverywhere", "Sign in to sign out everywhere."],
+  ] as const)("refuses %s signed out", async (action, message) => {
+    const { hook } = setup();
+    await expect(
+      hook.result.current.actions[action]({
+        current_password: "old",
+        new_password: "new",
+      }),
+    ).rejects.toThrow(message);
   });
 });

@@ -69,21 +69,32 @@ describe("useSessionResources", () => {
     const handles = sessionHandles();
     const { result } = renderHook(() => useSessionResources(handles));
     const calls: string[] = [];
-    result.current.registerSignOutCleanup(() => {
-      calls.push("push");
-      return Promise.resolve();
+    const cleanup = (name: string) => ({
+      run: () => {
+        calls.push(name);
+        return Promise.resolve();
+      },
+      undo: () => {
+        calls.push(`${name} undone`);
+      },
     });
-    const stopLive = result.current.registerSignOutCleanup(() => {
-      calls.push("live");
-      return Promise.resolve();
-    });
+    result.current.registerSignOutCleanup(cleanup("push"));
+    const stopLive = result.current.registerSignOutCleanup(cleanup("live"));
     expect(await result.current.revokeDevices()).toBe(true);
+    result.current.restoreDevices();
     stopLive();
-    result.current.registerSignOutCleanup(() =>
-      Promise.reject(new Error("Push proxy unreachable")),
-    );
+    result.current.registerSignOutCleanup({
+      run: () => Promise.reject(new Error("Push proxy unreachable")),
+      undo: jest.fn(),
+    });
     expect(await result.current.revokeDevices()).toBe(false);
-    expect(calls).toEqual(["push", "live", "push"]);
+    expect(calls).toEqual([
+      "push",
+      "live",
+      "push undone",
+      "live undone",
+      "push",
+    ]);
     expect(handles.values.error).toBe("Push proxy unreachable");
   });
 
@@ -92,7 +103,7 @@ describe("useSessionResources", () => {
     const { result } = renderHook(() => useSessionResources(handles));
     const refresh = jest.fn();
     const cleanup = jest.fn(() => Promise.resolve());
-    result.current.registerSignOutCleanup(cleanup);
+    result.current.registerSignOutCleanup({ run: cleanup, undo: jest.fn() });
     const stop = result.current.registerForegroundRefresh(refresh);
     expect([...result.current.foregroundRefreshersRef.current]).toEqual([
       refresh,

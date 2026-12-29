@@ -58,26 +58,27 @@ def test_registrations_and_finished_runs_age_out_from_now(
 
 
 @pytest.mark.parametrize(
-    ("finished_at", "expiry"),
+    ("read_at", "expiry"),
     [
         (
-            datetime(2026, 5, 1, 10, 0, 0, tzinfo=UTC),
-            datetime(2026, 5, 1, 10, 30, 0, tzinfo=UTC),
+            None,
+            datetime(2026, 5, 1, 10, 30, tzinfo=UTC),
         ),
         (
-            datetime(2026, 5, 1, 10, 0, 0, 1, tzinfo=UTC),
-            datetime(2026, 5, 1, 10, 30, 1, tzinfo=UTC),
+            datetime(2026, 5, 1, 10, 5, tzinfo=UTC),
+            datetime(2026, 5, 1, 10, 8, tzinfo=UTC),
         ),
         (
-            datetime(2026, 5, 1, 10, 0, 59, 999_999, tzinfo=UTC),
-            datetime(2026, 5, 1, 10, 31, 0, tzinfo=UTC),
+            datetime(2026, 5, 1, 10, 29, tzinfo=UTC),
+            datetime(2026, 5, 1, 10, 30, tzinfo=UTC),
         ),
     ],
 )
-def test_finished_runs_leave_the_activity_on_the_next_full_second(
-    finished_at: datetime, expiry: datetime
+def test_finished_runs_leave_the_activity_sooner_once_read(
+    read_at: datetime | None, expiry: datetime
 ) -> None:
-    assert policy.activity_expiry(finished_at) == expiry
+    finished_at = datetime(2026, 5, 1, 10, 0, tzinfo=UTC)
+    assert policy.activity_expiry(finished_at, read_at) == expiry
 
 
 def test_registrations_are_bound_to_the_current_password() -> None:
@@ -134,15 +135,16 @@ def test_enqueue_requires_active_owner_membership_and_recent_registration(
     _, user, _, _, message = setup
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
-    MobileDevice.objects.filter(id=device.id).update(encrypted_activity_handle="handle")
+    MobileDevice.objects.filter(id=device.id).update(activity_due_at=None)
     change_recipient(user, device, state, now)
     message.completed_at = now
     message.save(update_fields=["completed_at"])
 
     NotificationOutbox().record_finished(message.id)
 
-    kinds = set(PushDelivery.objects.values_list("kind", flat=True))
-    assert kinds == ({"alert", "activity"} if eligible else set())
+    device.refresh_from_db()
+    assert PushDelivery.objects.exists() == eligible
+    assert (device.activity_due_at == now) == eligible
 
 
 @pytest.mark.parametrize(("state", "eligible"), RECIPIENT_STATES)
@@ -162,7 +164,7 @@ def test_delivery_rechecks_recipient_after_enqueue(
     transport = AsyncMock()
     transport.send.return_value = DeliveryResult("sent")
     NotificationOutbox().record_finished(message.id)
-    job = PushDelivery.objects.get(kind="alert")
+    job = PushDelivery.objects.get()
     change_recipient(user, device, state, now)
 
     result = asyncio.run(NotificationDelivery(transport).deliver(job))
@@ -175,10 +177,10 @@ def test_delivery_rechecks_recipient_after_enqueue(
     assert transport.send.call_count == int(eligible)
 
 
-def test_activity_without_owner_does_not_enqueue_notifications(
+def test_activity_without_recipient_does_not_enqueue_notifications(
     setup: Any, device: MobileDevice, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An activity with no observed owner cannot select another member's devices."""
+    """An activity without a recipient cannot select another member's devices."""
     message = setup[4]
     message.completed_at = timezone.now()
     message.save(update_fields=["completed_at"])
@@ -189,7 +191,7 @@ def test_activity_without_owner_does_not_enqueue_notifications(
     monkeypatch.setattr(
         outbox.activity,
         "message_source",
-        lambda _: (replace(conversation, workspace_owner_id=None), assistant),
+        lambda _: (replace(conversation, recipient_id=None), assistant),
     )
 
     outbox.record_finished(message.id)
@@ -197,46 +199,30 @@ def test_activity_without_owner_does_not_enqueue_notifications(
     assert not PushDelivery.objects.exists()
 
 
-def test_worker_preserves_heartbeat_selection_and_retention_boundaries(
+def test_worker_repair_keeps_the_retention_boundaries(
     setup: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Repair expires old rows; heartbeat uses only recent iOS activity tokens."""
+    """Repair prunes registrations and outbox rows just past their retention."""
     org, user, *_ = setup
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
     monkeypatch.setattr(
         "apps.notifications.services.worker.time.monotonic", lambda: 1000.0
     )
-    monkeypatch.setattr("apps.notifications.services.outbox.time.time", lambda: 1200.0)
-    devices = {}
-    for name, fields in {
-        "fresh": {},
-        "boundary": {"last_seen_at": now - policy.REGISTRATION_MAX_AGE},
-        "stale": {
-            "last_seen_at": now
-            - policy.REGISTRATION_MAX_AGE
-            - timedelta(microseconds=1),
-        },
-        "android": {"platform": "android"},
-        "disabled": {"live_activities_enabled": False},
-        "no_handle": {"encrypted_activity_handle": ""},
-    }.items():
-        devices[name] = MobileDevice.objects.create(
-            organization=org,
-            user=user,
-            **{
-                "platform": "ios",
-                "live_activities_enabled": True,
-                "encrypted_activity_handle": "handle",
-                "last_seen_at": now,
-                **fields,
-            },
+    devices = {
+        name: MobileDevice.objects.create(
+            organization=org, user=user, platform="ios", last_seen_at=last_seen_at
         )
+        for name, last_seen_at in {
+            "boundary": now - policy.REGISTRATION_MAX_AGE,
+            "stale": now - policy.REGISTRATION_MAX_AGE - timedelta(microseconds=1),
+        }.items()
+    }
     retained = PushDelivery.objects.create(
-        device=devices["fresh"], event_key="retained", kind="activity", payload={}
+        device=devices["boundary"], event_key="retained", payload={}
     )
     expired = PushDelivery.objects.create(
-        device=devices["fresh"], event_key="expired", kind="activity", payload={}
+        device=devices["boundary"], event_key="expired", payload={}
     )
     PushDelivery.objects.filter(id=retained.id).update(
         created_at=now - policy.OUTBOX_RETENTION
@@ -245,21 +231,12 @@ def test_worker_preserves_heartbeat_selection_and_retention_boundaries(
         created_at=now - policy.OUTBOX_RETENTION - timedelta(microseconds=1)
     )
     delivery = AsyncMock()
-    delivery.process_one.side_effect = asyncio.CancelledError
+    delivery.next_attempt.side_effect = asyncio.CancelledError
 
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(NotificationWorker._run(NotificationOutbox(), delivery))
+        asyncio.run(NotificationWorker._run(NotificationOutbox(), [delivery]))
 
     assert not MobileDevice.objects.filter(id=devices["stale"].id).exists()
     assert MobileDevice.objects.filter(id=devices["boundary"].id).exists()
     assert not PushDelivery.objects.filter(id=expired.id).exists()
     assert PushDelivery.objects.filter(id=retained.id).exists()
-    heartbeats = list(PushDelivery.objects.filter(event_key="heartbeat:4"))
-    assert {job.device_id for job in heartbeats} == {
-        devices["fresh"].id,
-        devices["boundary"].id,
-    }
-    assert all(
-        job.kind == "activity" and job.payload == {"organization_id": str(org.id)}
-        for job in heartbeats
-    )

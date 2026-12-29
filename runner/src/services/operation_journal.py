@@ -7,8 +7,6 @@ import contextlib
 import fcntl
 import hashlib
 import json
-import os
-import sqlite3
 import threading
 import uuid
 from collections.abc import Awaitable, Callable
@@ -18,6 +16,8 @@ from typing import Concatenate, ParamSpec, Protocol, TypeAlias, TypeVar
 
 from src.runtime.diagnostics import CODES, INTERRUPTED, failure_code
 from src.runtime.json_values import JsonObject
+
+from .state_database import open_state_file, raise_version
 
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
@@ -45,6 +45,10 @@ SECRET_FIELDS = frozenset(
 )
 
 
+#: Additions to the file so far (see ``state_database``).
+_VERSION = 1
+
+
 def serialized(
     method: Callable[Concatenate[Journal, _P], _T],
 ) -> Callable[Concatenate[Journal, _P], _T]:
@@ -61,15 +65,12 @@ def serialized(
 async def _wait_shielded(work: asyncio.Task[_T]) -> bool:
     """Wait for *work* without cancelling it; return whether we were cancelled.
 
-    The worker's own failure ends the wait as well: the caller reads it from
-    the finished task.
+    The caller reads the outcome of the work, a failure too, from its task.
     """
     try:
-        await asyncio.shield(work)
+        await asyncio.wait({work})
     except asyncio.CancelledError:
         return True
-    except BaseException:  # noqa: BLE001 -- drain worker before unlock
-        return False
     return False
 
 
@@ -95,11 +96,8 @@ class Journal:
         with contextlib.ExitStack() as opened:
             self._lock_file = opened.enter_context((path / "operations.lock").open("a"))
             fcntl.flock(self._lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            self.db = sqlite3.connect(
-                path / "operations.sqlite3", check_same_thread=False
-            )
+            self.db = open_state_file(path / "operations.sqlite3")
             opened.callback(self.db.close)
-            os.chmod(path / "operations.sqlite3", 0o600)
             self.instance_id = str(uuid.uuid4())
             self._create_schema()
             if not defer_recovery:
@@ -107,9 +105,7 @@ class Journal:
             opened.pop_all()
 
     def _create_schema(self) -> None:
-        """Enable WAL with full sync and create the tables once."""
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA synchronous=FULL")
+        """Create the tables once."""
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS operations "
             "(id TEXT PRIMARY KEY, fingerprint TEXT, identity TEXT, "
@@ -123,6 +119,7 @@ class Journal:
             "CREATE INDEX IF NOT EXISTS operations_pending "
             "ON operations(ack) WHERE result IS NOT NULL"
         )
+        raise_version(self.db, _VERSION)
 
     async def call(
         self, method: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs
@@ -297,6 +294,14 @@ class Journal:
         return True
 
     @serialized
+    def withdraw(self, op_id: str) -> None:
+        """Forget an operation without a result: its next delivery is executed."""
+        with self.db:
+            self.db.execute(
+                "DELETE FROM operations WHERE id=? AND result IS NULL", (op_id,)
+            )
+
+    @serialized
     def finish(self, op_id: str, event: str, data: JsonObject) -> None:
         """Persist terminal evidence before emitting, with sanitized errors.
 
@@ -338,7 +343,8 @@ class Journal:
         """Persist only runtime identity and scrub/readiness evidence, never secrets."""
         with self.db:
             self.db.execute(
-                "INSERT OR REPLACE INTO checkpoints VALUES(?,?,?)",
+                "INSERT OR REPLACE INTO checkpoints"
+                "(workspace_id,incarnation,proof) VALUES(?,?,?)",
                 (
                     workspace_id,
                     json.dumps(incarnation, sort_keys=True),
@@ -358,6 +364,14 @@ class Journal:
             and json.loads(row[0]).get("state") in {"exited", "stopped"}
         ):
             self.invalidate_checkpoint(workspace_id)
+
+    @serialized
+    def has_checkpoint(self, workspace_id: str) -> bool:
+        """Whether any evidence is kept for the workspace, whatever it proves."""
+        row = self.db.execute(
+            "SELECT 1 FROM checkpoints WHERE workspace_id=?", (workspace_id,)
+        ).fetchone()
+        return row is not None
 
     @serialized
     def proof(self, workspace_id: str, incarnation: JsonObject) -> JsonObject | None:

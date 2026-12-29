@@ -5,11 +5,12 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from django.db.models import F, OuterRef, Q, Subquery
+from django.db.models import F, OuterRef, Q, QuerySet, Subquery
 
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.permissions.models import PermissionRequest
+from apps.harness.todos.models import Todo
 
 # Match the activity service's immutable DTOs, excluding answer/runtime payloads.
 _SESSION_FIELDS = (
@@ -18,10 +19,42 @@ _SESSION_FIELDS = (
     "workspace_id",
     "title",
     "status",
+    "last_read_at",
     "workspace__name",
     "workspace__created_by_id",
+    "workspace__sharing",
+    "created_by_id",
 )
-_ASSISTANT_FIELDS = ("id", "completed_at", "finish", "error")
+_ASSISTANT_FIELDS = ("id", "created_at", "completed_at", "finish", "error")
+
+
+def _latest_assistant() -> QuerySet[HarnessMessage]:
+    """Assistant turns of the outer session, the latest first."""
+    return HarnessMessage.objects.filter(
+        session_id=OuterRef("pk"), role="assistant"
+    ).order_by("-position")
+
+
+def _roots(org_id: uuid.UUID, user_id: int) -> QuerySet[HarnessSession]:
+    """Roots the user started or whose workspace they own.
+
+    Each is annotated with its latest assistant turn's start and completion.
+    """
+    latest = _latest_assistant()
+    return (
+        HarnessSession.objects.select_related("workspace")
+        .only(*_SESSION_FIELDS)
+        .filter(
+            Q(created_by_id=user_id) | Q(workspace__created_by_id=user_id),
+            organization_id=org_id,
+            workspace__organization_id=org_id,
+            parent__isnull=True,
+        )
+        .annotate(
+            latest_assistant_created_at=Subquery(latest.values("created_at")[:1]),
+            latest_assistant_completed_at=Subquery(latest.values("completed_at")[:1]),
+        )
+    )
 
 
 class ConversationActivityRepository:
@@ -36,7 +69,7 @@ class ConversationActivityRepository:
             .filter(
                 id=session_id,
                 parent__isnull=True,
-                workspace__runner__organization_id=F("organization_id"),
+                workspace__organization_id=F("organization_id"),
             )
             .first()
         )
@@ -65,9 +98,7 @@ class ConversationActivityRepository:
                 id=message_id,
                 role="assistant",
                 session__parent__isnull=True,
-                session__workspace__runner__organization_id=F(
-                    "session__organization_id"
-                ),
+                session__workspace__organization_id=F("session__organization_id"),
             )
             .first()
         )
@@ -85,60 +116,52 @@ class ConversationActivityRepository:
 
     @staticmethod
     def busy_roots(org_id: uuid.UUID, user_id: int) -> list[HarnessSession]:
-        """Load owned busy roots with their latest assistant completion time."""
-        latest = (
-            HarnessMessage.objects.filter(session_id=OuterRef("pk"), role="assistant")
-            .order_by("-position")
-            .values("completed_at")[:1]
-        )
+        """Load busy roots the user started or whose workspace they own.
+
+        Each comes with its latest assistant turn's start and completion; the
+        service keeps those the user hears about.
+        """
         return list(
-            HarnessSession.objects.select_related("workspace")
-            .only(*_SESSION_FIELDS)
-            .filter(
-                organization_id=org_id,
-                workspace__runner__organization_id=org_id,
-                workspace__created_by_id=user_id,
-                parent__isnull=True,
-                status="busy",
-            )
-            .annotate(latest_assistant_completed_at=Subquery(latest))
-            .order_by("-updated_at")
+            _roots(org_id, user_id).filter(status="busy").order_by("-updated_at")
         )
 
     @staticmethod
-    def finished_unread_roots(
-        org_id: uuid.UUID, user_id: int, since: datetime
-    ) -> list[HarnessSession]:
-        """Load owned roots whose latest assistant turn completed after *since*.
-
-        Roots read after that turn completed are left out. Each root is
-        annotated with the turn's completion time, finish reason and error,
-        most recent first.
-        """
-        latest = HarnessMessage.objects.filter(
-            session_id=OuterRef("pk"), role="assistant"
-        ).order_by("-position")
+    def todo_states(
+        session_ids: list[uuid.UUID],
+    ) -> list[tuple[uuid.UUID, str, datetime]]:
+        """Load the status and age of every to-do of the given sessions."""
         return list(
-            HarnessSession.objects.select_related("workspace")
-            .only(*_SESSION_FIELDS)
-            .filter(
-                organization_id=org_id,
-                workspace__runner__organization_id=org_id,
-                workspace__created_by_id=user_id,
-                parent__isnull=True,
-            )
+            Todo.objects.filter(session_id__in=session_ids)
+            .order_by()
+            .values_list("session_id", "status", "created_at")
+        )
+
+    @staticmethod
+    def finished_roots(
+        org_id: uuid.UUID, user_id: int, since: datetime, *, read_since: datetime | None
+    ) -> list[HarnessSession]:
+        """Load roots whose latest assistant turn completed after *since*.
+
+        Like :meth:`busy_roots`, the roots the user started or whose
+        workspace they own. Roots read after that turn completed are left
+        out, except those read after *read_since*. Each root is annotated
+        with the turn's start, completion time, finish reason and error, most
+        recent first.
+        """
+        unread = Q(last_read_at__isnull=True) | Q(
+            last_read_at__lt=F("latest_assistant_completed_at")
+        )
+        if read_since is not None:
+            unread |= Q(last_read_at__gt=read_since)
+        latest = _latest_assistant()
+        return list(
+            _roots(org_id, user_id)
             .annotate(
-                latest_assistant_completed_at=Subquery(
-                    latest.values("completed_at")[:1]
-                ),
                 latest_assistant_finish=Subquery(latest.values("finish")[:1]),
                 latest_assistant_error=Subquery(latest.values("error")[:1]),
             )
             .filter(latest_assistant_completed_at__gt=since)
-            .filter(
-                Q(last_read_at__isnull=True)
-                | Q(last_read_at__lt=F("latest_assistant_completed_at"))
-            )
+            .filter(unread)
             .order_by("-latest_assistant_completed_at", "-id")
         )
 

@@ -73,6 +73,7 @@
             "properties": {
               "type": {
                 "enum": [
+                  "activity_start",
                   "activity_update",
                   "activity_end"
                 ]
@@ -98,6 +99,7 @@
             "properties": {
               "type": {
                 "enum": [
+                  "activity_start",
                   "activity_update"
                 ]
               }
@@ -194,6 +196,7 @@
         "type": {
           "enum": [
             "alert",
+            "activity_start",
             "activity_update",
             "activity_end"
           ],
@@ -237,6 +240,7 @@
     "HANDLE_MAX_LENGTH": 6014,
     "PAYLOAD_BUDGET": {
       "activity_end": 3937,
+      "activity_start": 3829,
       "activity_update": 3962,
       "alert": 3982
     },

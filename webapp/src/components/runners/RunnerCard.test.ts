@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import type { Runner } from '@opencuria/client/types/runners'
 import { buildRunner, buildRunnerSystemMetrics } from '@opencuria/client/types/runners.fixtures'
@@ -46,7 +46,10 @@ beforeEach(() => {
   ])
 })
 
+// A mounted card keeps listening to the page's visibility.
+enableAutoUnmount(afterEach)
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -72,6 +75,19 @@ describe('RunnerCard', () => {
     expect(getRunnerMetricsLatest).toHaveBeenCalledTimes(2)
   })
 
+  it('reads no metrics while the page is hidden', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    mountCard()
+    await flushPromises()
+    visibility.mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(300_000)
+    expect(getRunnerMetricsLatest).toHaveBeenCalledTimes(1)
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(getRunnerMetricsLatest).toHaveBeenCalledTimes(2)
+  })
+
   it('reads no metrics from an offline runner and says when it was last seen', async () => {
     const wrapper = mountCard({ status: 'offline', disconnected_at: '2026-01-01T00:00:00Z' })
     await flushPromises()
@@ -79,6 +95,27 @@ describe('RunnerCard', () => {
     expect(wrapper.text()).toContain('Last seen')
     expect(wrapper.text()).not.toContain('CPU')
     expect(mountCard({ status: 'offline' }).text()).toContain('Never connected')
+  })
+
+  it('names the version for everyone and the update only for who manages the runner', () => {
+    const seen = mountCard({ version: '1.4' })
+    expect(seen.get('[data-testid="runner-version"]').text()).toContain('Version 1.4')
+    expect(seen.find('[data-testid="runner-update"]').exists()).toBe(false)
+    expect(mountCard().find('[data-testid="runner-version"]').exists()).toBe(false)
+    const managed = mountCard({
+      status: 'offline',
+      version: '1.4',
+      update: {
+        available: '1.5',
+        state: '',
+        target: null,
+        reason: null,
+        too_old: false,
+        can_update: true,
+        auto_update: false,
+      },
+    })
+    expect(managed.get('[data-testid="runner-update"]').text()).toContain('Update to 1.5')
   })
 
   it('keeps quiet while a runner has no metrics yet', async () => {
@@ -101,5 +138,29 @@ describe('RunnerCard', () => {
       .find((button) => button.text() === 'gpu-box')
       ?.trigger('click')
     expect(wrapper.emitted('select')).toHaveLength(1)
+  })
+
+  it('shows organization admins an instance runner read-only with its usage', async () => {
+    const auth = useAuthStore()
+    auth.organizations = [{ id: 'org', name: 'Org', slug: 'org', role: 'admin', created_at: '' }]
+    auth.activeOrganizationId = 'org'
+    const wrapper = mountCard({ name: 'shared-box', organization_id: null })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Instance')
+    expect(wrapper.text()).toContain('42.3%')
+    expect(wrapper.find('[data-testid="edit-resources"]').exists()).toBe(false)
+    expect(wrapper.findAll('button').some((button) => button.text() === 'shared-box')).toBe(false)
+
+    auth.user = {
+      id: 1,
+      email: 'root@example.test',
+      first_name: '',
+      last_name: '',
+      is_instance_admin: true,
+      has_password: true,
+    }
+    const managed = mountCard({ name: 'shared-box', organization_id: null })
+    expect(managed.find('[data-testid="edit-resources"]').exists()).toBe(true)
+    expect(managed.findAll('button').some((button) => button.text() === 'shared-box')).toBe(true)
   })
 })

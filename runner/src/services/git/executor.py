@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from src.models import WorkspaceInfo
 from src.runtime.base import RuntimeBackend
 from src.services.capture_fence import CaptureFence
-from src.services.workspace_helpers import KeyedLockMap
+from src.services.workspace_helpers import KeyedLockMap, KeyedSlots
 
 from .commands import discovery_find_args, git_exec_wrapper_argv
 from .parsing import discovery_repo_roots
@@ -97,12 +97,14 @@ class GitExecutor:
         self._get_runtime = get_runtime
         # Never evict locks: queued waiters must share the same lock object.
         self._git_lock_map: KeyedLockMap[tuple[uuid.UUID, str]] = KeyedLockMap()
-        # Share the budget across repos/workspaces served by this executor.
+        # Share each guest's budget across its repos and requests.
         # Leave SSH channel capacity for terminals and other file operations.
-        self._untracked_diff_slots = asyncio.Semaphore(UNTRACKED_DIFF_CONCURRENCY)
+        self._untracked_diff_slots: KeyedSlots[str] = KeyedSlots(
+            UNTRACKED_DIFF_CONCURRENCY
+        )
         # Listing is read-only across repositories, but concurrent list RPCs
         # must share a bounded SSH budget rather than multiplying fan-out.
-        self._git_list_slots = asyncio.Semaphore(GIT_LIST_CONCURRENCY)
+        self._git_list_slots: KeyedSlots[str] = KeyedSlots(GIT_LIST_CONCURRENCY)
 
     async def _git_lock(self, workspace_id: uuid.UUID, repo_root: str) -> asyncio.Lock:
         """Return the serialising lock for one workspace/repo pair.
@@ -335,7 +337,7 @@ class GitExecutor:
         Keeps every root/gitdir/common-dir containment check in its original
         order. Only independent candidates run in parallel.
         """
-        async with self._git_list_slots:
+        async with self._git_list_slots.of(guest.instance_id):
             try:
                 resolved = await self._git_realpath_contained(
                     guest, candidate, context="repo"
@@ -352,7 +354,7 @@ class GitExecutor:
 
     async def _git_discovery_candidates(self, guest: GitGuest) -> list[str]:
         """Find ``.git`` entries under ``/workspace`` and map them to roots."""
-        async with self._git_list_slots:
+        async with self._git_list_slots.of(guest.instance_id):
             exit_code, output = await self._git_exec(
                 guest,
                 discovery_find_args("/workspace"),
@@ -374,7 +376,7 @@ class GitExecutor:
         omitted fail-closed.
         """
         roots: list[str] = []
-        async with self._git_list_slots:
+        async with self._git_list_slots.of(guest.instance_id):
             try:
                 await self._git_verify_repo_root(guest, "/workspace")
                 roots.append("/workspace")

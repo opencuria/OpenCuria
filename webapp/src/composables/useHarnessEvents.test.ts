@@ -51,6 +51,11 @@ const harness = reactive({
 })
 vi.mock('@/stores/harness', () => ({ useHarnessStore: () => harness }))
 
+const previews = vi.hoisted(() => ({ show: vi.fn() }))
+vi.mock('@/stores/previews', () => ({ usePreviewsStore: () => previews }))
+const sidePanel = vi.hoisted(() => ({ open: vi.fn() }))
+vi.mock('@/stores/sidePanel', () => ({ useSidePanelStore: () => sidePanel }))
+
 /** Deliver a server event as the socket would. */
 function emit<E extends keyof ServerEvents>(event: E, data: ServerEvents[E]): void {
   const handler = socket.handlers.get(event)
@@ -97,7 +102,14 @@ describe('useHarnessEvents', () => {
 
   it('applies part deltas and reloads parts after a compaction', () => {
     connect()
-    emit('harness.part_updated', { ...TURN, delta: {}, step: 2, part_id: 'p', part_position: 1 })
+    emit('harness.part_updated', {
+      ...TURN,
+      delta: {},
+      step: 2,
+      part_id: 'p',
+      part_position: 1,
+      text_offset: 7,
+    })
     expect(harness.handlePartUpdated).toHaveBeenCalledWith(
       's1',
       {},
@@ -105,12 +117,29 @@ describe('useHarnessEvents', () => {
         step: 2,
         partId: 'p',
         partPosition: 1,
+        textOffset: 7,
         messageId: 'm',
       },
     )
     expect(harness.fetchParts).not.toHaveBeenCalled()
     emit('harness.part_updated', { ...TURN, delta: { compaction: true } })
     expect(harness.fetchParts).toHaveBeenCalledWith('s1')
+  })
+
+  it('opens the preview at the element a finished preview_show call names', () => {
+    connect()
+    const shown = { process: 'web', selector: '#save', text: '', note: 'Here', path: '/a' }
+    emit('harness.part_updated', {
+      ...TURN,
+      delta: { state: 'running', display: { preview_show: shown } },
+    })
+    expect(previews.show).not.toHaveBeenCalled()
+    emit('harness.part_updated', {
+      ...TURN,
+      delta: { state: 'completed', display: { preview_show: shown } },
+    })
+    expect(previews.show).toHaveBeenCalledWith('ws-1', shown)
+    expect(sidePanel.open).toHaveBeenCalledWith('preview')
   })
 
   it('loads a server-opened turn and refreshes parts and todos when a run ends', () => {
@@ -158,8 +187,23 @@ describe('useHarnessEvents', () => {
     expect(harness.fetchSessions).not.toHaveBeenCalled()
     emit('harness.subtask_started', { ...SUBTASK, child_session_id: 'child' })
     expect(harness.handleSubtaskStarted).toHaveBeenCalledTimes(2)
-    expect(harness.fetchSessions).toHaveBeenCalledWith('ws-1')
+    expect(harness.fetchSessions).toHaveBeenCalledWith('ws-1', true)
     expect(harness.fetchParts).toHaveBeenCalledWith('child')
+  })
+
+  it('loads the list once after a reconnect without an open chat', async () => {
+    connect()
+    // The user opens a chat, which loads itself, while the list is on its way.
+    harness.fetchSessions.mockImplementationOnce(() => {
+      harness.activeSessionId = 's1'
+      return Promise.resolve()
+    })
+    socket.reconnect[0]?.()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(harness.fetchSessions.mock.calls).toEqual([['ws-1', true]])
+    expect(harness.handleSessionStatus).not.toHaveBeenCalled()
+    expect(harness.fetchParts).not.toHaveBeenCalled()
   })
 
   it('reconciles the open chat after a reconnect and cleans up on disconnect', async () => {
@@ -169,7 +213,9 @@ describe('useHarnessEvents', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(harness.handleSessionStatus).toHaveBeenCalledWith('s1', 'busy')
-    expect(harness.fetchParts).toHaveBeenCalledWith('s1')
+    // Afresh: a load from before the interruption is not enough.
+    expect(harness.fetchSessions).toHaveBeenCalledWith('ws-1', true)
+    expect(harness.fetchParts).toHaveBeenCalledWith('s1', true, true)
     harness.handleSessionStatus.mockClear()
     harness.fetchSessions.mockImplementationOnce(() => {
       harness.activeSessionId = 's2'

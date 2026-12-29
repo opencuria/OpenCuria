@@ -12,11 +12,13 @@ from unittest.mock import AsyncMock, Mock, patch
 from typing_extensions import override
 
 from src.config import RunnerSettings
+from src.interfaces.websocket.updates import CAPABILITIES
 from src.models import DesktopSession, WorkspaceInfo
 from src.runtime.base import GuestCommand, RuntimeStatus, RuntimeWorkspaceInfo
 from src.service import WorkspaceService
 from src.services.sessions.desktop.lease_store import LeaseIntent
 from src.services.sessions.desktop.process import DESKTOP_STOP_COMMAND
+from src.versions import runner_version
 from tests.support.interface import FakeWorkspaceService, make_interface
 from tests.support.runtime import FakeRuntime
 
@@ -111,7 +113,7 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
             def expire_lease() -> None:
                 with sqlite3.connect(lease_path) as db:
                     db.execute(
-                        "UPDATE desktop_leases SET expires_at=0 "
+                        "UPDATE desktop_leases SET expires_at=expires_at-3600 "
                         "WHERE lease_id='expired-viewer-lease'"
                     )
 
@@ -200,6 +202,9 @@ class WebSocketDesktopTests(unittest.IsolatedAsyncioTestCase):
                 "status": "ready",
                 "inventory_epoch": interface._inventory_epoch,
                 "desktop_leases": {"epoch": interface._desktop_epoch},
+                "version": str(runner_version()),
+                "capabilities": list(CAPABILITIES),
+                "update": None,
             },
         )
         await interface.stop()

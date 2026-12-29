@@ -7,7 +7,6 @@
  */
 import {
   computed,
-  defineAsyncComponent,
   inject,
   onBeforeUnmount,
   onMounted,
@@ -23,19 +22,18 @@ import { useFileExplorerStore } from '@/stores/fileExplorer'
 import { useGitStore } from '@/stores/git'
 import { useSidePanelStore } from '@/stores/sidePanel'
 import { useEditorStore } from '@/stores/editor'
+import { useWorkspaceStore } from '@/stores/workspaces'
 import EditorTabs from '@/components/editor/EditorTabs.vue'
+import { lazyComponent } from '@/components/common/lazyComponent'
 import { sidebarChatTargetKey, useWorkspaceLayoutStore } from '@/stores/workspaceLayout'
 
-const WorkspaceEditor = defineAsyncComponent(
-  () => import('@/components/editor/WorkspaceEditor.vue'),
-)
-const WorkspaceSidePanel = defineAsyncComponent(
+const WorkspaceEditor = lazyComponent(() => import('@/components/editor/WorkspaceEditor.vue'))
+const WorkspaceSidePanel = lazyComponent(
   () => import('@/components/workspaces/WorkspaceSidePanel.vue'),
 )
 
 const props = defineProps<{
   workspaceId: string
-  canPrompt: boolean
 }>()
 
 const sidePanelStore = useSidePanelStore()
@@ -45,6 +43,13 @@ const desktopStore = useDesktopStore()
 const fileExplorerStore = useFileExplorerStore()
 const gitStore = useGitStore()
 const editorStore = useEditorStore()
+const workspaceStore = useWorkspaceStore()
+/**
+ * While only the runner is away the tools stay as they are: open shells and
+ * unsaved work outlast a restart of the runner.
+ */
+const running = computed(() => workspaceStore.workspaceRuns(props.workspaceId))
+const usable = computed(() => workspaceStore.canUseWorkspace(props.workspaceId))
 const workspaceEditor = ref<{
   save: () => Promise<void>
   reload: () => void
@@ -89,7 +94,7 @@ const stopGitActions = gitStore.$onAction(({ name, after }) => {
 })
 
 function refreshActiveFile(): void {
-  if (!props.canPrompt || !editorStore.isOpen || document.visibilityState !== 'visible') return
+  if (!usable.value || !editorStore.isOpen || document.visibilityState !== 'visible') return
   const tab = editorStore.activeTab
   if (tab && !tab.dirty && !tab.loading && !tab.saving && !tab.busy)
     void editorStore.reloadTab(tab.id)
@@ -97,15 +102,14 @@ function refreshActiveFile(): void {
 onMounted(() => {
   window.addEventListener('focus', refreshActiveFile)
 })
+watch(usable, refreshActiveFile)
 
-const showingEditor = computed(() => props.canPrompt && editorStore.isOpen)
+const showingEditor = computed(() => running.value && editorStore.isOpen)
 const showingSidebarChat = computed(() => showingEditor.value && sidebarChatOpen.value)
 const chatOnLeft = computed(() => layout.leftChatDocked && Boolean(leftChatTarget.value))
 const showingRightSidebarChat = computed(() => showingSidebarChat.value && !chatOnLeft.value)
-const hasWorkspace = computed(() => props.workspaceId.length > 0)
 const showSidePanel = computed(
-  () =>
-    props.canPrompt && hasWorkspace.value && (sidePanelStore.hasOpened || showingSidebarChat.value),
+  () => running.value && (sidePanelStore.hasOpened || showingSidebarChat.value),
 )
 const sidePanelVisible = computed(() => sidePanelStore.isOpen || showingRightSidebarChat.value)
 
@@ -138,16 +142,13 @@ function resetToolStores(options: { resetDesktop?: boolean } = {}): void {
   gitStore.reset()
 }
 
-watch(
-  () => props.canPrompt,
-  (ok) => {
-    if (!ok) {
-      desktopStore.close()
-      fileExplorerStore.reset()
-      gitStore.reset()
-    }
-  },
-)
+watch(running, (runs) => {
+  if (!runs) {
+    desktopStore.close()
+    fileExplorerStore.reset()
+    gitStore.reset()
+  }
+})
 
 watch(
   () => props.workspaceId,
@@ -225,11 +226,7 @@ onUnmounted(() => {
       </WorkspaceSidePanel>
     </div>
 
-    <DesktopSurface
-      v-if="canPrompt && hasWorkspace"
-      :key="workspaceId"
-      :workspace-id="workspaceId"
-    />
-    <WorkspaceDesktop v-if="canPrompt && hasWorkspace" :workspace-id="workspaceId" />
+    <DesktopSurface v-if="running" :key="workspaceId" :workspace-id="workspaceId" />
+    <WorkspaceDesktop v-if="running" :workspace-id="workspaceId" />
   </div>
 </template>

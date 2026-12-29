@@ -351,6 +351,10 @@ def test_malformed_http_servers_are_refused(fields, message):
             {"tool_policy": {"internal_tools": ["a"], "exposed_tools": ["a", "b"]}},
             "cannot be exposed",
         ),
+        (
+            {"tool_policy": {"hidden_tools": ["b"], "exposed_tools": ["a", "b"]}},
+            "Hidden tools cannot be exposed",
+        ),
         ({"tool_policy": {"exclusive_input": True}}, "Exclusive input requires"),
         (
             {"tool_policy": {"desktop_kind": "computeruse"}},

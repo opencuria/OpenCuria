@@ -8,10 +8,16 @@ import React, {
 } from "react";
 import Constants from "expo-constants";
 import { useSession } from "../state/session/SessionContext";
-import { NotificationController, type NotificationState } from "./controller";
+import { readWhenUnlocked } from "../platform/keychainLock";
+import {
+  NotificationController,
+  type NotificationState,
+  type PreferenceStorage,
+} from "./controller";
 import { nativeNotifications } from "./native";
 import { liveActivities } from "./liveActivity";
 import { createPushProxy } from "./pushProxy";
+import type { SentRun } from "./sentRun";
 import { NotificationStorage } from "./storage";
 
 /** Fixed at build time in app.config.ts; must match the server's PUSH_PROXY_URL. */
@@ -26,7 +32,8 @@ const empty: NotificationState = {
   busy: false,
   notifications: false,
   liveActivities: false,
-  permissionGranted: false,
+  liveActivityStarts: false,
+  permission: "denied",
   capabilities: null,
   availability: null,
   error: null,
@@ -36,6 +43,18 @@ const Context = createContext<{
   controller: NotificationController | null;
   state: NotificationState;
 }>({ controller: null, state: empty });
+
+/**
+ * Waits for the phone to be unlocked: iOS starts the app in the background on
+ * a locked phone when the server starts a Live Activity.
+ */
+function unlockedStorage(scope: string): PreferenceStorage {
+  const storage = new NotificationStorage(scope);
+  return {
+    load: (signal) => readWhenUnlocked(() => storage.load(), signal),
+    save: (preferences) => storage.save(preferences),
+  };
+}
 
 /**
  * The notification controller of the signed-in account and organization, or
@@ -52,7 +71,7 @@ function useNotificationController(): NotificationController | null {
     return new NotificationController({
       client,
       organizationId,
-      storage: new NotificationStorage(
+      storage: unlockedStorage(
         `${serverUrl}:${String(userId)}:${organizationId}`,
       ),
       native: nativeNotifications,
@@ -60,6 +79,14 @@ function useNotificationController(): NotificationController | null {
       pushProxy,
     });
   }, [client, userId, organizationId, serverUrl, offline]);
+}
+
+/** The mounted controller, for React roots without a `NotificationProvider`. */
+let mounted: NotificationController | null = null;
+
+/** Shows a run at once whose message is on its way (`controller.runSent`). */
+export function runSent(run: SentRun, request: Promise<unknown>): void {
+  mounted?.runSent(run, request);
 }
 
 /**
@@ -78,9 +105,16 @@ function useControllerLifecycle(controller: NotificationController | null) {
     const unregisterResource = registerResource(() => {
       controller.dispose();
     });
-    const unregisterCleanup = registerSignOutCleanup(() => controller.revoke());
+    const unregisterCleanup = registerSignOutCleanup({
+      run: () => controller.revoke(),
+      undo: () => {
+        controller.restore();
+      },
+    });
     void controller.start();
+    mounted = controller;
     return () => {
+      if (mounted === controller) mounted = null;
       unregisterCleanup();
       unregisterResource();
       mounts.set(controller, (mounts.get(controller) ?? 1) - 1);

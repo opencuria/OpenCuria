@@ -1,10 +1,11 @@
+import { AppState, type AppStateStatus } from "react-native";
 import { act, renderHook, waitFor } from "@testing-library/react-native";
 import { createClient } from "@opencuria/client/client";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 import type { NotificationTarget } from "../notifications/target";
 import {
   buildConversation,
-  buildRecentModel,
+  buildRecentEntry,
 } from "../workspaceChat/workspaceChat.fixtures";
 import {
   newChatWorkspace,
@@ -24,6 +25,7 @@ jest.mock("../notifications/native", () => ({
 const mockReleased: string[] = [];
 jest.mock("../tools/terminal/terminalSession", () => ({
   releaseTerminalSessions: () => mockReleased.push("terminal"),
+  leaveTerminalSessions: () => mockReleased.push("terminal kept"),
 }));
 jest.mock("../tools/git/gitController", () => ({
   releaseGitControllers: () => mockReleased.push("git"),
@@ -94,7 +96,7 @@ beforeEach(() => {
 });
 
 describe("useClientResources", () => {
-  it("releases terminals and Git state with the session or the client", () => {
+  it("closes terminals with the session and leaves them to screens that return", () => {
     const { client } = restClient(() => [200, {}]);
     const disposers = new Set<() => void>();
     const register = jest.fn((dispose: () => void) => {
@@ -111,7 +113,7 @@ describe("useClientResources", () => {
     expect(mockReleased).toEqual(["terminal", "git"]);
     hook.rerender({ client: null });
     expect(disposers.size).toBe(0);
-    expect(mockReleased).toEqual(["terminal", "git", "terminal", "git"]);
+    expect(mockReleased).toEqual(["terminal", "git", "terminal kept", "git"]);
     hook.rerender({ client: null });
     expect(register).toHaveBeenCalledTimes(1);
   });
@@ -128,6 +130,29 @@ describe("useViewedNotification", () => {
     hook.rerender({ id: "s2" });
     hook.unmount();
     expect(mockViewed).toEqual(["s1", null, "s2", null]);
+  });
+
+  it("takes away what arrived while the app was in the background", () => {
+    const listeners: ((state: AppStateStatus) => void)[] = [];
+    const remove = jest.fn();
+    jest
+      .spyOn(AppState, "addEventListener")
+      .mockImplementation((_event, listener) => {
+        listeners.push(listener);
+        return { remove };
+      });
+    mockViewed.length = 0;
+    const hook = renderHook(() => {
+      useViewedNotification("s1");
+    });
+    for (const listener of listeners) {
+      listener("background");
+      listener("active");
+    }
+    expect(mockViewed).toEqual(["s1", "s1"]);
+    hook.unmount();
+    expect(remove).toHaveBeenCalledTimes(1);
+    jest.restoreAllMocks();
   });
 });
 
@@ -227,19 +252,23 @@ describe("useNotificationNavigation", () => {
     expect(chat.requestNavigation).not.toHaveBeenCalled();
   });
 
-  it("asks to retry when the server cannot be reached", async () => {
+  it("asks to retry when the server stays away", async () => {
+    jest.useFakeTimers();
     mockNotifications.target = target;
     const { client } = restClient(answers([], 503));
     const chat = navigationHost(client);
     renderHook(() => {
       useNotificationNavigation(chat, 0);
     });
-    await waitFor(() => {
-      expect(chat.setError).toHaveBeenCalledWith(
-        "Could not open this conversation. Check your connection and retry.",
-      );
-    });
+    // A server that restarts is asked again for a while.
+    await act(() => jest.advanceTimersByTimeAsync(10_000));
+    expect(chat.setError).not.toHaveBeenCalled();
+    await act(() => jest.advanceTimersByTimeAsync(60_000));
+    expect(chat.setError).toHaveBeenCalledWith(
+      "Could not open this conversation. Check your connection and retry.",
+    );
     expect(mockNotifications.consumeTarget).not.toHaveBeenCalled();
+    jest.useRealTimers();
   });
 
   it("waits for the notification's organization, a loaded screen and a connection", () => {
@@ -279,11 +308,12 @@ describe("useMainActions", () => {
   const running = buildWorkspace({ id: "w1", status: "running" });
   const stopped = buildWorkspace({ id: "w2", status: "stopped" });
   const removed = buildWorkspace({ id: "w3", status: "deleted" });
+  const previewed = buildWorkspace({ id: "w4", access: "previews" });
 
   function actionsHost(overrides: Partial<Host> = {}): Host {
     return {
       client: null,
-      workspaces: [running, stopped, removed],
+      workspaces: [running, stopped, removed, previewed],
       offline: false,
       conversations: [],
       openConversation: jest.fn(),
@@ -316,7 +346,7 @@ describe("useMainActions", () => {
     expect(offline.openConversation).toHaveBeenCalledWith(unknown);
   });
 
-  it("opens a scheduled run's chat unless its workspace is gone", () => {
+  it("opens a scheduled run's chat unless its workspace is gone or unshared", () => {
     const chat = actionsHost();
     const { openRunChat } = actions(chat);
     openRunChat("w2", "s9");
@@ -327,8 +357,10 @@ describe("useMainActions", () => {
     expect(chat.setError).toHaveBeenCalledWith(null);
     openRunChat("w3", "s9");
     openRunChat("missing", "s9");
+    openRunChat("w4", "s9");
     expect(chat.requestNavigation).toHaveBeenCalledTimes(1);
     expect(mockToasts).toEqual([
+      expect.objectContaining({ title: "Chat unavailable", tone: "error" }),
       expect.objectContaining({ title: "Chat unavailable", tone: "error" }),
       expect.objectContaining({ title: "Chat unavailable", tone: "error" }),
     ]);
@@ -382,7 +414,7 @@ describe("useAgentCatalog", () => {
       models: [],
       engineModels: {},
       agentConfigs: [],
-      recentModels: [buildRecentModel("gpt-5"), buildRecentModel("opus")],
+      recentModels: [buildRecentEntry("gpt-5"), buildRecentEntry("opus")],
       catalogError: "Offline",
     };
     expect(renderHook(() => useAgentCatalog(catalog)).result.current).toEqual({
@@ -461,6 +493,12 @@ describe("toolsAvailable", () => {
       },
       {
         workspace: { ...ready, status: "stopped" as const },
+        offline: false,
+        isTransitioning: false,
+      },
+      // Shared for its web previews only.
+      {
+        workspace: { ...ready, access: "previews" as const },
         offline: false,
         isTransitioning: false,
       },

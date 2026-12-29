@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from typing import Literal
 
 import structlog
 
@@ -74,16 +73,6 @@ class RpcRegistryService:
         """Compose this service without inheriting sibling behavior or state."""
         self.process_pending: dict[str, PendingProcessRequest] = {}
         self.git_pending: dict[str, PendingGitRequest] = {}
-
-    def owns_request(self, kind: Literal["git", "process"], request_id: str) -> bool:
-        """Return whether this registry has a live waiter for a reply."""
-        if kind == "git":
-            pending = self.git_pending.get(request_id)
-            return pending is not None and not pending.future.done()
-        if kind == "process":
-            pending = self.process_pending.get(request_id)
-            return pending is not None and not pending.future.done()
-        return False
 
     def resolve_process_future(self, request_id: str, payload: JsonObject) -> bool:
         """Resolve the pending process RPC future for *request_id* (sync).

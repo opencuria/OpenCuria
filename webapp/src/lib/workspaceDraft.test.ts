@@ -19,7 +19,6 @@ const fields = {
   name: 'Build workspace',
   credentialIds: ['cred-1'],
   pluginIds: ['plugin-1'],
-  repos: ['https://example.com/repo'],
   imageValue: 'definition:image-1',
 }
 
@@ -71,6 +70,36 @@ describe('workspace draft persistence', () => {
     writeStored(draftKey(malformedId), '{')
     expect(readWorkspaceDraft(malformedId, identity).status).toBe('invalid')
     expect(readWorkspaceDraft('missing', identity).status).toBe('missing')
+  })
+
+  it('discards a draft that still lists repositories to clone', () => {
+    // Saved before workspaces stopped cloning repositories; it is not restored.
+    const saved = saveWorkspaceDraft(fields, identity, '/')
+    const key = draftKey(saved.id)
+    const item = JSON.parse(present(readStored(key)))
+    item.fields.repos = ['https://github.com/acme/api']
+    writeStored(key, JSON.stringify(item))
+
+    expect(readWorkspaceDraft(saved.id, identity).status).toBe('invalid')
+    expect(readStored(key)).toBeNull()
+  })
+
+  it('keeps nothing behind when the browser storage refuses or fails', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    expect(saveWorkspaceDraft(fields, identity, '/')).toEqual({
+      id: '',
+      error: expect.stringContaining('could not be saved') as unknown,
+    })
+    vi.restoreAllMocks()
+    expect(getActiveWorkspaceDraftId()).toBeNull()
+
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('SecurityError')
+    })
+    expect(readWorkspaceDraft('draft-1', identity).status).toBe('storage-error')
+    expect(getActiveWorkspaceDraftId()).toBeNull()
   })
 
   it('refuses arbitrary routes, untyped fields, and anonymous identities', () => {

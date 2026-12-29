@@ -58,13 +58,21 @@ export interface RealtimeRequestPort {
   on(event: string, callback: (data: unknown) => void): () => void;
   /** After each connect, once workspace rooms are joined again. */
   onConnect(callback: () => void): () => void;
-  /** In-flight requests can no longer be answered: disconnect, suspend, context change or dispose. */
-  onInterrupt(callback: (error: Error) => void): () => void;
+  /** In-flight requests can no longer be answered: disconnect (`disconnected`), suspend, context change or dispose. */
+  onInterrupt(callback: (error: FileTransferError) => void): () => void;
 }
 
 /** Reconnect backoff of Socket.IO; recovery from refused handshakes uses it too. */
 const RECONNECT_DELAY_MS = 1_000;
 const RECONNECT_DELAY_MAX_MS = 10_000;
+/**
+ * Clients of a server that restarts come back within this time, not all in the
+ * same moment; the first pause lets the old connection close.
+ */
+const RESTART_PAUSE_MS = 200;
+const RESTART_SPREAD_MS = 1_300;
+/** How long the listeners of a reconnect wait for the workspace rooms at most. */
+const ROOMS_PATIENCE_MS = 5_000;
 
 type AnyCallback = (data: unknown) => void;
 
@@ -86,6 +94,11 @@ function reconnectDelay(attempt: number): number {
   return Math.min(RECONNECT_DELAY_MS * 2 ** attempt, RECONNECT_DELAY_MAX_MS);
 }
 
+/** When this client connects again after its server restarts. */
+function restartDelay(): number {
+  return RESTART_PAUSE_MS + Math.random() * RESTART_SPREAD_MS;
+}
+
 /**
  * Framework-neutral Socket.IO event client. Logical event listeners and
  * workspace room ownership survive transport reconnects; request/response
@@ -95,7 +108,8 @@ export class RealtimeClient {
   private socket: RealtimeSocket | null = null;
   private active = true;
   private disposed = false;
-  private everConnected = false;
+  /** Events may be missing at the next connect: there was one, or it failed. */
+  private behind = false;
   private detachContextListener: (() => void) | undefined;
   private listeners = new Map<string, Set<AnyCallback>>();
   private listenerBindings = new WeakMap<
@@ -110,10 +124,16 @@ export class RealtimeClient {
   private workspaceEpoch = 0;
   private reconnectListeners = new Set<() => void>();
   private connectHooks = new Set<() => void>();
-  private interruptHooks = new Set<(error: Error) => void>();
+  private interruptHooks = new Set<(error: FileTransferError) => void>();
+  /** The server announced that it closes this connection to restart. */
+  private serverRestarting = false;
   /** Consecutive refused handshakes; drives the recovery backoff. */
-  private authFailures = 0;
-  private authRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  private refusals = 0;
+  /** Whether the last refused handshake was followed by a new token. */
+  private hasNewToken = false;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Catches up without the workspace rooms when the server is slow to answer. */
+  private roomsTimer: ReturnType<typeof setTimeout> | undefined;
   private contextKey: string;
   constructor(private readonly options: RealtimeOptions) {
     this.contextKey = options.getContextKey();
@@ -154,7 +174,7 @@ export class RealtimeClient {
 
   disconnect(): void {
     if (this.disposed) return;
-    this.clearAuthRetry();
+    this.clearRetry();
     this.interrupt(
       new FileTransferError("Socket disconnected", "disconnected"),
     );
@@ -184,7 +204,7 @@ export class RealtimeClient {
     this.assertNotDisposed();
     this.active = active;
     if (!active) {
-      this.clearAuthRetry();
+      this.clearRetry();
       this.interrupt(new FileTransferError("Socket suspended", "disconnected"));
       this.socket?.disconnect();
     } else {
@@ -242,6 +262,10 @@ export class RealtimeClient {
     };
   }
 
+  /**
+   * Connected after a time without: whatever is shown may be out of date. The
+   * workspace rooms are joined by then, so what happens after a load is an event.
+   */
   onReconnect(callback: () => void): () => void {
     this.assertNotDisposed();
     this.reconnectListeners.add(callback);
@@ -304,35 +328,60 @@ export class RealtimeClient {
   private bindSocket(socket: RealtimeSocket): void {
     socket.on("connect", () => {
       if (socket !== this.socket || this.disposed) return;
-      const reconnect = this.everConnected;
-      this.everConnected = true;
-      this.authFailures = 0;
-      this.clearAuthRetry();
-      for (const workspaceId of this.workspaceOwners.keys())
-        this.emitRoom("frontend:subscribe_workspace", workspaceId);
+      const reconnect = this.behind;
+      this.behind = true;
+      this.serverRestarting = false;
+      this.refusals = 0;
+      this.hasNewToken = false;
+      this.clearRetry();
+      const rooms = this.joinRooms();
       for (const callback of [...this.connectHooks]) callback();
-      if (reconnect)
-        for (const callback of [...this.reconnectListeners]) callback();
+      if (reconnect) this.catchUpAfter(rooms);
     });
-    socket.on("disconnect", () => {
-      if (socket === this.socket)
-        this.interrupt(
-          new FileTransferError("Socket disconnected", "disconnected"),
-        );
+    // A changed share may grant a held workspace's events: ask again (the
+    // server checks the access; members who lost it were already removed).
+    socket.on("workspace:sharing_changed", (data: unknown) => {
+      if (socket !== this.socket || this.disposed) return;
+      const workspaceId = (data as { workspace_id?: unknown } | null)
+        ?.workspace_id;
+      if (
+        typeof workspaceId === "string" &&
+        this.workspaceOwners.has(workspaceId)
+      )
+        this.emitRoom("frontend:subscribe_workspace", workspaceId);
     });
-    socket.on("connect_error", (error: unknown) => {
-      const message = error instanceof Error ? error.message : "";
-      if (socket !== this.socket || !this.isAuthError(message)) return;
-      // Namespace authentication failures do not participate in Socket.IO's
-      // automatic transport retry loop; explicitly reconnect after refresh.
-      // Back off and retry while the refresh cannot get through (offline,
-      // server restart) instead of staying down until the app is reopened.
-      const attempt = this.authFailures++;
+    socket.on("server:restarting", () => {
+      if (socket === this.socket) this.serverRestarting = true;
+    });
+    socket.on("disconnect", (reason: unknown) => {
+      if (socket !== this.socket) return;
+      this.interrupt(
+        new FileTransferError("Socket disconnected", "disconnected"),
+      );
+      // Socket.IO never reconnects after the server closed the connection,
+      // as it does when it restarts or the login session ends (e.g. a password
+      // change). Reconnect with the current token: a renewed session gets
+      // through, an ended one is refused and its refresh signs the client out.
+      if (reason === "io server disconnect")
+        this.retryHandshake(socket, this.serverRestarting ? restartDelay() : 0);
+    });
+    socket.on("connect_error", () => {
+      if (socket !== this.socket) return;
+      this.behind = true;
+      // Socket.IO tries a lost transport again, a refused handshake never. Back
+      // off and try again for as long as the server refuses, whatever for,
+      // instead of staying down until the app is reopened.
+      if (socket.active) return;
+      const attempt = this.refusals++;
       void this.options
         .refreshAccessToken()
         .catch(() => false)
-        .then((refreshed) => {
-          this.retryHandshake(socket, refreshed ? 0 : reconnectDelay(attempt));
+        .then((renewed) => {
+          // An expired token is the usual reason. If the server refuses the new
+          // one, too, the reason is its own.
+          const soon = renewed && !this.hasNewToken;
+          this.hasNewToken = renewed;
+          this.retryHandshake(socket, soon ? 0 : reconnectDelay(attempt));
         });
     });
     for (const [event, callbacks] of this.listeners) {
@@ -376,9 +425,9 @@ export class RealtimeClient {
   }
 
   private retryHandshake(socket: RealtimeSocket, delay: number): void {
-    this.clearAuthRetry();
+    this.clearRetry();
     const retry = () => {
-      this.authRetryTimer = undefined;
+      this.retryTimer = undefined;
       if (socket !== this.socket || this.disposed || !this.active) return;
       if (socket.connected || socket.active) return;
       // Backing off without any token (signed out) has nothing to retry with.
@@ -386,30 +435,32 @@ export class RealtimeClient {
       socket.connect();
     };
     if (delay <= 0) retry();
-    else this.authRetryTimer = setTimeout(retry, delay);
+    else this.retryTimer = setTimeout(retry, delay);
   }
 
-  private clearAuthRetry(): void {
-    if (this.authRetryTimer === undefined) return;
-    clearTimeout(this.authRetryTimer);
-    this.authRetryTimer = undefined;
+  private clearRetry(): void {
+    if (this.retryTimer === undefined) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
   }
 
   /** Reconnect now if Socket.IO stopped retrying, as after a refused handshake. */
   private revive(): void {
     const socket = this.socket;
     if (!socket || !this.active || socket.connected || socket.active) return;
-    this.clearAuthRetry();
+    this.clearRetry();
     socket.connect();
   }
 
   private detachSocket(): void {
-    this.clearAuthRetry();
-    this.authFailures = 0;
+    this.clearRetry();
+    this.refusals = 0;
+    this.hasNewToken = false;
+    this.serverRestarting = false;
     if (!this.socket) return;
     this.socket.disconnect();
     this.socket = null;
-    this.everConnected = false;
+    this.behind = false;
   }
 
   private resetForContextChange(reconnect = true): void {
@@ -451,23 +502,46 @@ export class RealtimeClient {
     };
   }
 
+  /** Join the rooms of the held workspaces; ends once the server did it. */
+  private joinRooms(): Promise<unknown> {
+    const joining = [...this.workspaceOwners.keys()].map(
+      (workspaceId) =>
+        new Promise<void>((joined) => {
+          this.emitRoom("frontend:subscribe_workspace", workspaceId, joined);
+        }),
+    );
+    return Promise.all(joining);
+  }
+
+  /** Tell the listeners of a reconnect once its `rooms` are joined. */
+  private catchUpAfter(rooms: Promise<unknown>): void {
+    const socket = this.socket;
+    const catchUp = () => {
+      clearTimeout(this.roomsTimer);
+      if (socket !== this.socket || !this.isConnected) return;
+      for (const callback of [...this.reconnectListeners]) callback();
+    };
+    // A server that is slow, as while its database is away, does not hold them up.
+    // They hear of its rooms all the same: until then events were missing.
+    clearTimeout(this.roomsTimer);
+    this.roomsTimer = setTimeout(catchUp, ROOMS_PATIENCE_MS);
+    void rooms.then(catchUp);
+  }
+
   private emitRoom(
     event: "frontend:subscribe_workspace" | "frontend:unsubscribe_workspace",
     workspaceId: string,
+    answered?: () => void,
   ): void {
-    if (this.socket?.connected)
-      this.socket.emit(event, { workspace_id: workspaceId });
+    const payload = { workspace_id: workspaceId };
+    if (!this.socket?.connected) return;
+    if (answered) this.socket.emit(event, payload, answered);
+    else this.socket.emit(event, payload);
   }
 
-  private interrupt(error: Error): void {
+  private interrupt(error: FileTransferError): void {
+    clearTimeout(this.roomsTimer);
     for (const callback of [...this.interruptHooks]) callback(error);
-  }
-
-  private isAuthError(message: string): boolean {
-    const value = message.toLowerCase();
-    return ["auth", "401", "unauthorized", "forbidden", "expired token"].some(
-      (part) => value.includes(part),
-    );
   }
 
   private assertNotDisposed(): void {

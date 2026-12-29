@@ -1,7 +1,7 @@
 """
 Development settings for opencuria backend.
 
-SQLite, DEBUG=True, relaxed security.
+DEBUG=True, relaxed security.
 """
 
 from __future__ import annotations
@@ -11,7 +11,8 @@ import hashlib
 import os
 
 from .base import *  # noqa: F403 -- extends the base settings
-from .base import BASE_DIR, LOG_LEVEL
+from .base import LOG_LEVEL
+from .database_setup import postgresql_databases
 from .logging_setup import logging_settings
 
 DEBUG = True
@@ -36,19 +37,12 @@ PUSH_PROXY_URL = os.getenv("PUSH_PROXY_URL", "").strip()
 
 ALLOWED_HOSTS = ["*"]
 
-# SQLite for local development
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": os.getenv("SQLITE_PATH", str(BASE_DIR / "db.sqlite3")),
-        "OPTIONS": {
-            # Acquire the writer reservation before any atomic-block reads.
-            # A DEFERRED read-to-write upgrade can fail without honoring timeout.
-            "transaction_mode": "IMMEDIATE",
-            "timeout": 20,
-        },
-    }
-}
+# The Vite dev server of the web app; it proxies the API on the same origin.
+PUBLIC_URL = os.getenv("PUBLIC_URL", "http://127.0.0.1:5173").strip().rstrip("/")
+CSRF_TRUSTED_ORIGINS = [PUBLIC_URL, "http://localhost:5173", "http://127.0.0.1:5173"]
+
+# The database scripts/setup-dev.sh creates; DB_* name another one.
+DATABASES = postgresql_databases({"DB_PASSWORD": "opencuria", **os.environ})
 
 # CORS — allow all origins in development
 CORS_ALLOW_ALL_ORIGINS = True

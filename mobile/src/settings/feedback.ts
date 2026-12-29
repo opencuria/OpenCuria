@@ -1,6 +1,6 @@
 /** Feedback on settings actions: busy state, confirmations and failures. */
 import { useState } from "react";
-import { errorMessage } from "../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 import { showToast } from "../ui/toast";
 
 /** Tells that an action failed, with the server's reason when it gave one. */
@@ -56,4 +56,27 @@ export function usePageActions(reload: () => Promise<unknown>): PageActions {
       }
     });
   return { busy, track, run };
+}
+
+/**
+ * A switch that saves by itself: it shows the wanted value until the server
+ * answered, then what is stored.
+ */
+export function useSavedSwitch(save: (value: boolean) => Promise<unknown>) {
+  const [wanted, setWanted] = useState<boolean | null>(null);
+  const change = async (value: boolean) => {
+    setWanted(value);
+    try {
+      await save(value);
+    } catch (cause) {
+      showFailure("Setting not saved", cause);
+    } finally {
+      setWanted(null);
+    }
+  };
+  return (stored: boolean) => ({
+    value: wanted ?? stored,
+    disabled: wanted !== null,
+    onChange: (value: boolean) => void change(value),
+  });
 }

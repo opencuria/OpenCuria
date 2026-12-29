@@ -72,6 +72,8 @@ def test_entry_payload_is_secret_free_and_iso_dated() -> None:
         "id": "s1",
         "content": "hi",
         "created_at": "2026-01-02T03:04:05+00:00",
+        "skill_ids": [],
+        "client_message_ids": [],
     }
 
 
@@ -80,6 +82,30 @@ def test_submit_accepts_exactly_the_character_limit() -> None:
     assert len(channel.submit("x" * MAX_STEER_CHARS).content) == MAX_STEER_CHARS
     with pytest.raises(ValueError, match="exceeds"):
         channel.submit("x" * (MAX_STEER_CHARS + 1))
+
+
+async def test_a_run_takes_only_the_messages_of_its_user() -> None:
+    """Whoever may write into a shared chat must not act with another's rights."""
+    batches: list[list[str]] = []
+
+    async def deliver(entries: list[SteerEntry]) -> None:
+        batches.append([entry.content for entry in entries])
+
+    channel = SteeringChannel(deliver, user_id=7)
+    channel.submit("theirs", user_id=8)
+    channel.submit("unknown")
+    assert channel.due() == []
+    assert await channel.take() == []
+    waiting = asyncio.create_task(channel.next())
+    await asyncio.sleep(0)
+    channel.submit("mine", user_id=7)
+    entry = await asyncio.wait_for(waiting, timeout=1)
+    assert entry is not None
+    assert entry.content == "mine"
+    channel.submit("mine too", user_id=7)
+    assert [taken.content for taken in await channel.take()] == ["mine too"]
+    assert batches == [["mine"], ["mine too"]]
+    assert [entry.content for entry in channel.close()] == ["theirs", "unknown"]
 
 
 def test_pending_is_a_snapshot() -> None:
@@ -216,3 +242,16 @@ def test_close_ends_the_feed_and_returns_unconsumed_entries() -> None:
     assert channel.close() == [entry]
     assert channel.closed
     assert channel.pending() == []
+
+
+async def test_messages_another_worker_accepted_wait_here_as_they_were() -> None:
+    old, _ = recording_channel()
+    first, second = old.submit("first", user_id=7), old.submit("second")
+    channel, delivered = recording_channel()
+    channel.restore([first, second])
+    channel.submit("third")
+    assert channel.pending()[:2] == [first, second]
+    assert channel.withdraw(second.id) == second
+    taken = await channel.take()
+    assert [entry.content for entry in taken] == ["first", "third"]
+    assert delivered == [["first", "third"]]

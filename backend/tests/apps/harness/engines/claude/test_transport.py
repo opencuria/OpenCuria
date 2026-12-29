@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from typing import Any
 
 import pytest
@@ -149,6 +150,16 @@ def test_transport_parses_crlf_json_line() -> None:
     assert ClaudeWorkspaceTransport._parse_line('{"type":"x"}\r') == {"type": "x"}
 
 
+async def test_transport_drops_cli_keep_alive_lines() -> None:
+    stream = FakeStream([b'{"type":"keep_alive"}\n{"type":"one"}\n'])
+    transport = ClaudeWorkspaceTransport(
+        FakeAccessor(stream), ["/claude"], cwd="/workspace", env={}
+    )
+    await transport.connect()
+    assert [item async for item in transport.read_messages()] == [{"type": "one"}]
+    await transport.close()
+
+
 async def test_transport_preserves_cli_escaped_control_and_format_characters() -> None:
     """CLI 2.1.311+ JSON escaping changes wire bytes, not decoded string values."""
     wire = b'{"type":"assistant","text":"a\\u007fb\\u0085c\\u200dd"}\n'
@@ -165,41 +176,19 @@ async def test_transport_preserves_cli_escaped_control_and_format_characters() -
         await transport.close()
 
 
-async def test_transport_maps_windows_mirror_paths_for_the_sdk() -> None:
-    """Native Windows mirror paths resolve to the SDK's POSIX projects dir."""
-    import json as _json
-
-    from claude_agent_sdk._internal.session_store import file_path_to_session_key
-
-    from apps.harness.access.guest import WINDOWS_GUEST
-
-    sid = "8f3c3f0e-0f43-4d5b-8a32-6d1c7b0a9e11"
-    config = "/workspace/.opencuria/harness/claude/s/config"
-    frames = [
-        {
-            "type": "transcript_mirror",
-            "filePath": "C:/workspace/.opencuria/harness/claude/s/config"
-            f"\\projects\\C--workspace\\{sid}.jsonl",
-            "entries": [{"type": "user"}],
-        },
-        {
-            "type": "transcript_mirror",
-            "filePath": f"D:\\elsewhere\\projects\\C--workspace\\{sid}.jsonl",
-            "entries": [],
-        },
-        {"type": "assistant", "filePath": "C:\\workspace\\a.py"},
-    ]
-    wire = b"".join(_json.dumps(frame).encode() + b"\n" for frame in frames)
-    accessor = FakeAccessor(FakeStream([wire]), WINDOWS_GUEST)
+async def test_every_message_is_seen_before_the_sdk_gets_it() -> None:
+    """Whoever counts the CLI's tasks must know one before the next hook runs."""
+    stream = FakeStream([b"noise\n", b'{"n":1}\n{"n":2}\n'])
     transport = ClaudeWorkspaceTransport(
-        accessor, ["/claude"], cwd="/workspace", env={"CLAUDE_CONFIG_DIR": config}
+        FakeAccessor(stream), ["/claude"], cwd="/workspace", env={}
     )
+    order: list[tuple[str, object]] = []
+
+    def note(kind: str, message: dict[str, Any]) -> None:
+        order.append((kind, message["n"]))
+
+    transport.on_message = partial(note, "seen")
     await transport.connect()
-    mirrored, outside, other = [item async for item in transport.read_messages()]
-    assert mirrored["filePath"] == f"{config}/projects/C--workspace/{sid}.jsonl"
-    assert file_path_to_session_key(mirrored["filePath"], f"{config}/projects") == {
-        "project_key": "C--workspace",
-        "session_id": sid,
-    }
-    assert outside == frames[1]
-    assert other == frames[2]
+    async for message in transport.read_messages():
+        note("read", message)
+    assert order == [("seen", 1), ("read", 1), ("seen", 2), ("read", 2)]

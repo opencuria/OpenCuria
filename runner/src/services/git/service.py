@@ -166,7 +166,7 @@ class GitService(GitDiffs, GitWorktreeOps, GitBranchOps):
 
         async def read_entry(root: str) -> GitResult:
             lock = await self._git_lock(workspace_id, root)
-            async with lock, self._git_list_slots:
+            async with lock, self._git_list_slots.of(guest.instance_id):
                 return await self._git_list_entry(guest.repo(root))
 
         entries: list[GitResult] = []

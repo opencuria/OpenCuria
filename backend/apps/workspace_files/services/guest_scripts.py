@@ -30,10 +30,12 @@ case $real in "$root"|"$root"/*) ;; *) echo 'ERR outside'; exit 0 ;; esac
 """
 
 # Byte range of a payload of $size bytes from the arguments $2 (first),
-# $3 (last) and $4 (suffix length): sets $first and $last or answers RANGE.
+# $3 (last) and $4 (suffix length): sets $first and $last or answers RANGE. A
+# range of another version ($7) than this one selects everything.
 _RANGE = r"""
 first=0; last=$((size - 1))
-if [ "$4" != - ]; then
+if [ "$7" != - ] && [ "$7" != "$version" ]; then :
+elif [ "$4" != - ]; then
     [ "$4" -gt 0 ] && [ "$size" -gt 0 ] || { echo "RANGE $size"; exit 0; }
     [ "$4" -lt "$size" ] && first=$((size - $4))
 elif [ "$2" != - ]; then
@@ -50,11 +52,9 @@ _READ = (
 [ -f "$real" ] || { echo 'ERR unsupported'; exit 0; }
 [ -r "$real" ] || { echo 'ERR unreadable'; exit 0; }
 info=$(stat -c '%s %Y' -- "$real") || { echo 'ERR unreadable'; exit 0; }
-size=${info% *}; mtime=${info#* }
+size=${info% *}; mtime=${info#* }; version=$size-$mtime
 if [ "$size" -gt "$5" ]; then echo "ERR too_large $size"; exit 0; fi
-if [ "$6" = "$size-$mtime" ]; then
-    echo "NOTMOD $size $mtime"; exit 0
-fi
+if [ "$6" = "$version" ]; then echo "NOTMOD $size $mtime"; exit 0; fi
 """
     + _RANGE
     + r"""
@@ -91,23 +91,25 @@ echo "OK $oid $size"
 """
 )
 
-# Arguments as for _READ, plus the object id as $7.
+# Arguments as for _READ, plus the object id as $8.
 _GIT_READ = (
     _GIT_REPOSITORY
     + r"""
-[ "$(git cat-file -t "$7" 2>/dev/null)" = blob ] || { echo 'ERR missing'; exit 0; }
-size=$(git cat-file -s "$7" 2>/dev/null) || { echo 'ERR unreadable'; exit 0; }
+version=$8
+[ "$(git cat-file -t "$version" 2>/dev/null)" = blob ] || {
+    echo 'ERR missing'; exit 0; }
+size=$(git cat-file -s "$version" 2>/dev/null) || { echo 'ERR unreadable'; exit 0; }
 if [ "$size" -gt "$5" ]; then echo "ERR too_large $size"; exit 0; fi
-if [ "$6" = "$7" ]; then echo "NOTMOD $size 0"; exit 0; fi
+if [ "$6" = "$version" ]; then echo "NOTMOD $size 0"; exit 0; fi
 """
     + _RANGE
     + r"""
 echo "OK $size 0 $first $last"
 [ "$size" -gt 0 ] || exit 0
 if [ "$first" -eq 0 ] && [ "$last" -eq $((size - 1)) ]; then
-    exec git cat-file blob "$7"
+    exec git cat-file blob "$version"
 fi
-git cat-file blob "$7" | tail -c +"$((first + 1))" | head -c "$((last - first + 1))"
+git cat-file blob "$version" | tail -c +"$((first + 1))" | head -c "$((last - first + 1))"
 """
 )
 
@@ -140,7 +142,8 @@ exec cat <&3
 
 # Bytes arrive on stdin. They go to a hidden temporary file next to the target
 # and are renamed into place only when exactly the announced size arrived, so
-# an aborted upload never leaves a partial file behind.
+# an aborted upload never leaves a partial file behind. An upload whose answer
+# got lost comes again: the same file under the same name stays one file.
 _WRITE = r"""
 root=$(realpath -e /workspace 2>/dev/null) || { echo 'ERR unavailable'; exit 0; }
 dir=$(realpath -m -- "$1" 2>/dev/null) || { echo 'ERR invalid'; exit 0; }
@@ -150,9 +153,9 @@ mkdir -p -- "$dir" 2>/dev/null
 case $2 in ?*.*) base=${2%.*}; ext=.${2##*.} ;; *) base=$2; ext= ;; esac
 target=$dir/$2; n=0
 next() { n=$((n + 1)); target=$dir/${base}_$n$ext; }
-if [ "$4" = rename ]; then
-    while [ -e "$target" ] || [ -L "$target" ]; do next; done
-elif [ -d "$target" ]; then
+taken() { [ -e "$target" ] || [ -L "$target" ]; }
+same() { [ -f "$target" ] && [ ! -L "$target" ] && cmp -s -- "$tmp" "$target"; }
+if [ "$4" = replace ] && [ -d "$target" ]; then
     echo 'ERR is_directory'; exit 0
 fi
 tmp=$(mktemp "$dir/.opencuria-upload.XXXXXXXX" 2>/dev/null) || {
@@ -164,10 +167,13 @@ size=$(stat -c '%s' -- "$tmp")
 [ "$size" = "$3" ] || { echo "ERR incomplete $size"; exit 0; }
 chmod 644 -- "$tmp"
 if [ "$4" = rename ]; then
-    while :; do
-        mv -n -- "$tmp" "$target" 2>/dev/null
-        [ -e "$tmp" ] || break
-        next
+    while [ -e "$tmp" ]; do
+        if same; then rm -f -- "$tmp"
+        elif taken; then next
+        else
+            mv -n -- "$tmp" "$target" 2>/dev/null
+            taken || { echo 'ERR unwritable'; exit 0; }
+        fi
     done
 else
     mv -f -- "$tmp" "$target" || { echo 'ERR unwritable'; exit 0; }
@@ -242,10 +248,11 @@ def stat_command(paths: list[str]) -> list[str]:
 
 @dataclass(frozen=True)
 class ReadWindow:
-    """The bytes a read streams, its size limit and the client's ETag.
+    """The bytes a read streams, its size limit and the versions a client has.
 
     ``first``/``last`` select a range, ``suffix`` the last bytes; all None
-    stream the whole file.
+    stream the whole file. Nothing is streamed of the version ``etag``; a range
+    counts only for the version ``if_range``, if there is one.
     """
 
     first: int | None
@@ -253,6 +260,7 @@ class ReadWindow:
     suffix: int | None
     maximum: int
     etag: str = ""
+    if_range: str = ""
 
     def args(self) -> list[str]:
         """Return the window as positional script arguments."""
@@ -262,6 +270,7 @@ class ReadWindow:
             _optional(self.suffix),
             str(self.maximum),
             self.etag or "-",
+            self.if_range or "-",
         ]
 
 
@@ -296,8 +305,8 @@ def archive_command(path: str, maximum: int) -> list[str]:
 def write_command(directory: str, filename: str, size: int, conflict: str) -> list[str]:
     """Return argv writing exactly *size* stdin bytes as *directory*/*filename*.
 
-    With ``conflict="rename"`` an existing name gets a ``_<n>`` suffix; with
-    ``"replace"`` the file is replaced atomically.
+    With ``conflict="rename"`` an existing name gets a ``_<n>`` suffix unless it
+    is the same file; with ``"replace"`` the file is replaced atomically.
     """
     return [
         "sh",

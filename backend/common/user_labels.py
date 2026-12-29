@@ -1,8 +1,8 @@
 """Privacy-preserving owner labels shared by storage and deletion views.
 
-Workspace names are private to the workspace owner. Views that list other
-users' workspaces (runner storage, image deletion, runner activity) show
-them by owner label only.
+Workspace names are private to the workspace owner and the members it is
+shared with. Views that list other users' workspaces (runner storage, image
+deletion, runner activity) show them by owner label only.
 """
 
 from typing import Protocol

@@ -23,8 +23,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import {
+  emptyWebsiteLoginForm,
+  websiteLoginComplete,
+  websiteLoginInput,
+} from '@opencuria/chat-core/websiteLogins'
 import { useCredentialStore } from '@/stores/credentials'
 import { useAuthStore } from '@/stores/auth'
+import WebsiteLoginFields from './WebsiteLoginFields.vue'
 
 const props = withDefaults(
   defineProps<{ preselectedServiceId?: string | undefined; showTrigger?: boolean }>(),
@@ -37,6 +43,7 @@ const authStore = useAuthStore()
 const selectedServiceId = ref('')
 const name = ref('')
 const value = ref('')
+const login = ref(emptyWebsiteLoginForm())
 const isOrgCredential = ref(false)
 const submitting = ref(false)
 const contextError = ref<string | null>(null)
@@ -87,11 +94,14 @@ const selectedService = computed(() =>
 const isOAuth = computed(() => selectedService.value?.credential_type === 'mcp_oauth')
 const isSSHKey = computed(() => selectedService.value?.credential_type === 'ssh_key')
 const isFileCredential = computed(() => selectedService.value?.credential_type === 'file')
+const isWebsiteLogin = computed(() => selectedService.value?.credential_type === 'website_login')
 const isValid = computed(
   () =>
     !!selectedService.value &&
     selectedService.value.is_active &&
-    (isOAuth.value || isSSHKey.value || !!value.value.trim()),
+    (isOAuth.value ||
+      isSSHKey.value ||
+      (isWebsiteLogin.value ? websiteLoginComplete(login.value) : !!value.value.trim())),
 )
 const defaultName = computed(() =>
   selectedService.value ? `${selectedService.value.name} Credential` : '',
@@ -114,6 +124,7 @@ function validatePreselectedService(): void {
 function clearCredentialValues(): void {
   name.value = ''
   value.value = ''
+  login.value = emptyWebsiteLoginForm()
   isOrgCredential.value = false
 }
 function selectService(id: string): void {
@@ -141,7 +152,11 @@ async function handleSubmit(): Promise<void> {
   const success = await credentialStore.createCredential({
     service_id: selectedServiceId.value,
     ...(name.value.trim() ? { name: name.value.trim() } : {}),
-    ...(isSSHKey.value ? {} : { value: value.value }),
+    ...(isWebsiteLogin.value
+      ? { website_login: websiteLoginInput(login.value, false) }
+      : isSSHKey.value
+        ? {}
+        : { value: value.value }),
     organization_credential: isOrgCredential.value,
   })
   submitting.value = false
@@ -168,7 +183,9 @@ function handleClose(): void {
         ><DialogDescription>{{
           isOAuth
             ? 'Authorize this account with the provider in this tab.'
-            : 'Store a credential to be injected into workspaces.'
+            : isWebsiteLogin
+              ? 'Store a website login for agents to use in the workspace browser.'
+              : 'Store a credential to be injected into workspaces.'
         }}</DialogDescription></DialogHeader
       >
       <DialogBody>
@@ -227,7 +244,11 @@ function handleClose(): void {
               >.</span
             >
           </div>
-          <div v-if="selectedServiceId && !isSSHKey && !isOAuth" class="space-y-1.5">
+          <WebsiteLoginFields v-if="isWebsiteLogin" v-model="login" />
+          <div
+            v-if="selectedServiceId && !isSSHKey && !isOAuth && !isWebsiteLogin"
+            class="space-y-1.5"
+          >
             <Label>Value</Label
             ><Textarea
               v-if="isFileCredential"

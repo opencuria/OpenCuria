@@ -4,19 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Mapping
 from typing import Any
 
 import structlog
-from asgiref.sync import sync_to_async
 from typing_extensions import override
 
 from apps.harness.redaction import redact_text
-from apps.harness.todos.service import TodoService
 
 from .engine_base import ClaudeEngineBase
-from .events import StepState, WorkflowRun
+from .events import QueuedCall, StepState, WorkflowRun
 from .mcp_bridge import sanitize_mcp_attachments
 from .policy import NATIVE_TOOL_KEYS, workflow_label
+from .servers import managed_wire_name
 
 log = structlog.get_logger(__name__)
 
@@ -30,13 +30,15 @@ class ClaudeToolProjection(ClaudeEngineBase):
     @override
     async def start_tool(self, call_id: str, *, parent_id: str | None) -> None:
         state = self.tool_events.get(call_id)
-        if state is None or state.get("started"):
+        if state is None:
             return
-        await self.flush_stream_redactors(parent=parent_id or "")
-        state["started"] = True
         self.step_states.setdefault(parent_id or "", StepState()).active_calls.add(
             call_id
         )
+        if state.get("started"):
+            return
+        await self.flush_stream_redactors(parent=parent_id or "")
+        state["started"] = True
         if state.get("source_tool") == "Workflow" and not parent_id:
             # Authorized and executing: its background agents may be admitted.
             self._workflow_runs[call_id] = WorkflowRun(
@@ -61,6 +63,7 @@ class ClaudeToolProjection(ClaudeEngineBase):
         self, call_id: str, state: dict[str, Any], parent_id: str | None
     ) -> None:
         """Drop a finished call from its step; the last one ends the step."""
+        self.safe_point.end_call(call_id)
         scope = str(parent_id or state.get("parent_tool_use_id") or "")
         step = self.step_states.setdefault(scope, StepState())
         step.active_calls.discard(call_id)
@@ -77,7 +80,7 @@ class ClaudeToolProjection(ClaudeEngineBase):
         attachments: list[dict[str, Any]] | None = None,
     ) -> None:
         state = self.tool_events.pop(call_id, None)
-        self.early_queued_calls.discard(call_id)
+        self.early_queued_calls.pop(call_id, None)
         self.tool_arguments.pop(call_id, None)
         tool_result = self.tool_results.pop(call_id, None)
         if state is None:
@@ -125,7 +128,7 @@ class ClaudeToolProjection(ClaudeEngineBase):
         self, call_id: str, error: str, *, parent_id: str | None
     ) -> None:
         state = self.tool_events.pop(call_id, None)
-        self.early_queued_calls.discard(call_id)
+        self.early_queued_calls.pop(call_id, None)
         self.tool_arguments.pop(call_id, None)
         self.tool_results.pop(call_id, None)
         run = self._workflow_runs.get(call_id)
@@ -158,32 +161,30 @@ class ClaudeToolProjection(ClaudeEngineBase):
             await self.finish_sdk_subtask(task_id, call_id, status, output)
 
     @override
-    async def send_todos(self, parent_tool_use_id: str | None = None) -> None:
-        try:
-            sid = self._options.session_id if self._options else ""
-            todos_service = TodoService()
-            stored = await sync_to_async(todos_service.list)(sid)
-            todos = [
-                {
-                    "content": x.content,
-                    "status": x.status,
-                    "priority": x.priority,
-                    "order": x.order,
-                }
-                for x in stored.items
-            ]
-        except Exception:
-            # The todo snapshot is informational; a failed read sends none.
-            log.warning("claude_todos_snapshot_failed", exc_info=True, secret_safe=True)
-            todos = []
+    async def send_todos(self, call: Mapping[str, Any]) -> None:
+        """Publish the list a finished TodoWrite call wrote (its arguments)."""
+        todos = call["event_arguments"].get("todos")
+        if not isinstance(todos, list):
+            log.warning("claude_todos_missing")
+            return
         await self.publish(
-            {"type": "todo_updated", "todos": todos},
-            parent_tool_use_id=parent_tool_use_id,
+            {
+                "type": "todo_updated",
+                "step": call["step"],
+                "native": True,
+                "todos": [
+                    {"content": todo.get("content"), "status": todo.get("status")}
+                    if isinstance(todo, dict)
+                    else {}
+                    for todo in todos
+                ],
+            },
+            parent_tool_use_id=call.get("parent_tool_use_id"),
         )
 
     @override
     def _mark_tool_projected(self, call_id: str) -> None:
-        """Record that the projector has reached a call's ``tool_use`` block."""
+        """Record that the projector has reached a call, or a subagent's start."""
         if call_id:
             self._projected_tool_calls.setdefault(call_id, asyncio.Event()).set()
 
@@ -200,7 +201,23 @@ class ClaudeToolProjection(ClaudeEngineBase):
         state = self.step_states.get(parent or "")
         if not call_id or state is None or not state.streams_partials:
             return
-        projected = self._projected_tool_calls.setdefault(call_id, asyncio.Event())
+        await self._await_projection(call_id)
+
+    @override
+    async def await_subagent(self, agent_id: str) -> None:
+        """Hold what a subagent does until the chat has a place for it.
+
+        Its first hook may overtake the message that tells which call started
+        it. Only a call that may still start one is worth waiting for.
+        """
+        if agent_id in self._projected_tool_calls or (
+            agent_id not in self.agent_parent_tool and self.pending_task_tool_ids
+        ):
+            await self._await_projection(agent_id)
+
+    async def _await_projection(self, key: str) -> None:
+        """Wait, boundedly, until the projector has reached *key*."""
+        projected = self._projected_tool_calls.setdefault(key, asyncio.Event())
         if projected.is_set():
             return
         try:
@@ -215,18 +232,26 @@ class ClaudeToolProjection(ClaudeEngineBase):
         """Project a known tool at its observed stream position, before policy."""
         if not call_id or call_id in self.early_queued_calls:
             return
-        registry_name = ""
-        if source_name in NATIVE_TOOL_KEYS:
-            key = NATIVE_TOOL_KEYS[source_name]
-            try:
-                registry_name = self.tools.get(key).name
-            except KeyError:
-                return
-        else:
+        if not parent and self.deferred.expects(source_name):
+            # Its hook tells whether the chat shows the call already.
+            return
+        if managed_wire_name(source_name) is None:
             # MCP calls queue once the permission hook supplies exact input;
             # native CLI tools are observable here before arguments arrive.
-            return
+            await self._queue_early(call_id, source_name, parent=parent)
 
+    @override
+    async def _queue_early(
+        self, call_id: str, source_name: str, *, parent: str
+    ) -> None:
+        """Show a call whose arguments are not known or do not count yet."""
+        try:
+            tool = self.tools.get(
+                NATIVE_TOOL_KEYS.get(source_name)
+                or self.wire_to_registry[managed_wire_name(source_name) or ""]
+            ).name
+        except KeyError:
+            return
         await self.flush_stream_redactors(parent=parent)
         state = self.step_states.setdefault(parent, StepState())
         if not state.started:
@@ -234,18 +259,18 @@ class ClaudeToolProjection(ClaudeEngineBase):
         else:
             state.awaiting_next_step = False
             step = state.step
-        self.early_queued_calls.add(call_id)
+        self.early_queued_calls[call_id] = QueuedCall(tool, step, parent)
         await self.publish(
             {
                 "type": "tool_queued",
                 "step": step,
                 "call_id": call_id,
-                "tool": registry_name,
+                "tool": tool,
                 "title": source_name,
                 "arguments": "",
                 "metadata": {
                     "source_tool": source_name,
-                    "registry_tool": registry_name,
+                    "registry_tool": tool,
                 },
             },
             parent_tool_use_id=parent or None,
@@ -254,6 +279,7 @@ class ClaudeToolProjection(ClaudeEngineBase):
     @override
     async def _finalize_abandoned_tools(self, reason: str) -> None:
         """Close tool events that cannot receive a completion after run failure."""
+        await self._fail_open_calls(reason)
         for call_id, state in list(self.tool_events.items()):
             self.tool_results.pop(call_id, None)
             self.tool_arguments.pop(call_id, None)

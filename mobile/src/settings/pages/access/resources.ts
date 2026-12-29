@@ -9,7 +9,7 @@ const PLUGINS = "plugins";
 const API_KEYS = "api-keys";
 const API_KEY_PERMISSIONS = "api-key-permissions";
 
-/** The plugins the user can see: their own, the organization's, built-in. */
+/** The plugins the user can see: integrations, their own, the organization's. */
 export function usePlugins() {
   const { client, resources } = useSettings();
   return useResource(resources, PLUGINS, () => client.plugins.list());
@@ -19,6 +19,17 @@ export function usePlugins() {
 export function useCredentials() {
   const { client, resources } = useSettings();
   return useResource(resources, CREDENTIALS, () => client.credentials.list());
+}
+
+/** The newest uses of a website login (only loaded for one). */
+export function useCredentialUsage(credentialId: string, enabled: boolean) {
+  const { client, resources } = useSettings();
+  return useResource(
+    resources,
+    `credential-usage:${credentialId}`,
+    () => client.credentials.usage(credentialId),
+    { enabled },
+  );
 }
 
 /** Credential services the user can add credentials for. */

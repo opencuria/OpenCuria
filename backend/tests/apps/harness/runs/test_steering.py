@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
+from asgiref.sync import sync_to_async
+from django.db import DataError
 
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.contracts.steering import NO_ACTIVE_RUN_CODE
+from apps.harness.models.engine_runs import HarnessRun
 from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
 from apps.harness.permissions.evaluator import PermissionEvaluator
@@ -26,16 +31,27 @@ from apps.harness.providers.base import (
     ToolSchema,
     Usage,
 )
+from apps.harness.repositories.commands import SteeringSnapshotRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
+from apps.harness.repositories.run_fence import RunOwnershipLostError
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from apps.harness.runs.skill_selection import resolve_message_skills
 from apps.harness.runs.steering import FRONTEND_EVENT_STEER_QUEUE
 from apps.harness.runs.timeline import FRONTEND_EVENT_PART
 from apps.harness.services import HarnessService
 from apps.harness.tools import default_tool_registry
+from apps.plugins.models import PluginSkill
+from apps.plugins.services.skills import PluginSkillService
 from common.exceptions import ConflictError, NotFoundError
 from tests.apps.harness.contracts.steering_fixtures import recording_channel
+from tests.apps.harness.engines.claude.service_fixtures import personal_skill
 from tests.apps.harness.support.fakes import FakeAccessor
-from tests.apps.harness.support.helpers import finish_run, parts_for_session
+from tests.apps.harness.support.helpers import (
+    finish_run,
+    parts_for_session,
+    poll_until,
+)
+from tests.apps.runners.factories import create_member
 
 # -- native runner ----------------------------------------------------------
 
@@ -169,7 +185,7 @@ def _service(
 def _new_session(workspace):
     return HarnessSessionRepository.create(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         title="steer me",
         agent_name="build",
         mode="build",
@@ -185,16 +201,30 @@ def _queue_snapshots(events: list[dict[str, Any]]) -> list[list[str]]:
     ]
 
 
-async def _start(service: HarnessService, session, workspace) -> None:
+async def _start(
+    service: HarnessService, session, workspace, skill_ids: list[str] | None = None
+) -> None:
     await service.start_run(
         session,
         "start the work",
         StartRunOptions(
-            organization_id=workspace.runner.organization_id,
+            organization_id=workspace.organization_id,
             workspace_id=str(workspace.id),
             user_id=workspace.created_by_id,
+            skill_ids=skill_ids or [],
         ),
     )
+
+
+async def _skill_text(workspace, *skills: PluginSkill) -> str:
+    """Return the text the model gets ahead of a message with *skills*."""
+    resolved = await sync_to_async(resolve_message_skills)(
+        PluginSkillService(),
+        [str(skill.id) for skill in skills],
+        user_id=workspace.created_by_id,
+        organization_id=workspace.organization_id,
+    )
+    return resolved.context
 
 
 @dataclass
@@ -212,7 +242,7 @@ class _HeldRun:
         await finish_run(self.service, self.session.id)
 
 
-async def _start_held_run(workspace) -> _HeldRun:
+async def _start_held_run(workspace, skill_ids: list[str] | None = None) -> _HeldRun:
     gate = asyncio.Event()
     started = asyncio.Event()
 
@@ -226,7 +256,7 @@ async def _start_held_run(workspace) -> _HeldRun:
     )
     service, events = _service(provider)
     session = _new_session(workspace)
-    await _start(service, session, workspace)
+    await _start(service, session, workspace, skill_ids)
     await asyncio.wait_for(started.wait(), timeout=2)
     return _HeldRun(service, events, provider, session, gate)
 
@@ -288,6 +318,118 @@ async def test_steer_is_persisted_in_order_and_seen_by_the_model(
 
 
 @pytest.mark.django_db(transaction=True)
+async def test_skills_reach_the_model_only_with_their_own_message(
+    harness_workspace,
+) -> None:
+    """Prompt, steer and next prompt each carry just what was selected for them."""
+    owner = harness_workspace.created_by_id
+    review, brief = [
+        await sync_to_async(personal_skill)(harness_workspace, name, body)
+        for name, body in (("Review", "Read every file."), ("Brief", "One sentence."))
+    ]
+    run = await _start_held_run(harness_workspace, skill_ids=[str(review.id)])
+    service, session, provider = run.service, run.session, run.provider
+
+    entry = await service.steer_run(
+        session,
+        "summarize",
+        user_id=owner,
+        skill_ids=[str(brief.id)],
+        client_message_ids=["m-1"],
+    )
+    assert entry.to_payload()["skill_ids"] == [str(brief.id)]
+    await run.finish()
+    await service.start_run(session, "thanks", StartRunOptions(user_id=owner))
+    await finish_run(service, session.id)
+
+    review_text = await _skill_text(harness_workspace, review)
+    brief_text = await _skill_text(harness_workspace, brief)
+    system, prompt = provider.seen[0]
+    assert "Read every file." not in str(system.content)
+    assert prompt.content == f"{review_text}start the work"
+    assert provider.seen[1][-1].content == f"{brief_text}summarize"
+    # Later turns replay both where they were sent and select nothing.
+    assert [row.content for row in provider.seen[2] if row.role == "user"] == [
+        f"{review_text}start the work",
+        f"{brief_text}summarize",
+        "thanks",
+    ]
+
+    [steer] = [part for part in parts_for_session(session.id) if part.type == "steer"]
+    assert steer.output == "summarize"
+    assert steer.meta["skill_ids"] == [str(brief.id)]
+    assert steer.meta["client_message_ids"] == ["m-1"]
+    [delivered] = [
+        event["delta"]
+        for event in run.events
+        if event["event"] == FRONTEND_EVENT_PART and "steer" in event["delta"]
+    ]
+    assert delivered == {
+        "steer": "summarize",
+        "steer_id": entry.id,
+        "skill_ids": [str(brief.id)],
+        "client_message_ids": ["m-1"],
+    }
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_steer_with_an_unusable_skill_is_refused(harness_workspace) -> None:
+    run = await _start_held_run(harness_workspace)
+
+    with pytest.raises(ValueError, match="not found or not accessible"):
+        await run.service.steer_run(
+            run.session,
+            "summarize",
+            user_id=harness_workspace.created_by_id,
+            skill_ids=[str(uuid.uuid4())],
+        )
+
+    assert run.service.list_pending_steers(run.session.id) == []
+    await run.finish()
+
+
+def _fail_to_save_the_queue_once(monkeypatch, error: Exception) -> None:
+    save, errors = SteeringSnapshotRepository.set, [error]
+
+    def fail_once(session_id: uuid.UUID, entries: list[dict[str, str]]) -> None:
+        if errors:
+            raise errors.pop()
+        save(session_id, entries)
+
+    monkeypatch.setattr(SteeringSnapshotRepository, "set", staticmethod(fail_once))
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_what_became_of_a_steer_stands_although_its_queue_is_not_saved(
+    harness_workspace, monkeypatch
+) -> None:
+    """Told of a failure its sender would send it again, or lose what came back."""
+    run = await _start_held_run(harness_workspace)
+    _fail_to_save_the_queue_once(monkeypatch, DataError("broken"))
+    sender = harness_workspace.created_by_id
+    entry = await run.service.steer_run(run.session, "only once", user_id=sender)
+    assert run.service.list_pending_steers(run.session.id) == [entry]
+    other = await run.service.steer_run(run.session, "never mind")
+    _fail_to_save_the_queue_once(monkeypatch, DataError("broken"))
+    assert await run.service.withdraw_steer(run.session, other.id) == other
+    await run.finish()
+    parts = parts_for_session(run.session.id)
+    assert [part.output for part in parts if part.type == "steer"] == ["only once"]
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_steer_into_a_run_that_another_worker_took_over_is_refused(
+    harness_workspace, monkeypatch
+) -> None:
+    """The request then goes on to the run's owner."""
+    run = await _start_held_run(harness_workspace)
+    _fail_to_save_the_queue_once(monkeypatch, RunOwnershipLostError())
+    with pytest.raises(RunOwnershipLostError):
+        await run.service.steer_run(run.session, "go on")
+    await run.finish()
+
+
+@pytest.mark.django_db(transaction=True)
 async def test_steer_requires_an_active_run_and_a_root_session(
     harness_workspace,
 ) -> None:
@@ -299,7 +441,7 @@ async def test_steer_requires_an_active_run_and_a_root_session(
 
     child = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="child",
         agent_name="general",
         mode="build",
@@ -334,6 +476,11 @@ async def test_steer_that_arrives_too_late_starts_a_follow_up_run(
     harness_workspace,
 ) -> None:
     session = _new_session(harness_workspace)
+    owner = harness_workspace.created_by_id
+    kept, deleted = [
+        await sync_to_async(personal_skill)(harness_workspace, name, f"{name} body.")
+        for name in ("Kept", "Deleted")
+    ]
 
     async def end_feed_then_steer(index: int) -> None:
         if index == 0:
@@ -342,8 +489,13 @@ async def test_steer_that_arrives_too_late_starts_a_follow_up_run(
             assert channel is not None
             channel.end_feed()
             await service.steer_run(
-                session, "after the fact", user_id=harness_workspace.created_by_id
+                session,
+                "after the fact",
+                user_id=owner,
+                skill_ids=[str(deleted.id), str(kept.id)],
             )
+            # A skill deleted meanwhile must not cost the user the message.
+            await sync_to_async(PluginSkill.objects.filter(id=deleted.id).delete)()
 
     provider = ScriptedProvider(
         [_answer_step("first"), _answer_step("second")],
@@ -380,7 +532,85 @@ async def test_steer_that_arrives_too_late_starts_a_follow_up_run(
     ]
     assert users == ["start the work", "after the fact"]
     # The follow-up is a regular run: the model saw the message as a new prompt.
-    assert provider.seen[1][-1].content == "after the fact"
+    kept_text = await _skill_text(harness_workspace, kept)
+    assert provider.seen[1][-1].content == f"{kept_text}after the fact"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_another_members_message_becomes_a_turn_of_their_own(
+    harness_workspace,
+) -> None:
+    """The running turn acts with the rights of whoever started it."""
+    member = await sync_to_async(create_member)(harness_workspace.organization)
+    run = await _start_held_run(harness_workspace)
+    service, session, provider = run.service, run.session, run.provider
+    owner = harness_workspace.created_by_id
+
+    await service.steer_run(session, "use my rights", user_id=owner)
+    await service.steer_run(session, "use their rights", user_id=member.id)
+    await run.finish()
+
+    def turns() -> list[tuple[int | None, str]]:
+        rows = HarnessRun.objects.filter(session=session).order_by("created_at")
+        return [(row.initiated_by_id, row.status) for row in rows]
+
+    await poll_until(
+        lambda: turns() == [(owner, "completed"), (member.id, "completed")]
+    )
+    first, second = provider.seen[1], provider.seen[2]
+    assert first[-1].content == "use my rights"
+    assert all(message.content != "use their rights" for message in first)
+    assert second[-1].content == "use their rights"
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_messages_left_behind_are_one_turn_per_sender(harness_workspace) -> None:
+    service, _ = _service(ScriptedProvider([]))
+    session = _new_session(harness_workspace)
+    left = AsyncMock()
+    service.leave_message = left
+    channel, _ = recording_channel()
+    for user_id, content in ((1, "a"), (2, "b"), (1, "c")):
+        channel.submit(content, user_id=user_id)
+
+    async def settle_run() -> None:
+        service.collaborators.steering().schedule_followup(session, channel.close())
+
+    await service.background.shutdown(settle_run)
+
+    assert [(call.args[2].user_id, call.args[1]) for call in left.await_args_list] == [
+        (1, "a\n\nc"),
+        (2, "b"),
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_stopping_worker_leaves_late_steers_to_the_next_one(
+    harness_workspace,
+) -> None:
+    """They were accepted: the stop of the process must not lose them."""
+    service, events = _service(ScriptedProvider([]))
+    session = _new_session(harness_workspace)
+    left = AsyncMock()
+    service.leave_message = left
+    channel, _ = recording_channel()
+    user_id = harness_workspace.created_by_id
+    channel.submit("first", user_id=user_id, client_message_ids=("m-1",))
+    unnamed = channel.submit("second", user_id=user_id)
+
+    async def settle_run() -> None:
+        service.collaborators.steering().schedule_followup(session, channel.close())
+
+    await service.background.shutdown(settle_run)
+
+    assert left.await_args is not None
+    chat, prompt, options = left.await_args.args
+    assert (chat.id, prompt) == (session.id, "first\n\nsecond")
+    assert options.user_id == user_id
+    assert options.organization_id == session.organization_id
+    # A client recognises both in the one message they become.
+    assert options.client_message_ids == ["m-1", unnamed.id]
+    assert _queue_snapshots(events) == [[]]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -402,9 +632,9 @@ async def test_stop_discards_queued_steers_without_a_follow_up(
     await service.steer_run(session, "queued", user_id=harness_workspace.created_by_id)
 
     await service.abort_run(session.id)
-    await asyncio.sleep(0.1)
+    await poll_until(lambda: _queue_snapshots(events)[-1:] == [[]])
+    await asyncio.sleep(0.1)  # A follow-up run would start now.
 
-    assert _queue_snapshots(events)[-1] == []
     users = [
         message
         for message in HarnessMessageRepository.list_for_session(session.id)
@@ -434,7 +664,7 @@ async def test_unconfirmed_cleanup_discards_the_queue_and_tells_clients(
     )
 
     service.drop_run_tracking(key)
-    await asyncio.sleep(0.05)
+    await poll_until(lambda: _queue_snapshots(events))
 
     assert channel.closed
     assert channel.pending() == []

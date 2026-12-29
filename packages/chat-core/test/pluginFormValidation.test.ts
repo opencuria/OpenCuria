@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   emptyMcpForm,
   emptyRequirementForm,
+  emptySettingForm,
   emptySkillForm,
   emptyVariableRow,
   setMcpAuthentication,
@@ -14,6 +15,7 @@ import {
   generalErrors,
   mcpLabel,
   requirementLabel,
+  settingLabel,
   skillLabel,
   validatePluginForm,
 } from "../src/pluginFormValidation";
@@ -31,6 +33,7 @@ describe("labels", () => {
       requirementLabel({ ...emptyRequirementForm(), reqKey: "k" }, 0),
     ).toBe('Requirement "k"');
     expect(requirementLabel(emptyRequirementForm(), 0)).toBe("Requirement #1");
+    expect(settingLabel(0)).toBe("Setting #1");
   });
 });
 
@@ -372,5 +375,97 @@ describe("validation", () => {
     expect(entryErrors(errors, 'Requirement "oauth"')).toEqual([
       "OAuth credentials must be required.",
     ]);
+  });
+});
+
+describe("settings", () => {
+  const setting = (key: string, overrides = {}) => ({
+    ...emptySettingForm(),
+    key,
+    ...overrides,
+  });
+  const server = (url: string, value = "") => ({
+    ...emptyMcpForm("url"),
+    name: "Wiki",
+    url,
+    variables: value ? [emptyVariableRow("X-Site", value)] : [],
+  });
+
+  it("accepts settings the servers use as {{setting.KEY}}", () => {
+    expect(
+      validatePluginForm(
+        pluginForm({
+          settings: [
+            setting("site_url", { type: "url" }),
+            setting("region", { type: "select", options: ["", " eu "] }),
+          ],
+          mcps: [
+            server(
+              "https://{{setting.region}}.example.com/mcp",
+              "{{ setting.site_url }}/{{setting.region}}",
+            ),
+          ],
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("checks keys, duplicates, choices and the keys servers use", () => {
+    const errors = validatePluginForm(
+      pluginForm({
+        settings: [
+          setting("Region"),
+          setting("site"),
+          setting(" site "),
+          setting("mode", { type: "select", options: [" ", ""] }),
+        ],
+        mcps: [
+          server(
+            "https://{{setting.team}}.example.com/mcp",
+            "{{setting.team}}",
+          ),
+        ],
+      }),
+    );
+
+    expect(entryErrors(errors, settingLabel(0))).toEqual([
+      "The key must start with a letter and use lowercase letters, digits and underscores.",
+    ]);
+    expect(entryErrors(errors, settingLabel(1))).toEqual([]);
+    expect(entryErrors(errors, settingLabel(2))).toEqual([
+      '"site" is used twice.',
+    ]);
+    expect(entryErrors(errors, settingLabel(3))).toEqual(["Add the choices."]);
+    // Each unknown key is named once, among the errors of no entry.
+    expect(generalErrors(errors)).toEqual([
+      "{{setting.team}} is used but no setting has that key.",
+    ]);
+  });
+
+  it("still refuses other placeholders in values", () => {
+    expect(
+      entryErrors(
+        validatePluginForm(
+          pluginForm({
+            settings: [setting("site")],
+            mcps: [server("https://x.example", "{{setting.site}}{{env.HOME}}")],
+          }),
+        ),
+        'MCP server "Wiki"',
+      ),
+    ).toEqual([
+      '"X-Site" contains an unsupported placeholder (only {{credential.KEY}}).',
+    ]);
+  });
+
+  it("validates a form that keeps the stored settings", () => {
+    expect(
+      validatePluginForm(
+        pluginForm({
+          settings: undefined,
+          mcps: [server("https://x.example")],
+        }),
+      ),
+    ).toEqual([]);
   });
 });

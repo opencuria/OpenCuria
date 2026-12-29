@@ -36,6 +36,7 @@ const workspaces = reactive({
   error: null as string | null,
   fetchWorkspaceDetail: vi.fn(() => Promise.resolve()),
   canUseWorkspace: vi.fn(() => true),
+  workspaceRuns: vi.fn(() => true),
   getWorkspaceTransitionLabel: vi.fn((): string | null => null),
   handleStatusChanged: vi.fn(),
   handleOperationChanged: vi.fn(),
@@ -61,6 +62,8 @@ const processes = reactive({
   reset: vi.fn(),
 })
 const runners = reactive({ runners: [] as unknown[], fetchRunners: vi.fn(() => Promise.resolve()) })
+/** Records whether the dialog focused the disk when it was shown. */
+const showEditDialog = vi.fn<(focusDisk: boolean) => Promise<void>>(() => Promise.resolve())
 vi.mock('@/stores/workspaces', () => ({ useWorkspaceStore: () => workspaces }))
 vi.mock('@/stores/harness', () => ({ useHarnessStore: () => harness }))
 vi.mock('@/stores/harnessConversations', () => ({
@@ -92,8 +95,13 @@ const stubs = {
   WorkspaceChatHeader: HeaderStub,
   HarnessChatPanel: true,
   EditWorkspaceDialog: {
-    props: ['open'],
-    template: '<div data-testid="edit" :data-open="String(open)" />',
+    props: { focusDisk: Boolean },
+    methods: {
+      show(this: { focusDisk: boolean }) {
+        return showEditDialog(this.focusDisk)
+      },
+    },
+    template: '<div data-testid="edit" />',
   },
   WorkspaceImageInstanceDialog: true,
   WorkspaceRecreateDialog: true,
@@ -104,6 +112,10 @@ const stubs = {
       '<button data-testid="confirm" :data-open="String(open)" @click="$emit(\'confirm\')" />',
   },
   LoadingSpinner: { template: '<span data-testid="spinner" />' },
+  WorkspacePreviewsOnly: {
+    props: ['workspace'],
+    template: '<section data-testid="previews-only">{{ workspace.name }}</section>',
+  },
 }
 
 async function mountView(id = 'ws-1') {
@@ -132,6 +144,7 @@ beforeEach(() => {
   workspaces.loading = false
   workspaces.error = null
   workspaces.canUseWorkspace.mockReturnValue(true)
+  workspaces.workspaceRuns.mockReturnValue(true)
   workspaces.getWorkspaceTransitionLabel.mockReturnValue(null)
   harness.activeSession = null
   harness.activeSessionLineage = []
@@ -157,7 +170,26 @@ describe('WorkspaceDetailView', () => {
       ['ws-1', true],
     ])
     expect(processes.handleRemoved).toHaveBeenCalled()
+    // What happened without the connection is read once it is back.
     socket.reconnect?.()
+    expect(workspaces.fetchWorkspaceDetail).toHaveBeenCalledTimes(2)
+    expect(processes.fetchProcesses).toHaveBeenLastCalledWith('ws-1', { live: false })
+  })
+
+  it('shows only the previews of a workspace shared for previews', async () => {
+    workspaces.activeWorkspace = buildWorkspace({ id: 'ws-1', name: 'Alpha', access: 'previews' })
+    const { wrapper } = await mountView()
+    expect(wrapper.get('[data-testid="previews-only"]').text()).toBe('Alpha')
+    expect(wrapper.find('[data-testid="header"]').exists()).toBe(false)
+  })
+
+  it('reloads the workspace when its sharing changes', async () => {
+    workspaces.activeWorkspace = buildWorkspace({ id: 'ws-1', access: 'use' })
+    const { wrapper } = await mountView()
+    expect(wrapper.find('[data-testid="previews-only"]').exists()).toBe(false)
+    emit('workspace:sharing_changed', { workspace_id: 'ws-2', sharing: 'use' })
+    expect(workspaces.fetchWorkspaceDetail).toHaveBeenCalledTimes(1)
+    emit('workspace:sharing_changed', { workspace_id: 'ws-1', sharing: 'previews' })
     expect(workspaces.fetchWorkspaceDetail).toHaveBeenCalledTimes(2)
   })
 
@@ -204,14 +236,32 @@ describe('WorkspaceDetailView', () => {
   })
 
   it('loads runner limits before opening the disk dialog and toggles processes', async () => {
-    const { header, wrapper } = await mountView()
+    const { header } = await mountView()
+    runners.fetchRunners.mockImplementationOnce(() => {
+      expect(showEditDialog).not.toHaveBeenCalled()
+      return Promise.resolve()
+    })
     header().vm.$emit('increase-disk')
     await flushPromises()
     expect(runners.fetchRunners).toHaveBeenCalledOnce()
-    expect(wrapper.get('[data-testid="edit"]').attributes('data-open')).toBe('true')
+    expect(showEditDialog.mock.calls).toEqual([[true]])
     header().vm.$emit('toggle-processes')
     expect(processes.fetchProcesses).toHaveBeenCalledWith('ws-1')
     expect(header().props('runningProcessCount')).toBe(2)
+  })
+
+  it('opens the workspace settings from the header without focusing the disk', async () => {
+    const { header } = await mountView()
+    header().vm.$emit('edit-workspace')
+    await flushPromises()
+    expect(runners.fetchRunners).toHaveBeenCalledOnce()
+    runners.runners = [{ id: 'runner-1' }]
+    header().vm.$emit('increase-disk')
+    await flushPromises()
+    header().vm.$emit('edit-workspace')
+    await flushPromises()
+    expect(showEditDialog.mock.calls).toEqual([[false], [true], [false]])
+    expect(runners.fetchRunners).toHaveBeenCalledOnce()
   })
 
   it('names an auto stop within ten minutes and a runner that went offline', async () => {

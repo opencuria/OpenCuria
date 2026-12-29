@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { computed, reactive, ref } from 'vue'
+import { ApiRequestError } from '@opencuria/client/api'
 import type { HarnessEngine } from '@opencuria/chat-core/harnessModels'
 import { buildProviderModel } from '@opencuria/chat-core/harnessModels.fixtures'
 
@@ -8,6 +9,17 @@ import { OPEN_SETTINGS_EVENT } from '@/lib/settingsTabs'
 import { HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, listHarnessEngines } from '@/services/harness.api'
 import { loadEngineModelsCached } from '@/services/providerCatalog'
 import { useComposerModels, type ComposerSelectionProps } from './useComposerModels'
+
+const reconnects = new Set<() => void>()
+vi.mock('@/services/socket', () => ({
+  onReconnect: (callback: () => void) => {
+    reconnects.add(callback)
+    return () => reconnects.delete(callback)
+  },
+}))
+function reconnect(): void {
+  for (const callback of reconnects) callback()
+}
 
 const recent = vi.hoisted(() => ({
   entries: { value: [] as { id: string; effort: string; harnessId: string; mode: string }[] },
@@ -62,6 +74,8 @@ const CODEX = [
   buildProviderModel({ id: 'openai/gpt', provider: 'openai', reasoning_efforts: ['medium'] }),
 ]
 
+const AWAY = new ApiRequestError(502, 'The server answered with error 502.')
+
 function engine(id: HarnessEngine['id'], connected: boolean): HarnessEngine {
   return {
     id,
@@ -77,7 +91,11 @@ const started: { dispose: () => void }[] = []
 
 function setup(props: Partial<ComposerSelectionProps> = {}, scheduled = false) {
   const prompt = ref('draft')
-  const draft = { prompt, load: vi.fn(() => 'cached'), save: vi.fn(), clear: vi.fn() }
+  const draft = {
+    prompt,
+    load: vi.fn(() => 'cached'),
+    moveToEngine: vi.fn((engineId: string, text: string) => `${engineId}: ${text}`),
+  }
   const emitted = { model: vi.fn(), effort: vi.fn(), mode: vi.fn(), harnessId: vi.fn() }
   const reactiveProps = reactive<ComposerSelectionProps>({ workspaceId: 'ws-1', ...props })
   const models = useComposerModels(
@@ -170,8 +188,7 @@ describe('useComposerModels', () => {
     expect(models.localHarnessId.value).toBe('native')
     models.setHarnessMode('codex', 'plan')
     await flushPromises()
-    expect(draft.clear).toHaveBeenCalled()
-    expect(draft.save).toHaveBeenCalledWith('draft')
+    expect(draft.prompt.value).toBe('codex: draft')
     expect(emitted.harnessId).toHaveBeenCalledWith('codex')
     expect(loadEngineModelsCached).toHaveBeenLastCalledWith('codex')
     expect([models.localModel.value, models.localEffort.value]).toEqual(['openai/gpt', 'medium'])
@@ -179,18 +196,59 @@ describe('useComposerModels', () => {
     window.removeEventListener(OPEN_SETTINGS_EVENT, opened)
   })
 
-  it('reports a missing provider when the catalog cannot load or is empty', async () => {
-    vi.mocked(loadEngineModelsCached).mockRejectedValueOnce(new Error('No provider'))
-    const failed = setup()
-    failed.models.start()
-    await flushPromises()
-    expect(failed.models.providerMissing.value).toBe(true)
-    expect(failed.models.catalog.value).toEqual([])
+  it('reports a missing provider when no model is offered', async () => {
     vi.mocked(loadEngineModelsCached).mockResolvedValueOnce([])
-    const empty = setup()
-    empty.models.start()
+    const { models } = setup()
+    models.start()
     await flushPromises()
-    expect(empty.models.providerMissing.value).toBe(true)
+    expect(models.providerMissing.value).toBe(true)
+    expect(models.modelsUnavailable.value).toBe(false)
+  })
+
+  it('loads models the server did not answer with again once it is back', async () => {
+    vi.mocked(loadEngineModelsCached).mockRejectedValueOnce(AWAY)
+    vi.mocked(listHarnessEngines).mockRejectedValueOnce(AWAY)
+    const { models } = setup()
+    models.start()
+    await flushPromises()
+    expect(models.providerMissing.value).toBe(false)
+    expect(models.modelsUnavailable.value).toBe(true)
+    expect(models.localModel.value).toBe('')
+
+    reconnect()
+    await flushPromises()
+    expect(models.modelsUnavailable.value).toBe(false)
+    expect(models.localModel.value).toBe('acme/think')
+
+    // Nothing is missing any more: the next reconnect loads nothing.
+    reconnect()
+    expect(loadEngineModelsCached).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the known models and engines when a later load fails', async () => {
+    const { models } = setup()
+    models.start()
+    await flushPromises()
+    models.setHarnessMode('codex', 'build')
+    await flushPromises()
+    vi.mocked(listHarnessEngines).mockRejectedValueOnce(AWAY)
+    await models.loadProviderModels()
+    expect(models.providerMissing.value).toBe(false)
+    vi.mocked(loadEngineModelsCached).mockRejectedValueOnce(AWAY)
+    await models.loadProviderModels()
+    expect(models.catalog.value).toEqual(CODEX)
+    expect(models.engineUnavailable('codex')).toBe(false)
+    expect(models.modelsUnavailable.value).toBe(false)
+  })
+
+  it("takes an open chat's text along once its engine is known", async () => {
+    const { models, props, draft } = setup({ sessionId: 's1', engineLocked: true })
+    models.start()
+    await flushPromises()
+    props.harnessId = 'codex'
+    await flushPromises()
+    expect(draft.moveToEngine).toHaveBeenCalledWith('codex', 'draft')
+    expect(draft.prompt.value).toBe('codex: draft')
   })
 
   it('restores the last engine and model of a new chat', async () => {
@@ -207,6 +265,22 @@ describe('useComposerModels', () => {
     expect(models.recentModels.value.map((model) => model.id)).toEqual(['openai/gpt'])
   })
 
+  it('starts a new chat with the agent default when there is no last model or it is gone', async () => {
+    harness.agentDefault.mockReturnValue({ model: 'acme/fast', effort: '' })
+    const first = setup({ restoreLastSelection: true })
+    first.models.start()
+    await flushPromises()
+    expect(first.emitted.mode).not.toHaveBeenCalled()
+    expect(first.models.localModel.value).toBe('acme/fast')
+
+    recent.entries.value = [{ id: 'acme/gone', effort: 'high', harnessId: 'native', mode: 'plan' }]
+    const next = setup({ restoreLastSelection: true })
+    next.models.start()
+    await flushPromises()
+    expect(next.emitted.mode).toHaveBeenCalledWith('plan')
+    expect(next.models.localModel.value).toBe('acme/fast')
+  })
+
   it('reloads when an engine connects and stops listening on dispose', async () => {
     const { models } = setup()
     models.start()
@@ -216,6 +290,7 @@ describe('useComposerModels', () => {
     models.dispose()
     window.dispatchEvent(new Event(HARNESS_ENGINE_CONNECTION_CHANGED_EVENT))
     expect(loadEngineModelsCached).toHaveBeenCalledTimes(2)
+    expect(reconnects.size).toBe(0)
   })
 
   it('takes the parent selection back on reset', async () => {

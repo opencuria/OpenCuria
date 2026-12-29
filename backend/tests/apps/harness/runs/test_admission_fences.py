@@ -3,38 +3,28 @@
 from __future__ import annotations
 
 import asyncio
-import threading
 import uuid
-from collections.abc import Coroutine
-from dataclasses import fields
+from collections.abc import Callable
+from dataclasses import fields, replace
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from asgiref.sync import sync_to_async
+from structlog.testing import capture_logs
 
-from apps.harness.models.sessions import HarnessSession
-from apps.harness.runs.admission import (
-    RunAdmission,
-    RunAdmissionPorts,
-    commit_durably,
-)
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS
+from apps.harness.contracts.runs import StartRunOptions
+from apps.harness.models.engine_runs import HarnessRun
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.repositories.run_fence import RunFence, RunOwnershipLostError
+from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts, StoredTurn
 from apps.harness.runs.preparation import PreparedRun
 from apps.harness.runs.state import RunRegistry
-
-
-class CommitBarrier:
-    """A synchronous write committed its result but has not returned it yet."""
-
-    def __init__(self) -> None:
-        self.committed = threading.Event()
-        self.release = threading.Event()
-
-    def wait_after_commit(self) -> None:
-        self.committed.set()
-        if not self.release.wait(5):
-            raise RuntimeError("Test did not release committed write")
+from common.exceptions import ConflictError, NotFoundError
+from tests.apps.harness.support.commits import CommitBarrier
+from tests.apps.harness.support.helpers import acreate_session, make_service
 
 
 class _AdmissionWorld:
@@ -49,19 +39,17 @@ class _AdmissionWorld:
             status="idle",
             last_message_at=None,
             updated_at=None,
-            skill_ids=[],
             reasoning_effort="",
         )
         self.rows: list[SimpleNamespace] = []
         self.hold = {"active": False}
         self.sidecar = SimpleNamespace(id=uuid.uuid4(), holder_tokens=["answer-holder"])
         self.owner = SimpleNamespace(
-            stop_heartbeat=AsyncMock(),
-            begin_close=AsyncMock(),
+            fence=RunFence(uuid.uuid4(), uuid.uuid4()),
             finalize_turn=AsyncMock(return_value=True),
         )
         self.created = {"attempt": False}
-        self.spawned: list[asyncio.Task[object]] = []
+        self.after_reservation: Callable[[], object] = Mock()
         self.messages = SimpleNamespace(
             create=Mock(side_effect=self._create),
             count_for_session=Mock(return_value=1),
@@ -88,10 +76,11 @@ class _AdmissionWorld:
             max_depth=3,
             depth=0,
             edit_message_id=None,
+            client_message_ids=[],
             key=str(self.session.id),
             engine_id="native",
             inherited_context={},
-            skill_bodies=[],
+            skills=NO_MESSAGE_SKILLS,
             edit_model="",
             edit_effort="",
             resolved_model="model",
@@ -107,18 +96,14 @@ class _AdmissionWorld:
         }
         dependencies.update(
             run_registry=self.registry,
-            provider_turn_roots={},
             messages=self.messages,
             provider_turn_service=self.providers,
-            reserve_run=Mock(return_value=True),
-            sessions=SimpleNamespace(
-                mark_status=Mock(side_effect=self._mark_status), clear_summary=Mock()
-            ),
+            reserve_run=Mock(side_effect=self._reserve),
+            sessions=SimpleNamespace(clear_summary=Mock()),
             history=SimpleNamespace(build=AsyncMock(return_value=[])),
             run_service_for_engine=lambda: self.run_service,
             user_abort_requested=Mock(return_value=False),
-            spawn_background=self._spawn,
-            monitor_provider_turn=AsyncMock(),
+            tree_for=Mock(return_value=None),
             commit_message_edit=AsyncMock(),
         )
         return dependencies
@@ -141,27 +126,21 @@ class _AdmissionWorld:
         self.created["attempt"] = True
         return self.owner
 
-    @staticmethod
-    def _mark_status(row: HarnessSession, status: str) -> None:
-        row.status = status
-
-    def _spawn(self, coro: Coroutine[object, object, object]) -> asyncio.Task[object]:
-        task = asyncio.create_task(coro)
-        self.spawned.append(task)
-        return task
-
-    async def settle_spawned(self) -> None:
-        for task in self.spawned:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*self.spawned, return_exceptions=True)
+    def _reserve(
+        self,
+        session: HarnessSession,
+        persist: Callable[[], StoredTurn],
+        *,
+        scheduled: bool,
+    ) -> StoredTurn:
+        stored = persist()
+        self.after_reservation()
+        return stored
 
 
 @pytest.fixture
 async def admission_fixture():
-    world = _AdmissionWorld()
-    yield world
-    await world.settle_spawned()
+    return _AdmissionWorld()
 
 
 async def cancel_during_committed_write(admission, session, barrier):
@@ -197,43 +176,40 @@ async def test_sidecar_identity_is_captured_and_hold_released_after_cancellation
     assert not data.hold["active"]
     assert data.session.status == "idle"
     assert data.registry.get(str(data.session.id)) is None
-    data.messages.complete.assert_called_once()
-    assert data.messages.complete.call_args.args[0].role == "assistant"
+    data.owner.finalize_turn.assert_awaited_once()
 
 
-async def test_external_attempt_identity_is_captured_and_finalized_after_cancellation(
-    admission_fixture,
+@pytest.mark.parametrize("engine_id", ["native", "codex"])
+async def test_a_reserved_run_is_captured_and_ended_after_cancellation(
+    admission_fixture, engine_id
 ):
-    from dataclasses import replace
-
+    """The reservation is committed: only this admission knows whose run it is."""
     data = admission_fixture
     barrier = CommitBarrier()
-    original = data.run_service.create_attempt.side_effect
-    data.preparation.prepare.return_value = replace(data.prepared, engine_id="codex")
-
-    def write(**kwargs):
-        result = original(**kwargs)
-        barrier.wait_after_commit()
-        return result
-
-    data.run_service.create_attempt.side_effect = write
+    data.preparation.prepare.return_value = replace(data.prepared, engine_id=engine_id)
+    data.after_reservation = barrier.wait_after_commit
     await cancel_during_committed_write(data.admission, data.session, barrier)
     assert data.created["attempt"]
-    data.owner.stop_heartbeat.assert_awaited_once()
-    data.owner.begin_close.assert_awaited_once()
     data.owner.finalize_turn.assert_awaited_once()
-    assert not data.hold["active"]
+    outcome = data.owner.finalize_turn.await_args.kwargs
+    assert (outcome["status"], outcome["finish"]) == ("error", "error")
     assert data.session.status == "idle"
     assert data.registry.get(str(data.session.id)) is None
 
 
-@pytest.mark.parametrize("role", ["user", "assistant"])
-async def test_edit_rollback_discards_committed_shell_identity(
+async def test_a_rollback_after_the_run_was_taken_over_only_forgets_it(
     admission_fixture,
-    role,
 ):
-    from dataclasses import replace
+    data = admission_fixture
+    data.providers.admit.side_effect = RunOwnershipLostError
+    data.owner.finalize_turn.side_effect = RunOwnershipLostError
+    with pytest.raises(RunOwnershipLostError):
+        await data.admission.start(data.session, "prompt")
+    assert data.session.status == "busy"
+    assert data.registry.get(str(data.session.id)) is None
 
+
+async def test_edit_rollback_discards_the_committed_shells(admission_fixture):
     data = admission_fixture
     barrier = CommitBarrier()
     edit_id = uuid.uuid4()
@@ -241,32 +217,89 @@ async def test_edit_rollback_discards_committed_shell_identity(
         data.prepared, edit_message_id=edit_id
     )
     data.messages.list_for_session.return_value = [SimpleNamespace(id=edit_id)]
-    original = data.messages.create.side_effect
-
-    def write(**kwargs):
-        row = original(**kwargs)
-        if kwargs["role"] == role:
-            barrier.wait_after_commit()
-        return row
-
-    data.messages.create.side_effect = write
+    data.after_reservation = barrier.wait_after_commit
     await cancel_during_committed_write(data.admission, data.session, barrier)
-    expected = [row.id for row in data.rows]
     data.messages.discard_edit_run.assert_called_once_with(
         data.session.id,
-        message_ids=expected,
+        message_ids=[row.id for row in data.rows],
         last_message_at=None,
         updated_at=None,
     )
+    assert [row.role for row in data.rows] == ["user", "assistant"]
     assert data.session.status == "idle"
     assert data.registry.get(str(data.session.id)) is None
+
+
+async def test_an_edit_whose_run_was_taken_over_meanwhile_only_forgets_it(
+    admission_fixture,
+):
+    data = admission_fixture
+    edit_id = uuid.uuid4()
+    data.preparation.prepare.return_value = replace(
+        data.prepared, edit_message_id=edit_id
+    )
+    data.messages.list_for_session.return_value = [SimpleNamespace(id=edit_id)]
+    data.ports.commit_message_edit.side_effect = RunOwnershipLostError
+    data.messages.discard_edit_run.side_effect = RunOwnershipLostError
+    with capture_logs() as logs, pytest.raises(RunOwnershipLostError):
+        await data.admission.start(data.session, "prompt")
+    assert "harness_run_ownership_lost" in [log["event"] for log in logs]
+    assert data.registry.get(str(data.session.id)) is None
+
+
+async def test_an_edit_of_a_message_that_is_gone_reserves_nothing(admission_fixture):
+    data = admission_fixture
+    data.preparation.prepare.return_value = replace(
+        data.prepared, edit_message_id=uuid.uuid4()
+    )
+    with pytest.raises(NotFoundError):
+        await data.admission.start(data.session, "prompt")
+    assert not data.created["attempt"]
+    assert data.registry.get(str(data.session.id)) is None
+
+
+async def test_a_run_that_began_outlives_the_failure_to_announce_it(admission_fixture):
+    data = admission_fixture
+    data.admission = RunAdmission(
+        replace(
+            data.ports,
+            emit_frontend=AsyncMock(side_effect=ConnectionError("no broker")),
+        ),
+        data.preparation,
+    )
+    with capture_logs() as logs:
+        assistant = await data.admission.start(data.session, "prompt")
+    assert assistant is data.rows[1]
+    assert "harness_run_admitted_with_caller_error" in [log["event"] for log in logs]
+    data.owner.finalize_turn.assert_not_awaited()
+    assert data.hold["active"]
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_an_admission_that_cannot_own_its_run_leaves_no_trace(
+    harness_workspace,
+):
+    """Busy session, messages and run are stored together or not at all."""
+    service, _, _ = make_service()
+    session = await acreate_session(harness_workspace)
+    # This worker was declared dead: it may not create runs any more.
+    service.run_service_for_engine().worker_id = uuid.uuid4()
+    with pytest.raises(ConflictError, match="replaced"):
+        await service.start_run(
+            session,
+            "hello",
+            StartRunOptions(organization_id=harness_workspace.organization_id),
+        )
+    stored = await HarnessSession.objects.aget(id=session.id)
+    assert stored.status == "idle"
+    assert not await HarnessMessage.objects.aexists()
+    assert not await HarnessRun.objects.aexists()
+    assert not service.is_running(session.id)
 
 
 async def test_committed_edit_is_not_rolled_back_as_an_uncommitted_replacement(
     admission_fixture,
 ):
-    from dataclasses import replace
-
     data = admission_fixture
     barrier = CommitBarrier()
     edit_id = uuid.uuid4()
@@ -289,59 +322,3 @@ async def test_committed_edit_is_not_rolled_back_as_an_uncommitted_replacement(
     data.messages.discard_edit_run.assert_not_called()
     assert data.session.status == "idle"
     assert not data.hold["active"]
-
-
-async def test_commit_fence_preserves_write_failure_as_cancellation_cause():
-    barrier = CommitBarrier()
-    captured = Mock()
-
-    def write():
-        barrier.wait_after_commit()
-        raise ValueError("transaction failed")
-
-    caller = asyncio.create_task(commit_durably(sync_to_async(write)(), captured))
-    try:
-        assert await asyncio.to_thread(barrier.committed.wait, 5)
-        caller.cancel()
-        barrier.release.set()
-        with pytest.raises(asyncio.CancelledError) as stopped:
-            await caller
-        assert isinstance(stopped.value.__cause__, ValueError)
-        assert str(stopped.value.__cause__) == "transaction failed"
-        captured.assert_not_called()
-    finally:
-        barrier.release.set()
-        await asyncio.gather(caller, return_exceptions=True)
-
-
-async def test_commit_fence_rethrows_underlying_error_without_caller_cancellation():
-    failure = ValueError("write failed")
-    with pytest.raises(ValueError, match="write failed"):
-        await commit_durably(AsyncMock(side_effect=failure)(), Mock())
-
-
-async def test_commit_fence_survives_repeated_cancellation_before_capture():
-    barrier = CommitBarrier()
-    captured = []
-
-    def write():
-        barrier.wait_after_commit()
-        return "committed-row"
-
-    caller = asyncio.create_task(
-        commit_durably(sync_to_async(write)(), captured.append)
-    )
-    try:
-        assert await asyncio.to_thread(barrier.committed.wait, 5)
-        caller.cancel()
-        await asyncio.sleep(0)
-        caller.cancel()
-        await asyncio.sleep(0)
-        assert not caller.done()
-        barrier.release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await caller
-        assert captured == ["committed-row"]
-    finally:
-        barrier.release.set()
-        await asyncio.gather(caller, return_exceptions=True)

@@ -9,16 +9,16 @@ from socketio import packet
 
 from src.application import RunnerApplication
 from src.config import RunnerSettings
-from src.interfaces.file_transfers import CHUNK_B64_SIZE, emit_chunked_read
-from src.interfaces.websocket.connection import (
-    MAX_RAW_BYTES_PER_FRAME,
-    SOCKETIO_MAX_FRAME_BYTES,
-    BoundedPacket,
-)
+from src.generated import realtime_runner as protocol
+from src.interfaces.file_transfers import CHUNK_B64_SIZE, chunk_read
+from src.interfaces.websocket.client import BoundedPacket
+from src.interfaces.websocket.connection import MAX_RAW_BYTES_PER_FRAME
 from src.service import WorkspaceService
 from src.services.files import FILE_READ_ABSOLUTE_MAX_SIZE
 from src.services.harness_exec import HARNESS_STREAM_LIMIT
 from tests.support.runtime import FakeRuntime
+
+SOCKETIO_MAX_FRAME_BYTES = protocol.SOCKETIO_MAX_FRAME_BYTES
 
 
 def _frame_bytes(data: object, event: str = "event") -> int:
@@ -52,26 +52,19 @@ def test_runner_client_refuses_oversized_messages() -> None:
         ).encode()
 
 
-async def test_largest_file_read_reply_is_chunked_below_the_limit() -> None:
+def test_largest_file_read_reply_is_chunked_below_the_limit() -> None:
     """``harness:read_file`` of the largest allowed read never sends a big frame."""
     raw = FILE_READ_ABSOLUTE_MAX_SIZE // 8  # 12.5 MiB keeps the test fast
     content = base64.b64encode(b"\xff" * raw).decode()
-    sizes: list[int] = []
-    events: list[str] = []
-
-    async def emit(event: str, data: object) -> None:
-        events.append(event)
-        sizes.append(_frame_bytes(data, event))
-
-    await emit_chunked_read(
-        emit,
-        {"workspace_id": "w", "request_id": "r", "path": "/x", "size": raw},
-        content,
+    chunks, result = chunk_read(
+        {"workspace_id": "w", "request_id": "r", "path": "/x", "size": raw}, content
     )
 
-    assert events[-1] == "harness:read_file_result"
-    assert len(events) == len(content) // CHUNK_B64_SIZE + 2
-    assert max(sizes) < CHUNK_B64_SIZE + 4096
+    assert result.get("content") == ""
+    assert len(chunks) == len(content) // CHUNK_B64_SIZE + 1
+    assert "".join(chunk["content"] for chunk in chunks) == content
+    event = str(protocol.HARNESS_READ_FILE_CHUNK)
+    assert max(_frame_bytes(chunk, event) for chunk in chunks) < CHUNK_B64_SIZE + 4096
 
 
 def test_bounded_replies_fit_one_frame_in_the_worst_case() -> None:

@@ -22,9 +22,11 @@ from apps.harness.engines.catalog import (
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.policy import ToolScope, decide_tool
 from apps.harness.engines.claude.runtime_state import CliLaunch
+from apps.harness.engines.shared.session import SessionBinding
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
+from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.engines.claude.bridge_fixtures import bridge_case
 from tests.apps.harness.engines.claude.claude_fixtures import (
     BUNDLED_CLAUDE,
@@ -107,20 +109,36 @@ def engine() -> ClaudeEngine:
     return ClaudeEngine(tools=default_tool_registry(), accessor=FakeAccessor())
 
 
+async def test_background_tasks_stop_only_over_a_connected_client(
+    engine: ClaudeEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(RuntimeError, match="not connected"):
+        await engine._stop_background_task("shell")
+    stopped: list[str] = []
+
+    class Client:
+        async def stop_task(self, task_id: str) -> None:
+            stopped.append(task_id)
+
+    monkeypatch.setattr(engine, "_client", Client())
+    await engine._stop_background_task("shell")
+    assert stopped == ["shell"]
+
+
 def test_cli_argv_is_explicit_bounded_and_resume_is_uuid() -> None:
     engine = ClaudeEngine(tools=default_tool_registry(), accessor=FakeAccessor())
     sid = str(uuid.uuid4())
     argv = engine._runtime_state.build_command(
         CliLaunch(
-            binary="/opt/opencuria/runtimes/claude-agent/2.1.321/claude",
+            binary="/opt/opencuria/runtimes/claude-agent/2.1.354/claude",
             prompt_path="/workspace/.opencuria/harness/claude/abc/prompt.md",
             model="claude-sonnet-4-5",
             effort="high",
             permission_mode="default",
             native_tools=["Bash", "Read"],
-            external_session_id=sid,
-            fresh_session_id=str(uuid.uuid4()),
-            has_session_store=True,
+            session=sid,
+            resumes=True,
+            mcp_servers=("opencuria", "opencuria_plugins"),
         )
     )
     assert "--output-format" in argv
@@ -131,7 +149,10 @@ def test_cli_argv_is_explicit_bounded_and_resume_is_uuid() -> None:
     assert "--include-partial-messages" in argv
     assert "--include-hook-events" in argv
     assert f"--resume={sid}" in argv
-    assert "--session-mirror" in argv
+    # Its hooks have to be there before it goes on with a deferred call.
+    assert "--await-initialize" in argv
+    config = json.loads(argv[argv.index("--mcp-config") + 1])
+    assert set(config["mcpServers"]) == {"opencuria", "opencuria_plugins"}
     assert "--append-system-prompt-file" in argv
     assert "--system-prompt-file" not in argv
     assert "--disallowedTools" in argv
@@ -163,7 +184,7 @@ async def test_run_rejects_oversized_skills_before_managed_processes() -> None:
     options = RunOptions(
         session_id=str(uuid.uuid4()),
         workspace_id=accessor.workspace_id,
-        skills=["x" * (MAX_SKILL_BODY_BYTES + 1)],
+        skills=[SkillPackage("x" * (MAX_SKILL_BODY_BYTES + 1))],
     )
 
     with pytest.raises(ValueError, match="skill body exceeds"):
@@ -199,7 +220,7 @@ async def test_real_sdk_cli_mcp_hook_question_and_followup_sse(tmp_path: Path) -
         questions,
         requests,
         _permissions,
-        _store,
+        _states,
         _accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -217,9 +238,11 @@ async def test_real_sdk_cli_mcp_hook_question_and_followup_sse(tmp_path: Path) -
         tools=default_tool_registry(),
     )
     assert result.output == "fixture answer"
-    assert len(requests) == 3
-    assert not requests[0].get("tools")
-    assert any(tool["name"].endswith("question") for tool in requests[1]["tools"])
+    # The CLI also names the session, in requests that offer no tools.
+    agent_requests = [request for request in requests if request.get("tools")]
+    assert len(agent_requests) == 2
+    assert len(requests) > len(agent_requests)
+    assert any(tool["name"].endswith("question") for tool in agent_requests[0]["tools"])
     assert len(questions) == 1
     assert questions[0]
     finishes = [event for event in events if event["type"] == "step_finish"]
@@ -238,66 +261,44 @@ async def test_real_sdk_cli_mcp_hook_question_and_followup_sse(tmp_path: Path) -
     assert [event["type"] for event in events].count("tool_completed") == 1
 
 
-async def test_real_cli_fresh_session_mirror_is_resumable_without_network(
-    tmp_path: Path,
-) -> None:
+async def test_real_cli_goes_on_in_the_folder_of_the_chat(tmp_path: Path) -> None:
+    """Whatever the CLI wrote down stays where it is and is all the next turn needs."""
     await require_pinned_cli()
-    (
-        result,
-        _events,
-        _questions,
-        _requests,
-        _permissions,
-        store,
-        accessor,
-    ) = await run_local_cli_fixture(
+    chat = str(uuid.uuid4())
+    first = await run_local_cli_fixture(
         tmp_path,
         tool_name="",
         tool_arguments={},
         tools=default_tool_registry(),
         prompt="Answer fixture without calling tools.",
-        session_id=str(uuid.uuid4()),
-        cwd="/workspace",
+        session_id=chat,
     )
-    external_id = result.metadata["external_session_id"]
-    assert uuid.UUID(external_id)
-    assert any(key[1] == external_id and rows for key, rows in store.entries.items())
-    command = accessor.opened[0]["argv"]
-    assert f"--session-id={external_id}" in command
-    assert "--session-mirror" in command
+    session = first.binding.id
+    assert first.states[0]["session"] == {"id": session, "open": True}
+    assert first.binding == SessionBinding(session)
+    assert first.result.metadata["external_session_id"] == session
+    command = first.accessor.opened[0]["argv"]
+    assert f"--session-id={session}" in command
     assert "--no-session-persistence" not in command
-    project_key = next(key[0] for key in store.entries if key[1] == external_id)
-    from claude_agent_sdk import project_key_for_directory
+    home = f"/workspace/.opencuria/harness/claude/{chat}/config"
+    transcript = first.accessor.guest_path(f"{home}/projects/-workspace")
+    assert [path.stem for path in transcript.glob("*.jsonl")] == [session]
 
-    assert project_key == project_key_for_directory("/workspace")
-    load_count = len(store.load_calls)
-    (
-        resumed,
-        _events,
-        _questions,
-        resume_requests,
-        _permissions,
-        _store,
-        resume_accessor,
-    ) = await run_local_cli_fixture(
+    second = await run_local_cli_fixture(
         tmp_path,
         tool_name="",
         tool_arguments={},
         tools=default_tool_registry(),
         prompt="Continue the fixture conversation and answer fixture.",
-        store=store,
-        session_id=str(uuid.uuid4()),
-        external_session_id=external_id,
-        cwd="/workspace",
+        session_id=chat,
+        engine_state=first.states[-1],
     )
-    assert resumed.output == "fixture answer"
-    assert resumed.metadata["external_session_id"] == external_id
-    assert any(call[1] == external_id for call in store.load_calls[load_count:])
-    assert f"--resume={external_id}" in resume_accessor.opened[0]["argv"]
-    assert any(
-        "Answer fixture without calling tools." in json.dumps(req)
-        for req in resume_requests
-    )
+    assert second.result.output == "fixture answer"
+    assert second.binding == first.binding
+    assert f"--resume={session}" in second.accessor.opened[0]["argv"]
+    assert [path.stem for path in transcript.glob("*.jsonl")] == [session]
+    asked = [json.dumps(item) for item in second.requests if item.get("tools")]
+    assert "Answer fixture without calling tools." in asked[-1]
 
 
 def _starts_local_bash(frame: dict[str, Any]) -> bool:
@@ -337,7 +338,7 @@ async def test_real_sdk_cli_local_bash_task_does_not_emit_subtask_events(
         _questions,
         _requests,
         _permissions,
-        _store,
+        _states,
         accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -496,7 +497,7 @@ async def test_real_sdk_cli_plan_native_write_uses_open_curia_approval(
         _questions,
         _requests,
         permissions,
-        _store,
+        _states,
         _accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -528,7 +529,7 @@ async def test_real_sdk_cli_mcp_ask_is_approved_once_before_dispatch(
         _questions,
         requests,
         permissions,
-        _store,
+        _states,
         _accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -545,7 +546,7 @@ async def test_real_sdk_cli_mcp_ask_is_approved_once_before_dispatch(
     )
     assert result.output == "fixture answer"
     assert note.writes == ["approved fixture"]
-    assert len(requests) == 3
+    assert len([request for request in requests if request.get("tools")]) == 2
     queued = next(event for event in events if event["type"] == "tool_queued")
     assert queued["tool"] == note.name
     assert queued["arguments"] == '{"text": "approved fixture"}'
@@ -579,7 +580,7 @@ async def test_real_sdk_cli_folds_steer_into_the_running_turn(tmp_path: Path) ->
         questions,
         requests,
         _perm,
-        _store,
+        _states,
         _acc,
     ) = await run_local_cli_fixture(
         tmp_path,

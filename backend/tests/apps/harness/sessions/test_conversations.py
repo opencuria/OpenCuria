@@ -18,9 +18,12 @@ from apps.harness.sessions.events import (
     conversation_deleted,
     conversation_read,
 )
+from apps.runners.models.workspaces import Workspace
 from common import realtime
 from common.exceptions import NotFoundError
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.harness.support.helpers import stored_session
+from tests.apps.runners.factories import create_member
 
 pytestmark = pytest.mark.django_db
 
@@ -33,7 +36,7 @@ def test_read_mutations_notify_after_persistence(
     """Only root read changes publish, after the updated flag is visible."""
     root = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     session = (
         HarnessSessionRepository.create(
@@ -79,7 +82,7 @@ def test_reading_a_root_tells_the_apps_built_on_the_harness(
     """Consumers (mobile Live Activities) learn of reads after they persist."""
     root = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     session = (
         HarnessSessionRepository.create(
@@ -110,7 +113,7 @@ def test_reading_a_root_tells_the_apps_built_on_the_harness(
 def test_a_failing_read_receiver_keeps_the_read(harness_workspace) -> None:
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
 
     def fail(sender: object, **kwargs: object) -> None:
@@ -133,11 +136,11 @@ def test_a_failing_read_receiver_keeps_the_read(harness_workspace) -> None:
 async def test_deleting_a_root_tells_the_apps_built_on_the_harness(
     harness_workspace, monkeypatch
 ) -> None:
-    """Consumers learn of deleted root chats, with their owner, once gone."""
+    """Consumers learn of deleted root chats, with their recipient, once gone."""
     from apps.harness.mcp_client.session_host import session_hosts
     from apps.harness.services import HarnessService
 
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     root = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id, organization_id=org_id
     )
@@ -148,7 +151,7 @@ async def test_deleting_a_root_tells_the_apps_built_on_the_harness(
 
     def receiver(sender: object, session_id: uuid.UUID, **kwargs: object) -> None:
         assert HarnessSessionRepository.get_by_id(session_id) is None
-        received.append((session_id, kwargs["organization_id"], kwargs["owner_id"]))
+        received.append((session_id, kwargs["organization_id"], kwargs["recipient_id"]))
 
     async def emit(event: str, data: dict[str, Any]) -> None:
         return None
@@ -167,6 +170,50 @@ async def test_deleting_a_root_tells_the_apps_built_on_the_harness(
     assert received == [(root.id, org_id, harness_workspace.created_by_id)]
     # The deleted chat leaves no run state behind.
     assert service.run_registry.get(str(root.id)) is None
+
+
+@pytest.mark.parametrize(
+    ("sharing", "starter_hears"),
+    [(WorkspaceSharing.USE, True), (WorkspaceSharing.PREVIEWS, False)],
+)
+@pytest.mark.django_db(transaction=True)
+async def test_deleted_member_chats_name_whoever_heard_about_them(
+    harness_workspace, monkeypatch, sharing: str, starter_hears: bool
+) -> None:
+    """A member's chat in a shared workspace was theirs while they may use it."""
+    from apps.harness.mcp_client.session_host import session_hosts
+    from apps.harness.services import HarnessService
+
+    org_id = harness_workspace.organization_id
+    owner_id = harness_workspace.created_by_id
+
+    def prepare() -> tuple[int, uuid.UUID]:
+        member = create_member(harness_workspace.organization)
+        Workspace.objects.filter(id=harness_workspace.id).update(sharing=sharing)
+        root = HarnessSessionRepository.create(
+            workspace_id=harness_workspace.id,
+            organization_id=org_id,
+            created_by_id=member.id,
+        )
+        return member.id, root.id
+
+    member_id, root_id = await sync_to_async(prepare)()
+    received = []
+
+    def receiver(sender: object, session_id: uuid.UUID, **kwargs: object) -> None:
+        received.append((session_id, kwargs["recipient_id"]))
+
+    async def emit(event: str, data: dict[str, Any]) -> None:
+        return None
+
+    monkeypatch.setattr(session_hosts, "close_sessions", AsyncMock())
+    conversation_deleted.connect(receiver, dispatch_uid="test-member-delete")
+    try:
+        await HarnessService(emit=emit).delete_session(root_id)
+    finally:
+        conversation_deleted.disconnect(dispatch_uid="test-member-delete")
+
+    assert received == [(root_id, member_id if starter_hears else owner_id)]
 
 
 @pytest.mark.parametrize(
@@ -189,7 +236,7 @@ def test_notification_transport_failure_keeps_read_mutation(
     """Unavailable fan-out must not undo a persisted navigation action."""
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     attempted = []
 
@@ -227,7 +274,7 @@ def test_discard_unstarted_deletes_only_empty_idle_roots_its_creator_releases(
     """The creator's release runs under admission locks after harness checks."""
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     if state == "message":
         HarnessMessageRepository.create(

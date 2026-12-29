@@ -108,22 +108,13 @@ describe("CreateWorkspaceSheet", () => {
     expect(renderCreate({ visible: false }).tree.toJSON()).toBeNull();
   });
 
-  it("creates a workspace from an image with repositories and resources", async () => {
+  it("creates a workspace from an image with its resources and no repositories", async () => {
     const { client, onCreated } = renderCreate();
     expect(create()).toBeDisabled();
     fireEvent.changeText(screen.getByLabelText("Name"), " billing ");
     expect(create()).toBeEnabled();
-    fireEvent.changeText(
-      screen.getByLabelText("Repository URL"),
-      "https://github.com/acme/billing.git",
-    );
-    fireEvent.press(screen.getByRole("button", { name: "Add repository" }));
-    expect(screen.getByText("billing")).toBeTruthy();
-    // A typed but not yet added repository goes along too.
-    fireEvent.changeText(
-      screen.getByLabelText("Repository URL"),
-      "https://github.com/acme/docs/",
-    );
+    // Users clone repositories themselves once the workspace runs.
+    expect(screen.queryByLabelText("Repository URL")).toBeNull();
     fireEvent.press(screen.getByRole("button", { name: "Increase CPU" }));
     expect(screen.getByText("Runner: Office")).toBeTruthy();
     await actAsync(() => {
@@ -134,10 +125,6 @@ describe("CreateWorkspaceSheet", () => {
       credential_ids: [],
       plugin_ids: [],
       image_id: "instance-office",
-      repos: [
-        "https://github.com/acme/billing.git",
-        "https://github.com/acme/docs/",
-      ],
       runner_id: office.id,
       qemu_vcpus: 3,
       qemu_memory_mb: 4096,
@@ -150,26 +137,7 @@ describe("CreateWorkspaceSheet", () => {
     });
   });
 
-  it("adds a repository once and removes it again", () => {
-    renderCreate();
-    const input = () => screen.getByLabelText("Repository URL");
-    expect(
-      screen.getByRole("button", { name: "Add repository" }),
-    ).toBeDisabled();
-    fireEvent.changeText(input(), "https://github.com/acme/api");
-    fireEvent(input(), "submitEditing");
-    fireEvent.changeText(input(), "https://github.com/acme/api");
-    fireEvent(input(), "submitEditing");
-    expect(screen.getAllByText("api")).toHaveLength(1);
-    expect(input().props).toMatchObject({
-      value: "https://github.com/acme/api",
-    });
-    fireEvent.press(screen.getByRole("button", { name: "Actions for api" }));
-    fireEvent.press(screen.getByRole("button", { name: "Remove" }));
-    expect(screen.queryByText("https://github.com/acme/api")).toBeNull();
-  });
-
-  it("clones a captured image without repositories or resources", async () => {
+  it("clones a captured image without resources", async () => {
     const { client, onCreated } = renderCreate({
       initialImageValue: "captured:version-2",
     });
@@ -190,6 +158,30 @@ describe("CreateWorkspaceSheet", () => {
       plugin_ids: [],
     });
     expect(onCreated).toHaveBeenCalledWith("ws-clone");
+  });
+
+  it("switches from an organization image to a captured one", async () => {
+    const { client } = renderCreate();
+    expect(screen.getByText("Runner: Office")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "node-dev · v2" }));
+    expect(
+      screen.getByText(
+        "Clones of a captured image keep its runner and resources.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(/^Runner:/)).toBeNull();
+    // Choosing the selected image again changes nothing.
+    fireEvent.press(screen.getByRole("button", { name: "node-dev · v2" }));
+    fireEvent.changeText(screen.getByLabelText("Name"), "node-copy");
+    await actAsync(() => {
+      fireEvent.press(create());
+    });
+    expect(client.images.createWorkspace).toHaveBeenCalledWith("image-node", {
+      name: "node-copy",
+      credential_ids: [],
+      plugin_ids: [],
+    });
+    expect(client.workspaces.create).not.toHaveBeenCalled();
   });
 
   it("offers a runner picker when several runners have the image", () => {
@@ -270,7 +262,7 @@ describe("CreateWorkspaceSheet", () => {
     fireEvent.press(close());
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(Alert.alert).not.toHaveBeenCalled();
-    fireEvent.changeText(screen.getByLabelText("Repository URL"), "x");
+    fireEvent.changeText(screen.getByLabelText("Name"), "x");
     fireEvent.press(close());
     const call = present(jest.mocked(Alert.alert).mock.calls.at(-1));
     expect(call.slice(0, 2)).toEqual([

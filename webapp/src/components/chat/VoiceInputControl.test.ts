@@ -4,7 +4,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import VoiceInputControl from './VoiceInputControl.vue'
 import { getVoiceConfig, type VoiceConfig } from '@/services/voice.api'
 import { voiceSupported, voiceUnavailableReason } from '@/composables/useVoiceInput'
-import { voiceCaptureControls } from '@/lib/voiceCaptureControls'
+import { voiceCaptureControls, type VoiceWaitNotice } from '@/lib/voiceCaptureControls'
 import { pointingEngaged, pointingError } from '@/services/voicePointing'
 import { buildVoiceSettings } from '@opencuria/client/types/voice.fixtures'
 import { nth, present } from '@/components/queries.fixtures'
@@ -28,7 +28,7 @@ function makeVoice() {
     warning: ref(''),
     audioLevels: ref<number[]>([]),
     pointingFailed: ref(false),
-    waiting: ref(false),
+    waiting: ref<VoiceWaitNotice | null>(null),
     busy: computed(() => state.value !== 'idle'),
     start: vi.fn(() => {
       state.value = 'recording'

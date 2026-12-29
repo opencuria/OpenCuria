@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert } from "react-native";
+import { randomUuidV4 } from "@opencuria/chat-core/platformRandom";
 import { isScheduleRunActive } from "@opencuria/chat-core/scheduledTasks";
+import { workspaceAllows } from "@opencuria/chat-core/workspaceAccess";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type {
   ScheduledTask,
@@ -9,6 +11,7 @@ import type {
 import type { SelectableSkill } from "@opencuria/chat-core/plugins";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { ModelSheet, modelSheetEngines } from "../components/ModelSheet";
+import { knowsMessageIds } from "../state/session/serverVersion";
 import { NativeModal } from "../ui/NativeModal";
 import { showToast } from "../ui/toast";
 import { errorText } from "../workspaces/workspaceOperations";
@@ -188,11 +191,25 @@ function formDirty(
   );
 }
 
+/** Creates the task; saved again after its answer got lost, it is the same one. */
+async function createTask(
+  { instance, scheduledTasks }: OpenCuriaClient,
+  form: TaskForm,
+  messageId: string,
+): Promise<ScheduledTask> {
+  const known = await knowsMessageIds(instance);
+  return scheduledTasks.create({
+    ...createTaskPayload(form),
+    ...(known ? { client_message_id: messageId } : {}),
+  });
+}
+
 /** Saves the task, closes the sheet and names the outcome. */
 async function saveTask(
   { task, client, onSaved, onClose }: ScheduledTaskSheetProps,
   form: TaskForm,
   now: Date,
+  messageId: string,
 ): Promise<void> {
   try {
     const saved = task
@@ -200,7 +217,7 @@ async function saveTask(
           task.id,
           taskFormPatch(task, form, now),
         )
-      : await client.scheduledTasks.create(createTaskPayload(form));
+      : await createTask(client, form, messageId);
     onSaved(saved);
     // Close first so the confirmation shows on the screen beneath.
     onClose();
@@ -240,10 +257,11 @@ function confirmClose(task: ScheduledTask | null, onClose: () => void): void {
 function useTaskActions(props: ScheduledTaskSheetProps) {
   const [saving, setSaving] = useState(false);
   const [acting, setActing] = useState(false);
+  const [messageId] = useState(randomUuidV4);
   const save = async (form: TaskForm, now: Date) => {
     setSaving(true);
     try {
-      await saveTask(props, form, now);
+      await saveTask(props, form, now, messageId);
     } finally {
       setSaving(false);
     }
@@ -262,8 +280,11 @@ function useTaskActions(props: ScheduledTaskSheetProps) {
 function TaskSheet(props: ScheduledTaskSheetProps): React.JSX.Element {
   const { task, client, catalog, onClose } = props;
   const now = useNow();
+  // Schedules run chats: the user's workspaces and those shared for use.
   const available = props.workspaces.filter(
-    (workspace) => !HIDDEN_WORKSPACES.has(workspace.status),
+    (workspace) =>
+      !HIDDEN_WORKSPACES.has(workspace.status) &&
+      workspaceAllows(workspace, "use"),
   );
   const editor = useTaskForm({ ...props, available });
   const { form } = editor;

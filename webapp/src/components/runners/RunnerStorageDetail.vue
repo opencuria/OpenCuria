@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useIntervalFn, useNow } from '@vueuse/core'
 import { Camera, Clock, Layers, RefreshCw, Search, Server, TriangleAlert } from '@lucide/vue'
@@ -18,6 +19,7 @@ import {
   type RunnerTopologyNode,
 } from '@/lib/runnerTopology'
 import { currentRunnerDefault } from '@/lib/runnerPresentation'
+import { canManageRunner } from '@opencuria/chat-core/runnerAccess'
 import { formatRelativeTime } from '@/lib/utils'
 import { prefersReducedMotion } from '@/lib/composerTransition'
 import { runnerActivityGroups } from '@/lib/runnerActivity'
@@ -29,6 +31,7 @@ import DetailHeader from '@/components/common/DetailHeader.vue'
 import ImageDeletionDialog from '@/components/images/ImageDeletionDialog.vue'
 import EditRunnerResourcesDialog from './EditRunnerResourcesDialog.vue'
 import RunnerAdminActions from './RunnerAdminActions.vue'
+import RunnerSoftwareSection from './RunnerSoftwareSection.vue'
 import RunnerResourceOverview from './RunnerResourceOverview.vue'
 import RunnerDependencyMap from './RunnerDependencyMap.vue'
 import RunnerStorageDonut from './RunnerStorageDonut.vue'
@@ -56,6 +59,7 @@ const cockpit = ref<HTMLElement | null>(null)
 const scanBusy = ref(false)
 const actionError = ref('')
 const online = computed(() => props.runner.status === 'online')
+const manages = computed(() => canManageRunner(props.runner, auth))
 const now = useNow({ scheduler: (update) => useIntervalFn(update, 15_000) })
 const confirmedRuntimes = computed(() =>
   (data.value?.runtimes ?? []).map((runtime) => {
@@ -226,7 +230,7 @@ async function cancel(id: string) {
     await cancelDeletion(id)
     await load()
   } catch (e) {
-    actionError.value = e instanceof Error ? e.message : 'Cancellation refused'
+    actionError.value = errorMessage(e, 'Cancellation refused')
   } finally {
     busy.value = false
   }
@@ -251,7 +255,7 @@ async function rebuild(definition: string) {
     await updateRunnerImageBuild(definition, props.runner.id, { action: 'rebuild' })
     await load()
   } catch (e) {
-    actionError.value = e instanceof Error ? e.message : 'Rebuild refused'
+    actionError.value = errorMessage(e, 'Rebuild refused')
   } finally {
     busy.value = false
   }
@@ -279,15 +283,16 @@ async function rebuild(definition: string) {
         >
       </template>
       <template #actions>
-        <EditRunnerResourcesDialog v-if="auth.isAdmin" :runner="runner" />
+        <EditRunnerResourcesDialog v-if="manages" :runner="runner" />
         <Button variant="outline" size="sm" :disabled="scanBusy || refreshPending" @click="scan"
           ><RefreshCw :class="{ 'animate-spin': scanBusy || refreshPending }" />{{
             refreshPending ? 'Scan queued' : 'Refresh inventory'
           }}</Button
         >
-        <RunnerAdminActions v-if="auth.isAdmin" :runner="runner" @deleted="emit('back')" />
+        <RunnerAdminActions v-if="manages" :runner="runner" @deleted="emit('back')" />
       </template>
     </DetailHeader>
+    <RunnerSoftwareSection :runner="runner" />
     <div
       v-if="error"
       role="alert"

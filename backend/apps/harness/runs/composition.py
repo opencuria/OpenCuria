@@ -25,6 +25,7 @@ from apps.harness.provider_turns.service import ProviderTurnService
 from apps.harness.providers.base import ProviderAdapter
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.parts import HarnessPartRepository
+from apps.harness.repositories.run_recovery import RunRecoveryRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
 from apps.harness.runs.child_projection import (
@@ -32,6 +33,7 @@ from apps.harness.runs.child_projection import (
     ExternalChildProjectionPorts,
 )
 from apps.harness.runs.external_execution import ExternalExecutionPorts
+from apps.harness.runs.local_runs import LocalRuns
 from apps.harness.runs.provider_turns import (
     ProviderTurnLifecycle,
     ProviderTurnLifecyclePorts,
@@ -40,6 +42,7 @@ from apps.harness.runs.state import RunRegistry
 from apps.harness.runs.steering import SteeringPorts, SteeringService
 from apps.harness.runs.timeline import RunTimeline
 from apps.harness.sessions.conversations import ConversationService
+from apps.harness.sessions.engine_folders import EngineFolders
 from apps.harness.sessions.events import ConversationEvents
 from apps.harness.sessions.history import ProviderHistoryService
 from apps.harness.sessions.lifecycle import SessionLifecycle, SessionLifecyclePorts
@@ -53,9 +56,13 @@ from apps.runners.services.workspace_plugin_runtime import (
 
 from .admission import RunAdmission, RunAdmissionPorts
 from .cancellation import RunCancellation, RunCancellationPorts
+from .departure import RunDeparture, RunDeparturePorts
 from .execution import RunExecution, RunExecutionPorts
 from .finalization import ProcessCleanup, RunFinalization, RunFinalizationPorts
+from .handover import RunHandoverPorts, RunHandovers
+from .launch import RunLaunch, RunLaunchPorts
 from .preparation import RunPreparation, RunPreparationPorts
+from .resumption import RunResumption, RunResumptionPorts
 from .subagent_coordinator import SubagentCoordinator, SubagentCoordinatorPorts
 
 #: Builds the provider adapter of an organization (tests inject fakes).
@@ -67,6 +74,7 @@ class ComposedHarness(Protocol):
 
     conversation_events: ConversationEvents
     conversations: ConversationService
+    handovers: RunHandovers
     history: ProviderHistoryService
     interactions: InteractionService
     messages: type[HarnessMessageRepository]
@@ -108,13 +116,18 @@ class ComposedHarness(Protocol):
         ...
 
     @property
-    def reserve_run(self) -> Callable[..., bool]:
-        """Mark *session* busy under the workspace admission locks and fence (sync)."""
+    def reserve_run(self) -> Callable[..., Any]:
+        """Mark *session* busy and store its turn, in one transaction (sync)."""
         ...
 
     @property
     def start_run(self) -> Callable[..., Awaitable[HarnessMessage]]:
         """Admit and start a run of *session* with *prompt*."""
+        ...
+
+    @property
+    def leave_message(self) -> Callable[..., Awaitable[object]]:
+        """Start a run with what a settled one leaves behind, in the active worker."""
         ...
 
     @property
@@ -138,8 +151,8 @@ class ComposedHarness(Protocol):
         ...
 
     @property
-    def ensure_external_attempt_reconciled(self) -> Callable[..., Awaitable[bool]]:
-        """Reject mutations that could erase a durable external process owner."""
+    def ensure_run_reconciled(self) -> Callable[..., Awaitable[bool]]:
+        """Reject mutations that could erase a run another worker drives."""
         ...
 
     @property
@@ -190,6 +203,11 @@ class ComposedHarness(Protocol):
     @property
     def provider_turn_service(self) -> ProviderTurnService:
         """Lazily construct and cache the per-answer domain service."""
+        ...
+
+    @property
+    def publish_recovered_run(self) -> Callable[..., Awaitable[None]]:
+        """Tell clients that a run ended which nobody could continue."""
         ...
 
     @property
@@ -252,7 +270,8 @@ class HarnessCollaborators:
             RunCancellationPorts(
                 close_steering=steering.close,
                 emit_empty_steer_queue=steering.emit_empty_queue,
-                ensure_external_attempt_reconciled=s.ensure_external_attempt_reconciled,
+                ensure_run_reconciled=s.ensure_run_reconciled,
+                release_stale_busy=RunRecoveryRepository.release_stale_busy,
                 run_service_for_engine=s.run_service_for_engine,
                 spawn_background=s.spawn_background,
                 conversations=s.conversations,
@@ -260,6 +279,12 @@ class HarnessCollaborators:
                 run_registry=s.run_registry,
                 sessions=s.sessions,
             )
+        )
+
+    def local_runs(self) -> LocalRuns:
+        """Return the runs this process owns, for its execution worker."""
+        return LocalRuns(
+            self._service.run_registry, self.cancellation().cancel_owned_task
         )
 
     def provider_turns(self) -> ProviderTurnLifecycle:
@@ -273,8 +298,64 @@ class HarnessCollaborators:
                 owned_run_task=cancellation.owned_run_task,
                 provider_turn_roots=s.provider_turn_roots,
                 provider_turn_service=s.provider_turn_service,
+                spawn_background=s.spawn_background,
                 interactions=s.interactions,
                 run_registry=s.run_registry,
+            )
+        )
+
+    def launch(self) -> RunLaunch:
+        """Start the tasks of an admitted or adopted turn."""
+        s = self._service
+        return RunLaunch(
+            RunLaunchPorts(
+                execute_run=s.execute_run,
+                finalize_unstarted_run=s.finalize_unstarted_run,
+                finish_provider_hold=s.finish_provider_hold,
+                on_run_task_done=s.on_run_task_done,
+                run_registry=s.run_registry,
+                spawn_background=s.spawn_background,
+                watch_provider_followup=s.watch_provider_followup,
+                messages=s.messages,
+                metadata=s.metadata,
+            )
+        )
+
+    def departure(self) -> RunDeparture:
+        """Give paused runs to the next execution worker."""
+        s = self._service
+        return RunDeparture(
+            RunDeparturePorts(
+                drop_run_tracking=s.drop_run_tracking,
+                forget_provider_turn=self.provider_turns().forget_turn,
+                user_abort_requested=s.user_abort_requested,
+                launch=self.launch(),
+                run_registry=s.run_registry,
+            )
+        )
+
+    def resumption(self) -> RunResumption:
+        """Continue the runs another execution worker gave away."""
+        s = self._service
+        cancellation = self.cancellation()
+        return RunResumption(
+            RunResumptionPorts(
+                deliver_steers=self.steering().deliver,
+                follow_provider_turn=self.provider_turns().follow,
+                forget_run=cancellation.forget_run,
+                publish_recovered_run=s.publish_recovered_run,
+                remember_run=cancellation.remember_run,
+                run_registry=s.run_registry,
+                run_service=s.run_service_for_engine(),
+                launch=self.launch(),
+            )
+        )
+
+    def handovers(self) -> RunHandovers:
+        """Decide when this worker's runs leave; one object for all of them."""
+        return RunHandovers(
+            RunHandoverPorts(
+                resumption=self.resumption, run_registry=self._service.run_registry
             )
         )
 
@@ -306,7 +387,7 @@ class HarnessCollaborators:
                 abort_run=s.abort_run,
                 conversation_events=s.conversation_events,
                 conversations=s.conversations,
-                ensure_external_attempt_reconciled=s.ensure_external_attempt_reconciled,
+                ensure_run_reconciled=s.ensure_run_reconciled,
                 forget_run=self.cancellation().forget_run,
                 interactions=s.interactions,
                 is_running=s.is_running,
@@ -319,9 +400,15 @@ class HarnessCollaborators:
                 sessions=s.sessions,
                 skills=s.skills,
                 start_run=s.start_run,
+                sweep_engine_folders=self.engine_folders().sweep,
                 workspace_admission=s.workspace_admission,
             )
         )
+
+    def engine_folders(self) -> EngineFolders:
+        """Cleanup of what external engines keep of deleted chats."""
+        s = self._service
+        return EngineFolders(s.sessions, s.accessor_factory, s.spawn_background)
 
     def steering(self) -> SteeringService:
         """Live steers queued into running turns."""
@@ -332,10 +419,11 @@ class HarnessCollaborators:
                 conversations=s.conversations,
                 emit_frontend=s.emit_frontend,
                 is_running=s.is_running,
+                leave_message=s.leave_message,
                 parts=s.parts,
                 run_registry=s.run_registry,
+                skills=s.skills,
                 spawn_background=s.spawn_background,
-                start_run=s.start_run,
                 timeline=s.timeline,
                 user_abort_requested=s.user_abort_requested,
             )
@@ -355,6 +443,7 @@ class HarnessCollaborators:
                 emit_frontend=s.emit_frontend,
                 finish_provider_hold=s.finish_provider_hold,
                 finish_provider_turn=providers.finish_turn,
+                forget_provider_turn=providers.forget_turn,
                 forget_run=self.cancellation().forget_run,
                 maybe_finish_provider_monitor=providers.maybe_finish_monitor,
                 messages=s.messages,
@@ -365,7 +454,6 @@ class HarnessCollaborators:
                 run_registry=s.run_registry,
                 schedule_steer_followup=steering.schedule_followup,
                 session_status_payload=s.session_status_payload,
-                sessions=s.sessions,
                 spawn_background=s.spawn_background,
                 timeline=s.timeline,
                 user_abort_requested=s.user_abort_requested,
@@ -395,7 +483,6 @@ class HarnessCollaborators:
         preparation = RunPreparation(
             RunPreparationPorts(
                 accessor_factory=s.accessor_factory,
-                available_session_skill_ids=self.session_lifecycle().available_skill_ids,
                 capture_provider_account_ids=(
                     s.provider_turn_service.capture_account_ids
                 ),
@@ -403,9 +490,9 @@ class HarnessCollaborators:
                 provider_turn_context=s.provider_turn_context,
                 remember_run=cancellation.remember_run,
                 reconcile_recovered_run=s.reconcile_recovered_run,
+                release_stale_busy=RunRecoveryRepository.release_stale_busy,
                 resolve_engine_auth=s.resolve_engine_auth,
                 run_service_for_engine=s.run_service_for_engine,
-                session_settings=s.session_settings,
                 sessions=s.sessions,
                 skills=s.skills,
                 user_abort_requested=s.user_abort_requested,
@@ -419,22 +506,17 @@ class HarnessCollaborators:
             commit_message_edit=self.session_lifecycle().commit_edit,
             deliver_steers=self.steering().deliver,
             emit_frontend=s.emit_frontend,
-            execute_run=s.execute_run,
-            finalize_unstarted_run=s.finalize_unstarted_run,
             finish_provider_hold=s.finish_provider_hold,
+            follow_provider_turn=self.provider_turns().follow,
             forget_run=cancellation.forget_run,
-            monitor_provider_turn=self.provider_turns().monitor_turn,
-            on_run_task_done=s.on_run_task_done,
-            provider_turn_roots=s.provider_turn_roots,
             provider_turn_service=s.provider_turn_service,
             run_service_for_engine=s.run_service_for_engine,
             session_status_payload=s.session_status_payload,
-            spawn_background=s.spawn_background,
+            tree_for=s.handovers.tree_for,
             user_abort_requested=s.user_abort_requested,
-            watch_provider_followup=s.watch_provider_followup,
             history=s.history,
+            launch=self.launch(),
             messages=s.messages,
-            metadata=s.metadata,
             reserve_run=s.reserve_run,
             sessions=s.sessions,
         )
@@ -450,6 +532,7 @@ class HarnessCollaborators:
                 run_registry=s.run_registry,
                 accessor_factory=s.accessor_factory,
                 cleanup_session_processes=finalization.cleanup_session_processes,
+                departure=self.departure(),
                 engine_registry_for_run=s.engine_registry_for_run,
                 execute_external_run=s.execute_external_run,
                 finalize_run=s.finalize_run,
@@ -484,18 +567,23 @@ class HarnessCollaborators:
                 str(session.id)
             ).begin_finalization(),
             accessor_factory=s.accessor_factory,
-            cancel_owned_task=self.cancellation().cancel_owned_task,
             cleanup_session_processes=finalization.cleanup_session_processes,
+            departure=self.departure(),
             drop_run_tracking=s.drop_run_tracking,
             engine_registry_for_run=s.engine_registry_for_run,
             finalize_external_children=projection.finalize_children,
             finalize_owned_claude_error=s.finalize_owned_claude_error,
             finalize_run=s.finalize_run,
             finish_mcp_recordings=finalization.finish_recordings,
+            forget_lost_children=projection.forget_children,
+            forget_provider_turn=providers.forget_turn,
             on_external_child_event=projection.on_child_event,
             on_external_root_event=projection.on_root_event,
+            pause=s.run_registry.pause_gate(str(session.id)),
             provider_turn_revocation_message=providers.revocation_message,
             run_subagent_tool=s.run_subagent_tool,
+            settle_stream=s.timeline.settle_stream,
+            sweep_engine_folders=self.engine_folders().sweep,
             user_abort_requested=s.user_abort_requested,
             interactions=s.interactions,
             messages=s.messages,

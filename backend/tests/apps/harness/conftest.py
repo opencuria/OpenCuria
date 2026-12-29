@@ -107,7 +107,7 @@ def harness_session(harness_workspace) -> HarnessSession:
     """A persisted session for tools that read or write session state."""
     return HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="Harness Session",
     )
 

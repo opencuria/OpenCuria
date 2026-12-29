@@ -278,6 +278,17 @@ class ImageBuildJob(models.Model):
             f"status={self.status})"
         )
 
+    @property
+    def owner_organization_id(self) -> uuid.UUID | None:
+        """The organization owning this build; ``None``: the instance owns it.
+
+        A recipe's organization owns its builds. A global recipe's build
+        belongs to its runner's organization, or to the instance on an
+        instance runner.
+        """
+        owner = self.image_definition.organization_id
+        return owner if owner is not None else self.runner.organization_id
+
 
 class CapturedImage(models.Model):
     """A versioned line of workspace captures owned by one user on one runner."""
@@ -545,6 +556,20 @@ class ImageInstance(WriteOnceRecord):
             f"{self.name}, origin_type={self.origin_type}, status={self.status})"
         )
 
+    @property
+    def owner_organization_id(self) -> uuid.UUID | None:
+        """The organization owning this version; ``None``: the instance owns it.
+
+        A capture belongs to the organization of its line, a build to the one
+        of its recipe and a global recipe's build to the one of its runner,
+        which is no organization on an instance runner.
+        """
+        if self.captured_image_id is not None and self.captured_image is not None:
+            return self.captured_image.organization_id
+        if self.build_job is not None:
+            return self.build_job.owner_organization_id
+        return self.runner.organization_id
+
     @override
     def check_update(self) -> None:
         """Keep generation identity, process definitions and build target."""
@@ -577,10 +602,17 @@ class ImageDeletionRequest(models.Model):
     """Durable approval and tombstone; child execution remains Task-owned."""
 
     id = uuid_primary_key()
-    organization: models.ForeignKey[Organization] = models.ForeignKey(
-        "organizations.Organization", on_delete=models.PROTECT
+    organization: models.ForeignKey[Organization | None] = models.ForeignKey(
+        "organizations.Organization",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        help_text=(
+            "The organization owning the target. Null: an instance-owned target, "
+            "a global recipe's build on an instance runner."
+        ),
     )
-    organization_id: uuid.UUID
+    organization_id: uuid.UUID | None
     requested_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL
     )
@@ -615,8 +647,9 @@ class ImageDeletionRequest(models.Model):
 
     class Meta:
         constraints = [
+            # A target has exactly one owner, so its id alone identifies it.
             models.UniqueConstraint(
-                fields=["organization", "target_type", "target_id"],
+                fields=["target_type", "target_id"],
                 condition=~models.Q(phase__in=["completed", "cancelled"]),
                 name="unique_live_image_deletion",
             )

@@ -175,11 +175,14 @@ class QemuNetwork(QemuGuestIsolation):
 
         The gateway address is stored in the network definition; the VM IP
         is always ``gateway + 1`` within the /30 block.
+
+        Raises:
+            ConnectionError: libvirt cannot tell for now.
+            RuntimeError: The guest has no such network.
         """
         net_name = self._workspace_network_name(instance_id)
-        conn = self._libvirt_conn()
         try:
-            net = conn.networkLookupByName(net_name)
+            net = self._libvirt_conn().networkLookupByName(net_name)
             root = parse_xml(net.XMLDesc(0))
             for ip_elem in root.findall("./ip"):
                 gw = ip_elem.get("address", "")
@@ -188,7 +191,11 @@ class QemuNetwork(QemuGuestIsolation):
                     if len(parts) == 4:
                         vm_fourth = int(parts[3]) + 1
                         return f"{parts[0]}.{parts[1]}.{parts[2]}.{vm_fourth}"
-        except (libvirt.libvirtError, ET.ParseError, ValueError):
+        except libvirt.libvirtError as exc:
+            if exc.get_error_code() != libvirt.VIR_ERR_NO_NETWORK:
+                # libvirtd restarts, for example: the guest is not affected.
+                raise ConnectionError(f"libvirt is not reachable: {exc}") from exc
+        except (ET.ParseError, ValueError):
             pass
         raise RuntimeError(
             f"Cannot determine VM IP for workspace {instance_id} "

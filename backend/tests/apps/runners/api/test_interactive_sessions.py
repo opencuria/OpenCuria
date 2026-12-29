@@ -5,17 +5,19 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
+from django.test import Client
 
-from apps.accounts.models import APIKeyPermission
+from apps.accounts.auth_backends import DjangoJWTBackend
+from apps.accounts.models import APIKey, APIKeyPermission
+from apps.accounts.services.sessions import api_key_ref, session_ref
 from apps.organizations.models import MembershipRole
 from apps.runners.api import interactive_sessions as interactive_sessions_api
 from apps.runners.api import workspaces as workspaces_api
 from apps.runners.enums import RunnerStatus
-from apps.runners.services.composition import RunnerService
-from apps.runners.services.desktop_tickets import redeem_desktop_ticket
+from common.tickets import DESKTOP_TICKETS, EntryGrant
 from tests.apps.runners.factories import (
     api_client,
     create_member,
@@ -23,31 +25,21 @@ from tests.apps.runners.factories import (
     create_user,
     create_workspace,
 )
+from tests.apps.runners.services.domains.desktop_fixtures import input_service
 from tests.support.routes import served_by
 
 pytestmark = pytest.mark.django_db
 served = served_by(interactive_sessions_api, workspaces_api)
-DESKTOP = [APIKeyPermission.TERMINAL_ACCESS, APIKeyPermission.HARNESS_RUN]
-ACTIONS = ["clipboard/read", "clipboard/write", "take-control"]
+DESKTOP = [APIKeyPermission.TERMINAL_ACCESS]
+CONTROL = ["take-control", "release-control"]
+ACTIONS = ["clipboard/read", "clipboard/write", *CONTROL]
+VIEWER = uuid.UUID("00000000-0000-4000-8000-000000000001")
 
 
 @pytest.fixture
 def desktop(workspace, monkeypatch):
     """Real service policy; only runner and harness transport are replaced."""
-    gateway = Mock(
-        abort_busy_computeruse=AsyncMock(return_value=[]),
-        busy_workspace_ids=Mock(return_value=set()),
-        has_busy_computeruse_session=Mock(return_value=False),
-    )
-    service = RunnerService(harness_gateway=gateway)
-    service.runner_transport.call_runner = AsyncMock(
-        return_value={"ok": True, "text": "clipboard"}
-    )
-    monkeypatch.setitem(
-        service.session_store.state.desktops, str(workspace.id), {"computer_use": False}
-    )
-    monkeypatch.setattr("apps.runners.services.composition._root.service", service)
-    return service, gateway
+    return input_service(workspace.id, monkeypatch)
 
 
 def _desktop(
@@ -59,6 +51,8 @@ def _desktop(
         return client.get(url)
     if payload is None and action == "clipboard/write":
         payload = {"text": "new clipboard"}
+    if payload is None and action in CONTROL:
+        payload = {"viewer_client_id": str(VIEWER)}
     body = b"" if payload is None else json.dumps(payload)
     return client.generic("POST", url, body, content_type="application/json")
 
@@ -104,11 +98,16 @@ def test_desktops_are_private_to_their_owner(
             "gaps": None,
         }
         service.runner_transport.call_runner.assert_not_awaited()
-        gateway.abort_busy_computeruse.assert_not_awaited()
-    elif action == "take-control":
-        assert response.json() == {"aborted_session_ids": []}
-        gateway.abort_busy_computeruse.assert_awaited_once_with(workspace.id)
+        gateway.desktop_action.assert_not_awaited()
+    elif action in CONTROL:
+        taken = action == "take-control"
+        assert response.json() == {"user_control": taken, "own_control": taken}
         service.runner_transport.call_runner.assert_not_awaited()
+        gateway.emit.assert_awaited_once()
+        assert gateway.emit.await_args.args[1] == {
+            "workspace_id": str(workspace.id),
+            "user_control": taken,
+        }
     else:
         assert response.json() == {"text": "clipboard"}
         events = [
@@ -127,7 +126,7 @@ def test_desktops_are_private_to_their_owner(
 def test_capture_fences_every_desktop_action(
     desktop, workspace, owner, organization, action, blocked_by
 ):
-    """Aborting computer-use still works while the runner is offline."""
+    """Nothing reaches a runner that is offline or capturing the workspace."""
     service, gateway = desktop
     if blocked_by == "capture":
         workspace.active_operation = "capturing_image"
@@ -138,12 +137,9 @@ def test_capture_fences_every_desktop_action(
 
     response = _desktop(api_client(owner, organization, DESKTOP), workspace.id, action)
 
-    if blocked_by == "offline" and action == "take-control":
-        assert response.status_code == 200, response.content
-    else:
-        assert response.status_code == 409, response.content
-        assert response.json()["code"] == "conflict"
-        gateway.abort_busy_computeruse.assert_not_awaited()
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "conflict"
+    gateway.desktop_action.assert_not_awaited()
     service.runner_transport.call_runner.assert_not_awaited()
 
 
@@ -166,47 +162,73 @@ def test_ownership_is_checked_before_availability(
     assert response.status_code == 404
 
 
-def test_take_control_needs_harness_run(workspace, owner, organization):
-    client = api_client(owner, organization, [APIKeyPermission.TERMINAL_ACCESS])
+@pytest.mark.parametrize("action", CONTROL)
+def test_desktop_control_needs_terminal_access(workspace, owner, organization, action):
+    client = api_client(owner, organization, [APIKeyPermission.WORKSPACES_READ])
 
-    response = _desktop(client, workspace.id, "take-control")
+    response = _desktop(client, workspace.id, action)
 
     assert response.status_code == 403
     assert response.json()["code"] == "permission_denied"
 
 
-def test_take_control_without_execution_worker_answers_unavailable(
+def test_taking_control_never_stops_agents_and_needs_an_open_viewer(
+    desktop, workspace, owner, organization
+):
+    _service, gateway = desktop
+    client = api_client(owner, organization, DESKTOP)
+    gateway.ledger.lease_state = "released"
+
+    closed = _desktop(client, workspace.id, "take-control")
+
+    assert closed.status_code == 409
+    assert closed.json()["detail"] == "Open the desktop before taking control"
+    assert "input_acquire" not in gateway.ledger.calls
+    gateway.ledger.lease_state = "held"
+    gateway.ledger.busy = True
+
+    contested = _desktop(client, workspace.id, "take-control")
+
+    assert contested.status_code == 409
+    assert contested.json()["detail"] == "Another user controls the desktop"
+    gateway.emit.assert_not_awaited()
+
+
+def test_status_tells_whether_this_viewer_controls_the_desktop(
+    desktop, workspace, owner, organization
+):
+    client = api_client(owner, organization, DESKTOP)
+    _desktop(client, workspace.id, "take-control")
+
+    own = client.get(
+        f"/api/v1/workspaces/{workspace.id}/desktop/status/?viewer_client_id={VIEWER}"
+    )
+    other = client.get(
+        f"/api/v1/workspaces/{workspace.id}/desktop/status/"
+        f"?viewer_client_id={uuid.uuid4()}"
+    )
+
+    assert (own.json()["user_control"], own.json()["own_control"]) == (True, True)
+    assert (other.json()["user_control"], other.json()["own_control"]) == (
+        True,
+        False,
+    )
+
+
+def test_a_user_in_control_can_copy_the_selection_while_an_agent_runs(
     desktop, workspace, owner, organization, monkeypatch
 ):
-    """A missing execution worker fails fast and leaves no request to run later."""
-    from apps.harness.execution.commands import (
-        HarnessCommandClient,
-        RemoteHarnessService,
+    service, _gateway = desktop
+    monkeypatch.setitem(
+        service.session_store.state.desktops, str(workspace.id), {"computer_use": True}
     )
-    from apps.harness.models.commands import HarnessCommand
-    from apps.harness.runner_gateway import RunnerHarnessGateway
-    from apps.harness.services import HarnessService
+    client = api_client(owner, organization, DESKTOP)
+    copy = {"copy_selection": True}
 
-    service, _ = desktop
-    service._harness_gateway = RunnerHarnessGateway()
-    monkeypatch.setattr(
-        "apps.harness.execution.service._process.service",
-        RemoteHarnessService(
-            HarnessService(),
-            client=HarnessCommandClient(interval=0.001, liveness_interval=0.01),
-        ),
-    )
+    assert _desktop(client, workspace.id, "clipboard/read", copy).status_code == 409
+    _desktop(client, workspace.id, "take-control")
 
-    response = _desktop(
-        api_client(owner, organization, DESKTOP), workspace.id, "take-control"
-    )
-
-    assert response.status_code == 503, response.content
-    assert response.json() == {
-        "detail": "Agent execution is unavailable. Try again shortly.",
-        "code": "execution_unavailable",
-    }
-    assert not HarnessCommand.objects.exists()
+    assert _desktop(client, workspace.id, "clipboard/read", copy).status_code == 200
 
 
 def test_org_admin_cannot_read_another_members_clipboard(
@@ -284,8 +306,34 @@ def test_desktop_tickets_are_issued_to_the_owner_only(
     ticket = response.json()["ticket"]
     assert response.json()["expires_in"] == 60
     other = create_workspace(runner=workspace.runner, created_by=owner)
-    assert redeem_desktop_ticket(ticket, str(other.id)) is None
-    assert redeem_desktop_ticket(ticket, str(workspace.id)) == owner.id
+    assert DESKTOP_TICKETS.redeem_ticket(ticket, str(other.id)) is None
+    # An API key's ticket ends with the key, which is managed on its own.
+    key = APIKey.objects.get(user=owner)
+    assert DESKTOP_TICKETS.redeem_ticket(ticket, str(workspace.id)) == EntryGrant(
+        user_id=owner.id, session=api_key_ref(key.id)
+    )
+
+
+def test_desktop_tickets_name_the_login_session_that_asked(
+    workspace, owner, organization
+):
+    backend = DjangoJWTBackend()
+    tokens = backend.generate_tokens(owner)
+    session_id = backend.validate_access_token(tokens.access_token).session_id
+    client = Client(
+        headers={
+            "Authorization": f"Bearer {tokens.access_token}",
+            "X-Organization-Id": str(organization.id),
+        }
+    )
+
+    response = client.post(f"/api/v1/workspaces/{workspace.id}/desktop/ticket/")
+
+    assert response.status_code == 200
+    ticket = response.json()["ticket"]
+    assert DESKTOP_TICKETS.redeem_ticket(ticket, str(workspace.id)) == EntryGrant(
+        user_id=owner.id, session=session_ref(session_id)
+    )
 
 
 @pytest.mark.parametrize(

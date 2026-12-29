@@ -137,7 +137,6 @@ it("resets or updates a workspace only after confirming the data loss", async ()
   fireEvent.press(screen.getByRole("button", { name: "Actions for api" }));
   fireEvent.press(screen.getByRole("button", { name: "Update to v4" }));
   expect(alert.mock.calls.at(-1)?.[1]).toContain("permanently deleted");
-  expect(alert.mock.calls.at(-1)?.[1]).toContain("https://github.com/acme/api");
   await actAsync(() => {
     alertButton(alert, "Update to v4").onPress?.();
   });
@@ -223,13 +222,6 @@ it("attaches plugin credentials and blocks creation without them", async () => {
   });
 
   fireEvent.changeText(within(sheet).getByLabelText("Name"), "billing");
-  fireEvent.changeText(
-    within(sheet).getByLabelText("Repository URL"),
-    "https://github.com/acme/billing",
-  );
-  fireEvent.press(
-    within(sheet).getByRole("button", { name: "Add repository" }),
-  );
   // Enabling the plugin attaches the only matching credential.
   fireEvent.press(within(sheet).getByRole("switch", { name: "GitHub" }));
   expect(within(sheet).getByText("Uses GitHub token")).toBeTruthy();
@@ -255,7 +247,6 @@ it("attaches plugin credentials and blocks creation without them", async () => {
     expect(client.workspaces.create).toHaveBeenCalledWith({
       name: "billing",
       image_id: "instance-ubuntu",
-      repos: ["https://github.com/acme/billing"],
       credential_ids: ["credential-github"],
       plugin_ids: ["plugin-github"],
       runner_id: "runner-1",
@@ -305,5 +296,40 @@ it("creates Windows workspaces with at least the image minimums", async () => {
       }),
     );
   });
+  tree.unmount();
+});
+
+it("marks shared workspaces and offers members only what their access allows", async () => {
+  const used = { ...docs, access: "use" as const, sharing: "use" as const };
+  const previewed = {
+    ...api,
+    access: "previews" as const,
+    sharing: "previews" as const,
+  };
+  const { onOpenWorkspace, tree } = renderSheet(mockClient(), [
+    previewed,
+    used,
+  ]);
+  await screen.findByTestId("form-section-running");
+
+  // A previews-only share names its owner, takes no update and opens its
+  // details: mobile has no previews.
+  const row = screen.getByRole("button", {
+    name: /^api, Running · Shared by Ada Lovelace/,
+  });
+  expect(within(row).queryByText("Update")).toBeNull();
+  fireEvent.press(row);
+  expect(onOpenWorkspace).not.toHaveBeenCalled();
+  expect(await screen.findByTestId("workspace-detail-sheet")).toBeTruthy();
+  expect(
+    screen.getByText("Open its web previews in the web app."),
+  ).toBeTruthy();
+
+  fireEvent.press(screen.getByRole("button", { name: "Actions for docs" }));
+  for (const hidden of ["Start", "Capture image", "Remove workspace"])
+    expect(screen.queryByRole("button", { name: hidden })).toBeNull();
+  expect(screen.getByRole("button", { name: "Details" })).toBeTruthy();
+  fireEvent.press(screen.getByRole("button", { name: "Open chat" }));
+  expect(onOpenWorkspace).toHaveBeenCalledWith(used);
   tree.unmount();
 });

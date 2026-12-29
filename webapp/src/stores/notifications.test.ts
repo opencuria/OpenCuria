@@ -5,7 +5,13 @@ import { toast } from 'vue-sonner'
 import { useNotificationStore } from './notifications'
 
 vi.mock('vue-sonner', () => ({
-  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  },
 }))
 
 beforeEach(() => {
@@ -40,5 +46,13 @@ describe('notification store', () => {
     const store = useNotificationStore()
     store.add('warning', 'Quota', { message: '', duration: 1000 })
     expect(toast.warning).toHaveBeenCalledWith('Quota', { duration: 1000 })
+  })
+
+  it('replaces and dismisses a toast by its id', () => {
+    const store = useNotificationStore()
+    store.add('info', 'New version', { id: 'version', duration: Infinity })
+    expect(toast.info).toHaveBeenCalledWith('New version', { id: 'version', duration: Infinity })
+    store.dismiss('version')
+    expect(toast.dismiss).toHaveBeenCalledWith('version')
   })
 })

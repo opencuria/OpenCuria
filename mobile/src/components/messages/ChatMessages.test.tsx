@@ -134,6 +134,29 @@ describe("ChatMessages", () => {
     expect(screen.queryByTestId("chat-loading")).toBeNull();
   });
 
+  it("names a prompt's skills from the host's list", () => {
+    render(
+      <ThemeProvider>
+        <ChatMessages
+          messages={[
+            {
+              id: "u1",
+              session_id: "s1",
+              role: "user",
+              content: "Check it",
+              skill_ids: ["sk1"],
+              parts: [],
+            },
+          ]}
+          skills={[{ id: "sk1", name: "Review" }]}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("chat-message-skills-u1")).toHaveTextContent(
+      "Review",
+    );
+  });
+
   it("folds finished work with its elapsed time and leaves the final answer visible", () => {
     const transcript = {
       ...message([
@@ -509,6 +532,35 @@ describe("ChatMessages", () => {
     );
     expect(screen.getByText("Sent Todo to your phone")).toBeTruthy();
     expect(screen.getByText("Sent Notes to your phone")).toBeTruthy();
+  });
+
+  it("asks to take the desktop over in place and opens it through the host", () => {
+    const transcript = message([
+      part("bash", "tool", "", 0),
+      {
+        ...part("desktop", "tool", "", 1),
+        tool: "desktop",
+        state: "running",
+        display: { desktop_control: { reason: "Enter the SMS code" } },
+      },
+    ]);
+    const onOpenDesktop = jest.fn();
+    render(
+      <ThemeProvider>
+        <ChatMessages
+          messages={[transcript]}
+          busy
+          streamingMessageId="m1"
+          onOpenDesktop={onOpenDesktop}
+        />
+      </ThemeProvider>,
+    );
+    // Its own card, not folded into the run of work before it.
+    expect(
+      screen.getByTestId("chat-desktop-control-desktop"),
+    ).toHaveTextContent(/Enter the SMS code/);
+    fireEvent.press(screen.getByTestId("desktop-control-open"));
+    expect(onOpenDesktop).toHaveBeenCalledTimes(1);
   });
 
   it("opens a tapped picture full screen in a gallery of the whole chat", async () => {

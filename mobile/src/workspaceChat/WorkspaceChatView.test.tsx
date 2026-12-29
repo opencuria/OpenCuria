@@ -11,6 +11,7 @@ import type { ChatComposerProps } from "../components/composer/ChatComposer.type
 import type { ChatMessagesProps } from "../components/messages/ChatMessages";
 import type { ModelSheetProps } from "../components/ModelSheet";
 import { EMPTY_CHAT } from "../state/chat/chatSnapshot";
+import { chatSource } from "../state/chat/chatSource.fixtures";
 import type { FileViewerSheetProps } from "../tools/files/FileViewerSheet";
 import type { NativeModalProps } from "../ui/NativeModal";
 import { prop } from "../ui/testing.fixtures";
@@ -94,7 +95,7 @@ const part: HarnessPart = {
 
 function controller() {
   return {
-    stop: jest.fn(() => Promise.resolve(["queued one"])),
+    stop: jest.fn(() => Promise.resolve()),
     dismissError: jest.fn(),
     fork: jest.fn(() => Promise.resolve(null)),
     requestPartDetail: jest.fn(() => Promise.resolve(part)),
@@ -134,6 +135,7 @@ function state(
     model: "smart",
     effort: "high",
     chat: { ...EMPTY_CHAT, activeSessionId: "s1", busy: true },
+    transcript: chatSource(),
     navigation: null,
     voice: undefined,
     workspaceId: "w1",
@@ -156,7 +158,6 @@ function state(
     scheduleDraft: jest.fn(() => Promise.resolve()),
     setEditing: jest.fn(),
     steering: false,
-    restoreToDraft: jest.fn(),
     missingModel: false,
     skillIds: ["sk1"],
     selectedModel: buildProviderModel({ id: "smart", name: "Smart model" }),
@@ -353,15 +354,13 @@ describe("WorkspaceChatView: composer", () => {
     expect(composer()).toMatchObject({ disabled: true, busy: false });
   });
 
-  it("gives queued messages back to the draft when stopping", async () => {
+  it("stops the run, and does nothing once the chat is closed", async () => {
     const chat = state();
     view(chat);
     await act(() => composer().onStop?.() ?? Promise.resolve());
-    expect(chat.restoreToDraft).toHaveBeenCalledWith(["queued one"]);
-    const closed = state({ controller: null });
-    view(closed);
-    await act(() => composer().onStop?.() ?? Promise.resolve());
-    expect(closed.restoreToDraft).toHaveBeenCalledWith([]);
+    expect(chat.controller?.stop).toHaveBeenCalledWith();
+    view(state({ controller: null }));
+    await expect(composer().onStop?.()).resolves.toBeUndefined();
   });
 
   it("answers questions and permissions through the chat's gate", async () => {
@@ -435,6 +434,7 @@ describe("WorkspaceChatView: transcript", () => {
       mediaScopeKey: "ctx:false:false",
       onEdit: chat.startEdit,
       onOpenFile: chat.openFile,
+      skills: chat.skills,
       testID: "chat-transcript",
     });
     await act(() => transcript().onFork?.("m1") ?? Promise.resolve());
@@ -463,7 +463,8 @@ describe("WorkspaceChatView: transcript", () => {
     view(
       state({
         navigationReady: false,
-        chat: { ...EMPTY_CHAT, busy: true, messages: [stale] },
+        chat: { ...EMPTY_CHAT, busy: true },
+        transcript: chatSource({ messages: [stale] }),
       }),
     );
     expect(transcript()).toMatchObject({

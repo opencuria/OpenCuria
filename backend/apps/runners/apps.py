@@ -10,14 +10,14 @@ __all__ = ["RunnersConfig"]
 
 
 class RunnersConfig(AppConfig):
-    """Guard plugin credentials and seed the global image recipes."""
+    """Connect the app's signal receivers and seed the global image recipes."""
 
     default_auto_field = "django.db.models.BigAutoField"
     name = "apps.runners"
     verbose_name = "Runners"
 
     def ready(self) -> None:
-        """Connect the credential guard and the recipe seed after migrations."""
+        """Connect the receivers and the recipe seed after migrations."""
         from apps.runners import signals
         from apps.runners.services import catalog
 

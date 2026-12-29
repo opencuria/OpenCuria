@@ -1,13 +1,16 @@
-"""Durable external-engine run ownership, cleanup and fencing tests."""
+"""Durable run ownership, recovery and fencing tests."""
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from asgiref.sync import sync_to_async
+from django.db import OperationalError
 from django.utils import timezone
 
 from apps.harness.contracts.engine import RunOptions
@@ -18,28 +21,41 @@ from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import (
     HarnessMessage,
     HarnessMessageRole,
-    HarnessPart,
     HarnessSession,
     HarnessSessionStatus,
 )
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.providers.base import LLMMessage
 from apps.harness.repositories.engine_runs import HarnessRunRepository
-from apps.harness.repositories.engine_transcripts import HarnessEngineRepository
+from apps.harness.repositories.engine_turns import HarnessEngineRepository
 from apps.harness.repositories.messages import HarnessMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.services import HarnessService
+from apps.plugins.services.skill_documents import SkillPackage
+from common.database_outages import outlast_outage
 from common.exceptions import ConflictError
 from tests.apps.accounts.factories import create_user
+from tests.apps.harness.execution.commands_fixtures import move, present
 from tests.apps.harness.support.fakes import FakeAccessor
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
+#: What a worker asks the repository about a run it drives.
+_OWNER_CALLS = (
+    "start_if_owner",
+    "owns",
+    "is_current_owner",
+    "set_identity_if_owner",
+    "begin_close_if_owner",
+    "is_owner_for_finalization",
+    "finish_if_owner",
+)
 
-def _make_attempt(harness_workspace, *, user=None, harness_id="claude"):
+
+def _make_attempt(harness_workspace, *, user=None, harness_id="claude", worker=None):
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     session.harness_id = harness_id
     session.status = HarnessSessionStatus.BUSY
@@ -57,6 +73,7 @@ def _make_attempt(harness_workspace, *, user=None, harness_id="claude"):
         user_id=user.id if user else None,
         harness_id=harness_id,
     )
+    HarnessRunRepository.model.objects.filter(id=owner.run_id).update(worker_id=worker)
     return session, assistant, owner
 
 
@@ -87,21 +104,14 @@ def test_attempt_persists_owner_association_and_deletion_cascades(harness_worksp
     assert not HarnessRunRepository.model.objects.filter(id=owner.run_id).exists()
 
 
-def test_attempt_rejects_native_mismatched_or_foreign_turns(harness_workspace):
+def test_attempt_rejects_mismatched_or_foreign_turns(harness_workspace):
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     assistant = HarnessMessageRepository.create(
         session_id=session.id, role=HarnessMessageRole.ASSISTANT
     )
-    with pytest.raises(ValueError, match="non-native"):
-        HarnessRunRepository.create_attempt(
-            session_id=session.id,
-            assistant_message_id=assistant.id,
-            harness_id="native",
-        )
-
     session.harness_id = "claude"
     session.save(update_fields=["harness_id"])
     with pytest.raises(ValueError, match="engine"):
@@ -115,7 +125,7 @@ def test_attempt_rejects_native_mismatched_or_foreign_turns(harness_workspace):
     assistant.save(update_fields=["harness_id"])
     other = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     other.harness_id = "claude"
     other.save(update_fields=["harness_id"])
@@ -173,13 +183,13 @@ def test_fencing_blocks_missing_rows_stale_workers_and_terminal_mutations(
         lease_id=uuid.uuid4(),
         lease_epoch=epoch,
     )
-    assert HarnessRunRepository.touch_if_owner(owner.run_id, owner.owner_token)
+    assert HarnessRunRepository.owns(owner.run_id, owner.owner_token)
 
     # Simulate ownership being fenced by a replacement/recovery token.
     HarnessRunRepository.model.objects.filter(id=owner.run_id).update(
         owner_token=uuid.uuid4()
     )
-    assert not HarnessRunRepository.touch_if_owner(owner.run_id, owner.owner_token)
+    assert not HarnessRunRepository.owns(owner.run_id, owner.owner_token)
     assert not HarnessRunRepository.set_identity_if_owner(
         owner.run_id,
         owner.owner_token,
@@ -192,7 +202,7 @@ def test_fencing_blocks_missing_rows_stale_workers_and_terminal_mutations(
         status=HarnessRunStatus.COMPLETED,
         finish="stop",
     )
-    assert not HarnessRunRepository.touch_if_owner(uuid.uuid4(), uuid.uuid4())
+    assert not HarnessRunRepository.owns(uuid.uuid4(), uuid.uuid4())
     session.refresh_from_db()
     assert session.status == HarnessSessionStatus.BUSY
 
@@ -270,7 +280,7 @@ async def test_stale_attempt_without_identity_is_safe_to_interrupt(harness_works
     assert assistant.error == "Run interrupted after worker ownership expired."
 
 
-async def test_sweep_isolates_offline_runner_and_does_not_need_runner_without_lease(
+async def test_an_offline_runner_holds_up_only_the_runs_it_has(
     harness_workspace,
 ):
     offline, _, offline_owner = _make_attempt(harness_workspace)
@@ -296,8 +306,11 @@ async def test_sweep_isolates_offline_runner_and_does_not_need_runner_without_le
     )
     accessor_factory = AsyncMock(side_effect=RuntimeError("runner offline"))
     notify = AsyncMock()
+    service = HarnessRunService()
     assert (
-        await HarnessRunService().sweep_stale(accessor_factory, on_recovered=notify)
+        await service.recover_all(
+            await service.list_overdue(), accessor_factory, on_recovered=notify
+        )
         == 1
     )
     notify.assert_awaited_once_with(unbound_owner.run_id)
@@ -311,35 +324,103 @@ async def test_sweep_isolates_offline_runner_and_does_not_need_runner_without_le
     snapshot.refresh_from_db()
     assert not snapshot.active
     assert snapshot.holder_tokens == []
-    assert snapshot.holder_tokens == []
     assert not snapshot.monitor_required
 
 
-async def test_sweep_leaves_fresh_closing_owner_time_to_finish(harness_workspace):
-    session, _assistant, owner = _make_attempt(harness_workspace)
+async def test_an_owner_that_cleans_up_keeps_its_time_to_finish(harness_workspace):
+    session, _assistant, owner = _make_attempt(harness_workspace, worker=present())
     assert await owner.begin_close()
-    accessor_factory = AsyncMock()
-    assert await HarnessRunService().sweep_stale(accessor_factory) == 0
-    accessor_factory.assert_not_called()
-    open_run = HarnessRunRepository.get_open_for_session(session.id)
-    assert open_run is not None
-    assert open_run.status == "closing"
+    service = HarnessRunService()
+    assert await service.list_overdue() == []
+    assert await service.list_ownerless() == []
+    with pytest.raises(ConflictError, match="active run"):
+        await service.prepare_session(session.id)
+    assert await owner.still_owned()
 
 
-def test_owner_fenced_part_persistence_is_not_accidentally_native(harness_workspace):
-    """Run ownership records explicit engine state without touching native turns."""
-    session = HarnessSessionRepository.create(
-        workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+async def test_a_run_whose_owner_lives_is_not_recovered_from_an_old_look(
+    harness_workspace,
+):
+    """It was listed as overdue, then its worker renewed it."""
+    _session, assistant, owner = _make_attempt(harness_workspace)
+    HarnessRunRepository.model.objects.filter(id=owner.run_id).update(
+        heartbeat_at=timezone.now() - timedelta(minutes=10)
     )
-    native_message = HarnessMessageRepository.create(
-        session_id=session.id, role=HarnessMessageRole.ASSISTANT
+    service = HarnessRunService()
+    listed = await service.list_overdue()
+    await HarnessRunRepository.model.objects.aupdate(heartbeat_at=timezone.now())
+    notify = AsyncMock()
+    assert await service.recover_all(listed, AsyncMock(), on_recovered=notify) == 0
+    notify.assert_not_awaited()
+    assistant.refresh_from_db()
+    assert assistant.completed_at is None
+    assert await owner.still_owned()
+
+
+async def test_a_failed_notification_keeps_no_other_run_from_recovery(
+    harness_workspace,
+):
+    for _ in range(2):
+        _make_attempt(harness_workspace, worker=uuid.uuid4())
+    service = HarnessRunService()
+    rows = await service.list_ownerless()
+    notify = AsyncMock(side_effect=RuntimeError("no socket"))
+    assert await service.recover_all(rows, AsyncMock(), on_recovered=notify) == 2
+    assert notify.await_count == 2
+
+
+async def test_an_owner_is_answered_although_the_database_restarts(
+    harness_workspace, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        outlast_outage, "__kwdefaults__", {"seconds": 5.0, "interval": 0.001}
     )
-    assert native_message.harness_id == "native"
-    assert not HarnessRunRepository.model.objects.filter(
-        assistant_message=native_message
-    ).exists()
-    assert HarnessPart.objects.filter(message_id=native_message.id).count() == 0
+    _session, _assistant, owner = await sync_to_async(_make_attempt)(harness_workspace)
+
+    class Restarting(HarnessRunRepository):
+        """Loses the answer of the first call of each kind, not its effect."""
+
+    lost: set[str] = set()
+
+    def losing(name: str) -> Callable[..., bool]:
+        def call(*arguments: Any, **options: Any) -> bool:
+            result: bool = getattr(HarnessRunRepository, name)(*arguments, **options)
+            if name not in lost:
+                lost.add(name)
+                raise OperationalError("server closed the connection unexpectedly")
+            return result
+
+        return call
+
+    for name in _OWNER_CALLS:
+        monkeypatch.setattr(Restarting, name, staticmethod(losing(name)))
+    owner.repository = Restarting
+
+    assert await owner.start()
+    assert await owner.still_owned()
+    assert await owner.is_current_owner()
+    assert await owner.bind_runner_lease(str(uuid.uuid4()), "epoch")
+    assert await owner.begin_close()
+    assert await owner.is_owner_for_finalization()
+    assert await owner.finish()
+    assert lost == set(_OWNER_CALLS)
+    assert not owner.lost
+
+
+async def test_an_owner_learns_that_its_run_was_taken_over(harness_workspace):
+    session, _assistant, owner = _make_attempt(harness_workspace, worker=present())
+    assert await owner.start()
+    assert await owner.still_owned()
+    assert not owner.lost
+    move(HarnessRunRepository.model.objects.get(id=owner.run_id), present())
+    assert not await owner.is_current_owner()
+    assert not await owner.is_owner_for_finalization()
+    assert not await owner.begin_close()
+    assert not await owner.finish()
+    assert owner.lost
+    assert owner.fence.lost
+    session.refresh_from_db()
+    assert session.status == HarnessSessionStatus.BUSY
 
 
 def test_finalize_turn_persists_cost_baseline_with_session_cost(harness_workspace):
@@ -489,7 +570,7 @@ def test_run_options_keep_mutable_state_separate_between_turns() -> None:
     second = RunOptions()
 
     first.history.append(LLMMessage(role="user", content="first turn"))
-    first.skills.append("research")
+    first.skills.append(SkillPackage("research"))
     first.once_approved.add(("bash", "pwd"))
 
     assert second.history == []

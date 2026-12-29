@@ -55,7 +55,7 @@ async def _scheduling_session(
 ) -> HarnessSession:
     """Return an owned session whose scheduled messages the caller may manage."""
     caller = await sync_to_async(common.member)(request)
-    session = await sync_to_async(common.owned_session)(
+    session = await sync_to_async(common.usable_session)(
         request, caller.org_id, session_id
     )
     common.require_session_owner(session, caller.user)
@@ -90,7 +90,11 @@ async def schedule_harness_message(
     """Store a message the server sends at ``send_at``.
 
     At that time it starts a turn like ``/message``, or steers the running turn
-    like ``/steer`` while the agent is working.
+    like ``/steer`` while the agent is working. A repeat with the same
+    ``client_message_id`` moves the message to its ``send_at``; 409
+    ``message_already_sent`` once it was sent or withdrawn, 409
+    ``execution_interrupted`` when sending it before was cut off, and 503 while that
+    still goes on.
     """
     if not check_api_key_permission(request, _RUN):
         return api_key_permission_denied(_RUN.value)
@@ -105,6 +109,7 @@ async def schedule_harness_message(
             model=payload.model,
             reasoning_effort=payload.reasoning_effort,
             skill_ids=payload.skill_ids,
+            client_message_id=payload.client_message_id,
         )
         return service.create(session, draft, user_id=authenticated_user(request).id)
 
@@ -154,7 +159,7 @@ async def reschedule_harness_message(
 async def withdraw_harness_scheduled_message(
     request: HttpRequest, session_id: uuid.UUID, message_id: uuid.UUID
 ) -> Answer[ScheduledMessagePayload]:
-    """Delete the message and return it, e.g. to edit it in the composer."""
+    """Take the message back and return it, e.g. to edit it in the composer."""
     if not check_api_key_permission(request, _RUN):
         return api_key_permission_denied(_RUN.value)
 

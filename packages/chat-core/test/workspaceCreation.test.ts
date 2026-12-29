@@ -153,4 +153,47 @@ describe("workspace images and resources", () => {
     expect(isDesktopSizeValid(1440, 900)).toBe(true);
     expect(isDesktopSizeValid(1441, 900)).toBe(false);
   });
+
+  const shared = {
+    name: "demo",
+    credential_ids: ["a"],
+    plugin_ids: ["p"],
+    qemu_vcpus: 4,
+    qemu_memory_mb: 4096,
+    qemu_disk_size_gb: 50,
+    desktop_width: 1920,
+    desktop_height: 1080,
+    sharing: "previews" as const,
+  };
+
+  it("lets the owner change the sharing, sending it only when changed", () => {
+    const owned = { ...shared, access: "owner" as const };
+    const form = workspaceSettingsForm(owned);
+    expect(form.sharing).toBe("previews");
+    expect(workspaceUpdatePayload(owned, form)).not.toHaveProperty("sharing");
+    const changed = { ...form, sharing: "use" as const };
+    expect(isWorkspaceSettingsChanged(owned, changed)).toBe(true);
+    expect(workspaceUpdatePayload(owned, changed)).toEqual({
+      name: "demo",
+      credential_ids: ["a"],
+      plugin_ids: ["p"],
+      sharing: "use",
+    });
+  });
+
+  it("never sends what only the owner changes for a member who manages it", () => {
+    const managed = { ...shared, access: "manage" as const };
+    const form = {
+      ...workspaceSettingsForm(managed),
+      name: "renamed",
+      sharing: "private" as const,
+    };
+    expect(workspaceUpdatePayload(managed, form)).toEqual({ name: "renamed" });
+  });
+
+  it("reads a workspace without sharing as private", () => {
+    const { sharing, ...unshared } = shared;
+    expect(sharing).toBe("previews");
+    expect(workspaceSettingsForm(unshared).sharing).toBe("private");
+  });
 });

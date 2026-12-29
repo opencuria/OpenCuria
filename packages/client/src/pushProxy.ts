@@ -1,5 +1,5 @@
 /** Registrations at a push proxy (`push-proxy/`), the relay for mobile pushes. */
-import type { FetchLike } from "./api";
+import type { FetchLike } from "./connection";
 
 /** The proxy's answer: HTTP status and JSON body (`{}` when it is not JSON). */
 export interface PushProxyReply {

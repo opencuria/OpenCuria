@@ -1,7 +1,7 @@
 /**
  * Viewer-side rules for the embedded KasmVNC desktop, shared by the webapp
  * iframe and the native WebView: viewer URL, framebuffer size, connection
- * status messages and bounded reconnects.
+ * status messages and reconnects.
  */
 import type { DesktopViewerIntent } from "./desktopViewer";
 import {
@@ -129,23 +129,29 @@ export interface DesktopReconnectBackoff {
   readonly attempts: number;
 }
 
-/** Retry a lost viewer up to three times with capped exponential backoff. */
+const QUICK_RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
+const SLOW_RETRY_DELAY_MS = 30_000;
+
+/**
+ * Retry a lost viewer three times with growing pauses, then slowly for as long
+ * as it is shown. `onExhausted` tells whenever a quick recovery is unlikely.
+ */
 export function createDesktopReconnectBackoff(
   onRetry: () => void,
   onExhausted: () => void,
 ): DesktopReconnectBackoff {
-  const delays = [1_000, 2_000, 4_000];
   let attempts = 0;
   const timer = createPausableTimer(onRetry);
 
   return {
     schedule() {
       if (timer.pending) return;
-      if (attempts >= delays.length) {
+      if (attempts >= QUICK_RETRY_DELAYS_MS.length) {
         onExhausted();
+        timer.start(SLOW_RETRY_DELAY_MS);
         return;
       }
-      timer.start(itemAt(delays, attempts));
+      timer.start(itemAt(QUICK_RETRY_DELAYS_MS, attempts));
       attempts += 1;
     },
     pause: () => {

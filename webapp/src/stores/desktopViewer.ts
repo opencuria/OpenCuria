@@ -44,3 +44,4 @@ export const releaseDesktopViewer = (...args: Parameters<Coordinator['release']>
   coordinator.release(...args)
 export const reconnectDesktopViewer = (...args: Parameters<Coordinator['reconnect']>) =>
   coordinator.reconnect(...args)
+export const resumeDesktopViewer = (workspaceId: string) => coordinator.resume(workspaceId)

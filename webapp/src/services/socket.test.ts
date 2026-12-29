@@ -1,49 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { STORED, writeStored } from '@/lib/browserStorage'
 import { present } from '@/components/queries.fixtures'
+import { makeSocket, sentCommands, type MockSocket } from './socket.fixtures'
 
 const { io } = vi.hoisted(() => ({ io: vi.fn() }))
 vi.mock('socket.io-client', () => ({ io }))
-
-interface MockSocket {
-  connected: boolean
-  on: ReturnType<typeof vi.fn>
-  off: ReturnType<typeof vi.fn>
-  emit: ReturnType<typeof vi.fn>
-  connect: ReturnType<typeof vi.fn>
-  disconnect: ReturnType<typeof vi.fn>
-  trigger: (event: string, data?: unknown) => void
-}
-
-function makeSocket(): MockSocket {
-  const handlers = new Map<string, Set<(...args: unknown[]) => void>>()
-  const mock: MockSocket = {
-    connected: false,
-    on: vi.fn((event: string, handler: (...args: unknown[]) => void) => {
-      const set = handlers.get(event) ?? new Set()
-      set.add(handler)
-      handlers.set(event, set)
-      return mock
-    }),
-    off: vi.fn((event: string, handler: (...args: unknown[]) => void) => {
-      handlers.get(event)?.delete(handler)
-      return mock
-    }),
-    emit: vi.fn(),
-    connect: vi.fn(() => {
-      mock.connected = true
-      mock.trigger('connect')
-    }),
-    disconnect: vi.fn(() => {
-      mock.connected = false
-      mock.trigger('disconnect')
-    }),
-    trigger: (event: string, data?: unknown) => {
-      for (const handler of Array.from(handlers.get(event) ?? [])) handler(data)
-    },
-  }
-  return mock
-}
 
 let socket: MockSocket
 let service: typeof import('./socket')
@@ -108,19 +69,35 @@ describe('browser realtime adapter', () => {
     expect(accept).toHaveBeenCalledWith({ token: 'refreshed-token' })
   })
 
-  it('forwards terminal and file commands while fencing a transitioning workspace', async () => {
+  it('follows a shell and fences terminal and file commands of a transitioning workspace', async () => {
     let transitioning = false
     service.fenceWorkspaceTransitions((workspaceId) => workspaceId === 'ws-1' && transitioning)
     service.connect()
-    service.sendTerminalInput('ws-1', 'terminal-1', 'aGk=')
-    expect(socket.emit).toHaveBeenLastCalledWith('frontend:terminal_input', {
-      workspace_id: 'ws-1',
-      terminal_id: 'terminal-1',
-      data: 'aGk=',
-    })
+    socket.connect()
+    const shown: string[] = []
+    const open = () =>
+      service.openTerminal({
+        workspaceId: 'ws-1',
+        terminalId: 'terminal-1',
+        started: { position: 0 },
+        decode: (data) => new TextEncoder().encode(atob(data)),
+        onOutput: (bytes) => shown.push(new TextDecoder().decode(bytes)),
+        onSkipped: vi.fn(),
+        onLive: vi.fn(),
+        onClosed: vi.fn(),
+        onRefused: vi.fn(),
+      })
+    const address = { workspace_id: 'ws-1', terminal_id: 'terminal-1' }
+    const link = open()
+    socket.trigger('terminal:output', { ...address, data: btoa('$ '), position: 0 })
+    expect(shown).toEqual(['$ '])
+    link.write('aGk=')
+    expect(sentCommands(socket, 'frontend:terminal_input')).toEqual([{ ...address, data: 'aGk=' }])
+
     transitioning = true
     socket.emit.mockClear()
-    service.sendTerminalInput('ws-1', 'terminal-1', 'aGk=')
+    link.write('aGk=')
+    service.closeTerminal('ws-1', 'terminal-2')
     await expect(service.findWorkspaceFiles('ws-1', 'a', 50)).rejects.toMatchObject({
       code: 'workspace_transitioning',
     })
@@ -128,6 +105,20 @@ describe('browser realtime adapter', () => {
       code: 'workspace_transitioning',
     })
     expect(socket.emit).not.toHaveBeenCalled()
+
+    transitioning = false
+    service.closeTerminal('ws-1', 'terminal-2')
+    link.close()
+    expect(sentCommands(socket, 'frontend:terminal_close')).toEqual([
+      { ...address, terminal_id: 'terminal-2' },
+      address,
+    ])
+
+    // The view goes after the connection of its user did.
+    const last = open()
+    service.disconnect()
+    last.close()
+    expect(sentCommands(socket, 'frontend:terminal_close')).toEqual([])
   })
 
   it('loads directory trees and file suggestions without view listeners and cancels on reset', async () => {

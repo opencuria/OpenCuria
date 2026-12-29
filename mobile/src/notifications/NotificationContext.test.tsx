@@ -1,8 +1,13 @@
 import { StrictMode } from "react";
-import { Text } from "react-native";
+import { AppState, Text } from "react-native";
 import { act, render, screen } from "@testing-library/react-native";
-import type { NotificationState } from "./controller";
-import { NotificationProvider, useNotifications } from "./NotificationContext";
+import type { SignOutCleanup } from "../state/session/sessionResources";
+import type { NotificationState, PreferenceStorage } from "./controller";
+import {
+  NotificationProvider,
+  runSent,
+  useNotifications,
+} from "./NotificationContext";
 
 interface MockControllerDouble {
   readonly options: Record<string, unknown>;
@@ -15,7 +20,8 @@ const mockEmpty: NotificationState = {
   busy: false,
   notifications: false,
   liveActivities: false,
-  permissionGranted: false,
+  liveActivityStarts: false,
+  permission: "denied",
   capabilities: null,
   availability: null,
   error: null,
@@ -49,6 +55,12 @@ jest.mock("./controller", () => ({
       this.calls.push("revoke");
       return Promise.resolve();
     }
+    restore() {
+      this.calls.push("restore");
+    }
+    runSent({ title }: { title: string }) {
+      this.calls.push(`sent ${title}`);
+    }
     dispose() {
       this.calls.push("dispose");
     }
@@ -56,11 +68,13 @@ jest.mock("./controller", () => ({
 }));
 jest.mock("./native", () => ({ nativeNotifications: { native: true } }));
 jest.mock("./liveActivity", () => ({ liveActivities: { activities: true } }));
+const mockStorage = { load: jest.fn(), save: jest.fn(), scopes: [""] };
 jest.mock("./storage", () => ({
   NotificationStorage: class {
-    readonly scope: string;
+    readonly load = mockStorage.load;
+    readonly save = mockStorage.save;
     constructor(scope: string) {
-      this.scope = scope;
+      mockStorage.scopes.push(scope);
     }
   },
 }));
@@ -76,7 +90,7 @@ jest.mock("expo-constants", () => ({
 const mockSession = {
   value: {} as Record<string, unknown>,
   resources: new Set<() => void>(),
-  cleanups: new Set<() => Promise<void>>(),
+  cleanups: new Set<SignOutCleanup>(),
 };
 jest.mock("../state/session/SessionContext", () => ({
   useSession: () => mockSession.value,
@@ -92,7 +106,7 @@ function signIn(overrides: Record<string, unknown> = {}) {
       mockSession.resources.add(dispose);
       return () => mockSession.resources.delete(dispose);
     },
-    registerSignOutCleanup: (cleanup: () => Promise<void>) => {
+    registerSignOutCleanup: (cleanup: SignOutCleanup) => {
       mockSession.cleanups.add(cleanup);
       return () => mockSession.cleanups.delete(cleanup);
     },
@@ -118,6 +132,7 @@ const flushMicrotasks = () => act(() => Promise.resolve());
 
 beforeEach(() => {
   mockControllers.length = 0;
+  mockStorage.scopes.length = 0;
   mockSession.resources.clear();
   mockSession.cleanups.clear();
   signIn();
@@ -130,11 +145,15 @@ describe("NotificationProvider", () => {
     expect(controller?.options).toEqual({
       client,
       organizationId: "org-1",
-      storage: { scope: "https://oc.test:7:org-1" },
+      storage: {
+        load: expect.any(Function) as unknown,
+        save: expect.any(Function) as unknown,
+      },
       native: { native: true },
       activities: { activities: true },
       pushProxy: { url: "https://push.test" },
     });
+    expect(mockStorage.scopes).toEqual(["https://oc.test:7:org-1"]);
     expect(controller?.calls).toEqual(["start"]);
     expect(screen.getByText("controller ready off")).toBeTruthy();
     act(() => {
@@ -158,9 +177,52 @@ describe("NotificationProvider", () => {
   it("revokes this device when the user signs out and disposes with the session", async () => {
     render(tree());
     const [controller] = mockControllers;
-    for (const cleanup of mockSession.cleanups) await cleanup();
+    for (const cleanup of mockSession.cleanups) await cleanup.run();
+    // The server could not sign the other devices out.
+    for (const cleanup of mockSession.cleanups) cleanup.undo();
     for (const dispose of mockSession.resources) dispose();
-    expect(controller?.calls).toEqual(["start", "revoke", "dispose"]);
+    expect(controller?.calls).toEqual([
+      "start",
+      "revoke",
+      "restore",
+      "dispose",
+    ]);
+  });
+
+  it("reads the settings once the phone is unlocked", async () => {
+    // iOS starts the app on the locked phone for a Live Activity.
+    Object.defineProperty(AppState, "currentState", {
+      value: "background",
+      configurable: true,
+    });
+    const listen = jest.spyOn(AppState, "addEventListener");
+    const preferences = { notifications: true };
+    mockStorage.load
+      .mockRejectedValueOnce(new Error("User interaction is not allowed."))
+      .mockResolvedValueOnce(preferences);
+    render(tree());
+    const storage = mockControllers[0]?.options["storage"] as PreferenceStorage;
+    const loaded = storage.load();
+    await flushMicrotasks();
+    expect(mockStorage.load).toHaveBeenCalledTimes(1);
+    listen.mock.calls.at(-1)?.[1]("active");
+    await expect(loaded).resolves.toBe(preferences);
+    await storage.save(await loaded);
+    expect(mockStorage.save).toHaveBeenCalledWith(preferences);
+  });
+
+  it("shows runs sent from any React root while it is mounted", async () => {
+    const run = { sessionId: null, workspaceId: "1", workspaceName: "" };
+    const view = render(tree());
+    runSent({ ...run, title: "first" }, Promise.resolve());
+    view.unmount();
+    runSent({ ...run, title: "second" }, Promise.resolve());
+    await flushMicrotasks();
+    expect(mockControllers[0]?.calls).toEqual([
+      "start",
+      "sent first",
+      "dispose",
+    ]);
   });
 
   it("disposes the controller after the last unmount", async () => {

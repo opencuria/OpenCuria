@@ -58,6 +58,13 @@ describe("spoken labels", () => {
     expect(itemRowLabel(item())).toBe("Build");
   });
 
+  it("reads a badge last, unless an accessory takes its place", () => {
+    const row = item({ subtitle: "Online", badge: "Too old" });
+    expect(itemRowLabel(row)).toBe("Build, Online, Too old");
+    const accessory = { title: "Open", onPress: jest.fn() };
+    expect(itemRowLabel({ ...row, accessory })).toBe("Build, Online");
+  });
+
   it("names an accessory by its own label or its title", () => {
     const onPress = jest.fn();
     expect(accessoryLabel({ title: "Install", onPress })).toBe("Install");

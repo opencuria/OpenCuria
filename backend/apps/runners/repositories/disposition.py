@@ -84,12 +84,24 @@ class DispositionRepository:
 
     @staticmethod
     def get(
-        organization_id: uuid.UUID, operation_id: uuid.UUID
+        organization_id: uuid.UUID, operation_id: uuid.UUID, *, instance: bool = False
     ) -> DispositionState | None:
-        """Read a fully loaded operation in the requested organization."""
+        """Read a fully loaded operation in the requested organization.
+
+        A workspace's operations belong to its organization, the others to the
+        runner's. With *instance*, operations of instance runners that no
+        workspace owns are read too.
+        """
+        scope = Q(task__workspace__organization_id=organization_id) | Q(
+            task__workspace__isnull=True, task__runner__organization_id=organization_id
+        )
+        if instance:
+            scope |= Q(
+                task__workspace__isnull=True, task__runner__organization__isnull=True
+            )
         row = (
             LifecycleCommand.objects.select_related("task__runner", "task__workspace")
-            .filter(task_id=operation_id, task__runner__organization_id=organization_id)
+            .filter(scope, task_id=operation_id)
             .first()
         )
         return _snapshot(row) if row is not None else None
@@ -374,15 +386,5 @@ class ActivityRepository:
                     workspace_name=F("workspace__name"),
                 )
             ],
-            deletions=[
-                request
-                for request in DeletionRepository.list(runner.organization_id)
-                if any(
-                    item["runner_id"] == str(runner.id)
-                    for item in (
-                        request["approval"].get("images", [])
-                        + request["approval"].get("workspaces", [])
-                    )
-                )
-            ],
+            deletions=DeletionRepository.list_for_runner(runner.id),
         )

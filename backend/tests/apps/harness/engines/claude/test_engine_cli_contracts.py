@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import shlex
-import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from apps.harness.access.guest import LINUX_GUEST
 from apps.harness.agents.definitions import get_agent
+from apps.harness.engines.claude.message_projector import CONTROL_CHANNEL_REFUSAL
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.tools import default_tool_registry
-from tests.apps.harness.engines.claude.claude_fixtures import FixtureSessionStore
 from tests.apps.harness.engines.claude.claude_fixtures import (
     require_pinned_cli as _require_pinned_cli,
 )
@@ -25,30 +27,10 @@ from tests.apps.harness.engines.claude.cli_fixtures import (
     api_final_message,
     api_tool_message,
     run_local_cli_fixture,
+    system_text,
+    tool_schemas,
 )
 from tests.apps.harness.support.fakes import TINY_PNG
-
-
-def _system_text(request: dict[str, Any]) -> str:
-    """Flatten the system prompt as sent to Anthropic by the real CLI."""
-    system = request.get("system")
-    if isinstance(system, str):
-        return system
-    if isinstance(system, list):
-        return "\n".join(
-            str(block.get("text") or "") for block in system if isinstance(block, dict)
-        )
-    return ""
-
-
-def _tool_schemas(request: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the provider-facing schemas captured by the local endpoint."""
-    tools = request.get("tools")
-    return (
-        [item for item in tools if isinstance(item, dict)]
-        if isinstance(tools, list)
-        else []
-    )
 
 
 def _assert_cli_permission_mode(accessor: Any, mode: str) -> None:
@@ -115,7 +97,6 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
     """Native history resumes without adding OpenCuria-composed project context."""
     await _require_pinned_cli()
     session_id = "c391aac1-8040-46ce-bcac-ff26a7f66324"
-    store = FixtureSessionStore()
     context_path = tmp_path / "workspace" / "AGENTS.md"
     context_path.parent.mkdir(parents=True, exist_ok=True)
     context_path.write_text("BUILD_CONTEXT_MARKER: original project rules\n")
@@ -126,16 +107,12 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
         tool_arguments={},
         tools=default_tool_registry(),
         prompt="Remember the build-history marker: ORIGINAL_USER_TURN.",
-        store=store,
         session_id=session_id,
         cwd="/workspace",
     )
-    external_id = str(build.result.metadata["external_session_id"])
-    assert external_id
-    uuid.UUID(external_id)
     _assert_cli_permission_mode(build.accessor, "build")
     assert not any(
-        "BUILD_CONTEXT_MARKER" in _system_text(item) for item in build.requests
+        "BUILD_CONTEXT_MARKER" in system_text(item) for item in build.requests
     )
 
     context_path.write_text("PLAN_CONTEXT_MARKER: revised project rules\n")
@@ -152,14 +129,12 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
         },
         tools=default_tool_registry(),
         prompt="Continue the build-history marker and execute the scoped check.",
-        store=store,
         session_id=session_id,
-        external_session_id=external_id,
+        engine_state=build.states[-1],
         cwd="/workspace",
         mode="plan",
     )
 
-    assert plan.result.metadata["external_session_id"] == external_id
     _assert_cli_permission_mode(plan.accessor, "plan")
     assert plan.permissions == []
     assert plan.accessor.guest_path(f"/workspace/{plan_target}").read_text() == (
@@ -172,27 +147,14 @@ async def test_real_cli_reuses_binding_with_minimal_extension_in_plan(
     ]
     assert len(plan_bash) == 1
     assert "resumed plan command output" in plan_bash[0]["output"]
-    _assert_resumed_from_one_store(build, plan, store, external_id, session_id)
+    _assert_resumed_in_place(build, plan, session_id)
     _assert_plan_resume_prompt(build, plan)
 
 
-def _assert_resumed_from_one_store(
-    build: CliRun,
-    plan: CliRun,
-    store: FixtureSessionStore,
-    external_id: str,
-    session_id: str,
-) -> None:
-    """The plan turn resumed the build turn's transcript from the same store."""
-    assert build.store is store
-    assert plan.store is store
-    assert f"--resume={external_id}" in plan.accessor.opened[0]["argv"]
-    assert store.load_calls == [("-workspace", external_id, "")]
-    assert any(
-        key[1] == external_id
-        and any("ORIGINAL_USER_TURN" in json.dumps(entry) for entry in rows)
-        for key, rows in store.entries.items()
-    )
+def _assert_resumed_in_place(build: CliRun, plan: CliRun, session_id: str) -> None:
+    """The plan turn went on where the build turn wrote down its transcript."""
+    assert plan.binding == build.binding
+    assert f"--resume={build.binding.id}" in plan.accessor.opened[0]["argv"]
     managed_session_root = f"/harness/claude/{session_id}/"
     assert managed_session_root in " ".join(build.accessor.opened[0]["argv"])
     assert managed_session_root in " ".join(plan.accessor.opened[0]["argv"])
@@ -202,19 +164,19 @@ def _assert_resumed_from_one_store(
 def _assert_plan_resume_prompt(build: CliRun, plan: CliRun) -> None:
     """Resumed history carries the turns, not composed OpenCuria project context."""
 
-    system_text = "\n".join(_system_text(item) for item in plan.requests)
-    assert "# Available tools" not in system_text
-    assert "PLAN_CONTEXT_MARKER" not in system_text
-    assert "BUILD_CONTEXT_MARKER" not in system_text
-    assert "Remember the build-history marker" not in system_text
+    resumed_system = "\n".join(system_text(item) for item in plan.requests)
+    assert "# Available tools" not in resumed_system
+    assert "PLAN_CONTEXT_MARKER" not in resumed_system
+    assert "BUILD_CONTEXT_MARKER" not in resumed_system
+    assert "Remember the build-history marker" not in resumed_system
     assert "ORIGINAL_USER_TURN" in json.dumps(plan.requests)
     assert "Continue the build-history marker" in json.dumps(plan.requests)
     root_requests = [
-        request for request in build.requests + plan.requests if _tool_schemas(request)
+        request for request in build.requests + plan.requests if tool_schemas(request)
     ]
     assert root_requests
     for request in root_requests:
-        system = _system_text(request)
+        system = system_text(request)
         assert system.count(opencuria_context(get_agent("build"), LINUX_GUEST)) == 1
         assert "Claude Code" in system
         assert get_agent("build").system_prompt not in system
@@ -234,7 +196,7 @@ async def test_real_cli_explicit_bash_deny_blocks_without_approval_or_execution(
         _questions,
         _requests,
         permissions,
-        _store,
+        _states,
         accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -273,7 +235,7 @@ async def test_real_cli_explicit_bash_ask_calls_back_and_honors_response(
         _questions,
         _requests,
         permissions,
-        _store,
+        _states,
         accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -335,7 +297,7 @@ async def test_real_cli_root_plan_write_still_requires_explicit_approval(
         _questions,
         _requests,
         permissions,
-        _store,
+        _states,
         accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -401,7 +363,7 @@ async def test_real_cli_hydrates_png_and_pdf_file_references_once(
     user_requests = [request for request in run.requests if _has_document(request)]
     assert len(user_requests) == 1
     media_names = [
-        str(item.get("name") or "") for item in _tool_schemas(user_requests[0])
+        str(item.get("name") or "") for item in tool_schemas(user_requests[0])
     ]
     assert "Read" in media_names
     assert len(media_names) == len(set(media_names))
@@ -471,7 +433,7 @@ async def test_real_cli_task_child_gets_shared_context_and_scoped_tools(
     }
     run, child_request = await _delegated_child_run(tmp_path, task_args, mode)
     assert run.result.output == "fixture answer"
-    system = _system_text(child_request)
+    system = system_text(child_request)
     task_calls = [
         event
         for event in run.events
@@ -487,15 +449,18 @@ async def test_real_cli_task_child_gets_shared_context_and_scoped_tools(
     assert "# OpenCuria tools" not in system
     assert "# Environment" not in system
 
-    names = [str(item.get("name") or "") for item in _tool_schemas(child_request)]
+    names = [str(item.get("name") or "") for item in tool_schemas(child_request)]
     assert "Read" in names
+    # The todo list belongs to the main agent.
+    assert not any("todo" in name.lower() for name in names)
+    assert {"TaskCreate", "TaskUpdate", "TaskList", "TaskGet"}.isdisjoint(names)
     if subagent_type == "explore":
         assert "starting development servers" not in system
-        forbidden = {"Write", "Edit", "NotebookEdit", "Task", "Agent", "TodoWrite"}
+        forbidden = {"Write", "Edit", "NotebookEdit", "Task", "Agent"}
         assert forbidden.isdisjoint(names)
         assert not any(name.startswith("mcp__") for name in names)
         assert not any(
-            name.lower() in {"question", "askuserquestion", "todowrite"}
+            name.lower() in {"question", "askuserquestion"}
             or name.lower().startswith("process_")
             for name in names
         )
@@ -546,7 +511,7 @@ async def test_real_cli_ultracode_projects_each_workflow_agent_as_scoped_child(
         _questions,
         requests,
         _permissions,
-        _store,
+        _states,
         accessor,
     ) = await run_local_cli_fixture(
         tmp_path,
@@ -620,3 +585,164 @@ async def test_real_cli_ultracode_projects_each_workflow_agent_as_scoped_child(
         if "WORKFLOW-AGENT" in json.dumps(request["messages"][:1])
     ]
     assert len(agent_requests) == 4
+
+
+_AFTER_COMMAND = "echo AFTER_NOTIFICATION"
+
+
+def _background_responder(
+    background: str, *, after: str = _AFTER_COMMAND
+) -> Callable[[dict[str, Any], int], bytes]:
+    """Start *background* in the background and end the turn; once the CLI
+    reports the task, run *after* in a follow-up turn (empty: just answer)."""
+
+    def respond(payload: dict[str, Any], index: int) -> bytes:
+        history = json.dumps(payload.get("messages") or [])
+        if not payload.get("tools"):
+            return api_final_message(f"title-{index}")
+        if "bg-call" not in history:
+            return api_tool_message(
+                "Bash",
+                "bg-call",
+                {"command": background, "run_in_background": True},
+            )
+        if after and "task-notification" in history and "after-call" not in history:
+            return api_tool_message("Bash", "after-call", {"command": after})
+        return api_final_message(f"answer-{index}")
+
+    return respond
+
+
+async def test_real_cli_follow_up_turn_after_a_background_shell_is_gated(
+    tmp_path: Path,
+) -> None:
+    """The turn a finished background shell wakes still runs OpenCuria's gate."""
+    await _require_pinned_cli()
+    run = await run_local_cli_fixture(
+        tmp_path,
+        tool_name="",
+        tool_arguments={},
+        tools=default_tool_registry(),
+        evaluator=PermissionEvaluator(global_rules={"bash": {_AFTER_COMMAND: "ask"}}),
+        prompt="Run the check in the background, then report.",
+        cwd="/workspace",
+        responder=_background_responder("sleep 1; echo BG_DONE"),
+    )
+
+    assert CONTROL_CHANNEL_REFUSAL not in json.dumps(run.requests)
+    assert [p["action"] for p in run.permissions] == [_AFTER_COMMAND]
+    after = [
+        event
+        for event in run.events
+        if event.get("call_id") == "after-call"
+        and event.get("type") in {"tool_started", "tool_completed", "tool_error"}
+    ]
+    assert [event["type"] for event in after] == ["tool_started", "tool_completed"]
+    assert "AFTER_NOTIFICATION" in after[-1]["output"]
+
+
+async def test_real_cli_delivers_a_steer_while_a_background_shell_runs(
+    tmp_path: Path,
+) -> None:
+    """A message typed while the agent waits wakes it at once, in the same run."""
+    await _require_pinned_cli()
+    from apps.harness.contracts.steering import SteeringChannel
+
+    delivered: list[str] = []
+
+    async def deliver(entries: list[Any]) -> None:
+        delivered.extend(entry.content for entry in entries)
+
+    channel = SteeringChannel(deliver=deliver)
+    respond = _background_responder("sleep 4; echo BG_DONE", after="")
+
+    def steer_after_the_turn(payload: dict[str, Any], index: int) -> bytes:
+        body = respond(payload, index)
+        history = json.dumps(payload.get("messages") or [])
+        if b"answer-" in body and "STEER_MARKER" not in history:
+            # The turn ends now; the shell keeps running for seconds.
+            asyncio.get_running_loop().call_later(
+                0.5, channel.submit, "STEER_MARKER how far is it?"
+            )
+        return body
+
+    run = await run_local_cli_fixture(
+        tmp_path,
+        tool_name="",
+        tool_arguments={},
+        tools=default_tool_registry(),
+        prompt="Run the suite in the background.",
+        cwd="/workspace",
+        steering=channel,
+        responder=steer_after_the_turn,
+    )
+
+    assert delivered == ["STEER_MARKER how far is it?"]
+    assert channel.pending() == []
+    conversation = [json.dumps(r["messages"]) for r in run.requests if r.get("tools")]
+    steered = next(i for i, text in enumerate(conversation) if "STEER_MARKER" in text)
+    notified = next(
+        i for i, text in enumerate(conversation) if "task-notification" in text
+    )
+    # The steer reached the agent before the shell finished, not after the run.
+    assert steered < notified
+    assert "task-notification" not in conversation[steered]
+
+
+async def test_real_cli_stops_background_tasks_that_outlive_the_wait(
+    tmp_path: Path, settings: Any
+) -> None:
+    """A task running past the wait is stopped while the channel is open."""
+    await _require_pinned_cli()
+    settings.CLAUDE_BACKGROUND_TASK_WAIT_SECONDS = 1
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    with capture_logs() as logs:
+        run = await run_local_cli_fixture(
+            tmp_path,
+            tool_name="",
+            tool_arguments={},
+            tools=default_tool_registry(),
+            prompt="Start the server in the background.",
+            cwd="/workspace",
+            responder=_background_responder("sleep 120", after=""),
+        )
+
+    assert loop.time() - started < 30
+    assert run.result.finish_reason == "stop"
+    events = [log["event"] for log in logs]
+    assert "claude_background_task_wait_exceeded" in events
+    assert "claude_background_tasks_unsettled" not in events
+
+
+async def test_real_cli_stop_while_waiting_for_a_background_task_is_immediate(
+    tmp_path: Path,
+) -> None:
+    """Stopping a run that waits for a background shell ends it at once."""
+    await _require_pinned_cli()
+    loop = asyncio.get_running_loop()
+    respond = _background_responder("sleep 120", after="")
+    stop_at: list[float] = []
+
+    def stop_after_the_turn(payload: dict[str, Any], index: int) -> bytes:
+        body = respond(payload, index)
+        if b"answer-" in body:
+            stop_at.append(loop.time() + 0.5)
+            loop.call_later(0.5, run.cancel)
+        return body
+
+    run = asyncio.ensure_future(
+        run_local_cli_fixture(
+            tmp_path,
+            tool_name="",
+            tool_arguments={},
+            tools=default_tool_registry(),
+            prompt="Start the server in the background.",
+            cwd="/workspace",
+            responder=stop_after_the_turn,
+        )
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert stop_at
+    assert loop.time() - stop_at[0] < 10

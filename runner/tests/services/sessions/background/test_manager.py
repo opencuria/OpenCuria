@@ -109,6 +109,37 @@ class BackgroundServiceTests(unittest.IsolatedAsyncioTestCase):
             assert wait_until(lambda: bool(exit_code()))
             assert exit_code() == "3"
 
+    def test_a_repeated_start_finds_the_process_of_the_first(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runs = Path(tmp) / "runs"
+            with unittest.mock.patch(
+                "src.services.sessions.background.guest.BACKGROUND_PROCESS_DIR", tmp
+            ):
+                shell = BackgroundProcessManager._build_background_start_shell(
+                    f"echo x >> {runs}; exit 3", f"{tmp}/p_r1.log", f"{tmp}/p_r1.exit"
+                )
+            starts = [run_guest_command_sync(["sh", "-lc", shell]) for _ in "ab"]
+            assert starts[0].stdout == starts[1].stdout
+            assert int(starts[0].stdout) > 0
+            assert wait_until((Path(tmp) / "p_r1.exit").exists)
+            assert runs.read_text() == "x\n"
+
+    def test_what_an_earlier_release_started_is_not_started_again(self) -> None:
+        """Up to v1.0-dev.4 a start left its log, but not its PID."""
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "p_r1.log"
+            log.write_text("started\n")
+            with unittest.mock.patch(
+                "src.services.sessions.background.guest.BACKGROUND_PROCESS_DIR", tmp
+            ):
+                shell = BackgroundProcessManager._build_background_start_shell(
+                    "echo again", str(log), f"{tmp}/p_r1.exit"
+                )
+            start = run_guest_command_sync(["sh", "-lc", shell])
+            assert start.returncode != 0
+            assert "cut off" in start.stdout
+            assert log.read_text() == "started\n"
+
     async def test_workspace_stop_kills_all(self) -> None:
         service, runtime, ws_id = service_with_workspace()
         service.credentials.remove_workspace_credentials = AsyncMock()
@@ -344,9 +375,12 @@ class BackgroundVerifyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_concurrent_same_id_starts_do_not_orphan(self) -> None:
         service, runtime, ws_id = service_with_workspace()
+        runs = [f"{BACKGROUND_PROCESS_DIR}/proc-race_r{run}.exit" for run in (1, 2)]
         await asyncio.gather(
-            start_process(service, ws_id, "proc-race", "sleep 60"),
-            start_process(service, ws_id, "proc-race", "sleep 60"),
+            *(
+                start_process(service, ws_id, "proc-race", "sleep 60", exit_path=run)
+                for run in runs
+            )
         )
         entries = service.background._background_processes[ws_id]
         assert len(entries) == 1
@@ -386,7 +420,12 @@ async def test_invalid_paths_never_start_or_reattach(
     else:
         candidate[field] = invalid
     await interface._sio.handlers["/"]["harness:process_start"](
-        {**candidate, "workspace_id": str(workspace_id), "command": "sleep 60"}
+        {
+            **candidate,
+            "workspace_id": str(workspace_id),
+            "request_id": "r1",
+            "command": "sleep 60",
+        }
     )
     assert "error" in _last_emit(interface)[1]
     result = await service.background.verify_and_reattach_background_processes(

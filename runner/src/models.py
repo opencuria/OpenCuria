@@ -103,8 +103,7 @@ class WorkspaceSetup:
 
 @dataclass(frozen=True)
 class WorkspaceCreation:
-    """A workspace to create from a base image, with repositories to clone."""
+    """A workspace to create from a base image."""
 
     base_image_path: str | None
-    repos: list[str] = field(default_factory=list[str])
     setup: WorkspaceSetup = field(default_factory=WorkspaceSetup)

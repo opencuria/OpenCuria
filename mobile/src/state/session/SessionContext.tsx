@@ -1,3 +1,7 @@
+import type {
+  PasswordChangeInput,
+  ProfileUpdateInput,
+} from "@opencuria/client/types/account";
 import React, {
   createContext,
   useCallback,
@@ -11,18 +15,33 @@ import React, {
 import { useSessionActions } from "./sessionActions";
 import { useSessionAuth } from "./sessionAuth";
 import { useConnectivity } from "./sessionConnectivity";
-import { useSessionResources, type RegisterResource } from "./sessionResources";
+import {
+  useSessionResources,
+  type RegisterResource,
+  type SignOutCleanup,
+} from "./sessionResources";
+import { useVersionCheck, type VersionProblem } from "./serverVersion";
 import { useSessionState, type SessionState } from "./sessionState";
 
 interface SessionContextValue extends SessionState {
   login: (serverUrl: string, email: string, password: string) => Promise<void>;
   retry: () => Promise<void>;
+  /** This app and the server cannot work together. */
+  versionProblem: VersionProblem | null;
+  /** Asks the server for its version again. */
+  checkVersion: () => Promise<void>;
   signOut: () => Promise<void>;
+  /** Signs out every device, this one included; throws when the server cannot. */
+  signOutEverywhere: () => Promise<void>;
+  /** Saves the signed-in user's name; the session shows it at once. */
+  updateProfile: (input: ProfileUpdateInput) => Promise<void>;
+  /** Changes the password; this device continues with a new session. */
+  changePassword: (input: PasswordChangeInput) => Promise<void>;
   selectOrganization: (id: string) => Promise<void>;
   /** Creates an organization and switches to it. */
   createOrganization: (name: string) => Promise<void>;
   registerResource: RegisterResource;
-  registerSignOutCleanup: (cleanup: () => Promise<void>) => () => void;
+  registerSignOutCleanup: (cleanup: SignOutCleanup) => () => void;
   registerForegroundRefresh: (
     refresh: () => void | Promise<void>,
   ) => () => void;
@@ -42,10 +61,10 @@ function SessionProvider({
 }: React.PropsWithChildren): React.JSX.Element {
   const { state, handles } = useSessionState();
   const resources = useSessionResources(handles);
-  const { disposeScope, revokeDevices } = resources;
+  const { disposeScope, revokeDevices, restoreDevices } = resources;
   const auth = useSessionAuth(handles, disposeScope);
   const { actions, selectOrganization } = useSessionActions(
-    { handles, disposeScope, revokeDevices, auth },
+    { handles, disposeScope, revokeDevices, restoreDevices, auth },
     state.organizations,
   );
 
@@ -61,6 +80,10 @@ function SessionProvider({
     foregroundRefreshersRef: resources.foregroundRefreshersRef,
   });
 
+  const { versionProblem, checkVersion } = useVersionCheck(
+    state.client,
+    state.offline,
+  );
   const { setError } = handles;
   const clearError = useCallback(() => {
     setError(null);
@@ -75,7 +98,12 @@ function SessionProvider({
       ...state,
       login: actions.login,
       retry: actions.retry,
+      versionProblem,
+      checkVersion,
       signOut: actions.signOut,
+      signOutEverywhere: actions.signOutEverywhere,
+      updateProfile: actions.updateProfile,
+      changePassword: actions.changePassword,
       selectOrganization,
       createOrganization: actions.createOrganization,
       registerResource,
@@ -86,6 +114,8 @@ function SessionProvider({
     [
       state,
       actions,
+      versionProblem,
+      checkVersion,
       selectOrganization,
       registerResource,
       registerSignOutCleanup,

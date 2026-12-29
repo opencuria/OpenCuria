@@ -13,11 +13,29 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def run_program(
-    argv: list[str], root: Path = REPO_ROOT
+    argv: list[str],
+    root: Path = REPO_ROOT,
+    stdin: bytes | None = None,
+    *,
+    shown: bool = False,
+    seconds: float | None = None,
 ) -> subprocess.CompletedProcess[bytes]:
-    """Run a program the rules need (git, jscpd) in *root*; the caller checks the result."""
+    """Run a program scripts/ needs (git, jscpd, gh) in *root* with *stdin*.
+
+    With *shown* its output goes to the log while it runs instead of into the
+    result. The caller checks the result.
+
+    Raises:
+        subprocess.TimeoutExpired: It was still running after *seconds*; it is not
+            any more.
+    """
     return subprocess.run(  # noqa: S603 -- fixed argv of a known program, no shell
-        argv, cwd=root, capture_output=True, check=False
+        argv,
+        cwd=root,
+        input=stdin,
+        capture_output=not shown,
+        check=False,
+        timeout=seconds,
     )
 
 

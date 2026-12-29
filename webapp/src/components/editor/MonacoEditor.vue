@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import type { editor, IDisposable } from 'monaco-editor/editor.js'
@@ -290,7 +291,7 @@ onMounted(async () => {
     configureEditor()
   } catch (cause) {
     if (!disposed) {
-      error.value = cause instanceof Error ? cause.message : 'Failed to load editor'
+      error.value = errorMessage(cause, 'Failed to load editor')
       loading.value = false
     }
   }

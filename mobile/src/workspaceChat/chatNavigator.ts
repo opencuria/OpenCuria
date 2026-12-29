@@ -30,6 +30,8 @@ export interface NavigationState {
 export class ChatNavigator extends ExternalStore<NavigationState> {
   private revision = 0;
   private generationCount = 0;
+  /** Where the chat on screen went since the navigation with this revision. */
+  private moved: ChatNavigationRequest | null = null;
 
   constructor() {
     super({ workspaceId: null, navigation: null, completedRevision: 0 });
@@ -72,6 +74,28 @@ export class ChatNavigator extends ExternalStore<NavigationState> {
   clear(): void {
     this.revision += 1;
     this.set({ workspaceId: null, navigation: null });
+  }
+
+  /**
+   * The chat on screen changed without a navigation: into the one just created,
+   * out of a deleted one. The latest navigation leads there when it runs again,
+   * unless it leads elsewhere by now.
+   */
+  follow(from: string | null, to: string | null): void {
+    const { navigation } = this.getSnapshot();
+    if (!navigation) return;
+    const { sessionId, workspaceId, revision } = this.destination(navigation);
+    if ((sessionId ?? null) !== from) return;
+    this.moved = to
+      ? { workspaceId, revision, sessionId: to }
+      : { workspaceId, revision, newChat: true };
+  }
+
+  /** Where the navigation leads by now. */
+  destination(navigation: ChatNavigationRequest): ChatNavigationRequest {
+    return this.moved?.revision === navigation.revision
+      ? this.moved
+      : navigation;
   }
 
   /** Records a finished navigation; false when a newer one replaced it. */

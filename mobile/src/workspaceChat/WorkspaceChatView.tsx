@@ -13,7 +13,11 @@ import { definedProps } from "../ui/definedProps";
 import { Banner } from "../ui/primitives";
 import { NativeModal } from "../ui/NativeModal";
 import { pickDocuments, pickPhoto } from "../platform/pickers";
-import { EMPTY_CHAT } from "../state/chat/chatSnapshot";
+import {
+  EMPTY_CHAT,
+  type ChatControllerSnapshot,
+} from "../state/chat/chatSnapshot";
+import { useChatPart } from "../state/chat/useChatPart";
 import type { ChatController } from "../state/chat/chatController";
 import { ChatComposer } from "../components/composer/ChatComposer";
 import type {
@@ -43,6 +47,7 @@ type WorkspaceChatViewState = Pick<
   | "navigationReady"
   | "resolving"
   | "chat"
+  | "transcript"
   | "gateAction"
   | "activeEdit"
   | "offline"
@@ -55,7 +60,6 @@ type WorkspaceChatViewState = Pick<
   | "scheduleDraft"
   | "setEditing"
   | "steering"
-  | "restoreToDraft"
   | "chatUnavailable"
   | "missingModel"
   | "skills"
@@ -122,6 +126,8 @@ export interface WorkspaceChatViewProps {
   /** Offline, without a chat open. */
   emptyText?: string | undefined;
   renderPublishedApp?: RenderPublishedApp | undefined;
+  /** Opens the workspace desktop an agent asked the user to take over. */
+  onOpenDesktop?: (() => void) | undefined;
   onPullUpAtEnd?: (() => void) | undefined;
   pullUpLabel?: string | undefined;
   /** Opens Settings on a page; the model sheet links to providers. */
@@ -218,9 +224,7 @@ function stateProps(chat: WorkspaceChatViewState) {
   const steering = chat.steering && !activeEdit;
   return {
     onStop: async () => {
-      // Stopping drops queued messages; give them back to the draft.
-      const restored = (await chat.controller?.stop()) ?? [];
-      chat.restoreToDraft(restored);
+      await chat.controller?.stop();
     },
     busy: navigationReady && chat.chat.busy,
     steering,
@@ -356,6 +360,7 @@ type TranscriptProps = Pick<
   | "onPullUpAtEnd"
   | "pullUpLabel"
   | "renderPublishedApp"
+  | "onOpenDesktop"
 >;
 
 /** The transcript waits for the lists and the navigation (unless it failed). */
@@ -392,7 +397,12 @@ function transcriptHandlers(chat: WorkspaceChatViewState) {
   };
 }
 
-/** The chat's transcript; offline it shows the copy saved on this device. */
+const messagesOf = ({ messages }: ChatControllerSnapshot) => messages;
+
+/**
+ * The chat's transcript; offline it shows the copy saved on this device. It
+ * reads the messages itself, so a streaming reply renders nothing else.
+ */
 function WorkspaceTranscript({
   chat,
   scopeKey,
@@ -400,13 +410,15 @@ function WorkspaceTranscript({
 }: TranscriptProps): React.JSX.Element {
   const { navigationReady } = chat;
   const snapshot = chat.chat;
+  const messages = useChatPart(chat.transcript, messagesOf);
   return (
     <ChatMessages
       key={`${scopeKey}:${String(chat.navigation?.revision ?? 0)}`}
       loading={transcriptLoading(chat)}
-      messages={navigationReady ? snapshot.messages : EMPTY_CHAT.messages}
+      messages={navigationReady ? messages : EMPTY_CHAT.messages}
       sessions={snapshot.sessions}
       todos={snapshot.todos}
+      skills={chat.skills}
       busy={navigationReady && snapshot.busy}
       disabled={!chat.ready}
       resolveMedia={chat.resolveMedia}
@@ -523,7 +535,7 @@ function ChatModelSheet({
         chat.closeSheet("settings");
       }}
       models={chat.modelsForEngine}
-      recentModelIds={chat.recentModels.map((row) => row.model)}
+      recentModelIds={chat.recentModels.map((entry) => entry.id)}
       model={chat.model}
       effort={chat.effort}
       defaultOption={chat.followsAgentDefault ? AGENT_DEFAULT : undefined}

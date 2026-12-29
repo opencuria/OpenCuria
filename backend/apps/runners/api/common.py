@@ -10,7 +10,7 @@ from django.http import HttpRequest
 from ninja import Status
 
 from apps.accounts.api_auth import authenticated_user
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from apps.runners.models.workspaces import Workspace
 from apps.runners.services.composition import get_runner_service
 from common.api_errors import error_status
@@ -21,6 +21,7 @@ from common.exceptions import (
     ServiceError,
 )
 from common.schemas import ErrorOut
+from common.workspace_sharing import WorkspaceAccess
 
 Body = TypeVar("Body")
 #: A runners answer: the body, a service error or the missing API key scope.
@@ -58,24 +59,31 @@ async def require_org_membership_async(request: HttpRequest, org_id: uuid.UUID) 
     )
 
 
-def get_owned_workspace(
-    request: HttpRequest, org_id: uuid.UUID, workspace_id: uuid.UUID
+def get_workspace_with(
+    request: HttpRequest,
+    org_id: uuid.UUID,
+    workspace_id: uuid.UUID,
+    access: WorkspaceAccess,
 ) -> Workspace:
-    """Return a workspace only when it belongs to the active org and owner."""
+    """Return a workspace of the active org the caller may reach with *access*."""
     try:
         return get_runner_service().workspace_access.get_workspace_for_user(
             workspace_id,
             user=authenticated_user(request),
             organization_id=org_id,
+            access=access,
         )
     except NotFoundError:
         raise NotFoundError("Workspace", str(workspace_id)) from None
 
 
-async def get_owned_workspace_async(
+async def get_workspace_with_async(
     request: HttpRequest,
     org_id: uuid.UUID,
     workspace_id: uuid.UUID,
+    access: WorkspaceAccess,
 ) -> Workspace:
-    """Async wrapper around the owner-scoped workspace lookup."""
-    return await sync_to_async(get_owned_workspace)(request, org_id, workspace_id)
+    """Async wrapper around the access-scoped workspace lookup."""
+    return await sync_to_async(get_workspace_with)(
+        request, org_id, workspace_id, access
+    )

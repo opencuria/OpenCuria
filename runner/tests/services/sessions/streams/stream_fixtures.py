@@ -14,16 +14,22 @@ from src.runtime.base import ProcessHandle
 from src.runtime.json_values import JsonObject
 from src.runtime.managed_process import ProcessLaunch
 from src.service import WorkspaceService
-from tests.support.runtime import FakeRuntime
+from tests.support.runtime import FakeRuntime, SilentStreamRuntime
 
 
-class FakeStreamRuntime(FakeRuntime):
-    """Stream transport double: records launches and closes; streams are empty."""
+class FakeStreamRuntime(SilentStreamRuntime):
+    """Stream transport double: records launches and closes; streams are empty.
 
-    def __init__(self) -> None:
+    With *connections* the guest opens TCP connections itself; otherwise its
+    transport refuses them, as :class:`RuntimeBackend` does.
+    """
+
+    def __init__(self, *, connections: bool = False) -> None:
+        super().__init__()
+        self.connections = connections
+        self.connected: list[tuple[str, str, int]] = []
         self.spawned: list[ProcessLaunch] = []
         self.closed: list[ProcessHandle] = []
-        self.written: list[bytes] = []
         self.fail_spawn = False
 
     @override
@@ -33,31 +39,19 @@ class FakeStreamRuntime(FakeRuntime):
         if self.fail_spawn:
             raise FileNotFoundError("python3 missing")
         self.spawned.append(launch)
+        return await super().spawn_process(instance_id, launch)
+
+    @override
+    async def open_tcp(self, instance_id: str, host: str, port: int) -> ProcessHandle:
+        if not self.connections:
+            return await super().open_tcp(instance_id, host, port)
+        self.connected.append((instance_id, host, port))
         return ProcessHandle(instance_id=instance_id, handle=object())
 
     @override
-    async def process_read(
-        self, handle: ProcessHandle, stream: str = "stdout", size: int = 65536
-    ) -> bytes:
-        return b""
-
-    @override
-    async def process_write(self, handle: ProcessHandle, data: bytes) -> None:
-        self.written.append(bytes(data))
-
-    @override
-    async def process_write_eof(self, handle: ProcessHandle) -> None:
-        return None
-
-    @override
-    async def process_wait(self, handle: ProcessHandle) -> int | None:
-        return 0
-
-    @override
     async def process_close(self, handle: ProcessHandle) -> bool | None:
-        handle.closed = True
         self.closed.append(handle)
-        return None
+        return await super().process_close(handle)
 
     @override
     async def workspace_exists(self, instance_id: str) -> bool:

@@ -1,5 +1,12 @@
 /** One transcript row: a prompt, an answer with its activity, or a steer. */
-import React, { memo, useCallback, useMemo, useState } from "react";
+import React, {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { Text, View } from "react-native";
 import { Copy, EllipsisVertical, GitBranch } from "lucide-react-native";
 import type { HarnessMessage, HarnessTodo } from "@opencuria/chat-core/harness";
@@ -7,12 +14,14 @@ import { buildActivityMessageBlocks } from "@opencuria/chat-core/harnessActivity
 import { elapsedMs, formatElapsed } from "@opencuria/chat-core/formatElapsed";
 import { getMessageCopyText } from "@opencuria/chat-core/harnessMessageCopy";
 import { isOptimisticPrompt } from "@opencuria/chat-core/harnessSnapshots";
+import { messageSkills } from "@opencuria/chat-core/messageSkills";
 import { messageRenderKey } from "@opencuria/chat-core/optimisticPrompts";
 import {
   formatMessageUsage,
   resolveMessageUsage,
 } from "@opencuria/chat-core/harnessUsage";
 import { messagePublishedApps } from "@opencuria/chat-core/publishedApps";
+import { SHOW_SENDING_AFTER_MS } from "../../state/messageOutbox";
 import { useTheme } from "../../ui/theme";
 import { Button, IconButton } from "../../ui/controls";
 import { NativeModal } from "../../ui/NativeModal";
@@ -33,9 +42,11 @@ import { copyMessageText } from "./messageCopy";
 import { PromptBubble, UserMessageContent } from "./PromptBubble";
 import { BlockView } from "./ActivityBlocks";
 import { PublishedAppBlock, TodoCard } from "./PartCards";
+import { PromptSkills } from "./PromptSkills";
 import {
   ACTION_ICON,
   ACTION_SIZE,
+  SkillsContext,
   blockKey,
   formatTime,
   styles,
@@ -304,7 +315,7 @@ function MessageDetails({
   );
 }
 
-/** A prompt: its bubble, its pictures below and the editing hint. */
+/** A prompt: its bubble with its pictures and skills below. */
 function PromptRow(
   props: MessageRowProps & {
     copyText: string | null;
@@ -317,6 +328,7 @@ function PromptRow(
     () => promptLayout(message.content),
     [message.content],
   );
+  const skills = messageSkills(message, useContext(SkillsContext));
   return (
     <>
       <PromptBubble
@@ -346,7 +358,35 @@ function PromptRow(
           testID={`chat-message-images-${message.id}`}
         />
       ) : null}
+      <PromptSkills
+        skills={skills}
+        testID={`chat-message-skills-${message.id}`}
+      />
+      {isOptimisticPrompt(message) ? <SendingCaption /> : null}
     </>
+  );
+}
+
+/** Shows after a moment: the server usually has the message sooner. */
+function SendingCaption(): React.JSX.Element | null {
+  const { theme } = useTheme();
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setLate(true);
+    }, SHOW_SENDING_AFTER_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+  if (!late) return null;
+  return (
+    <Text
+      style={[styles.sendingCaption, { color: theme.subtleText }]}
+      testID="message-sending"
+    >
+      Sending…
+    </Text>
   );
 }
 

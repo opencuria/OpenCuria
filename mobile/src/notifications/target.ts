@@ -25,20 +25,7 @@ export function notificationTarget(value: unknown): NotificationTarget | null {
   return { deviceId, organizationId, workspaceId, sessionId };
 }
 
-const TARGET_KEYS = [
-  "deviceId",
-  "organizationId",
-  "workspaceId",
-  "sessionId",
-] as const;
-
-export function notificationLink(target: NotificationTarget): string {
-  const params = TARGET_KEYS.map(
-    (key) => `${key}=${encodeURIComponent(target[key])}`,
-  ).join("&");
-  return `opencuria:///?${params}`;
-}
-
+/** Reads the link the native code puts behind each run it shows. */
 export function targetFromLink(url: string): NotificationTarget | null {
   try {
     const parsed = new URL(url);

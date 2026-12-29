@@ -1,7 +1,8 @@
 /**
  * Binds the workspace's harness Socket.IO events to the harness store: live
  * deltas, todos, queues, subtasks, run status and gates. A reconnect
- * reconciles the active session from REST.
+ * reconciles the session list and the active session from REST. A finished
+ * `preview_show` call opens its web preview and points at the element.
  */
 import type {
   HarnessPermissionRequired,
@@ -10,8 +11,12 @@ import type {
   HarnessSubtaskStarted,
   ServerEvents,
 } from '@opencuria/chat-core/generated/realtimeFrontend'
+import type { HarnessPartDelta } from '@opencuria/chat-core/harness'
+import { previewShowRequest } from '@/lib/previewShow'
 import { onEvent, onReconnect, subscribeToWorkspace } from '@/services/socket'
 import { useHarnessStore } from '@/stores/harness'
+import { usePreviewsStore } from '@/stores/previews'
+import { useSidePanelStore } from '@/stores/sidePanel'
 
 type HarnessStore = ReturnType<typeof useHarnessStore>
 /** The server events that belong to one workspace. */
@@ -29,7 +34,8 @@ function onSubtaskStarted(
   // Same-workspace refresh must not flash the skeleton over the parent chat:
   // `fetchSessions` only sets `loading` on the true initial load (store-level
   // guard), and the container hides the skeleton while messages exist.
-  void harness.fetchSessions(workspaceId)
+  // Afresh: a list from before the subtask does not have its chat.
+  void harness.fetchSessions(workspaceId, true)
   void harness.fetchParts(data.child_session_id)
 }
 
@@ -49,6 +55,14 @@ function onSessionStatus(harness: HarnessStore, data: HarnessSessionStatus): voi
     void harness.refreshPartsAfterIdle(data.session_id)
     void harness.fetchTodos(data.session_id)
   }
+}
+
+/** The agent shows an element of a web preview: open it next to the chat. */
+function showPreviewElement(workspaceId: string, delta: HarnessPartDelta): void {
+  const request = previewShowRequest(delta)
+  if (!request) return
+  usePreviewsStore().show(workspaceId, request)
+  useSidePanelStore().open('preview')
 }
 
 function onPermission(harness: HarnessStore, data: HarnessPermissionRequired): void {
@@ -90,15 +104,16 @@ export function useHarnessEvents(workspaceId: () => string) {
   const harness = useHarnessStore()
   const cleanupFns: (() => void)[] = []
 
-  function reconcileActiveSession(): void {
+  function reconcile(): void {
     const sessionId = harness.activeSessionId
-    if (!sessionId) return
-    void harness.fetchSessions(workspaceId()).then(() => {
-      if (harness.activeSessionId !== sessionId) return
+    // Both afresh: a load from before the interruption may end before what was missed.
+    // The list also without an open chat: the next one opens with the status it has there.
+    void harness.fetchSessions(workspaceId(), true).then(() => {
+      if (!sessionId || harness.activeSessionId !== sessionId) return
       const latest = harness.sessions.find((item) => item.id === sessionId)
       if (!latest) return
       harness.handleSessionStatus(sessionId, latest.status)
-      void harness.fetchParts(sessionId)
+      void harness.fetchParts(sessionId, true, true)
       void harness.fetchTodos(sessionId)
       // Pending permission/question state is authoritative in parts responses.
     })
@@ -117,15 +132,17 @@ export function useHarnessEvents(workspaceId: () => string) {
   function setupSocketListeners(): void {
     cleanupFns.push(
       subscribeToWorkspace(workspaceId()),
-      onReconnect(reconcileActiveSession),
+      onReconnect(reconcile),
       listen('harness.part_updated', (data) => {
         harness.handlePartUpdated(data.session_id, data.delta, {
           step: data.step,
           partId: data.part_id,
           partPosition: data.part_position,
+          textOffset: data.text_offset,
           messageId: data.message_id,
         })
         if (data.delta.compaction) void harness.fetchParts(data.session_id)
+        showPreviewElement(workspaceId(), data.delta)
       }),
       listen('harness.todo_updated', (data) => {
         harness.handleTodoUpdated(data.session_id, data.todos)

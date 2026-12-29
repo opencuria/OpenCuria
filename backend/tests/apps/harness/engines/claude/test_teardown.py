@@ -13,6 +13,7 @@ from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.engines.claude import teardown
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.claude.transport import ClaudeWorkspaceTransport
+from apps.harness.engines.shared import tasks
 from apps.harness.tools import default_tool_registry
 from tests.apps.harness.support.fakes import FakeAccessor
 from tests.support.rendered_logs import SECRET, rendered_logs
@@ -62,6 +63,8 @@ class Lease(DesktopLease):
 
 
 def _engine(log: list[str], monkeypatch) -> ClaudeEngine:
+    """An engine that takes the first answer to a release for the last."""
+    monkeypatch.setattr(tasks, "PATIENCE_SECONDS", 0)
     engine = ClaudeEngine(tools=default_tool_registry(), accessor=FakeAccessor())
 
     async def notify(lease: DesktopLease, phase: str) -> None:
@@ -125,6 +128,16 @@ async def test_a_failed_release_announces_closing(monkeypatch) -> None:
     error = await engine._close_run_process(None, None, Lease(log, failure), None)
     assert error is failure
     assert log == ["lease closed", "owner closing"]
+
+
+async def test_a_release_confirmed_late_is_no_failure(monkeypatch) -> None:
+    log: list[str] = []
+    engine = _engine(log, monkeypatch)
+    monkeypatch.setattr(tasks, "PATIENCE_SECONDS", 5)
+    monkeypatch.setattr(tasks, "RETRY_SECONDS", 0.01)
+    lease = Lease(log, RuntimeError("Desktop lease closure unverified"))
+    assert await engine._close_run_process(None, None, lease, None) is None
+    assert log == ["lease closed", "lease closed", "owner released"]
 
 
 async def test_a_cancelled_release_is_retried_once(monkeypatch) -> None:

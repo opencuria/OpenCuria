@@ -71,12 +71,14 @@ def is_env_key(key: object) -> bool:
 
 
 def validated_env(env: Mapping[str, object] | None) -> dict[str, str]:
-    """Return *env* with string values; raise ``ValueError`` on an invalid key."""
+    """Return *env* with string values; ``ValueError`` for what no process can have."""
     result: dict[str, str] = {}
     for key, value in (env or {}).items():
         if not is_env_key(key):
             raise ValueError(f"Invalid env key: {key!r}")
         result[key] = str(value)
+        if "\x00" in result[key]:
+            raise ValueError(f"The value of {key} contains a NUL character")
     return result
 
 

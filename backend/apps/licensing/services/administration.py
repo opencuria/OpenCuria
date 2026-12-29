@@ -36,7 +36,7 @@ from apps.licensing.repositories import (
     WindowsUserLicenseRepository,
     WindowsWorkspaceLicenseRepository,
 )
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from common.exceptions import ConflictError, NotFoundError, ServiceError
 from common.user_labels import owner_label
 from common.utils import encrypt_value, hash_token

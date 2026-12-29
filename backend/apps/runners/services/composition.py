@@ -23,6 +23,7 @@ from .domains.process_manager import ProcessManagerService
 from .domains.process_rpc import ProcessRpc
 from .domains.process_state import ProcessStateService
 from .domains.runner_lifecycle import RunnerLifecycleService
+from .domains.runner_updates import RunnerUpdateService
 from .domains.stream_transport import StreamTransportService
 from .domains.terminal_sessions import TerminalSessionsService
 from .domains.workspace_access import WorkspaceAccessService
@@ -36,12 +37,15 @@ from .infra.context import RunnerInfra
 from .infra.frontend_bus import FrontendBusService
 from .infra.harness_gateway import get_harness_gateway
 from .infra.ownership import OwnershipService
+from .infra.preview_hosts import PreviewHosts
 from .infra.rpc_registry import RpcRegistryService
+from .infra.runner_links import RunnerLinks
 from .infra.runner_transport import RunnerTransportService
 from .infra.session_store import SessionStoreService
 from .infra.task_dispatch import TaskDispatchService
 from .operation_results import apply_result
 from .ports import CredentialResolver, HarnessGateway, RunnerRepositories
+from .previews import PreviewRegistry
 from .session_state import InteractiveSessionState
 
 if TYPE_CHECKING:
@@ -88,6 +92,10 @@ class RunnerService:
             validate_file_chunk=FileTransferService.validate_runner_file_chunk,
             sio_server=sio_server,
         )
+        self.runner_links = RunnerLinks(
+            runners=repositories.runners,
+            acknowledge=self.runner_transport.confirm_replies,
+        )
         self.session_store = SessionStoreService(
             state=state,
         )
@@ -95,7 +103,10 @@ class RunnerService:
             frontend_bus=self.frontend_bus,
             ownership=self.ownership,
             runner_transport=self.runner_transport,
+            runner_links=self.runner_links,
+            rpc_registry=self.rpc_registry,
             session_store=self.session_store,
+            preview_hosts=PreviewHosts(),
             state=state,
             harness=self._harness,
         )
@@ -117,16 +128,17 @@ class RunnerService:
             harness=self._harness,
             runner_transport=self.runner_transport,
         )
-        self.process_rpc = ProcessRpc(
-            ownership=self.ownership,
-            rpc_registry=self.rpc_registry,
-            runner_transport=self.runner_transport,
-        )
+        self.process_rpc = ProcessRpc(infra)
         self.process_state = ProcessStateService(
             repositories, infra, rpc=self.process_rpc
         )
+        self.previews = PreviewRegistry(processes=repositories.processes)
         self.process_manager = ProcessManagerService(
-            repositories, infra, rpc=self.process_rpc, state=self.process_state
+            repositories,
+            infra,
+            rpc=self.process_rpc,
+            state=self.process_state,
+            previews=self.previews,
         )
         self.stream_transport = StreamTransportService(
             workspaces=repositories.workspaces,
@@ -150,24 +162,21 @@ class RunnerService:
         self.workspace_results = WorkspaceResultService(
             repositories,
             infra,
-            credential_sync=self.credential_sync,
             process_state=self.process_state,
         )
         self.file_transfer = FileTransferService(
+            infra,
             workspaces=repositories.workspaces,
-            ownership=self.ownership,
-            runner_transport=self.runner_transport,
             workspace_lifecycle=self.workspace_lifecycle,
         )
         self.git_operations = GitOperationsService(
+            infra,
             workspaces=repositories.workspaces,
-            ownership=self.ownership,
-            rpc_registry=self.rpc_registry,
-            runner_transport=self.runner_transport,
             workspace_lifecycle=self.workspace_lifecycle,
         )
+        self.runner_updates = RunnerUpdateService(repositories, infra)
         self.runner_lifecycle = RunnerLifecycleService(
-            repositories, infra, stream_transport=self.stream_transport
+            repositories, infra, runner_updates=self.runner_updates
         )
         self.workspace_access = WorkspaceAccessService(
             workspaces=repositories.workspaces,
@@ -181,11 +190,11 @@ class RunnerService:
             workspace_lifecycle=self.workspace_lifecycle,
         )
         self.terminal_sessions = TerminalSessionsService(
-            tasks=repositories.tasks,
-            workspaces=repositories.workspaces,
-            state=state,
+            repositories,
             ownership=self.ownership,
             runner_transport=self.runner_transport,
+            runner_links=self.runner_links,
+            workspace_access=self.workspace_access,
         )
         self.desktop_sessions = DesktopSessionsService(
             repositories,

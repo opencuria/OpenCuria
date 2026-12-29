@@ -6,28 +6,41 @@ import uuid
 from typing import Literal
 
 from ninja import Schema
-from pydantic import Field, field_validator
+from pydantic import AwareDatetime, ConfigDict, Field, field_validator
+from pydantic.alias_generators import to_camel
 
-from .encryption import decode_auth_secret, decode_receiver_key
+from .encryption import b64url_decode, decode_auth_secret, decode_receiver_key
 
 #: Proxy handles are opaque base64url; the proxy accepts up to this length.
 HANDLE_MAX_LENGTH = 8192
-_HANDLE = r"^[A-Za-z0-9_-]+$"
+_HANDLE = r"^[A-Za-z0-9_-]*$"
+#: Length of the activity key: 32 random bytes, unpadded base64url.
+ACTIVITY_KEY_LENGTH = 43
 
 
 class DeviceRegistrationIn(Schema):
     """Opt-ins plus this installation's push proxy handle and encryption key."""
 
     platform: Literal["ios", "android"]
-    push_handle: str = Field(
-        default="", max_length=HANDLE_MAX_LENGTH, pattern=r"^[A-Za-z0-9_-]*$"
-    )
+    push_handle: str = Field(default="", max_length=HANDLE_MAX_LENGTH, pattern=_HANDLE)
     encryption_key: str = Field(default="", max_length=100)
     auth_secret: str = Field(default="", max_length=32)
     notifications_enabled: bool = False
     live_activities_enabled: bool = False
+    #: The push-to-start token's handle if the user wants runs to start the Live
+    #: Activity while the app is closed (iOS 17.2 and later); the iPhone vibrates
+    #: then. Earlier apps sent it unasked, as ``activity_start_handle``.
+    remote_start_handle: str = Field(
+        default="", max_length=HANDLE_MAX_LENGTH, pattern=_HANDLE
+    )
+    #: The key the app's native code reports the shown Live Activity with.
+    activity_key: str = Field(default="", max_length=ACTIVITY_KEY_LENGTH)
+    #: The Live Activity's own encryption key and auth secret: iOS keeps the
+    #: installation's from the process that draws it. Earlier apps send none.
+    activity_encryption_key: str = Field(default="", max_length=100)
+    activity_auth_secret: str = Field(default="", max_length=32)
 
-    @field_validator("encryption_key")
+    @field_validator("encryption_key", "activity_encryption_key")
     @classmethod
     def validate_encryption_key(cls, value: str) -> str:
         """Only valid P-256 receiver keys can be encrypted to."""
@@ -35,7 +48,7 @@ class DeviceRegistrationIn(Schema):
             decode_receiver_key(value)
         return value
 
-    @field_validator("auth_secret")
+    @field_validator("auth_secret", "activity_auth_secret")
     @classmethod
     def validate_auth_secret(cls, value: str) -> str:
         """RFC 8291 auth secrets are 16 random bytes."""
@@ -43,13 +56,24 @@ class DeviceRegistrationIn(Schema):
             decode_auth_secret(value)
         return value
 
+    @field_validator("activity_key")
+    @classmethod
+    def validate_activity_key(cls, value: str) -> str:
+        """Activity keys are 32 random bytes."""
+        if value and len(b64url_decode(value)) != 32:
+            raise ValueError("The activity key must be 32 bytes")
+        return value
+
 
 class ActivityRegistrationIn(Schema):
-    """The proxy handle of the current Live Activity's push token."""
+    """The shown Live Activity's token handle; empty when none is shown."""
 
-    push_handle: str = Field(
-        min_length=1, max_length=HANDLE_MAX_LENGTH, pattern=_HANDLE
-    )
+    push_handle: str = Field(default="", max_length=HANDLE_MAX_LENGTH, pattern=_HANDLE)
+    #: When it began: the shown one, also after iOS replaced its token, or the
+    #: one that was dismissed.
+    started_at: AwareDatetime | None = None
+    #: None is shown because the user swiped it away.
+    dismissed: bool = False
 
 
 class PushCapabilitiesOut(Schema):
@@ -67,13 +91,19 @@ class DeviceOut(Schema):
     live_activities_enabled: bool
 
 
-class ActivityRowOut(Schema):
+class _WidgetSchema(Schema):
+    """camelCase in JSON, the form the native widgets read."""
+
+    model_config = ConfigDict(alias_generator=to_camel)
+
+
+class ActivityRowOut(_WidgetSchema):
     """One run on the Live Activity: running, waiting or checked off."""
 
-    sessionId: str  # noqa: N815 -- shared native widget wire format
-    workspaceId: str  # noqa: N815 -- native widget wire format
+    session_id: str
+    workspace_id: str
     title: str
-    workspaceName: str  # noqa: N815 -- native widget wire format
+    workspace_name: str
     phase: Literal[
         "running",
         "waiting_for_approval",
@@ -82,15 +112,23 @@ class ActivityRowOut(Schema):
         "error",
         "interrupted",
     ]
-    finishedAt: str | None  # noqa: N815 -- native widget wire format
+    started_at: str | None
+    finished_at: str | None
+    #: The agent's to-do list in this run; null without one.
+    steps_done: int | None
+    steps_total: int | None
 
 
-class ActivitySnapshotOut(Schema):
+class ActivitySnapshotOut(_WidgetSchema):
     """The Live Activity of one installation, as the native widget renders it."""
 
-    organizationId: str  # noqa: N815 -- native widget wire format
-    deviceId: str  # noqa: N815 -- native widget wire format
-    activeCount: int  # noqa: N815 -- native widget wire format
-    finishedCount: int  # noqa: N815 -- native widget wire format
+    organization_id: str
+    device_id: str
+    active_count: int
+    finished_count: int
     activities: list[ActivityRowOut]
-    updatedAt: str  # noqa: N815 -- native widget wire format
+    updated_at: str
+    #: When the state is too old to trust unless another one arrives.
+    stale_at: str | None
+    #: When the user swiped it away: only runs that began later show it again.
+    dismissed_at: str | None

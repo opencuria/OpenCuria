@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { isWorkspaceReadyForChat } from "@opencuria/chat-core/workspaceReadiness";
+import {
+  isWorkspaceReadyForChat,
+  isWorkspaceRunning,
+} from "@opencuria/chat-core/workspaceReadiness";
 import { resolveWorkspaceLinkPath } from "@opencuria/chat-core/workspaceFileRefs";
 
 describe("workspace readiness", () => {
@@ -34,6 +37,32 @@ describe("workspace readiness", () => {
       isWorkspaceReadyForChat({ status: "running", runner_online: true }, true),
     ).toBe(false);
   });
+
+  it("runs on while its runner is away, but takes no prompt", () => {
+    const workspace = { status: "running", runner_online: false };
+    expect(isWorkspaceRunning(workspace)).toBe(true);
+    expect(isWorkspaceReadyForChat(workspace)).toBe(false);
+    expect(isWorkspaceRunning({ ...workspace, status: "stopped" })).toBe(false);
+    expect(isWorkspaceRunning(workspace, true)).toBe(false);
+  });
+
+  it.each([
+    ["previews", false],
+    ["use", true],
+    ["manage", true],
+    ["owner", true],
+  ] as const)(
+    "a workspace shared for %s takes prompts: %s",
+    (access, ready) => {
+      expect(
+        isWorkspaceReadyForChat({
+          status: "running",
+          runner_online: true,
+          access,
+        }),
+      ).toBe(ready);
+    },
+  );
 });
 
 describe("workspace paths", () => {

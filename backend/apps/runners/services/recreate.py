@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import structlog
 
 from apps.licensing.services.admission import WindowsLicenseAdmission
+from apps.plugins.services.setups import PluginSetupService
 from apps.runners.domain.provisioning import (
     ProvisioningRequest,
     disk_size_for,
@@ -119,7 +120,7 @@ class RecreateService:
     ) -> None:
         """Reject every state in which destroying the runtime is not well defined."""
         if WorkspaceOperationRepository.reserved_by_forced_deletion(
-            ws.runner.organization_id, ws.id
+            ws.organization_id, ws.id
         ):
             raise ConflictError("Workspace is reserved by approved image deletion")
         if ws.status not in RECREATABLE_STATUSES:
@@ -220,7 +221,6 @@ class RecreateService:
                     workspace_id=ws.id,
                     workspace_name=ws.name,
                     image=ws.base_image_instance,
-                    repos=ws.repos or [],
                     qemu_vcpus=ws.qemu_vcpus,
                     qemu_memory_mb=ws.qemu_memory_mb,
                     qemu_disk_size_gb=ws.qemu_disk_size_gb,
@@ -245,6 +245,8 @@ class RecreateService:
                 pending_base_image_instance=None,
             )
         RecreateRepository.update_workspace(workspace.id, updates)
+        # The system was replaced: plugins set themselves up again.
+        PluginSetupService().reset(workspace.id)
 
     @staticmethod
     def tick() -> list[ChildFenceNotice]:

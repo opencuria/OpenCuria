@@ -47,15 +47,6 @@ REPORTED_STATUSES = {
 }
 
 
-class LicensedRunner(Protocol):
-    """The runner of a licensed workspace: only its organization matters."""
-
-    @property
-    def organization_id(self) -> uuid.UUID:
-        """The organization that owns the runner."""
-        ...
-
-
 class LicensedWorkspace(Protocol):
     """What admission reads of a runners ``Workspace``.
 
@@ -68,8 +59,8 @@ class LicensedWorkspace(Protocol):
         ...
 
     @property
-    def runner(self) -> LicensedRunner:
-        """The runner the workspace runs on."""
+    def organization_id(self) -> uuid.UUID:
+        """The organization that owns the workspace and licenses it."""
         ...
 
     @property
@@ -109,7 +100,7 @@ class WindowsLicenseAdmission:
         """
         if not is_windows(workspace):
             return
-        organization_id = workspace.runner.organization_id
+        organization_id = workspace.organization_id
         policy = self.policies.lock(organization_id)
         held = self.workspaces.get(workspace.id, lock=True)
         self._admit_locked(workspace, policy, held)
@@ -124,7 +115,7 @@ class WindowsLicenseAdmission:
         """
         if not is_windows(workspace):
             return
-        organization_id = workspace.runner.organization_id
+        organization_id = workspace.organization_id
         policy = self.policies.lock(organization_id)
         held = self.workspaces.get(workspace.id, lock=True)
         if held is None:
@@ -139,7 +130,7 @@ class WindowsLicenseAdmission:
         held: WindowsWorkspaceLicense | None,
     ) -> None:
         """Decide and store the license of a boot under the policy lock."""
-        organization_id = workspace.runner.organization_id
+        organization_id = workspace.organization_id
         kind, key_id = self._decide(
             policy,
             organization_id=organization_id,
@@ -185,7 +176,7 @@ class WindowsLicenseAdmission:
     def preflight_workspace(self, workspace: LicensedWorkspace) -> None:
         """Reject starting an existing workspace early (see :meth:`preflight`)."""
         self.preflight(
-            organization_id=workspace.runner.organization_id,
+            organization_id=workspace.organization_id,
             guest_os=getattr(workspace, "guest_os", None),
             owner_id=workspace.created_by_id,
             workspace_id=workspace.id,
@@ -198,7 +189,7 @@ class WindowsLicenseAdmission:
         if self.workspaces.get(workspace.id) is None:
             self.preflight_workspace(workspace)
         elif workspace.status != WorkspaceStatus.RUNNING.value:
-            organization_id = workspace.runner.organization_id
+            organization_id = workspace.organization_id
             self._check_running_cap(
                 self.policies.current(organization_id), organization_id, workspace.id
             )
@@ -273,7 +264,7 @@ class WindowsLicenseAdmission:
         if row is None or row.kind == WindowsLicenseKind.UNLICENSED.value:
             return {"mode": "none"}
         if row.kind == WindowsLicenseKind.USER.value:
-            policy = self.policies.current(workspace.runner.organization_id)
+            policy = self.policies.current(workspace.organization_id)
             return {"mode": "kms", "kms_host": policy.kms_host}
         product_key = _readable_key(row)
         if product_key is None:

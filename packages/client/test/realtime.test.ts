@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FileTransferError } from "../src/files";
 import type { SocketFactory } from "../src/realtime";
 import {
@@ -9,6 +9,7 @@ import {
   MockSocket,
   mockSocketFactory,
   recordingSocketFactory,
+  settled,
   socketAt,
 } from "./testUtils";
 
@@ -118,6 +119,146 @@ describe("realtime and file transfers", () => {
     }
   });
 
+  it("tries again and catches up although the server gives no reason or refuses the new token", async () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: MockSocket[] = [];
+      const client = clientOptions().create(fetchStub(), {
+        socketFactory: mockSocketFactory(sockets),
+      });
+      const refresh = vi
+        .spyOn(client.api, "refreshAccessToken")
+        .mockResolvedValue(true);
+      const caughtUp = vi.fn();
+      client.realtime.onReconnect(caughtUp);
+      client.realtime.connect();
+      const socket = socketAt(sockets, 0);
+      socket.refusal = "Connection refused by server";
+      socket.connect();
+      // The renewed token is tried at once, then no more often than without one.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(socket.connectCalls).toBe(2);
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(socket.connectCalls).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socket.connectCalls).toBe(3);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(socket.connectCalls).toBeLessThan(12);
+      expect(refresh).toHaveBeenCalledTimes(socket.connectCalls);
+
+      // What happened since the page was read is missing, even if this is the
+      // first connection.
+      socket.refusal = undefined;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(client.realtime.status).toBe("connected");
+      expect(caughtUp).toHaveBeenCalledTimes(1);
+      client.realtime.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tries a token at once that could only be renewed later", async () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: MockSocket[] = [];
+      const client = clientOptions().create(fetchStub(), {
+        socketFactory: mockSocketFactory(sockets),
+      });
+      vi.spyOn(client.api, "refreshAccessToken")
+        .mockResolvedValueOnce(false)
+        .mockResolvedValue(true);
+      client.realtime.connect();
+      const socket = socketAt(sockets, 0);
+      socket.refusal = "Unauthorized";
+      socket.connect();
+      await vi.advanceTimersByTimeAsync(999);
+      expect(socket.connectCalls).toBe(1);
+      // Refused once more with the old token, then tried with the new one.
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socket.connectCalls).toBe(3);
+      client.realtime.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves a transport that Socket.IO tries again to Socket.IO", async () => {
+    const sockets: MockSocket[] = [];
+    const client = clientOptions().create(fetchStub(), {
+      socketFactory: mockSocketFactory(sockets),
+    });
+    const refresh = vi.spyOn(client.api, "refreshAccessToken");
+    client.realtime.connect();
+    const socket = socketAt(sockets, 0);
+    socket.active = true;
+    socket.trigger("connect_error", new Error("xhr poll error"));
+    await Promise.resolve();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(socket.connectCalls).toBe(0);
+    client.realtime.dispose();
+  });
+
+  it("reconnects after the server ended the connection, as when the login session changed", () => {
+    const sockets: MockSocket[] = [];
+    const client = clientOptions().create(fetchStub(), {
+      socketFactory: mockSocketFactory(sockets),
+    });
+    client.realtime.connect();
+    const socket = socketAt(sockets, 0);
+    socket.connect();
+
+    // Socket.IO itself never reconnects after a server disconnect.
+    socket.connected = false;
+    socket.active = false;
+    socket.trigger("disconnect", "io server disconnect");
+    expect(socket.connectCalls).toBe(2);
+    expect(client.realtime.status).toBe("connected");
+
+    // Network drops are Socket.IO's own business.
+    socket.connected = false;
+    socket.active = true;
+    socket.trigger("disconnect", "transport close");
+    expect(socket.connectCalls).toBe(2);
+    client.realtime.dispose();
+  });
+
+  it("comes back at a moment of its own after the server announced a restart", async () => {
+    vi.useFakeTimers();
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    try {
+      const sockets: MockSocket[] = [];
+      const client = clientOptions().create(fetchStub(), {
+        socketFactory: mockSocketFactory(sockets),
+      });
+      client.realtime.connect();
+      const socket = socketAt(sockets, 0);
+      socket.connect();
+
+      const serverEnds = () => {
+        socket.connected = false;
+        socket.active = false;
+        socket.trigger("disconnect", "io server disconnect");
+      };
+      socket.trigger("server:restarting", {});
+      expect(socket.connectCalls).toBe(1);
+      serverEnds();
+      await vi.advanceTimersByTimeAsync(849);
+      expect(socket.connectCalls).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socket.connectCalls).toBe(2);
+      expect(client.realtime.status).toBe("connected");
+
+      // The announcement was about one connection only.
+      serverEnds();
+      expect(socket.connectCalls).toBe(3);
+      client.realtime.dispose();
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("revives a socket Socket.IO stopped retrying when files are requested", async () => {
     const sockets: MockSocket[] = [];
     const client = clientOptions().create(fetchStub(), {
@@ -211,7 +352,100 @@ describe("realtime and file transfers", () => {
     client.realtime.dispose();
   });
 
-  it("retains logical event and room subscriptions across ordinary reconnects", () => {
+  it.each([
+    ["at once", [], 0],
+    ["after the server was away", ["xhr poll error", "timeout"], 1],
+  ])(
+    "asks a client that connected %s to catch up only if it was late",
+    async (_when, failures, catchUps) => {
+      const sockets: MockSocket[] = [];
+      const client = clientOptions().create(fetchStub(), {
+        socketFactory: mockSocketFactory(sockets),
+      });
+      const caughtUp = vi.fn();
+      client.realtime.onReconnect(caughtUp);
+      client.realtime.connect();
+      const socket = socketAt(sockets, 0);
+      for (const failure of failures)
+        socket.trigger("connect_error", new Error(failure));
+      socket.connect();
+      await settled();
+      expect(caughtUp).toHaveBeenCalledTimes(catchUps);
+      client.realtime.dispose();
+    },
+  );
+
+  describe("a reconnect of a client that follows a workspace", () => {
+    function reconnected() {
+      const sockets: MockSocket[] = [];
+      const client = clientOptions().create(fetchStub(), {
+        socketFactory: mockSocketFactory(sockets),
+      });
+      const caughtUp = vi.fn();
+      client.realtime.onReconnect(caughtUp);
+      client.realtime.subscribeWorkspace("ws-1");
+      client.realtime.subscribeWorkspace("ws-2");
+      client.realtime.connect();
+      const socket = socketAt(sockets, 0);
+      socket.connect();
+      socket.disconnect();
+      const answers: (() => void)[] = (socket.unanswered = []);
+      socket.connect();
+      return { client, socket, caughtUp, answers };
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("catches up once the server has joined it to every room", async () => {
+      const { client, caughtUp, answers } = reconnected();
+      expect(answers).toHaveLength(2);
+      answers[0]?.();
+      await settled();
+      // What ends now is neither in an earlier load nor an event it gets.
+      expect(caughtUp).not.toHaveBeenCalled();
+      answers[1]?.();
+      await settled();
+      expect(caughtUp).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(60_000);
+      expect(caughtUp).toHaveBeenCalledOnce();
+      client.realtime.dispose();
+    });
+
+    it("does not wait for a slow server, and catches up again with its rooms", async () => {
+      const { client, caughtUp, answers } = reconnected();
+      vi.advanceTimersByTime(4_999);
+      expect(caughtUp).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(caughtUp).toHaveBeenCalledOnce();
+      for (const answer of answers) answer();
+      await settled();
+      expect(caughtUp).toHaveBeenCalledTimes(2);
+      client.realtime.dispose();
+    });
+
+    it("catches up with nothing when the connection is gone again", async () => {
+      const { client, socket, caughtUp, answers } = reconnected();
+      socket.disconnect();
+      for (const answer of answers) answer();
+      await settled();
+      vi.advanceTimersByTime(60_000);
+      expect(caughtUp).not.toHaveBeenCalled();
+      socket.unanswered = undefined;
+      socket.connect();
+      await settled();
+      expect(caughtUp).toHaveBeenCalledOnce();
+      client.realtime.dispose();
+      vi.advanceTimersByTime(60_000);
+      expect(caughtUp).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("retains logical event and room subscriptions across ordinary reconnects", async () => {
     const sockets: MockSocket[] = [];
     const seenOptions: Parameters<SocketFactory>[1][] = [];
     const client = clientOptions().create(fetchStub(), {
@@ -235,6 +469,7 @@ describe("realtime and file transfers", () => {
     socket.connect();
     socket.trigger("harness.part_updated", { workspace_id: "ws-1" });
     expect(eventCount).toBe(2);
+    await settled();
     expect(reconnectCount).toBe(1);
     expect(
       socket.emitted.filter(
@@ -254,6 +489,44 @@ describe("realtime and file transfers", () => {
       event: "frontend:unsubscribe_workspace",
       data: { workspace_id: "ws-1" },
     });
+    client.realtime.dispose();
+  });
+
+  it("asks again for the events of a held workspace whose sharing changed", () => {
+    const sockets: MockSocket[] = [];
+    const client = clientOptions().create(fetchStub(), {
+      socketFactory: mockSocketFactory(sockets),
+    });
+    client.realtime.subscribeWorkspace("shared");
+    client.realtime.connect();
+    const socket = socketAt(sockets, 0);
+    socket.connect();
+    const joins = () =>
+      socket.emitted.filter(
+        (item) => item.event === "frontend:subscribe_workspace",
+      );
+    expect(joins()).toHaveLength(1);
+
+    socket.trigger("workspace:sharing_changed", {
+      workspace_id: "shared",
+      sharing: "use",
+    });
+    socket.trigger("workspace:sharing_changed", {
+      workspace_id: "not-held",
+      sharing: "use",
+    });
+    socket.trigger("workspace:sharing_changed", null);
+
+    expect(joins()).toEqual([
+      {
+        event: "frontend:subscribe_workspace",
+        data: { workspace_id: "shared" },
+      },
+      {
+        event: "frontend:subscribe_workspace",
+        data: { workspace_id: "shared" },
+      },
+    ]);
     client.realtime.dispose();
   });
 

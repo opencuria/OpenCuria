@@ -126,6 +126,9 @@ export const catalog: AgentCatalog = {
 
 export function mockClient(tasks = [deps, nightly, flaky]) {
   return {
+    instance: {
+      version: jest.fn(() => Promise.resolve({ version: "1.0", major: 1 })),
+    },
     scheduledTasks: {
       list: jest.fn().mockResolvedValue(tasks),
       create: jest.fn((input: Record<string, unknown>) =>

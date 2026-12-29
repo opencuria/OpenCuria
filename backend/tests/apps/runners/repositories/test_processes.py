@@ -11,7 +11,9 @@ from apps.runners.exceptions import WorkspaceStateError
 from apps.runners.models.workspaces import Task, WorkspaceProcess
 from apps.runners.repositories.processes import (
     NewProcess,
+    PreviewFacts,
     ProcessRestart,
+    StoredProcess,
     WorkspaceProcessRepository,
 )
 from common.exceptions import ConflictError
@@ -147,6 +149,41 @@ def test_lists_filter_kinds_running_rows_and_sessions(workspace):
     assert not repo.list_running_session_processes(
         workspace.id, SESSION, kind="persistent"
     ).exists()
+
+
+def test_stored_states_are_read_by_workspace_and_kind(
+    workspace, stopped_workspace, django_assert_num_queries
+):
+    web = _start(workspace)
+    repo.update_status(web.id, status="running", pid=1200)
+    _start(workspace, "build", kind="temp", session_id=SESSION)
+    with django_assert_num_queries(1):
+        stored = repo.list_stored(workspace.id, kinds=("persistent",))
+    assert stored == [
+        StoredProcess(web.id, "web", "persistent", "running", 1200, None, web.log_path)
+    ]
+    both = repo.list_stored(workspace.id, kinds=("persistent", "temp"))
+    assert {row.name for row in both} == {"web", "build"}
+    assert repo.list_stored(stopped_workspace.id, kinds=("persistent",)) == []
+
+
+def test_previews_name_persistent_processes_only(workspace, django_assert_num_queries):
+    web = _start(workspace)
+    temp = _start(workspace, "build", kind="temp", session_id=SESSION)
+    repo.set_preview_key(web.id, "a" * 16)
+    WorkspaceProcess.objects.filter(id=web.id).update(preview_port=8100)
+    WorkspaceProcess.objects.filter(id=temp.id).update(
+        preview_key="b" * 16, preview_port=8101
+    )
+    facts = PreviewFacts(
+        "a" * 16, 8100, web.id, "web", workspace.id, workspace.organization_id
+    )
+    with django_assert_num_queries(1):
+        assert repo.preview_facts(key="a" * 16) == facts
+    assert repo.preview_facts(port=8100) == facts
+    assert repo.preview_facts(key="b" * 16) is None
+    assert repo.preview_facts(port=8101) is None
+    assert repo.preview_facts() is None
 
 
 def test_killing_ends_only_running_processes(workspace):

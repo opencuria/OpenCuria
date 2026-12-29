@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { STORED, writeStored, removeStored } from '@/lib/browserStorage'
 import { flushPromises } from '@vue/test-utils'
 import * as harnessApi from '@/services/harness.api'
-import type { RecentModelUsage } from '@opencuria/client/types/harness'
+import type { components } from '@opencuria/chat-core/generated/openapi'
 import type { ProviderModel } from '@opencuria/chat-core/harnessModels'
+import { ApiRequestError } from '@opencuria/client/api'
 import { useAuthStore } from '@/stores/auth'
 import {
   codexModels,
@@ -19,6 +20,8 @@ import {
   sentDrafts,
 } from './HarnessChatInput.fixtures'
 import { nth } from '@/components/queries.fixtures'
+
+type RecentModelRow = components['schemas']['RecentModelOut']
 
 vi.mock('@/services/workspaceFiles', () => import('@/services/workspaceFiles.fixtures'))
 
@@ -109,7 +112,7 @@ describe('HarnessChatInput model selection', () => {
 
   it('keeps text entered while the saved agent selection is loading', async () => {
     enableCodex()
-    let resolveRecents!: (rows: RecentModelUsage[]) => void
+    let resolveRecents!: (rows: RecentModelRow[]) => void
     vi.mocked(harnessApi.listRecentModels).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -323,7 +326,9 @@ describe('HarnessChatInput model selection', () => {
 
   it('reports external auth/catalog failure explicitly instead of using native models', async () => {
     enableCodex()
-    codexModelsMock.mockRejectedValue(new Error('Unauthorized'))
+    codexModelsMock.mockRejectedValue(
+      new ApiRequestError(502, 'Engine model catalog is temporarily unavailable', 'provider_error'),
+    )
     const wrapper = mountInput({ harnessId: 'codex', model: 'chatgpt/gpt-6.1-sol' })
     await flushPromises()
     expect(wrapper.get('[data-testid="composer-provider-cta"]').text()).toContain(

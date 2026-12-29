@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { act, renderHook } from "@testing-library/react-native";
 import { sendLaterOptions } from "@opencuria/chat-core/sendLater";
 import type { ComposerAttachment } from "../../platform/pickers";
@@ -313,12 +314,15 @@ function renderSubmit(options: SubmitOptions = {}) {
   const clearQuery = jest.fn();
   const dismissKeyboard = jest.fn();
   const onAttachmentsChange = jest.fn();
+  const setSkillIds = jest.fn();
   const view = renderHook(() => {
     const operations = useComposerOperations("chat-1");
-    const attachments = useAttachmentList(
-      options.files ?? [],
-      onAttachmentsChange,
-    );
+    // Like the host, which owns the picked skills and files.
+    const [skillIds, changeSkillIds] = useState(["review"]);
+    setSkillIds.mockImplementation(changeSkillIds);
+    const [files, changeFiles] = useState(options.files ?? []);
+    onAttachmentsChange.mockImplementation(changeFiles);
+    const attachments = useAttachmentList(files, onAttachmentsChange);
     const submit = useSubmit({
       operations,
       attachments,
@@ -326,13 +330,14 @@ function renderSubmit(options: SubmitOptions = {}) {
       replaceDraft,
       clearQuery,
       dismissKeyboard,
+      setSkillIds,
       state: {
         disabled: false,
         canSend: true,
         missingModel: false,
         busy: false,
         steering: false,
-        selectedSkillIds: ["review"],
+        selectedSkillIds: skillIds,
         ...options.state,
       },
     });
@@ -345,6 +350,7 @@ function renderSubmit(options: SubmitOptions = {}) {
     clearQuery,
     dismissKeyboard,
     onAttachmentsChange,
+    setSkillIds,
   };
 }
 
@@ -355,7 +361,7 @@ describe("useSubmit", () => {
     const view = renderSubmit({ files: [file("a")] });
     let pending: Promise<void> = Promise.resolve();
     act(() => {
-      pending = view.result.current.submit(deliver, "Could not send.");
+      pending = view.result.current.submit(deliver);
     });
     expect(deliver).toHaveBeenCalledWith({
       text: "Ship it",
@@ -365,11 +371,12 @@ describe("useSubmit", () => {
     expect(view.model.draft).toBe("");
     expect(view.clearQuery).toHaveBeenCalled();
     expect(view.onAttachmentsChange).toHaveBeenLastCalledWith([]);
+    expect(view.setSkillIds).toHaveBeenLastCalledWith([]);
     expect(view.dismissKeyboard).toHaveBeenCalledWith({ revealLatest: true });
     expect(view.result.current.operations.sending).toBe(true);
 
     // A second send while the first is on its way does nothing.
-    await act(() => view.result.current.submit(deliver, "Could not send."));
+    await act(() => view.result.current.submit(deliver));
     expect(deliver).toHaveBeenCalledTimes(1);
     await act(async () => {
       sent.resolve(undefined);
@@ -381,7 +388,7 @@ describe("useSubmit", () => {
   it("sends attachments without text", async () => {
     const deliver = jest.fn(() => Promise.resolve());
     const view = renderSubmit({ draft: "   ", files: [file("a")] });
-    await act(() => view.result.current.submit(deliver, "x"));
+    await act(() => view.result.current.submit(deliver));
     expect(deliver).toHaveBeenCalledWith(
       expect.objectContaining({ text: "", attachments: [file("a")] }),
     );
@@ -397,7 +404,7 @@ describe("useSubmit", () => {
     const deliver = jest.fn();
     const view = renderSubmit(options);
     const draft = view.model.draft;
-    await act(() => view.result.current.submit(deliver, "x"));
+    await act(() => view.result.current.submit(deliver));
     expect(deliver).not.toHaveBeenCalled();
     expect(view.model.draft).toBe(draft);
     expect(view.dismissKeyboard).not.toHaveBeenCalled();
@@ -406,7 +413,7 @@ describe("useSubmit", () => {
   it("steers a busy run that takes steers", async () => {
     const deliver = jest.fn(() => Promise.resolve());
     const view = renderSubmit({ state: { busy: true, steering: true } });
-    await act(() => view.result.current.submit(deliver, "x"));
+    await act(() => view.result.current.submit(deliver));
     expect(deliver).toHaveBeenCalled();
   });
 
@@ -414,51 +421,8 @@ describe("useSubmit", () => {
     const deliver = jest.fn();
     const view = renderSubmit();
     view.result.current.operations.opsRef.current.picking = true;
-    await act(() => view.result.current.submit(deliver, "x"));
+    await act(() => view.result.current.submit(deliver));
     expect(deliver).not.toHaveBeenCalled();
-  });
-
-  it("gives a failed draft back with its selection and keeps new picks", async () => {
-    const sent = deferred();
-    const view = renderSubmit({ files: [file("a")] });
-    let pending: Promise<void> = Promise.resolve();
-    act(() => {
-      pending = view.result.current.submit(later(sent), "Not sent.");
-    });
-    act(() => {
-      view.result.current.attachments.setAttachments([file("b")]);
-    });
-    await act(async () => {
-      sent.reject(new Error("offline"));
-      await pending;
-    });
-    expect(view.model.draft).toBe("  Ship it  ");
-    // The selection is clamped to the draft it belongs to.
-    expect(view.model.selection).toEqual({ start: 4, end: 11 });
-    expect(view.onAttachmentsChange).toHaveBeenLastCalledWith([
-      file("a"),
-      file("b"),
-    ]);
-    expect(view.result.current.operations.error).toBe("Not sent.");
-    expect(view.result.current.operations.sending).toBe(false);
-  });
-
-  it("does not give attachments back twice", async () => {
-    const view = renderSubmit({ files: [file("a")] });
-    let pending: Promise<void> = Promise.resolve();
-    const sent = deferred();
-    act(() => {
-      pending = view.result.current.submit(later(sent), "Not sent.");
-    });
-    act(() => {
-      view.result.current.attachments.setAttachments([file("a")]);
-    });
-    view.onAttachmentsChange.mockClear();
-    await act(async () => {
-      sent.reject(new Error("offline"));
-      await pending;
-    });
-    expect(view.onAttachmentsChange).not.toHaveBeenCalled();
   });
 
   it("keeps a newer send's state when a disowned one ends", async () => {
@@ -466,7 +430,7 @@ describe("useSubmit", () => {
     const view = renderSubmit();
     let pending: Promise<void> = Promise.resolve();
     act(() => {
-      pending = view.result.current.submit(later(first), "Not sent.");
+      pending = view.result.current.submit(later(first));
     });
     act(() => {
       view.result.current.operations.disown();
@@ -474,7 +438,7 @@ describe("useSubmit", () => {
     view.model.replace("Second", { start: 6, end: 6 });
     const second = deferred();
     act(() => {
-      void view.result.current.submit(later(second), "Not sent.");
+      void view.result.current.submit(later(second));
     });
     await act(async () => {
       first.resolve(undefined);
@@ -487,39 +451,23 @@ describe("useSubmit", () => {
     });
   });
 
-  it("keeps what the user wrote meanwhile when a send fails", async () => {
+  it("leaves the draft to the host while sending and afterwards", async () => {
     const sent = deferred();
-    const view = renderSubmit();
+    const view = renderSubmit({ files: [file("a")] });
     let pending: Promise<void> = Promise.resolve();
     act(() => {
-      pending = view.result.current.submit(later(sent), "Not sent.");
+      pending = view.result.current.submit(later(sent));
     });
-    view.model.replace("Next message", { start: 12, end: 12 });
+    // The host puts the text back once the message failed.
+    view.model.replace("Ship it", { start: 7, end: 7 });
+    view.onAttachmentsChange.mockClear();
     await act(async () => {
-      sent.reject(new Error("offline"));
+      sent.resolve(undefined);
       await pending;
     });
-    expect(view.model.draft).toBe("Next message");
-    expect(view.result.current.operations.error).toBeNull();
-  });
-
-  it("leaves a send that fails after the host disowned it", async () => {
-    const sent = deferred();
-    const view = renderSubmit();
-    let pending: Promise<void> = Promise.resolve();
-    act(() => {
-      pending = view.result.current.submit(later(sent), "Not sent.");
-    });
-    act(() => {
-      view.result.current.operations.disown();
-    });
+    expect(view.model.draft).toBe("Ship it");
+    expect(view.onAttachmentsChange).not.toHaveBeenCalled();
     expect(view.result.current.operations.sending).toBe(false);
-    await act(async () => {
-      sent.reject(new Error("offline"));
-      await pending;
-    });
-    expect(view.model.draft).toBe("");
-    expect(view.result.current.operations.error).toBeNull();
   });
 });
 

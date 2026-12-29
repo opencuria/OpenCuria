@@ -20,6 +20,7 @@ import inspect
 import os
 import stat
 import tempfile
+import threading
 import weakref
 from collections.abc import Callable, Coroutine
 from functools import wraps
@@ -78,10 +79,19 @@ def drain_cancellation(
     return wrapped
 
 
-def sha256_digest(stream: BinaryIO) -> str:
-    """Hash a binary stream with bounded memory on every supported Python."""
+class InspectionStoppedError(RuntimeError):
+    """The runner stops and does not wait for the rest of an inspection."""
+
+
+def sha256_digest(stream: BinaryIO, stopped: threading.Event | None = None) -> str:
+    """Hash a binary stream with bounded memory on every supported Python.
+
+    Raises ``InspectionStoppedError`` once *stopped* is set.
+    """
     digest = hashlib.sha256()
     for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        if stopped is not None and stopped.is_set():
+            raise InspectionStoppedError("The runner stops")
         digest.update(chunk)
     return digest.hexdigest()
 

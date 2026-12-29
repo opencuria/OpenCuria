@@ -12,13 +12,17 @@ import abc
 from collections.abc import Awaitable
 from typing import Any, TypeVar
 
+import structlog
 from pydantic import BaseModel, Field
 from typing_extensions import override
 
 from apps.harness.access.base import HARNESS_WORKSPACE_ROOT, RunnerAccessorError
 from apps.harness.access.guest import LINUX_GUEST, GuestPlatform
 from apps.harness.access.process_launch import BackgroundProcessLaunch
+from apps.harness.browser.local_login_files import TestLoginFinder, WorkdirLogins
+from apps.harness.browser.local_logins import format_hint
 from apps.runners.enums import ProcessKind
+from common.exceptions import ServiceError
 
 from .base import ArgsT, Tool, ToolContext, ToolError, ToolResult, command_target
 
@@ -72,8 +76,14 @@ class ProcessDeleteArgs(ProcessRefArgs):
     """Arguments for the process_delete tool."""
 
 
+log = structlog.get_logger(__name__)
+
 #: What a failed process call raises (runner errors, timeouts, bad input).
 _PROCESS_FAILURES = (RunnerAccessorError, TimeoutError, ValueError)
+#: Errors of an invalid test-login file named in the result at most.
+_NOTE_ERRORS = 3
+#: Failures of the test-login lookup, which then adds no note.
+_LOOKUP_FAILURES = (ServiceError, RuntimeError, TimeoutError, OSError, ValueError)
 
 _Record = dict[str, Any]
 _T = TypeVar("_T")
@@ -97,6 +107,9 @@ def _status_line(record: _Record) -> str:
     run_count = record.get("run_count")
     if run_count is not None:
         parts.append(f"run={run_count}")
+    preview_url = record.get("preview_url")
+    if preview_url:
+        parts.append(f"preview={preview_url}")
     command = str(record.get("command", "") or "")
     if command:
         parts.append(command)
@@ -112,6 +125,47 @@ def _run_count(record: _Record) -> int:
 
 
 _FOLLOW_UP = "Status via process_get, stop via process_stop. Logs: read {log_path}."
+
+
+def _started(
+    record: _Record, *, name: str, kind: ProcessKind, for_user: bool
+) -> ToolResult:
+    """Describe a started (or restarted) process to the model."""
+    process_id = str(record.get("process_id", ""))
+    pid = record.get("pid")
+    log_path = str(record.get("log_path", ""))
+    run_count = _run_count(record)
+    lifetime_hint = (
+        " It will keep running after this run so the user can use it."
+        if for_user
+        else " It is a work process and will be stopped when this run finishes."
+    )
+    started = (
+        f"Restarted background process '{name}' (run {run_count}, "
+        f"id {process_id}, pid {pid})."
+        if run_count > 1
+        else f"Started background process {process_id} (pid {pid})."
+    )
+    preview_url = str(record.get("preview_url") or "")
+    preview = (
+        f" Web preview for the user (after their OpenCuria login): {preview_url}"
+        if preview_url
+        else ""
+    )
+    follow_up = _FOLLOW_UP.format(log_path=log_path)
+    return ToolResult(
+        output=f"{started}{lifetime_hint}{preview} {follow_up}",
+        metadata={
+            "process_id": process_id,
+            "pid": pid,
+            "log_path": log_path,
+            "status": str(record.get("status", "")),
+            "name": str(record.get("name", "") or name),
+            "run_count": run_count,
+            "kind": str(record.get("kind", "") or kind),
+            "preview_url": preview_url or None,
+        },
+    )
 
 
 class _ProcessTool(Tool[ArgsT]):
@@ -140,11 +194,18 @@ class ProcessStartTool(_ProcessTool[ProcessStartArgs]):
     description = (
         "Start a background process for your work; it is stopped when "
         "this run finishes. Set for_user=true only when the user should "
-        "keep using it after you finish. The name is the identity per "
-        "workspace (same name restarts in place). Returns id, pid, and "
-        "log path; status via process_get, logs via read."
+        "keep using it after you finish; for a web app the result then "
+        "names its preview URL when web previews are on. The preview "
+        "behaves like a browser in the workspace: start every server the "
+        "app needs (e.g. frontend and API) with for_user=true, and its "
+        "pages reach them on localhost. The name is the identity per "
+        "workspace (same name restarts in place). Returns id, pid, and log "
+        "path; status via process_get, logs via read."
     )
     args_schema = ProcessStartArgs
+
+    def __init__(self, finder: WorkdirLogins | None = None) -> None:
+        self.finder: WorkdirLogins = finder or TestLoginFinder()
 
     @override
     def title(self, args: ProcessStartArgs) -> str:
@@ -179,33 +240,36 @@ class ProcessStartTool(_ProcessTool[ProcessStartArgs]):
                 )
             )
         )
-        process_id = str(record.get("process_id", ""))
-        pid = record.get("pid")
-        log_path = str(record.get("log_path", ""))
-        run_count = _run_count(record)
-        lifetime_hint = (
-            " It will keep running after this run so the user can use it."
-            if validated.for_user
-            else " It is a work process and will be stopped when this run finishes."
-        )
-        started = (
-            f"Restarted background process '{name}' (run {run_count}, "
-            f"id {process_id}, pid {pid})."
-            if run_count > 1
-            else f"Started background process {process_id} (pid {pid})."
-        )
-        return ToolResult(
-            output=f"{started}{lifetime_hint} {_FOLLOW_UP.format(log_path=log_path)}",
-            metadata={
-                "process_id": process_id,
-                "pid": pid,
-                "log_path": log_path,
-                "status": str(record.get("status", "")),
-                "name": str(record.get("name", "") or name),
-                "run_count": run_count,
-                "kind": str(record.get("kind", "") or kind),
-            },
-        )
+        result = _started(record, name=name, kind=kind, for_user=validated.for_user)
+        if validated.for_user and result.metadata["preview_url"]:
+            note = await self._test_logins_note(
+                ctx, workdir, new_preview=result.metadata["run_count"] == 1
+            )
+            result = ToolResult(output=result.output + note, metadata=result.metadata)
+        return result
+
+    async def _test_logins_note(
+        self, ctx: ToolContext, workdir: str, *, new_preview: bool
+    ) -> str:
+        """Say where the app's test logins go while its repository has no valid file.
+
+        The format once per new preview, the errors of an invalid file on
+        every start, nothing once the file is valid. The lookup is best
+        effort: a failure adds nothing.
+        """
+        try:
+            found = await self.finder.for_workdir(ctx.accessor, workdir)
+        except _LOOKUP_FAILURES as exc:
+            log.info("test_logins_lookup_failed", error_type=type(exc).__name__)
+            return ""
+        if found.valid:
+            return ""
+        if found.present:
+            shown = list(found.errors[:_NOTE_ERRORS])
+            if len(found.errors) > _NOTE_ERRORS:
+                shown.append(f"{len(found.errors) - _NOTE_ERRORS} more")
+            return f" {found.path} is invalid: {'; '.join(shown)}."
+        return f" {format_hint(found.path)}" if new_preview else ""
 
 
 class ProcessListTool(_ProcessTool[ProcessListArgs]):

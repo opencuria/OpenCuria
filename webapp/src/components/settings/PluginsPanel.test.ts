@@ -10,7 +10,11 @@ import type {
   PluginMcpServer,
 } from '@opencuria/chat-core/plugins'
 import { dialogStubs } from '@/components/ui/stubs.fixtures'
-import { buildPluginMcpServer } from '@opencuria/chat-core/plugins.fixtures'
+import {
+  buildPluginMcpServer,
+  buildPluginSkill,
+  pluginExtras,
+} from '@opencuria/chat-core/plugins.fixtures'
 import { nth, present } from '@/components/queries.fixtures'
 
 const routerPush = vi.fn()
@@ -79,7 +83,13 @@ function plugin(overrides: Partial<Plugin> = {}): Plugin {
     name: 'Notion tools',
     slug: 'notion-tools',
     description: 'Connect Notion to your workspace.',
+    origin: 'catalog',
     scope: 'builtin',
+    icon_url: null,
+    website_url: '',
+    repository_url: '',
+    registry_name: '',
+    registry_version: '',
     enabled: true,
     published: true,
     organization_id: null,
@@ -88,17 +98,17 @@ function plugin(overrides: Partial<Plugin> = {}): Plugin {
     available: true,
     editable: false,
     skills: [
-      {
+      buildPluginSkill({
         id: 's-1',
         name: 'Search',
         slug: 'search',
         description: 'Find pages in Notion.',
         body: '# Search\nSafe text',
-        position: 0,
-      },
+      }),
     ],
     mcp_servers: [server()],
     credential_requirements: [requirement()],
+    ...pluginExtras(),
     created_at: '2026-01-01',
     updated_at: '2026-01-01',
     ...overrides,
@@ -109,6 +119,7 @@ function personal(overrides: Partial<Plugin> = {}): Plugin {
   return plugin({
     id: 'mine',
     name: 'My tools',
+    origin: 'personal',
     scope: 'personal',
     is_global: false,
     org_enabled: false,
@@ -122,6 +133,7 @@ function shared(overrides: Partial<Plugin> = {}): Plugin {
   return plugin({
     id: 'team',
     name: 'Team tools',
+    origin: 'organization',
     scope: 'organization',
     organization_id: 'org-1',
     is_global: false,
@@ -175,7 +187,8 @@ describe('PluginsPanel catalog', () => {
     pluginStore.plugins = [plugin()]
     const wrapper = mountPanel()
     await flushPromises()
-    const own = nth(catalogSections(wrapper), 0)
+    expect(nth(catalogSections(wrapper), 0).text()).toContain('Integrations')
+    const own = wrapper.get('[data-testid="plugin-section-personal"]')
     expect(own.text()).toContain('No plugins of your own yet')
     expect(own.find('[data-testid="plugin-create-empty"]').exists()).toBe(true)
 
@@ -183,6 +196,49 @@ describe('PluginsPanel catalog', () => {
     expect(editor.props('open')).toBe(false)
     await wrapper.get('[data-testid="plugin-create"]').trigger('click')
     expect(editor.props()).toMatchObject({ open: true, plugin: null })
+  })
+
+  it('shows integrations as tiles with their logos before own plugins', async () => {
+    pluginStore.plugins = [
+      personal(),
+      plugin({ icon_url: '/plugins/icons/abc/' }),
+      plugin({ id: 'letter', name: 'linear' }),
+    ]
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const integrations = wrapper.get('[data-testid="plugin-integrations"]')
+    expect(integrations.findAll('button').map((tile) => tile.text())).toEqual([
+      'LlinearConnect Notion to your workspace.',
+      'Notion toolsConnect Notion to your workspace.',
+    ])
+    expect(integrations.get('img').attributes('src')).toBe('/api/v1/plugins/icons/abc/')
+    expect(catalogSections(wrapper).map((section) => section.attributes('data-testid'))).toEqual([
+      'plugin-section-catalog',
+      'plugin-section-personal',
+    ])
+  })
+
+  it('groups integrations by category in list order', async () => {
+    pluginStore.plugins = [
+      plugin({ id: 'docs', name: 'Documents', category: 'documents' }),
+      plugin({ id: 'loose', name: 'Loose' }),
+      plugin({ id: 'sentry', name: 'Sentry', category: 'monitoring' }),
+    ]
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    const groups = wrapper.findAll('[data-testid^="plugin-category-"]')
+    expect(groups.map((group) => group.attributes('data-testid'))).toEqual([
+      'plugin-category-documents',
+      'plugin-category-monitoring',
+      'plugin-category-other',
+    ])
+    expect(groups.map((group) => group.find('p').text())).toEqual([
+      'Documents',
+      'Monitoring',
+      'Other',
+    ])
   })
 
   it('marks unreleased shared plugins for admins only', async () => {
@@ -348,6 +404,37 @@ describe('PluginsPanel details', () => {
     await admin.get('[data-testid="detail-back"]').trigger('click')
     await openDetail(admin, 'mine')
     expect(admin.find('[data-testid="plugin-toggle-mine"]').exists()).toBe(false)
+  })
+
+  it('shows the logo, links and the registry source of a plugin', async () => {
+    pluginStore.plugins = [
+      plugin({ icon_url: '/plugins/icons/abc/', website_url: 'https://notion.test' }),
+      personal({
+        registry_name: 'app.acme/acme',
+        registry_version: '1.0.0',
+        repository_url: 'https://github.com/acme/acme',
+      }),
+    ]
+    const wrapper = mountPanel()
+    await openDetail(wrapper, 'p-1')
+    const header = wrapper.getComponent(DetailHeader)
+    expect(header.get('img').attributes('src')).toBe('/api/v1/plugins/icons/abc/')
+    expect(header.text()).toContain('Integration')
+    const website = wrapper.get('[data-testid="plugin-website"]')
+    expect([website.text(), website.attributes('href'), website.attributes('rel')]).toEqual([
+      'Website',
+      'https://notion.test',
+      'noopener noreferrer',
+    ])
+    expect(wrapper.find('[data-testid="plugin-registry-source"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="detail-back"]').trigger('click')
+    await openDetail(wrapper, 'mine')
+    expect(wrapper.get('[data-testid="plugin-website"]').text()).toBe('Source')
+    expect(wrapper.get('[data-testid="plugin-registry-source"]').text()).toBe(
+      'From the MCP Registry: app.acme/acme 1.0.0 · not reviewed by OpenCuria',
+    )
+    expect(wrapper.getComponent(DetailHeader).text()).toContain('Personal')
   })
 
   it('offers Edit and Delete only for plugins the user may change, regardless of role', async () => {

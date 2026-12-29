@@ -6,30 +6,36 @@ relays listing/search requests and the revision-checked editor RPCs.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import structlog
 from asgiref.sync import sync_to_async
 
 from apps.runners.domain.json_guards import is_object
-from apps.runners.exceptions import WorkspaceNotFoundError
+from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from common import realtime
 from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
 from common.generated.realtime_runner import FILE_CHUNK_B64_SIZE, FILE_READ_MAX_CHUNKS
 
 if TYPE_CHECKING:
+    from apps.runners.models.runners import Runner
     from apps.runners.models.workspaces import Workspace
     from apps.runners.repositories.workspaces import WorkspaceRepository
     from apps.runners.services.domains.workspace_lifecycle import (
         WorkspaceLifecycleService,
     )
-    from apps.runners.services.infra.ownership import OwnershipService
-    from apps.runners.services.ports import RunnerTransport
+    from apps.runners.services.infra.context import RunnerInfra
 
 logger = structlog.get_logger(__name__)
+
+P = TypeVar("P")
+
+#: Longest a file request waits for a runner that is away for a moment.
+_RETURN_SECONDS = 60.0
 
 
 class FileTransferService:
@@ -37,17 +43,31 @@ class FileTransferService:
 
     def __init__(
         self,
+        infra: RunnerInfra,
         *,
         workspaces: type[WorkspaceRepository],
-        ownership: OwnershipService,
-        runner_transport: RunnerTransport,
         workspace_lifecycle: WorkspaceLifecycleService,
     ) -> None:
         """Compose this service without inheriting sibling behavior or state."""
         self.workspaces = workspaces
-        self.ownership = ownership
-        self.runner_transport = runner_transport
+        self.ownership = infra.ownership
+        self.runner_links = infra.runner_links
+        self.runner_transport = infra.runner_transport
         self.workspace_lifecycle = workspace_lifecycle
+
+    async def _connected(self, runner: Runner) -> Runner:
+        """Return the runner once it is connected; it may be away for a moment.
+
+        Raises:
+            RunnerOfflineError: It is gone, or did not return in time.
+        """
+        link = self.runner_links.link(runner)
+        try:
+            async with asyncio.timeout(_RETURN_SECONDS):
+                await link.ready()
+        except TimeoutError as exc:
+            raise RunnerOfflineError(str(runner.id)) from exc
+        return link.runner
 
     async def editor_file_operation(
         self,
@@ -61,7 +81,9 @@ class FileTransferService:
         workspace = await sync_to_async(self.workspaces.get_by_id)(workspace_id)
         if workspace is None:
             raise WorkspaceNotFoundError(str(workspace_id))
-        runner = self.ownership.ensure_git_dispatchable(workspace)
+        runner = await self._connected(
+            self.ownership.ensure_git_dispatchable(workspace)
+        )
         if operation == "read":
             read: runner_events.FilesEditorRead = {
                 "workspace_id": str(workspace_id),
@@ -94,11 +116,7 @@ class FileTransferService:
         workspace = await self._file_request_workspace(workspace_id)
         if workspace is None:
             return
-        if workspace.runner.is_online:
-            await self.runner_transport.emit_to_runner(
-                workspace.runner, runner_events.FILES_LIST, data
-            )
-            await sync_to_async(self.workspaces.touch_activity)(workspace)
+        if await self._forward(workspace, runner_events.FILES_LIST, data):
             return
         offline: frontend_events.FilesListResult = {
             "workspace_id": workspace_id,
@@ -118,11 +136,7 @@ class FileTransferService:
         workspace = await self._file_request_workspace(workspace_id)
         if workspace is None:
             return
-        if workspace.runner.is_online:
-            await self.runner_transport.emit_to_runner(
-                workspace.runner, runner_events.FILES_FIND, data
-            )
-            await sync_to_async(self.workspaces.touch_activity)(workspace)
+        if await self._forward(workspace, runner_events.FILES_FIND, data):
             return
         offline: frontend_events.FilesFindResult = {
             "workspace_id": workspace_id,
@@ -135,6 +149,21 @@ class FileTransferService:
         await realtime.emit_to_frontend(
             frontend_events.FILES_FIND_RESULT, offline, workspace_id
         )
+
+    async def _forward(
+        self,
+        workspace: Workspace,
+        event: runner_events.BackendToRunnerEvent[P],
+        data: P,
+    ) -> bool:
+        """Send a client's request to the runner; return False when it is gone."""
+        try:
+            runner = await self._connected(workspace.runner)
+            await self.runner_transport.emit_to_runner(runner, event, data)
+        except RunnerOfflineError:
+            return False
+        await sync_to_async(self.workspaces.touch_activity)(workspace)
+        return True
 
     async def _file_request_workspace(self, workspace_id: str) -> Workspace | None:
         """Return the workspace of a file request if it exists and is available."""

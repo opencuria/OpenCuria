@@ -13,11 +13,11 @@ import {
 const route = useRoute()
 const router = useRouter()
 
-/** Zuletzt verarbeiteter Query-Wert: schützt vor Doppel-Events (Mount + Watcher
- *  derselben Navigation). Wird zurückgesetzt, sobald die Query weg ist, damit
- *  eine spätere neue Navigation mit demselben Wert erneut behandelt wird. */
+/** The query value handled last: mount and watcher of one navigation open the sheet
+ *  only once. Reset as soon as the query is gone, so that a later navigation with
+ *  the same value is handled again. */
 let lastHandled: string | null = null
-/** Läuft gerade das Query-Entfernen (replace)? Dann Watcher-Feuer ignorieren. */
+/** True while the query is being removed (replace): the sheet is not opened again. */
 let stripping = false
 
 function stringQuery(name: string): string | undefined {
@@ -75,8 +75,7 @@ watch(
     if ((typeof settings === 'string' && settings) || oauthResult) {
       openFromQuery()
     } else {
-      // Query gestrippt/weg: Guard zurücksetzen, damit eine spätere, neue
-      // Navigation mit demselben Wert erneut behandelt wird.
+      // The query is gone: a later navigation with the same value counts again.
       lastHandled = null
     }
   },

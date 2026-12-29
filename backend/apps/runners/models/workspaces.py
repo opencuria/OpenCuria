@@ -13,6 +13,7 @@ from django.utils import timezone
 from apps.runners.enums import ProcessStatus, TaskStatus, TaskType
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
+from common.workspace_sharing import WorkspaceSharing
 
 from .fields import (
     blank_text,
@@ -26,6 +27,7 @@ from .runners import Runner
 if TYPE_CHECKING:
     from apps.accounts.models import User
     from apps.credentials.models import Credential
+    from apps.organizations.models import Organization
 
 
 class Workspace(models.Model):
@@ -42,6 +44,18 @@ class Workspace(models.Model):
         related_name="workspaces",
     )
     runner_id: uuid.UUID
+    organization: models.ForeignKey[Organization] = models.ForeignKey(
+        "organizations.Organization",
+        # An organization's own runner takes its workspaces along; one whose
+        # workspaces live on an instance runner cannot orphan their VMs.
+        on_delete=models.RESTRICT,
+        related_name="workspaces",
+        help_text=(
+            "The organization the workspace belongs to. Instance runners host "
+            "workspaces of every organization."
+        ),
+    )
+    organization_id: uuid.UUID
     status: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=WorkspaceStatus.choices,
@@ -108,12 +122,6 @@ class Workspace(models.Model):
         )
     )
     pending_base_image_instance_id: uuid.UUID | None
-    repos: models.JSONField[list[str], list[str]] = models.JSONField(
-        default=list,
-        db_default=models.Value([], output_field=models.JSONField()),
-        blank=True,
-        help_text="Repositories cloned on top of the base image when provisioning.",
-    )
     credentials: models.ManyToManyField[Credential, models.Model] = (
         models.ManyToManyField(
             "credentials.Credential",
@@ -140,6 +148,16 @@ class Workspace(models.Model):
         related_name="workspaces",
     )
     created_by_id: int
+    sharing: models.CharField[str, str] = models.CharField(
+        max_length=16,
+        choices=WorkspaceSharing.choices,
+        default=WorkspaceSharing.PRIVATE,
+        db_default=WorkspaceSharing.PRIVATE,
+        help_text=(
+            "How far the owner shares the workspace with the active members of "
+            "its organization; each level includes the ones below it."
+        ),
+    )
     last_activity_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
         default=timezone.now,
         help_text="Timestamp of the most recent user- or session-driven activity.",
@@ -243,6 +261,24 @@ class Task(models.Model):
         max_length=20,
         choices=TaskStatus.choices,
         default=TaskStatus.PENDING,
+    )
+    requested_by: models.ForeignKey[User | None] = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        # Tasks are found by their id; an index would lock the table to build it.
+        db_index=False,
+        help_text="Who asked for a terminal; empty for every other task.",
+    )
+    requested_by_id: int | None
+    requesting_client: models.CharField[str, str] = models.CharField(
+        max_length=128,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Socket.IO session that asked for a terminal and receives it.",
     )
     error = blank_text()
     created_at = creation_timestamp()
@@ -354,6 +390,24 @@ class WorkspaceProcess(models.Model):
             "Informational for persistent processes; required for temp "
             "processes (scope of the temp name + cleanup hook target)."
         ),
+    )
+    preview_key: models.CharField[str | None, str | None] = models.CharField(
+        max_length=32,
+        null=True,
+        blank=True,
+        unique=True,
+        help_text=(
+            "Random key of the persistent process's web preview (its host "
+            "name with PREVIEW_DOMAIN); never derived from names."
+        ),
+    )
+    preview_port: models.PositiveIntegerField[int | None, int | None] = (
+        models.PositiveIntegerField(
+            null=True,
+            blank=True,
+            unique=True,
+            help_text="Port of the web preview from PREVIEW_PORTS (port mode).",
+        )
     )
     started_at = creation_timestamp()
     ended_at = optional_timestamp()

@@ -29,7 +29,6 @@ export const {
   resolvePermission: resolveHarnessPermission,
   resolveQuestion: resolveHarnessQuestion,
   setMode: setSessionMode,
-  listEngines: listHarnessEngines,
   listEngineModels,
   listAgentConfigs,
   saveAgentConfigs,
@@ -41,6 +40,26 @@ export const {
 
 /** Shared model-catalog and engine-availability refresh signal. */
 export const HARNESS_ENGINE_CONNECTION_CHANGED_EVENT = 'harness:engine-connection-changed'
+
+const { listEngines } = createHarnessApi(() => getApiClient())
+let enginesRequest: ReturnType<typeof listEngines> | null = null
+
+/** The engines and their connection state; callers that ask meanwhile share the request. */
+export function listHarnessEngines(): ReturnType<typeof listEngines> {
+  if (enginesRequest) return enginesRequest
+  const request = listEngines().finally(() => {
+    if (enginesRequest === request) enginesRequest = null
+  })
+  enginesRequest = request
+  return request
+}
+
+if (typeof window !== 'undefined') {
+  // A request from before the change may still answer the old state.
+  window.addEventListener(HARNESS_ENGINE_CONNECTION_CHANGED_EVENT, () => {
+    enginesRequest = null
+  })
+}
 
 /** Notify mounted chat surfaces after an account or selection mutation. */
 export function notifyProviderAccountsChanged(): void {

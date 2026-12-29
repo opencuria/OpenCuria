@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 from apps.harness.access.base import (
@@ -21,6 +22,7 @@ from .budget import (
     MediaLimitError,
     MediaLoader,
     RequestPlan,
+    ask_once,
     checked_content,
 )
 from .formats import (
@@ -35,7 +37,7 @@ from .limits import (
     MAX_CLAUDE_TOOL_ARGUMENT_BYTES,
     MAX_USER_IMAGE_BLOCKS,
 )
-from .references import MediaReference, media_references
+from .references import MediaReference, media_references, name_documents
 
 
 def mcp_content_blocks(content: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -181,7 +183,7 @@ async def _prepare_inline_images(
 
 def _request_plan(
     plan: RequestPlan,
-    prompt: str,
+    current: LLMMessage,
     history: list[LLMMessage] | None,
     *,
     include_history: bool,
@@ -195,6 +197,7 @@ def _request_plan(
             else:
                 prefix = f"\n\n{str(message.role or 'user').title()}: "
             plan.add_text(prefix)
+            plan.add_text(message.skill_context)
             if message.role == "user":
                 for text in _user_texts(message.content):
                     plan.add_user_text(text)
@@ -212,13 +215,15 @@ def _request_plan(
             for call in message.tool_calls or []:
                 plan.add_text(_tool_call_text(call))
         plan.add_text("\n\nCurrent user request: ")
-    plan.add_user_text(prompt.strip())
+    plan.add_text(current.skill_context)
+    for text in _user_texts(current.content):
+        plan.add_user_text(text)
     plan.check()
     return plan
 
 
 async def _prepare_request(
-    prompt: str,
+    current: LLMMessage,
     history: list[LLMMessage] | None,
     *,
     include_history: bool,
@@ -229,7 +234,7 @@ async def _prepare_request(
     prior = list(history or [])
     messages = prior if include_history else []
     # Resumed CLI sessions already retain history: count it without replaying it.
-    image_count = _image_count([*prior, LLMMessage(role="user", content=prompt)])
+    image_count = _image_count([*prior, current])
     paths_only = image_count > MAX_USER_IMAGE_BLOCKS
     while True:
         prepared = [
@@ -247,7 +252,7 @@ async def _prepare_request(
             enforce_content_limit=enforce_content_limit,
         )
         try:
-            _request_plan(plan, prompt, prepared, include_history=include_history)
+            _request_plan(plan, current, prepared, include_history=include_history)
         except MediaLimitError:
             if paths_only or not image_count:
                 raise
@@ -315,10 +320,11 @@ async def _user_text_blocks(text: str, loader: MediaLoader) -> list[dict[str, An
     return output
 
 
-async def _history_message_blocks(
+async def _message_blocks(
     message: LLMMessage, loader: MediaLoader
 ) -> list[dict[str, Any]]:
-    """Hydrate only user-authored history; preserve other roles and results."""
+    """Hydrate only user-authored text; preserve skills, other roles and results."""
+    skills = content_blocks(message.skill_context)
     if message.role == "user":
         if isinstance(message.content, str):
             blocks = await _user_text_blocks(message.content, loader)
@@ -337,36 +343,88 @@ async def _history_message_blocks(
         blocks = content_blocks(message.content)
     for call in message.tool_calls or []:
         blocks.extend(content_blocks(_tool_call_text(call)))
-    return blocks
+    return [*skills, *blocks]
+
+
+def name_history_documents(history: list[LLMMessage]) -> list[LLMMessage]:
+    """Return *history* with its documents named instead of attached."""
+
+    def named(part: dict[str, Any]) -> dict[str, Any]:
+        if part.get("type") == "file":
+            name = str(part.get("filename") or "unnamed")
+            return {"type": "text", "text": f"[Document: {name}]"}
+        if part.get("type") == "text" and isinstance(part.get("text"), str):
+            return {**part, "text": name_documents(part["text"])}
+        return part
+
+    return [
+        replace(
+            message,
+            content=[named(part) for part in message.content]
+            if isinstance(message.content, list)
+            else name_documents(message.content or ""),
+        )
+        for message in history
+    ]
 
 
 async def build_user_content(
-    prompt: str,
+    message: LLMMessage,
     *,
     accessor: WorkspaceAccessor,
     history: list[LLMMessage] | None = None,
     include_history: bool = True,
     authorize_read: AuthorizeRead | None = None,
 ) -> str | list[dict[str, Any]]:
-    """Build shared media content; unavailable images always remain as paths."""
-    current_prompt = prompt.strip()
+    """Build shared media content; unavailable images always remain as paths.
+
+    So do the documents of the history if one of them is gone by now, or they are
+    more than a request takes: they must not keep the chat from going on.
+
+    The skills of a message precede its text as they are: only the user's own
+    text can reference workspace files.
+    """
+    build = partial(
+        _user_content,
+        message,
+        accessor=accessor,
+        include_history=include_history,
+        authorize_read=ask_once(authorize_read),
+    )
+    try:
+        return await build(history)
+    except ACCESSOR_FAILURES:
+        if not (include_history and history):
+            raise
+    return await build(name_history_documents(history))
+
+
+async def _user_content(
+    message: LLMMessage,
+    history: list[LLMMessage] | None,
+    *,
+    accessor: WorkspaceAccessor,
+    include_history: bool,
+    authorize_read: AuthorizeRead | None,
+) -> str | list[dict[str, Any]]:
+    """Build the content with every document that is referenced."""
     plan, history = await _prepare_request(
-        current_prompt, history, include_history=include_history
+        message, history, include_history=include_history
     )
     loader = MediaLoader(accessor, plan, authorize_read)
     blocks: list[dict[str, Any]] = []
     if include_history and history:
         blocks.append({"type": "text", "text": "Prior conversation context:"})
-        for message in history:
-            role = str(message.role or "user").title()
-            if message.role == "tool" and message.tool_call_id:
-                prefix = f"\n\nTool result id={redact_text(message.tool_call_id)}: "
+        for prior in history:
+            role = str(prior.role or "user").title()
+            if prior.role == "tool" and prior.tool_call_id:
+                prefix = f"\n\nTool result id={redact_text(prior.tool_call_id)}: "
             else:
                 prefix = f"\n\n{role}: "
             blocks.append({"type": "text", "text": prefix})
-            blocks.extend(await _history_message_blocks(message, loader))
+            blocks.extend(await _message_blocks(prior, loader))
         blocks.append({"type": "text", "text": "\n\nCurrent user request: "})
-    blocks.extend(await _user_text_blocks(current_prompt, loader))
+    blocks.extend(await _message_blocks(message, loader))
     return checked_content(blocks)
 
 
@@ -401,9 +459,12 @@ async def hydrate_image_messages(
     *,
     authorize_read: AuthorizeRead | None = None,
 ) -> list[LLMMessage]:
-    """Apply the shared image policy without flattening native conversation roles."""
+    """Apply the shared image policy without flattening native conversation roles.
+
+    A user message's skills become part of its content.
+    """
     plan, prepared = await _prepare_request(
-        "",
+        LLMMessage(role="user", content=""),
         messages,
         include_history=True,
         include_documents=False,
@@ -413,9 +474,10 @@ async def hydrate_image_messages(
     return [
         replace(
             message,
-            content=_canonical_content(await _history_message_blocks(message, loader))
+            content=_canonical_content(await _message_blocks(message, loader))
             if message.role == "user"
             else message.content,
+            skill_context="",
         )
         for message in prepared
     ]

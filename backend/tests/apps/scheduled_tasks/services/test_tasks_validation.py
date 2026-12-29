@@ -226,11 +226,7 @@ def test_native_schedule_checks_owner_provider_with_an_unsaved_session():
         "plan",
         "plan",
     )
-    assert (session.model, session.reasoning_effort, session.skill_ids) == (
-        "openrouter/test",
-        "high",
-        [],
-    )
+    assert (session.model, session.reasoning_effort) == ("openrouter/test", "high")
     # The schedule keeps the owner's selection, not the resolved default.
     assert (
         repo.created["harness_id"],

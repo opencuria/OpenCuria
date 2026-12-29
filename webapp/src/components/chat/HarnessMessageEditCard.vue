@@ -23,6 +23,8 @@ const props = defineProps<{
   sessionId: string
   /** A run is active: rerunning stops and discards it after confirmation. */
   busy?: boolean
+  /** Nothing can be sent now; what is written stays. */
+  disabled?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -49,6 +51,7 @@ const recentModels = computed(() =>
   harnessId.value !== 'claude' ? recentCatalogModels(models.value) : [],
 )
 
+const canRerun = computed(() => !props.disabled && draft.value.trim() !== '')
 const confirmOpen = ref(false)
 const input = ref<{ $el: HTMLTextAreaElement } | null>(null)
 
@@ -81,7 +84,7 @@ function onEnter(event: KeyboardEvent): void {
 }
 
 function rerun(): void {
-  if (!draft.value.trim()) return
+  if (!canRerun.value) return
   if (props.busy) {
     confirmOpen.value = true
     return
@@ -144,7 +147,7 @@ function submit(): void {
           size="sm"
           class="h-7 gap-1.5 px-2.5 text-xs"
           data-testid="message-edit-save"
-          :disabled="!draft.trim()"
+          :disabled="!canRerun"
           @click="rerun"
         >
           Rerun
@@ -174,6 +177,7 @@ function submit(): void {
             type="button"
             variant="destructive"
             data-testid="message-edit-confirm-rerun"
+            :disabled="!canRerun"
             @click="confirmRerun"
           >
             Stop &amp; rerun

@@ -1,6 +1,6 @@
-# Keep floors above every release with a known advisory: install.sh reuses the
-# venv, and `pip install -r` keeps any installed version that meets them.
-# Ranges of packages we only get through others are constraints.
+# What the runner needs. Hosts get the exact versions of requirements.lock: run
+# scripts/lock-runner.sh after a change here. Keep floors above every release with a
+# known advisory. Ranges of packages we only get through others are constraints.
 -c constraints.txt
 
 # QEMU/KVM runtime
@@ -12,6 +12,9 @@ defusedxml>=0.7.1,<1.0
 # WebSocket Client (async)
 python-socketio[asyncio_client]>=5.16.2,<6.0
 aiohttp>=3.14.4
+
+# Signatures of releases (self-update); constraints.txt bounds it
+cryptography
 
 # Generated realtime contract types (NotRequired, Self on Python 3.10)
 typing_extensions>=4.4

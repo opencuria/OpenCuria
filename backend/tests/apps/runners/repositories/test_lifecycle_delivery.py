@@ -18,6 +18,7 @@ from apps.runners.models.workspaces import (
 )
 from apps.runners.repositories.deletion_progress import DeletionProgressRepository
 from apps.runners.repositories.lifecycle import (
+    UNREPRODUCIBLE_CREDENTIALS,
     NewTask,
     OperationRepository,
     TaskRepository,
@@ -108,6 +109,66 @@ def test_approval_failure_rolls_back_claim(command: LifecycleCommand) -> None:
     assert command.next_delivery_at == next_delivery_at
     assert command.task.status == "pending"
     assert approval.call_count == 2
+
+
+@pytest.mark.parametrize("delivered", [0, 1], ids=["new", "on its way"])
+async def test_a_command_of_another_release_is_left_to_it(
+    command: LifecycleCommand, delivered: int
+) -> None:
+    """During an update the next version's recovery runs beside this one."""
+    lease_until, next_delivery_at = command.lease_until, command.next_delivery_at
+    await LifecycleCommand.objects.filter(pk=command.pk).aupdate(
+        event="task:of_the_next_release", deliveries=delivered
+    )
+    transport = AsyncMock()
+
+    await RecoveryService().tick(transport)
+
+    transport.emit.assert_not_awaited()
+    await command.arefresh_from_db()
+    task = await Task.objects.aget(pk=command.task_id)
+    assert (task.status, task.error) == ("pending", "")
+    assert command.deliveries == delivered
+    assert command.lease_until == lease_until
+    # Due as before, behind those that wait longer.
+    assert next_delivery_at <= command.next_delivery_at <= timezone.now()
+
+
+@pytest.mark.parametrize("delivered", [0, 1], ids=["never sent", "sent"])
+async def test_a_command_nobody_knows_fails_at_its_deadline(
+    command: LifecycleCommand, delivered: int
+) -> None:
+    """The release that knew it was taken back; what never left holds nothing."""
+    await LifecycleCommand.objects.filter(pk=command.pk).aupdate(
+        event="task:of_the_next_release",
+        deliveries=delivered,
+        deadline_at=timezone.now() - timedelta(seconds=1),
+    )
+
+    await RecoveryService().tick(AsyncMock())
+
+    task = await Task.objects.select_related("workspace").aget(pk=command.task_id)
+    assert task.status == "failed"
+    assert "'task:of_the_next_release'" in str(task.error)
+    held = required(task.workspace).current_task_id == command.task_id
+    assert held == bool(delivered)
+
+
+async def test_a_command_without_its_credentials_holds_nothing(
+    command: LifecycleCommand,
+) -> None:
+    """The process that prepared it died before it could tell."""
+    payload = {**command.payload, UNREPRODUCIBLE_CREDENTIALS: True}
+    await LifecycleCommand.objects.filter(pk=command.pk).aupdate(payload=payload)
+    transport = AsyncMock()
+
+    await RecoveryService().tick(transport)
+
+    transport.emit.assert_not_awaited()
+    task = await Task.objects.select_related("workspace").aget(pk=command.task_id)
+    assert task.status == "failed"
+    assert "Credential inputs" in str(task.error)
+    assert required(task.workspace).current_task_id is None
 
 
 @pytest.mark.asyncio

@@ -60,7 +60,7 @@ def test_the_typescript_tools_skip_the_generated_folders_of_the_list():
     texts["generated.ts"] = 'GENERATED_SOURCES = ["**/generated/**"];'
     assert typescript_generated_problems(texts) == [
         f"generated.ts: GENERATED_SOURCES lacks {entries}",
-        "generated.ts: **/generated/** is no generated entry of scope.py",
+        "generated.ts: **/generated/** is not a generated entry of scope.py",
         ".prettierignore: add packages/chat-core/src/generated/",
-        ".prettierignore: **/generated/** is no generated folder of scope.py",
+        ".prettierignore: **/generated/** is not a generated folder of scope.py",
     ]

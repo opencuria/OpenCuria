@@ -3,6 +3,7 @@
 import { computed } from 'vue'
 import { Layers } from '@lucide/vue'
 import { versionLabel } from '@opencuria/chat-core/imageVersions'
+import { workspaceAllows } from '@opencuria/chat-core/workspaceAccess'
 import type { Workspace } from '@opencuria/client/types/workspaces'
 
 const props = defineProps<{ workspace: Workspace }>()
@@ -12,6 +13,13 @@ const emit = defineEmits<{ update: [] }>()
 const base = computed(() => props.workspace.base_image)
 const label = computed(() => versionLabel(base.value) ?? props.workspace.base_image_name ?? null)
 const pending = computed(() => props.workspace.pending_base_image)
+/** Updating recreates the workspace: its owner and members who manage it. */
+const canUpdate = computed(
+  () =>
+    Boolean(base.value?.update_available) &&
+    !pending.value &&
+    workspaceAllows(props.workspace, 'manage'),
+)
 const title = computed(() => {
   if (!label.value) return ''
   const message = base.value?.message ? ` — ${base.value.message}` : ''
@@ -33,7 +41,7 @@ const title = computed(() => {
       >
     </span>
     <button
-      v-if="base?.update_available && !pending"
+      v-if="canUpdate && base"
       type="button"
       class="rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[11px] text-primary transition-colors hover:bg-primary/10"
       :title="`Update to v${base.latest_version}`"

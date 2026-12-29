@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 
 import HarnessBlockList from './HarnessBlockList.vue'
 import type { RenderBlock } from '@opencuria/chat-core/harnessBlocks'
@@ -107,6 +108,7 @@ describe('HarnessBlockList', () => {
   })
 
   it('renders steer blocks as read-only user rows', () => {
+    setActivePinia(createPinia())
     const part: HarnessPart = {
       id: 'steer-1',
       session_id: 'session-1',

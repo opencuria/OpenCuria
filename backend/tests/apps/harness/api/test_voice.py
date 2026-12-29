@@ -26,7 +26,7 @@ def _get_settings_config(workspace: Workspace):
     return Client().get(
         "/api/v1/voice/config/",
         HTTP_X_API_KEY=TOKEN,
-        HTTP_X_ORGANIZATION_ID=str(workspace.runner.organization_id),
+        HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
     )
 
 

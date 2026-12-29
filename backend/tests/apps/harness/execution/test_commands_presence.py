@@ -11,22 +11,19 @@ from typing_extensions import override
 
 from apps.harness.execution.commands import HarnessCommandClient
 from apps.harness.json_types import JsonObject
-from apps.harness.models.commands import (
-    HarnessCommand,
-    HarnessExecutionHeartbeat,
-)
-from apps.harness.repositories.commands import (
-    ExecutionHeartbeatRepository as Heartbeats,
-)
+from apps.harness.models.commands import HarnessCommand
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
+from apps.harness.repositories.execution_workers import (
+    ExecutionWorkerRepository as Workers,
+)
 from common.exceptions import ServiceUnavailableError
 from tests.apps.harness.execution.commands_fixtures import (
     claim,
     expire_presence,
-    service_double,
-    worker_for,
+    present,
+    running,
 )
-from tests.apps.harness.support.helpers import poll_until
+from tests.apps.harness.support.helpers import create_session, poll_until
 
 
 def _client(**kwargs) -> HarnessCommandClient:
@@ -42,7 +39,7 @@ async def _wait_for_command() -> HarnessCommand:
 async def test_request_without_worker_is_withdrawn_and_reported_unavailable():
     with pytest.raises(ServiceUnavailableError) as raised:
         await asyncio.wait_for(
-            _client().call("abort_computeruse", {"workspace_id": str(uuid.uuid4())}),
+            _client().call("abort", {"session_id": str(uuid.uuid4())}),
             3,
         )
     assert raised.value.code == "execution_unavailable"
@@ -52,10 +49,9 @@ async def test_request_without_worker_is_withdrawn_and_reported_unavailable():
 
 @pytest.mark.django_db(transaction=True)
 async def test_queued_request_behind_live_worker_waits_as_backpressure():
-    owner = uuid.uuid4()
-    await sync_to_async(Heartbeats.beat)(owner)
+    owner = await sync_to_async(present)()
     call = asyncio.create_task(
-        _client().call("abort_computeruse", {"workspace_id": str(uuid.uuid4())})
+        _client().call("abort", {"session_id": str(uuid.uuid4())})
     )
     try:
         row = await _wait_for_command()
@@ -74,10 +70,9 @@ async def test_queued_request_behind_live_worker_waits_as_backpressure():
 
 @pytest.mark.django_db(transaction=True)
 async def test_claimed_request_of_crashed_worker_fails_and_stays_for_recovery():
-    owner = uuid.uuid4()
-    await sync_to_async(Heartbeats.beat)(owner)
+    owner = await sync_to_async(present)()
     call = asyncio.create_task(
-        _client().call("abort_computeruse", {"workspace_id": str(uuid.uuid4())})
+        _client().call("abort", {"session_id": str(uuid.uuid4())})
     )
     try:
         row = await _wait_for_command()
@@ -95,23 +90,20 @@ async def test_claimed_request_of_crashed_worker_fails_and_stays_for_recovery():
 
 @pytest.mark.django_db(transaction=True)
 async def test_claimed_request_of_a_live_worker_keeps_waiting_for_its_reply():
-    owner = uuid.uuid4()
+    owner = await sync_to_async(present)()
     owner_checks: list[bool] = []
 
-    class Presence(Heartbeats):
-        @staticmethod
+    class Presence(Workers):
+        @classmethod
         @override
-        def is_alive(owner_id: uuid.UUID | None = None) -> bool:
-            alive = Heartbeats.is_alive(owner_id)
+        def is_alive(cls, owner_id: uuid.UUID | None = None) -> bool:
+            alive = Workers.is_alive(owner_id)
             if owner_id == owner:
                 owner_checks.append(alive)
             return alive
 
-    await sync_to_async(Heartbeats.beat)(owner)
     call = asyncio.create_task(
-        _client(heartbeats=Presence).call(
-            "abort_computeruse", {"workspace_id": str(uuid.uuid4())}
-        )
+        _client(workers=Presence).call("abort", {"session_id": str(uuid.uuid4())})
     )
     try:
         row = await _wait_for_command()
@@ -130,7 +122,7 @@ async def test_claimed_request_of_a_live_worker_keeps_waiting_for_its_reply():
 
 @pytest.mark.django_db(transaction=True)
 async def test_reply_published_just_before_owner_stopped_is_returned():
-    owner = uuid.uuid4()
+    owner = await sync_to_async(present)()
     reads = 0
 
     class Storage(Commands):
@@ -151,42 +143,64 @@ async def test_reply_published_just_before_owner_stopped_is_returned():
             if reads == 1:
                 # The owner replies and withdraws presence right after this read.
                 Commands.complete(command_id, owner, {"ok": True, "value": ["done"]})
+                Workers.leave(owner)
             return row
 
     client = HarnessCommandClient(
         repository=Storage, interval=0.001, liveness_interval=0
     )
     assert await asyncio.wait_for(
-        client.call("abort_computeruse", {"workspace_id": str(uuid.uuid4())}), 3
+        client.call("abort", {"session_id": str(uuid.uuid4())}), 3
     ) == ["done"]
 
 
 @pytest.mark.django_db(transaction=True)
-async def test_worker_renews_presence_until_its_commands_are_settled(execution_guards):
-    crashed = uuid.uuid4()
-    await sync_to_async(Heartbeats.beat)(crashed)
-    await sync_to_async(expire_presence)(crashed)
-    worker = worker_for(service_double(), execution_guards)
-    worker.heartbeat_interval = 0.01
+async def test_a_request_without_an_active_worker_waits_for_the_runs_owner(
+    harness_workspace,
+):
+    """Nobody admits, but the draining worker that has the run answers a stop."""
+    session = await sync_to_async(create_session)(harness_workspace)
+    draining = await sync_to_async(present)(state="draining")
+    await sync_to_async(running)(session, draining)
+    client = _client()
+    stop = asyncio.create_task(client.call("abort", {"session_id": str(session.id)}))
     try:
-        await worker.start()
-        assert await sync_to_async(Heartbeats.is_alive)(worker.owner_id)
-        assert not await sync_to_async(
-            HarnessExecutionHeartbeat.objects.filter(owner_id=crashed).exists
-        )()
-
-        def beat_at():
-            return HarnessExecutionHeartbeat.objects.get(
-                owner_id=worker.owner_id
-            ).beat_at
-
-        first = await sync_to_async(beat_at)()
-
-        async def renewed() -> bool:
-            return await sync_to_async(beat_at)() != first
-
-        await poll_until(renewed, interval=0.005)
-        await worker.stop()
-        assert not await sync_to_async(Heartbeats.is_alive)()
+        await _wait_for_command()
+        await asyncio.sleep(0.05)
+        assert not stop.done()
+        with pytest.raises(ServiceUnavailableError) as raised:
+            await asyncio.wait_for(
+                client.call("start", {"session_id": str(session.id), "prompt": "x"}), 3
+            )
+        assert raised.value.code == "execution_unavailable"
+        row = await sync_to_async(claim)(draining)
+        await sync_to_async(Commands.complete)(
+            row.id, draining, {"ok": True, "value": "stopped"}
+        )
+        assert await asyncio.wait_for(stop, 3) == "stopped"
     finally:
-        await worker.stop()
+        stop.cancel()
+        await asyncio.gather(stop, return_exceptions=True)
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_a_paused_worker_makes_requests_wait_instead_of_failing():
+    owner = await sync_to_async(present)()
+    await sync_to_async(Workers.pause)(60)
+    call = asyncio.create_task(
+        _client().call("start", {"session_id": str(uuid.uuid4()), "prompt": "x"})
+    )
+    try:
+        await _wait_for_command()
+        await asyncio.sleep(0.05)
+        assert await sync_to_async(Commands.claim)(owner) is None
+        assert not call.done()
+        await sync_to_async(Workers.resume)()
+        row = await sync_to_async(claim)(owner)
+        await sync_to_async(Commands.complete)(
+            row.id, owner, {"ok": True, "value": "started"}
+        )
+        assert await asyncio.wait_for(call, 3) == "started"
+    finally:
+        call.cancel()
+        await asyncio.gather(call, return_exceptions=True)

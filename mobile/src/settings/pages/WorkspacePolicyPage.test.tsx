@@ -6,6 +6,11 @@ import type {
 import { mockClient, renderSettingsPage } from "../testUtils";
 import { WorkspacePolicyPage } from "./WorkspacePolicyPage";
 
+const mockToasts: unknown[] = [];
+jest.mock("../../ui/toast", () => ({
+  showToast: (toast: unknown) => mockToasts.push(toast),
+}));
+
 function policy(
   overrides: Partial<OrganizationDetail> = {},
 ): OrganizationDetail {
@@ -173,5 +178,81 @@ describe("WorkspacePolicyPage", () => {
     });
     await act(() => Promise.resolve());
     expect(screen.getByText("Couldn’t load workspace policy")).toBeTruthy();
+  });
+});
+
+describe("core capabilities", () => {
+  it("switches a core capability off for the organization", async () => {
+    const listCore = jest.fn(() =>
+      Promise.resolve([
+        {
+          id: "cua",
+          name: "Computer Use",
+          description: "Desktop.",
+          enabled: true,
+        },
+      ]),
+    );
+    const setCore = jest.fn((id: string, enabled: boolean) =>
+      Promise.resolve({
+        id,
+        name: "Computer Use",
+        description: "Desktop.",
+        enabled,
+      }),
+    );
+    renderSettingsPage(<WorkspacePolicyPage />, {
+      client: mockClient({
+        organizations: { get: jest.fn(() => Promise.resolve(policy())) },
+        plugins: { listCore, setCore },
+      }),
+      environment: { organizationId: "org-1" },
+    });
+    await act(() => Promise.resolve());
+
+    const toggle = screen.getByRole("switch", { name: "Computer Use" });
+    expect(toggle).toBeChecked();
+    expect(screen.getByText("Core capabilities")).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(toggle);
+      await Promise.resolve();
+    });
+    expect(setCore).toHaveBeenCalledWith("cua", false);
+    expect(
+      screen.getByRole("switch", { name: "Computer Use" }),
+    ).not.toBeChecked();
+  });
+
+  it("reports a failed switch", async () => {
+    renderSettingsPage(<WorkspacePolicyPage />, {
+      client: mockClient({
+        organizations: { get: jest.fn(() => Promise.resolve(policy())) },
+        plugins: {
+          listCore: jest.fn(() =>
+            Promise.resolve([
+              {
+                id: "apps",
+                name: "Apps",
+                description: "Phone.",
+                enabled: true,
+              },
+            ]),
+          ),
+          setCore: jest.fn(() => Promise.reject(new Error("nope"))),
+        },
+      }),
+      environment: { organizationId: "org-1" },
+    });
+    await act(() => Promise.resolve());
+    await act(async () => {
+      fireEvent.press(screen.getByRole("switch", { name: "Apps" }));
+      await Promise.resolve();
+    });
+    expect(mockToasts).toContainEqual(
+      expect.objectContaining({
+        title: "Failed to update Apps",
+        tone: "error",
+      }),
+    );
   });
 });

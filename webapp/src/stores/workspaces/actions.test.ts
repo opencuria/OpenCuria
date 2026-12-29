@@ -51,6 +51,17 @@ describe('workspace credential updates', () => {
     )
   })
 
+  it('sends a new sharing and keeps the one the server stored', async () => {
+    const store = useWorkspaceStore()
+    store.workspaces = [makeWorkspace({ sharing: 'private' })]
+    vi.mocked(workspacesApi.updateWorkspace).mockResolvedValue(
+      buildWorkspaceUpdateResult({ sharing: 'use', qemu_disk_size_gb: 50 }),
+    )
+    await expect(store.updateWorkspace('workspace-1', { sharing: 'use' })).resolves.toBe(true)
+    expect(workspacesApi.updateWorkspace).toHaveBeenCalledWith('workspace-1', { sharing: 'use' })
+    expect(store.workspaces[0]?.sharing).toBe('use')
+  })
+
   it('sends plugin IDs in one workspace patch and warns when runner synchronization is pending', async () => {
     const store = useWorkspaceStore()
     store.workspaces = [makeWorkspace({ plugin_ids: [] })]
@@ -214,7 +225,6 @@ describe('Windows license refusals', () => {
       await store.createWorkspace({
         name: 'win',
         image_id: 'image-1',
-        repos: [],
         credential_ids: [],
         plugin_ids: [],
       }),

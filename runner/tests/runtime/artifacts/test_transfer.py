@@ -8,6 +8,8 @@ import io
 import json
 import os
 import tarfile
+from collections.abc import AsyncIterable
+from contextlib import aclosing
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,7 @@ from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
 from src.runtime.artifacts.transfer import _try_lock
 from src.runtime.base import GuestCommand
+from src.runtime.guest_paths import GUEST_TMP
 from tests.runtime.artifacts.codex_fixtures import TARGET, WINDOWS_TARGET
 from tests.support.runtime import FakeRuntime, no_runtime, no_workspace, running
 
@@ -173,7 +176,7 @@ def test_platform_key_rejects_unpinned_values(output):
         lambda platforms: platforms.pop("win32-x64"),
         lambda platforms: platforms["win32-x64"].update(sha256="0" * 64),
         lambda platforms: platforms["win32-x64"].update(
-            url="https://downloads.claude.ai/claude-code-releases/2.1.321/win32-x64/claude"
+            url="https://downloads.claude.ai/claude-code-releases/2.1.354/win32-x64/claude"
         ),
         lambda platforms: platforms.update(
             {"win32-arm64": dict(platforms["win32-x64"])}
@@ -208,7 +211,7 @@ async def test_oversized_download_is_rejected_before_network(tmp_path, monkeypat
         ArtifactProvisionError, match="size is outside the allowed limit"
     ):
         await manager._download(
-            "https://downloads.claude.ai/claude-code-releases/2.1.321/linux-x64/claude",
+            "https://downloads.claude.ai/claude-code-releases/2.1.354/linux-x64/claude",
             artifacts.ARTIFACT_MAX_DOWNLOAD_SIZE + 1,
             "0" * 64,
             tmp_path / "uncreated" / "download",
@@ -216,7 +219,7 @@ async def test_oversized_download_is_rejected_before_network(tmp_path, monkeypat
 
 
 _CLAUDE_URL = (
-    "https://downloads.claude.ai/claude-code-releases/2.1.321/linux-x64/claude"
+    "https://downloads.claude.ai/claude-code-releases/2.1.354/linux-x64/claude"
 )
 
 
@@ -224,6 +227,16 @@ def _transfers(tmp_path: Path, **options: Any) -> RuntimeArtifactManager:
     return RuntimeArtifactManager(
         no_workspace, no_runtime, tmp_path / "state", **options
     )
+
+
+def test_a_start_removes_the_downloads_a_kill_interrupted(tmp_path) -> None:
+    transfers = _transfers(tmp_path)
+    transfers.remove_partial_downloads()  # Nothing was ever downloaded.
+    cache = transfers._safe_cache_dirs("linux-x64", "d" * 64)
+    (cache / "claude").touch()
+    (cache / ".download-x1y2").touch()
+    transfers.remove_partial_downloads()
+    assert [path.name for path in cache.iterdir()] == ["claude"]
 
 
 @pytest.mark.parametrize(
@@ -330,9 +343,19 @@ async def test_a_pinned_download_is_published_privately(tmp_path, monkeypatch) -
     )
     destination = tmp_path / "claude"
     digest = hashlib.sha256(b"release").hexdigest()
-    await _transfers(tmp_path)._download(_CLAUDE_URL, 7, digest, destination)
+    with structlog.testing.capture_logs() as logs:
+        await _transfers(tmp_path)._download(_CLAUDE_URL, 7, digest, destination)
     assert destination.read_bytes() == b"release"
     assert destination.stat().st_mode & 0o777 == 0o600
+    # A slow download is the longest wait of a first run: the log explains it.
+    [entry] = logs
+    assert entry.pop("seconds") >= 0
+    assert entry == {
+        "event": "runtime_artifact_downloaded",
+        "url": _CLAUDE_URL,
+        "size": 7,
+        "log_level": "info",
+    }
 
 
 @pytest.mark.parametrize(
@@ -377,7 +400,7 @@ def test_the_cache_is_private_and_refuses_redirection(tmp_path) -> None:
     try:
         transfers = _transfers(tmp_path)
         cache = transfers._safe_cache_dirs("linux-x64", "a" * 64)
-        assert cache == tmp_path / "state/artifacts/claude-agent/2.1.321/linux-x64" / (
+        assert cache == tmp_path / "state/artifacts/claude-agent/2.1.354/linux-x64" / (
             "a" * 64
         )
         for directory in (cache, *list(cache.parents)[:4]):
@@ -406,16 +429,70 @@ def test_only_regular_cache_files_are_hashed(tmp_path) -> None:
     assert hash_file(tmp_path / "missing") is None
 
 
-def test_the_upload_archive_holds_one_private_member(tmp_path) -> None:
+class _Upload(FakeRuntime):
+    """Collects an uploaded archive and the size of every block of it."""
+
+    def __init__(self) -> None:
+        self.blocks: list[int] = []
+        self.archive = b""
+
+    @override
+    async def put_archive(
+        self, instance_id: str, path: str, data: bytes | AsyncIterable[bytes]
+    ) -> None:
+        assert (instance_id, path) == ("guest", GUEST_TMP)
+        assert not isinstance(data, bytes)
+        async for block in data:
+            self.blocks.append(len(block))
+            self.archive += block
+
+
+async def test_uploads_stream_private_members_in_bounded_blocks(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(artifact_transfer, "_UPLOAD_BLOCK_SIZE", 1024)
+    contents = {"a" * 120: os.urandom(3000), "upload-2": b"", "upload-3": bytes(512)}
+    files = {name: tmp_path / name for name in contents}
+    for name, path in files.items():
+        path.write_bytes(contents[name])
+    upload = _Upload()
+
+    with structlog.testing.capture_logs() as logs:
+        await RuntimeArtifactManager._put_files(upload, "guest", files)
+
+    # Headers of long names take three TAR blocks; no file is ever read whole.
+    assert max(upload.blocks) <= 3 * tarfile.BLOCKSIZE
+    assert len(upload.archive) % tarfile.BLOCKSIZE == 0
+    with tarfile.open(fileobj=io.BytesIO(upload.archive)) as tar:
+        members = tar.getmembers()
+        assert [(m.name, m.mode) for m in members] == [(n, 0o600) for n in contents]
+        for member in members:
+            extracted = tar.extractfile(member)
+            assert extracted is not None
+            assert extracted.read() == contents[member.name]
+    [entry] = logs
+    assert entry.pop("seconds") >= 0
+    assert entry == {
+        "event": "runtime_artifact_uploaded",
+        "instance_id": "guest",
+        "files": sorted(contents),
+        "log_level": "info",
+    }
+
+
+async def test_a_cached_file_that_shrinks_during_its_upload_fails(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(artifact_transfer, "_UPLOAD_BLOCK_SIZE", 1024)
     binary = tmp_path / "claude"
-    binary.write_bytes(b"release")
-    archive = RuntimeArtifactManager._make_archive(binary, "upload-1")
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        [member] = tar.getmembers()
-        assert (member.name, member.mode, member.size) == ("upload-1", 0o600, 7)
-        extracted = tar.extractfile(member)
-        assert extracted is not None
-        assert extracted.read() == b"release"
+    binary.write_bytes(bytes(1024 * 1024))
+    blocks = artifact_transfer._archive_blocks({"upload": binary})
+    async with aclosing(blocks):
+        await anext(blocks)
+        os.truncate(binary, 0)
+        with pytest.raises(ArtifactProvisionError, match="size mismatch"):
+            async for _block in blocks:
+                pass
 
 
 def test_the_cache_lock_is_exclusive_across_descriptors(tmp_path) -> None:

@@ -8,8 +8,8 @@ from typing import Any
 
 #: Receives one root run event.
 EmitCallback = Callable[[dict[str, Any]], Awaitable[None]]
-#: Persists the engine state of a validated external transcript id.
-BindingCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
+#: Stores the engine state of the chat, which replaces the one before.
+BindingCallback = Callable[[dict[str, Any]], Awaitable[None]]
 #: Receives one event of a subagent, keyed by its parent tool call id.
 ChildEventCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
 #: Receives runner lease ownership (owner fields, phase).

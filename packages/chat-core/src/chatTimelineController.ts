@@ -27,6 +27,7 @@ import type {
 } from "./chatTimelineTypes";
 import { withEditedPrompt } from "./optimisticPrompts";
 import { itemAt } from "./lists";
+import { joinedOutput } from "./streamedOutput";
 
 /** The owner changed while transport was in flight; the response is obsolete. */
 export class StaleChatRequestError extends Error {
@@ -74,14 +75,25 @@ function withLiveStream(
   for (const part of live.parts) {
     const stored = parts.get(part.id);
     if (!stored) server.parts.push(clonePart(part));
-    else if (stored.output.length < part.output.length)
-      Object.assign(stored, clonePart(part));
+    else {
+      const joined = joinedOutput(stored, part);
+      if (joined.output.length > stored.output.length) {
+        Object.assign(stored, clonePart(part), joined);
+        if (!joined.missed) delete stored.missed;
+      }
+    }
   }
   server.parts = sortHarnessParts(server.parts);
   if (!server.model && live.model) server.model = live.model;
   if (!server.reasoning_effort && live.reasoning_effort)
     server.reasoning_effort = live.reasoning_effort;
   return server;
+}
+
+interface BackfillRequest {
+  isCurrent?: () => boolean;
+  /** Pages to load at most; the whole chat by default. */
+  pages?: number;
 }
 
 /** A part of a transcript together with the transcript holding it. */
@@ -149,7 +161,7 @@ export class ChatTimelineController<
       await onSnapshot?.(loaded.snapshot);
     } catch (error) {
       if (!current()) return;
-      if (this.ports.onError) this.ports.onError(error);
+      if (this.ports.onError) this.ports.onError(error, sessionId);
       else throw error;
     }
   }
@@ -243,13 +255,11 @@ export class ChatTimelineController<
 
   /**
    * Load the messages before the oldest one shown, a page at a time, until
-   * the whole chat is there. Pages never touch the newer messages. Never
-   * rejects: a failed page ends the run and `hasOlder` stays true.
+   * the whole chat is there or `pages` were added. Pages never touch the
+   * newer messages. Never rejects: a failed page ends the run and `hasOlder`
+   * stays true.
    */
-  backfill(
-    sessionId: string,
-    request: { isCurrent?: () => boolean } = {},
-  ): Promise<void> {
+  backfill(sessionId: string, request: BackfillRequest = {}): Promise<void> {
     const existing = this.backfills.get(sessionId);
     if (existing) return existing;
     const promise = this.runBackfill(sessionId, request)
@@ -266,10 +276,12 @@ export class ChatTimelineController<
 
   private async runBackfill(
     sessionId: string,
-    request: { isCurrent?: () => boolean },
+    request: BackfillRequest,
   ): Promise<void> {
     const epoch = this.epoch;
+    let remaining = request.pages ?? Number.POSITIVE_INFINITY;
     while (
+      remaining-- > 0 &&
       this.hasOlder(sessionId) &&
       epoch === this.epoch &&
       stillCurrent(request)

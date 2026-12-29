@@ -2,26 +2,20 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import io
 import json
 import tarfile
 import uuid
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import Awaitable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
 import pytest
-from aiohttp import WSMsgType, web
 from django.test import Client
 
 from apps.accounts.models import APIKey, APIKeyPermission
-from apps.harness.access.base import (
-    ExecResult,
-    RunnerAccessorError,
-    WorkspaceByteStream,
-)
+from apps.harness.access.base import ExecResult, RunnerAccessorError
 from apps.harness.access.file_types import FileContent
 from apps.mobile_apps.services.export import ExportFiles
 from apps.organizations.models import Membership, MembershipRole, Organization
@@ -31,7 +25,11 @@ from apps.runners.models.workspaces import Workspace
 from common.utils import generate_api_token, hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.accounts.factories import create_user
+from tests.apps.gateway.upstream_fixtures import workspace_process
 from tests.apps.runners.factories import create_workspace
+
+# The local process the gateway tests forward to, for the app gateway's tests.
+__all__ = ["workspace_process"]
 
 T = TypeVar("T")
 
@@ -213,116 +211,3 @@ def media_root(settings, tmp_path):
 @pytest.fixture
 def app_world(db) -> AppWorld:
     return build_world()
-
-
-class SocketStream(WorkspaceByteStream):
-    """A workspace byte stream over a real local TCP connection."""
-
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
-        super().__init__("ws-1", uuid.uuid4().hex)
-        self.reader, self.writer = reader, writer
-
-    async def receive(self) -> bytes:
-        return await self.reader.read(65536)
-
-    async def send(self, data: bytes) -> None:
-        self.writer.write(data)
-        await self.writer.drain()
-
-    async def send_eof(self) -> None:
-        self.writer.write_eof()
-
-    async def aclose(self) -> None:
-        self.writer.close()
-
-    async def wait_closed(self) -> int | None:
-        return None
-
-
-class Process:
-    """A local HTTP server standing in for a workspace process.
-
-    It records what it saw: requests, a closed event stream and its port.
-    """
-
-    def __init__(self) -> None:
-        self.requests: list[dict[str, Any]] = []
-        self.stream_closed = asyncio.Event()
-        self.port = 0
-
-    async def echo(self, request: web.Request) -> web.Response:
-        body = await request.read()
-        self.requests.append(
-            {
-                "method": request.method,
-                "path_qs": request.path_qs,
-                "headers": dict(request.headers),
-                "body": body,
-            }
-        )
-        return web.json_response({"ok": True}, headers={"X-Upstream": "yes"})
-
-    async def events(self, request: web.Request) -> web.StreamResponse:
-        response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
-        await response.prepare(request)
-        try:
-            for index in range(1000):
-                await response.write(f"data: {index}\n\n".encode())
-                await asyncio.sleep(0.02)
-        except (ConnectionResetError, RuntimeError):
-            self.stream_closed.set()
-        finally:
-            self.stream_closed.set()
-        return response
-
-    @staticmethod
-    async def chunks(request: web.Request) -> web.StreamResponse:
-        response = web.StreamResponse()
-        await response.prepare(request)
-        for part in (b"one,", b"two,", b"three"):
-            await response.write(part)
-        await response.write_eof()
-        return response
-
-    @staticmethod
-    async def login(request: web.Request) -> web.Response:
-        raise web.HTTPFound(
-            "/home",
-            headers={"Set-Cookie": "sid=42; Path=/; Domain=localhost; HttpOnly"},
-        )
-
-    @staticmethod
-    async def socket(request: web.Request) -> web.WebSocketResponse:
-        ws = web.WebSocketResponse(protocols=("chat",))
-        await ws.prepare(request)
-        async for message in ws:
-            if message.type == WSMsgType.TEXT:
-                await ws.send_str(f"echo:{message.data}")
-            elif message.type == WSMsgType.BINARY:
-                await ws.send_bytes(message.data[::-1])
-        return ws
-
-    def application(self) -> web.Application:
-        app = web.Application()
-        app.add_routes(
-            [
-                web.route("*", "/echo", self.echo),
-                web.get("/events", self.events),
-                web.get("/chunks", self.chunks),
-                web.get("/login", self.login),
-                web.get("/socket", self.socket),
-            ]
-        )
-        return app
-
-
-@pytest.fixture
-async def workspace_process() -> AsyncIterator[Process]:
-    seen = Process()
-    runner = web.AppRunner(seen.application())
-    await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", 0)
-    await site.start()
-    seen.port = runner.addresses[0][1]
-    yield seen
-    await runner.cleanup()

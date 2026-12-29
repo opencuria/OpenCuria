@@ -106,6 +106,31 @@ it("shows the fallback for a diff that fails without a message", async () => {
   expect(await screen.findByText("Failed to load diff")).toBeTruthy();
 });
 
+it.each([
+  ["an empty file", { original: "", modified: "" }, "Empty file"],
+  ["the same text", { original: "a", modified: "a" }, "No textual changes"],
+  [
+    "too many lines",
+    { original: "", modified: "x\n".repeat(200_000) },
+    "This file is too large to compare on a phone.",
+  ],
+])("says why there is no diff of %s", async (_case, texts, shown) => {
+  open({ load: jest.fn(() => Promise.resolve(texts)) });
+  expect(await screen.findByText(shown)).toBeTruthy();
+  expect(screen.queryByTestId("git-diff-rows")).toBeNull();
+});
+
+it.each([
+  ["logo.png", { loadImage: () => Promise.resolve(null) }],
+  [
+    "icon.svg",
+    { load: () => Promise.resolve({ original: "<svg/>", modified: "" }) },
+  ],
+])("says that %s was deleted", async (path, target) => {
+  open({ path, ...target });
+  expect(await screen.findByText("This image was deleted.")).toBeTruthy();
+});
+
 it("previews an SVG and switches to the textual diff as Source", async () => {
   open({
     path: "icon.svg",

@@ -8,11 +8,13 @@ import type { ProviderModel } from "@opencuria/chat-core/harnessModels";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { useSession } from "../state/session/SessionContext";
 import type { NotificationState } from "../notifications/controller";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 import { buildProviderModel } from "@opencuria/chat-core/harnessModels.fixtures";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { buildClient } from "@opencuria/client/client.fixtures";
 import { buildSessionValue } from "../state/session/sessionValue.fixtures";
+import type { ChatController } from "../state/chat/chatController";
 import {
   EMPTY_CHAT,
   type ChatControllerSnapshot,
@@ -25,7 +27,8 @@ export const mockNotificationState: NotificationState = {
   busy: false,
   notifications: false,
   liveActivities: false,
-  permissionGranted: false,
+  liveActivityStarts: false,
+  permission: "denied",
   capabilities: null,
   availability: null,
   error: null,
@@ -37,6 +40,7 @@ export const mockConsumeTarget = jest.fn(
     mockNotificationState.target = null;
   },
 );
+export const mockRunSent = jest.fn();
 const mockNotificationController = {
   consumeTarget: mockConsumeTarget,
   live: { available: false },
@@ -48,6 +52,7 @@ jest.mock(
 );
 
 jest.mock("../notifications/NotificationContext", () => ({
+  runSent: mockRunSent,
   useNotifications: () => ({
     controller: mockNotificationController,
     state: mockNotificationState,
@@ -101,6 +106,7 @@ interface TranscriptProps {
   onEdit?: ((message: unknown) => void) | undefined;
   editingMessageId?: string | null | undefined;
   onPullUpAtEnd?: (() => void) | undefined;
+  onOpenDesktop?: (() => void) | undefined;
   onOpenFile: (path: string) => void;
 }
 /** The props the transcript got last, to call its handlers directly. */
@@ -130,9 +136,8 @@ export const mockController = {
   openWorkspace: jest.fn().mockResolvedValue(undefined),
   openSession: jest.fn().mockResolvedValue(undefined),
   refresh: jest.fn().mockResolvedValue(undefined),
-  send: jest.fn().mockResolvedValue({ mode: "build" }),
-  abort: jest.fn().mockResolvedValue(null),
-  edit: jest.fn().mockResolvedValue({}),
+  send: jest.fn(),
+  edit: jest.fn(),
   fork: jest.fn().mockResolvedValue(null),
   requestPartDetail: jest.fn().mockResolvedValue({}),
   resolvePermission: jest.fn().mockResolvedValue(undefined),
@@ -140,14 +145,22 @@ export const mockController = {
   rename: jest.fn().mockResolvedValue({}),
   delete: jest.fn().mockResolvedValue(undefined),
   steer: jest.fn().mockResolvedValue(undefined),
-  stop: jest.fn().mockResolvedValue([]),
-  withdrawSteer: jest.fn().mockResolvedValue(null),
+  stop: jest.fn().mockResolvedValue(undefined),
+  withdrawSteer: jest.fn().mockResolvedValue(undefined),
   schedule: jest.fn().mockResolvedValue({}),
   reschedule: jest.fn().mockResolvedValue(undefined),
-  withdrawScheduled: jest.fn().mockResolvedValue(null),
+  scheduleChat: jest.fn().mockResolvedValue({}),
+  withdrawScheduled: jest.fn().mockResolvedValue(undefined),
+  deleteScheduled: jest.fn().mockResolvedValue(undefined),
   sendScheduledNow: jest.fn().mockResolvedValue(undefined),
   dismissError: jest.fn(),
   previewPrompt: jest.fn(() => jest.fn()),
+  resumeMessages: jest
+    .fn<
+      ReturnType<ChatController["resumeMessages"]>,
+      Parameters<ChatController["resumeMessages"]>
+    >()
+    .mockResolvedValue(undefined),
 };
 export const mockUseSession = jest.mocked(useSession);
 
@@ -360,12 +373,15 @@ jest.mock("../tools/WorkspaceToolsSheet", () => {
     WorkspaceToolsSheet: (props: {
       visible: boolean;
       workspaceName: string;
+      onClose: () => void;
+      initialTool?: string;
+      desktopControlRequested?: boolean;
     }) =>
       props.visible
         ? ReactRuntime.createElement(
             Text,
-            { testID: "workspace-tools-sheet" },
-            props.workspaceName,
+            { testID: "workspace-tools-sheet", onPress: props.onClose },
+            `${props.workspaceName}:${props.initialTool ?? "git"}${props.desktopControlRequested ? ":requested" : ""}`,
           )
         : null,
   };
@@ -375,6 +391,7 @@ jest.mock("../tools/git/gitController", () => ({
 }));
 jest.mock("../tools/terminal/terminalSession", () => ({
   releaseTerminalSessions: jest.fn(),
+  leaveTerminalSessions: jest.fn(),
 }));
 jest.mock("../platform/media", () => ({
   MediaCache: jest.fn().mockImplementation(() => ({
@@ -437,6 +454,8 @@ export function mockClient() {
     saveRecentModel: jest.fn().mockResolvedValue({
       model: "native-model",
       effort: "medium",
+      harness_id: "native",
+      mode: "build",
       last_used_at: "now",
     }),
     markRead: jest.fn().mockResolvedValue(undefined),
@@ -531,7 +550,8 @@ export function resetMainScreenMocks(): void {
     });
     return Promise.resolve();
   });
-  mockController.send.mockResolvedValue({ mode: "build" });
+  mockController.send.mockResolvedValue(buildHarnessSession());
+  mockController.edit.mockResolvedValue(buildHarnessSession());
 }
 
 /** One typed client per mock set: the screen keys its effects on the client. */
@@ -562,6 +582,8 @@ export function sessionValue(
       email: "user@example.test",
       first_name: "User",
       last_name: "",
+      is_instance_admin: false,
+      has_password: true,
       organizations: [],
     },
   });

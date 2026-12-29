@@ -76,7 +76,8 @@ def network_key(address: str) -> str:
 class RateLimiter:
     """Allow `burst` requests at once, refilled at `rate` per second and key.
 
-    Least recently used keys are forgotten beyond `max_keys`, which can only
+    Only keys that still lack tokens are tracked: a refilled bucket is like a new
+    one. Least recently used keys are forgotten beyond `max_keys`, which can only
     make the limiter more lenient, never use unbounded memory. Limits are per
     process; run one proxy process or accept proportionally higher limits.
     """
@@ -98,9 +99,16 @@ class RateLimiter:
         else:
             retry_after = max(1, math.ceil((1 - tokens) / self.rate))
         self._buckets[key] = (tokens, current)
-        while len(self._buckets) > self.max_keys:
-            self._buckets.popitem(last=False)
+        self._forget(refilled=current - self.burst / self.rate)
         return retry_after
+
+    def _forget(self, refilled: float) -> None:
+        """Drop buckets last used up to *refilled* and those beyond `max_keys`."""
+        while self._buckets:
+            oldest, (_, updated) = next(iter(self._buckets.items()))
+            if updated > refilled and len(self._buckets) <= self.max_keys:
+                return
+            del self._buckets[oldest]
 
 
 class ConcurrencyLimiter:

@@ -17,6 +17,7 @@ from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.mcp_client import discovery
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.discovery import DiscoveredMcpTool, McpServerHealthError
+from apps.harness.permissions.approvals import Approval
 from apps.harness.tools.base import ToolError
 from tests.apps.harness.mcp_client.mcp_fixtures import (
     ScriptedAccessor,
@@ -237,17 +238,32 @@ def test_the_builtin_scope_and_oauth_binding_need_their_ids() -> None:
     connection = stdio_connection("srv", timeout=5)
     connection.workspace_id, connection.organization_id = uuid.uuid4(), uuid.uuid4()
     connection.oauth_credential_id = uuid.uuid4()
-    connection.run_context = {"session_id": "chat", "mode": "plan"}
+    connection.run_context = {"session_id": "chat", "mode": "plan", "user_id": "42"}
 
     target = connection.transport_target()
 
     assert target.builtin is not None
-    assert (target.builtin.session_id, target.builtin.mode) == ("chat", "plan")
+    assert (
+        target.builtin.session_id,
+        target.builtin.mode,
+        target.builtin.user_id,
+    ) == ("chat", "plan", "42")
     assert target.http is not None
     assert target.http.oauth is not None
     assert target.http.oauth.credential_id == connection.oauth_credential_id
     connection.organization_id = None
     assert connection.transport_target().builtin is None
+
+
+def test_the_builtin_scope_without_a_run_user_acts_for_the_owner() -> None:
+    connection = stdio_connection("srv", timeout=5)
+    connection.workspace_id, connection.organization_id = uuid.uuid4(), uuid.uuid4()
+    connection.run_context = {"session_id": "chat", "mode": "build", "user_id": None}
+
+    target = connection.transport_target()
+
+    assert target.builtin is not None
+    assert target.builtin.user_id == ""
 
 
 def test_model_tools_follow_the_exposure_policy() -> None:
@@ -261,6 +277,12 @@ def test_model_tools_follow_the_exposure_policy() -> None:
     connection.tool_policy = {"exposed_tools": ["missing"]}
     with pytest.raises(McpServerHealthError, match="missing from discovery"):
         connection.model_tools()
+    # Hidden tools never reach the model, discovered or not.
+    connection.tool_policy = {
+        "hidden_tools": ["write", "absent"],
+        "internal_tools": ["turn_ended"],
+    }
+    assert [tool.name for tool in connection.model_tools()] == ["read"]
 
 
 def test_the_computer_use_desktop_tool_counts_as_discovered() -> None:
@@ -350,21 +372,26 @@ def test_computer_use_calls_extend_their_budget(kind, timeout_ms, budget) -> Non
 
 async def test_approval_checks_fail_closed() -> None:
     connection = stdio_connection("srv", timeout=5)
-    assert await connection.approval_reason("x", {}) is None
+    assert await connection.approval("x", {}) is None
 
-    async def asks(tool: str, arguments: dict[str, Any]) -> str | None:
-        return f"{tool} writes {arguments['path']}"
+    async def asks(tool: str, arguments: dict[str, Any]) -> Approval | None:
+        return Approval(f"{tool} writes {arguments['path']}")
 
-    async def broken(tool: str, arguments: dict[str, Any]) -> str | None:
+    async def broken(tool: str, arguments: dict[str, Any]) -> Approval | None:
         raise RuntimeError("policy store down")
 
     connection._approval_check = asks
-    assert await connection.approval_reason("write", {"path": "a"}) == "write writes a"
+    assert await connection.approval("write", {"path": "a"}) == (
+        Approval("write writes a")
+    )
     connection._approval_check = broken
     with capture_logs() as logs:
-        reason = await connection.approval_reason("write", {})
-    assert reason == "OpenCuria could not check this call"
-    assert [log["event"] for log in logs] == ["mcp_approval_check_failed"]
+        first = await connection.approval("write", {})
+        again = await connection.approval("write", {})
+    assert first is not None
+    assert first.reason == "OpenCuria could not check this call"
+    assert first != again, "a remembered answer must not cover the next call"
+    assert [log["event"] for log in logs] == ["mcp_approval_check_failed"] * 2
 
 
 async def test_check_alive_pings_the_server() -> None:

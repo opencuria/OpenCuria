@@ -5,10 +5,7 @@ green, but in CI the same skip means the job image lost what the test needs
 (redis-server, ffmpeg, Node, the Codex runtime, qemu-img, ...), and the job
 would pass with the test never run. After its pytest run, each Python test job
 checks its JUnit report (``--junitxml``): every skip must match a reason this
-module expects for the project, each with why CI lacks it. The backend's
-PostgreSQL-only tests skip in the main job (SQLite); they must lie in
-``POSTGRESQL_FILES``, the files the PostgreSQL job runs (``ci.yml`` lists the
-same files, which a tree test checks), so none of them runs nowhere.
+module expects for the project, each with why CI lacks it.
 
 Usage, from ``scripts/``: ``python3 -m repo_rules.test_skips <project>
 <JUnit report>``.
@@ -42,24 +39,6 @@ class Skip:
     message: str
 
 
-#: Skips that mean "PostgreSQL only": the PostgreSQL job runs these tests.
-POSTGRESQL = re.compile(r"postgres|row lock", re.IGNORECASE)
-#: The backend test files the PostgreSQL job runs (ci.yml, test-backend-postgresql).
-POSTGRESQL_FILES = (
-    "tests/apps/scheduled_tasks/repositories/test_tasks_postgres_concurrency.py",
-    "tests/apps/runners/repositories/test_locking_postgres_concurrency.py",
-    "tests/apps/runners/repositories/test_workspaces.py",
-    "tests/apps/runners/services/test_disposition.py",
-    "tests/apps/harness/repositories/test_messages_fork_copy.py",
-    "tests/apps/credentials/oauth/test_repositories.py",
-)
-#: Skips the backend's main test job expects.
-BACKEND_SKIPS = (
-    Expected(
-        r"postgres|row lock",
-        "the main job tests on SQLite; the PostgreSQL job runs these files",
-    ),
-)
 #: Skips the runner's test job expects.
 RUNNER_SKIPS = (
     Expected(
@@ -77,14 +56,17 @@ RUNNER_SKIPS = (
     ),
     Expected(r"^Python tkinter is unavailable$", "the job's Python has no tkinter"),
     Expected(
-        r"^needs (root and unshare|nft)$",
+        r"^needs (root and unshare|nft|CAP_NET_ADMIN and ss)$",
         "the job runs unprivileged, without network namespaces or nftables",
     ),
 )
 EXPECTED: Mapping[str, tuple[Expected, ...]] = {
-    "backend": BACKEND_SKIPS,
+    "backend": (
+        Expected(r"^needs OLDER_RELEASE ", "the job mixed-versions runs these"),
+    ),
     "runner": RUNNER_SKIPS,
     "push-proxy": (),
+    "scripts": (),
 }
 
 
@@ -120,19 +102,10 @@ def skips(report: str) -> list[Skip]:
     return found
 
 
-def _postgresql_file(module: str, files: Iterable[str]) -> bool:
-    """Whether a JUnit classname (``tests.apps.x.test_y[.Class]``) is in *files*."""
-    return any(
-        module == dotted or module.startswith(f"{dotted}.")
-        for dotted in (file.removesuffix(".py").replace("/", ".") for file in files)
-    )
-
-
 def skip_problems(
     project: str,
     found: Iterable[Skip],
     expected: Mapping[str, tuple[Expected, ...]] = EXPECTED,
-    postgresql_files: Sequence[str] = POSTGRESQL_FILES,
 ) -> list[str]:
     """Return every skip the project's CI job does not expect."""
     problems: list[str] = []
@@ -142,35 +115,64 @@ def skip_problems(
             re.search(e.pattern, skip.message, re.IGNORECASE) for e in expected[project]
         ):
             problems.append(f"{where}: CI must run it; install what it needs")
-        elif (
-            project == "backend"
-            and POSTGRESQL.search(skip.message)
-            and not _postgresql_file(skip.module, postgresql_files)
-        ):
-            problems.append(
-                f"{where}: PostgreSQL-only, but the PostgreSQL job does not run its "
-                "file; add it to POSTGRESQL_FILES and ci.yml"
-            )
     return problems
 
 
-_CI_FILES = re.compile(
-    r"--ds=tests\.support\.settings_postgresql\s*\n(?P<files>(?:\s+tests/\S+\.py\s*\n)+)"
-)
+# These suites prove release boundaries. A green report after a file was
+# accidentally removed from collection must not count as evidence for one.
+_REQUIRED = {
+    "backend": (
+        "apps.accounts.test_api_auth",
+        "apps.accounts.test_api_auth_api_keys",
+        "apps.accounts.test_api_sessions",
+        "apps.credentials.services.test_credentials_visibility",
+        "apps.credentials.services.test_provider_secrets",
+        "apps.harness.permissions.test_scopes",
+        "apps.harness.test_redaction",
+        "apps.mcp_app.test_tenancy",
+        "apps.mobile_apps.services.test_backends",
+        "apps.mobile_apps.services.test_published_apps",
+        "apps.mobile_apps.test_api",
+        "apps.oauth_server.services.test_authorization",
+        "apps.oauth_server.services.test_tokens",
+        "apps.organizations.api.test_organizations_permissions",
+        "apps.runners.api.test_workspaces_sharing",
+        "apps.runners.services.domains.test_desktop_sessions",
+        "apps.runners.services.infra.test_preview_hosts",
+        "apps.runners.services.test_previews",
+        "config.settings.test_logging_setup_secret_safe",
+    ),
+    "runner": (
+        "runtime.qemu.test_guest_isolation",
+        "runtime.qemu.test_network_filter",
+        "services.test_credentials",
+        "services.test_workspace_helpers_redaction",
+    ),
+    "push-proxy": ("test_app_limits", "test_handles", "test_logs"),
+    "scripts": (
+        "release.tests.test_signatures",
+        "release.tests.test_publish",
+        "release.tests.test_withdraw",
+        "live_update.tests.test_restore",
+        "repo_rules.tests.test_python_audit",
+    ),
+}
 
 
-def workflow_problems(workflow: str) -> list[str]:
-    """Return how ci.yml's PostgreSQL job files differ from ``POSTGRESQL_FILES``."""
-    match = _CI_FILES.search(workflow)
-    listed = match.group("files").split() if match else []
-    if listed == list(POSTGRESQL_FILES):
-        return []
-    return [
-        (
-            "ci.yml: the PostgreSQL job must run exactly test_skips.POSTGRESQL_FILES "
-            f"(it runs {listed})"
-        )
-    ]
+def missing_suites(project: str, report: str) -> list[str]:
+    """Require evidence that each release suite ran at least one test successfully."""
+    passed = {
+        _attribute(case.group("attributes"), "classname")
+        for case in _CASE.finditer(report)
+        if not re.search(r"<(?:skipped|failure|error)\b", case.group("body") or "")
+    }
+    missing: list[str] = []
+    for module in _REQUIRED[project]:
+        # Pytest roots the scripts report at scripts/; each package owns its tests.
+        name = module if project == "scripts" else f"tests.{module}"
+        if not any(item == name or item.startswith(f"{name}.") for item in passed):
+            missing.append(f"{project}: no passing test in {name}")
+    return missing
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -182,6 +184,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     report = Path(arguments.report).read_text(encoding="utf-8")
     found = skips(report)
     problems = skip_problems(str(arguments.project), found)
+    problems.extend(missing_suites(str(arguments.project), report))
     for problem in problems:
         sys.stdout.write(f"{problem}\n")
     sys.stdout.write(

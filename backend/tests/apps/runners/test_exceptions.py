@@ -10,9 +10,15 @@ from apps.runners.exceptions import (
     RunnerOfflineError,
     RunnerTimeoutError,
     WorkspaceNotFoundError,
+    WorkspaceOwnerRequiredError,
     WorkspaceStateError,
 )
-from common.exceptions import ConflictError, NotFoundError, ServiceError
+from common.exceptions import (
+    AuthenticationError,
+    ConflictError,
+    NotFoundError,
+    ServiceError,
+)
 
 
 def test_admin_role_is_a_forbidden_service_error():
@@ -62,3 +68,14 @@ def test_a_timeout_names_the_operation_and_rounded_budget():
     assert isinstance(error, ConflictError | ServiceError)
     assert error.message == "Runner did not respond to 'git:status' within 30s"
     assert (error.operation, error.timeout) == ("git:status", 29.6)
+
+
+def test_owner_only_changes_are_refused_as_forbidden():
+    """REST answers 403 with a code clients tell apart from other refusals."""
+    error = WorkspaceOwnerRequiredError()
+    assert isinstance(error, AuthenticationError)
+    assert not isinstance(error, NotFoundError | ConflictError)
+    assert error.code == "owner_required"
+    assert error.message == (
+        "Only the workspace owner can change its sharing, credentials and plugins"
+    )

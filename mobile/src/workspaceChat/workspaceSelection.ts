@@ -1,20 +1,29 @@
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
+import { workspaceAllows } from "@opencuria/chat-core/workspaceAccess";
 import { isWorkspaceReadyForChat } from "@opencuria/chat-core/workspaceReadiness";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { SavedChat, SavedOverview } from "../offline/offlineStore";
 import { savedConversations } from "../offline/savedChats";
 import type { NavigationTarget } from "./chatNavigator";
 
-export const HIDDEN_WORKSPACE_STATES = new Set([
+const HIDDEN_WORKSPACE_STATES = new Set([
   "removed",
   "deleted",
   "deleting",
   "pending_deletion",
 ]);
 
-/** A workspace the lists show (not removed or on its way out). */
-function isListed(workspace: Workspace): boolean {
-  return !HIDDEN_WORKSPACE_STATES.has(workspace.status);
+/** A workspace whose chats the user may use: their own or shared for use. */
+function isUsable(workspace: Workspace): boolean {
+  return workspaceAllows(workspace, "use");
+}
+
+/**
+ * A workspace the chat lists show: one the user may chat in, not removed or
+ * on its way out. Mobile has no previews, so previews-only shares are not.
+ */
+export function isListed(workspace: Workspace): boolean {
+  return !HIDDEN_WORKSPACE_STATES.has(workspace.status) && isUsable(workspace);
 }
 
 /** A workspace whose chats can take a new message. */
@@ -46,7 +55,7 @@ export function nextWorkspace(
       workspaces.find((item) => item.id === locked && isListed(item)) ?? null
     );
   return (
-    workspaces.find((item) => item.id === shown) ??
+    workspaces.find((item) => item.id === shown && isUsable(item)) ??
     workspaces.find((item) => isChatReady(item) && !item.has_active_session) ??
     workspaces.find(isListed) ??
     null
@@ -115,15 +124,16 @@ export function savedChatRows(
 
 /**
  * The workspaces whose realtime events the lists follow: only the locked
- * one while it is listed, else every listed workspace.
+ * one while it is listed, else every listed workspace. The server sends no
+ * events of workspaces shared for previews only.
  */
 export function workspaceScopeKey(
   workspaces: Workspace[],
   locked: string | null,
 ): string {
-  if (locked)
-    return workspaces.some((item) => item.id === locked) ? locked : "";
-  return workspaces
+  const usable = workspaces.filter(isUsable);
+  if (locked) return usable.some((item) => item.id === locked) ? locked : "";
+  return usable
     .map((item) => item.id)
     .sort()
     .join("\0");

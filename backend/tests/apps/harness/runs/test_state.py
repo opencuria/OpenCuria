@@ -12,8 +12,10 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from typing_extensions import override
 
-from apps.harness.models.sessions import HarnessSession
-from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
+from apps.harness.repositories.run_fence import RunFence
+from apps.harness.runs.admission import RunAdmission, RunAdmissionPorts, StoredTurn
 from apps.harness.runs.preparation import RunPreparation
 from apps.harness.runs.state import ActiveRun, RunPhase, RunRegistry
 
@@ -175,7 +177,6 @@ async def test_cancelled_reservation_joins_commit_and_releases_persistent_busy()
 ):
     """Cancelling the coroutine cannot cancel a reservation's database thread."""
     import threading
-    from types import SimpleNamespace
 
     from apps.harness.runs.preparation import PreparedRun
 
@@ -184,16 +185,26 @@ async def test_cancelled_reservation_joins_commit_and_releases_persistent_busy()
     durable_status = {"value": "idle"}
     committed, release = threading.Event(), threading.Event()
 
+    async def finalize_turn(**_outcome):
+        durable_status["value"] = "idle"
+        return True
+
+    stored = StoredTurn(
+        user_message=HarnessMessage(id=uuid.uuid4()),
+        assistant=HarnessMessage(id=uuid.uuid4()),
+        ownership=Mock(
+            fence=RunFence(uuid.uuid4(), uuid.uuid4()), finalize_turn=finalize_turn
+        ),
+        prior_user_messages=0,
+        edit_suffix_ids=[],
+    )
+
     def reserve(*args, **kwargs):
         durable_status["value"] = "busy"
         committed.set()
         if not release.wait(5):
             raise RuntimeError("Test did not release the reservation thread")
-        return True
-
-    def mark_status(row, status):
-        durable_status["value"] = str(status)
-        row.status = status
+        return stored
 
     prepared = PreparedRun(
         session=session,
@@ -206,21 +217,18 @@ async def test_cancelled_reservation_joins_commit_and_releases_persistent_busy()
         max_depth=3,
         depth=0,
         edit_message_id=None,
+        client_message_ids=[],
         key=str(session.id),
         engine_id="native",
         inherited_context={},
-        skill_bodies=[],
+        skills=NO_MESSAGE_SKILLS,
         edit_model="",
         edit_effort="",
         resolved_model="model",
         resolved_provider="provider",
     )
     admission = RunAdmission(
-        _ports(
-            registry,
-            reserve_run=reserve,
-            sessions=SimpleNamespace(mark_status=mark_status),
-        ),
+        _ports(registry, reserve_run=reserve),
         _Preparation(AsyncMock(return_value=prepared)),
     )
     caller = asyncio.create_task(admission.start(session, "prompt"))

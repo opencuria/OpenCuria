@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 import unittest
 import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
+from src.config import RunnerSettings
+from src.runtime.artifacts.spec import ArtifactDamagedError
 from tests.support.harness import (
     FakeHarnessService,
     harness_interface,
     harness_payload,
     replace_attribute,
 )
+from tests.support.interface import make_interface
 
 
 class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
@@ -46,11 +52,8 @@ class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
     async def test_exec_wait_timeout_reports_error(self) -> None:
         service = FakeHarnessService()
 
-        async def _slow(*args, **kwargs):
-            await asyncio.sleep(5)
-            return (0, "", "")  # pragma: no cover -- cancelled while sleeping
-
-        replace_attribute(self, service.harness, "exec_harness_command", _slow)
+        run = AsyncMock(side_effect=asyncio.TimeoutError)
+        replace_attribute(self, service.harness, "exec_harness_command", run)
         interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         handler = interface._sio.handlers["/"]["harness:exec_wait"]
@@ -67,6 +70,8 @@ class HarnessExecWaitTests(unittest.IsolatedAsyncioTestCase):
         event, payload = emit.await_args_list[-1].args
         assert event == "harness:exec_wait_result"
         assert "timed out" in payload["error"]
+        assert run.await_args is not None
+        assert run.await_args.args[1].timeout == 0.02
 
 
 class HarnessExecWaitTrackedTests(unittest.IsolatedAsyncioTestCase):
@@ -75,10 +80,10 @@ class HarnessExecWaitTrackedTests(unittest.IsolatedAsyncioTestCase):
 
         async def _slow(*args, **kwargs):
             await asyncio.sleep(5)
-            return (0, "", "")  # pragma: no cover -- cancelled while sleeping
+            raise AssertionError("the cancelled command went on")
 
         replace_attribute(self, service.harness, "exec_harness_command", _slow)
-        interface, _ = harness_interface(service)
+        interface, emit = harness_interface(service)
         workspace_id = uuid.uuid4()
         handler = interface._sio.handlers["/"]["harness:exec_wait"]
         task = asyncio.create_task(
@@ -94,12 +99,13 @@ class HarnessExecWaitTrackedTests(unittest.IsolatedAsyncioTestCase):
             )
         )
         await asyncio.sleep(0.05)
-        assert "harness:req-w" in interface._running_tasks
+        assert list(interface._requests.running()) == ["req-w"]
         cancel = interface._sio.handlers["/"]["harness:cancel"]
         await cancel({"request_id": "req-w"})
         await task
-        await asyncio.sleep(0)
-        assert "harness:req-w" not in interface._running_tasks
+        assert interface._requests.running() == {}
+        emit.assert_not_awaited()
+        service.harness.cancel_command.assert_awaited_once_with("req-w")
 
 
 _WS = "8f14e45f-ceea-4e7e-8f9b-3a1d2f0c4b5e"
@@ -133,14 +139,14 @@ _WS = "8f14e45f-ceea-4e7e-8f9b-3a1d2f0c4b5e"
             "harness:process_get",
             {"process_id": ["p1"]},
             "harness:process_get_result",
-            {},
+            {"process_id": ""},
             "process_id",
         ),
         (
             "harness:process_stop",
             {"process_id": None},
             "harness:process_stop_result",
-            {"stopped": False},
+            {"process_id": "", "stopped": False},
             "process_id",
         ),
         (
@@ -179,10 +185,42 @@ async def test_off_contract_requests_get_their_correlated_error(
     )
     assert field in error
     assert service.exec_calls == []
-    assert interface._running_tasks == {}
+    assert interface._requests.running() == {}
 
 
 async def test_an_off_contract_cancel_is_dropped() -> None:
     interface, emit = harness_interface(FakeHarnessService())
     await interface._sio.handlers["/"]["harness:cancel"]({"request_id": 7})
     emit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_runtime_reply_carries_its_code_but_no_guest_output():
+    ensure = AsyncMock(side_effect=ArtifactDamagedError)
+    service = SimpleNamespace(
+        runtime_artifacts=SimpleNamespace(ensure_runtime_artifact=ensure)
+    )
+    interface = make_interface(service, RunnerSettings(state_dir=tempfile.mkdtemp()))
+    interface._sio.emit = AsyncMock()
+    handler = interface._sio.handlers["/"]["workspace:artifact_ensure"]
+    workspace_id = str(uuid.uuid4())
+
+    await handler(
+        {
+            "workspace_id": workspace_id,
+            "request_id": "damaged-1",
+            "artifact_id": "claude-agent",
+            "version": "2.1.354",
+        }
+    )
+
+    interface._sio.emit.assert_awaited_once_with(
+        "workspace:artifact_ensure_result",
+        {
+            "workspace_id": workspace_id,
+            "request_id": "damaged-1",
+            "ok": False,
+            "error": "Installed runtime is damaged and could not be replaced",
+            "code": "runtime_damaged",
+        },
+    )

@@ -5,10 +5,18 @@
  * Token persistence via browser storage (`@/lib/browserStorage`).
  */
 
+import { errorMessage } from '@opencuria/client/failures'
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
-import type { Organization, TokenPair, User } from '@opencuria/client/types/account'
+import type {
+  AuthUser,
+  Organization,
+  PasswordChangeInput,
+  ProfileUpdateInput,
+  TokenPair,
+  User,
+} from '@opencuria/client/types/account'
 import * as authApi from '@/services/auth.api'
 import * as orgApi from '@/services/organizations.api'
 import { ApiRequestError } from '@opencuria/client/api'
@@ -21,18 +29,26 @@ import {
   refreshToken as storedRefreshToken,
   storeTokens,
 } from '@/lib/storedSession'
+import { clearChatDrafts } from '@/lib/chatDrafts'
 import { clearWorkspaceDrafts } from '@/lib/workspaceDraft'
 import { clearQuestionInputCaches } from '@/lib/questionInputCache'
 import { clearRecentModels } from '@/services/recentModels'
 import { notifyProviderCatalogContextChanged } from '@/services/providerCatalog'
 import { useEditorStore } from '@/stores/editor'
+import { useUnsentMessageStore } from '@/stores/unsentMessages'
 import { isRecord } from '@opencuria/chat-core/records'
+
+/** Bound on the server logout, so signing out never waits long for an unreachable server. */
+const LOGOUT_TIMEOUT_MS = 3000
+/** Longest look at an empty page while the server does not send the profile. */
+const PROFILE_WAIT_MS = 1500
 
 function isStoredUser(value: unknown): value is User {
   return (
     isRecord(value) &&
     typeof value['id'] === 'number' &&
-    ['email', 'first_name', 'last_name'].every((field) => typeof value[field] === 'string')
+    ['email', 'first_name', 'last_name'].every((field) => typeof value[field] === 'string') &&
+    ['is_instance_admin', 'has_password'].every((field) => typeof value[field] === 'boolean')
   )
 }
 
@@ -81,12 +97,24 @@ function isTokenExpired(token: string): boolean {
   }
 }
 
-/** Data that belongs to one user or organization: editor tabs, drafts, unsent answers. */
-function forgetUserData(): void {
+/** The stored part of a profile response: the user without their organizations. */
+function profileOf(data: AuthUser): User {
+  const { id, email, first_name, last_name, is_instance_admin, has_password } = data
+  return { id, email, first_name, last_name, is_instance_admin, has_password }
+}
+
+/** Data that belongs to one session: editor tabs, workspace drafts, unsent answers. */
+function forgetSessionData(): void {
   useEditorStore().reset()
   clearWorkspaceDrafts()
   clearQuestionInputCaches()
   clearRecentModels()
+}
+
+/** What the user wrote and has not sent: no other user of this tab may see it. */
+function forgetUnsentTexts(): void {
+  clearChatDrafts()
+  useUnsentMessageStore().clear()
 }
 
 /** Tokens, profile and active organization, mirrored to browser storage. */
@@ -127,11 +155,9 @@ function createSessionState() {
     else writeStored(STORED.activeOrganization, orgId)
   }
 
+  /** Unsent texts stay: after an expired session the same user goes on with them. */
   function clearAuth(): void {
-    useEditorStore().reset()
-    clearQuestionInputCaches()
-    clearWorkspaceDrafts()
-    clearRecentModels()
+    forgetSessionData()
     accessToken.value = null
     refreshToken.value = null
     saveProfile(null, [])
@@ -168,13 +194,22 @@ function createProfileSync(session: SessionState) {
     return first ? current !== first.id : Boolean(current)
   }
 
+  /** From now on the tab is `userId`'s; true if it kept data of another user, now gone. */
+  function takeOverTab(userId: number): boolean {
+    const lastUserId = readStored(STORED.tabUser) ?? user.value?.id ?? userId
+    writeStored(STORED.tabUser, String(userId))
+    if (String(lastUserId) === String(userId)) return false
+    forgetSessionData()
+    forgetUnsentTexts()
+    return true
+  }
+
   async function fetchMe(): Promise<void> {
     try {
       const data = await authApi.getMe()
-      const userChanged = Boolean(user.value && user.value.id !== data.id)
-      if (userChanged) forgetUserData()
-      const { id, email, first_name, last_name, organizations } = data
-      session.saveProfile({ id, email, first_name, last_name }, organizations)
+      const userChanged = takeOverTab(data.id)
+      const { organizations } = data
+      session.saveProfile(profileOf(data), organizations)
       session.syncStoredTokens()
       const organizationChanged = ensureActiveOrganization(organizations)
       if (organizationChanged) useEditorStore().reset()
@@ -190,6 +225,13 @@ function createProfileSync(session: SessionState) {
     }
   }
 
+  /** Rename the signed-in user; throws the server's refusal. */
+  async function updateProfile(input: ProfileUpdateInput): Promise<void> {
+    const data = await authApi.updateProfile(input)
+    if (user.value?.id === data.id)
+      session.saveProfile(profileOf(data), session.organizations.value)
+  }
+
   function setActiveOrganization(orgId: string): void {
     const changed = Boolean(activeOrganizationId.value && activeOrganizationId.value !== orgId)
     if (changed) {
@@ -200,7 +242,7 @@ function createProfileSync(session: SessionState) {
     if (changed) notifyProviderCatalogContextChanged()
   }
 
-  return { fetchMe, setActiveOrganization }
+  return { fetchMe, updateProfile, setActiveOrganization }
 }
 
 /** Password and SSO sign-in, token refresh and the one-time start-up check. */
@@ -218,7 +260,7 @@ function createSignIn(session: SessionState, fetchMe: () => Promise<void>) {
       await fetchMe()
       return null
     } catch (e: unknown) {
-      return e instanceof Error && e.message ? e.message : 'Login failed. Please try again.'
+      return errorMessage(e, 'Login failed. Please try again.')
     } finally {
       loading.value = false
     }
@@ -232,7 +274,7 @@ function createSignIn(session: SessionState, fetchMe: () => Promise<void>) {
       await fetchMe()
       return true
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Login failed'
+      const msg = errorMessage(e, 'Login failed')
       notifications.error('Login failed', msg)
       session.clearAuth()
       return false
@@ -241,27 +283,36 @@ function createSignIn(session: SessionState, fetchMe: () => Promise<void>) {
     }
   }
 
-  async function refreshAccessToken(): Promise<boolean> {
+  /** Renew an expiring access token; false only when the server refuses. */
+  async function renewSession(): Promise<boolean> {
     if (!refreshToken.value) return false
     try {
       session.saveTokens(await authApi.refresh({ refresh_token: refreshToken.value }))
       return true
-    } catch {
-      session.clearAuth()
-      return false
+    } catch (e: unknown) {
+      // A server that is away says nothing about the session: later requests renew it.
+      return !(e instanceof ApiRequestError && (e.status === 401 || e.status === 403))
     }
+  }
+
+  /** The stored profile opens the app when the server takes long to send the current one. */
+  function loadProfile(): Promise<void> {
+    const loaded = fetchMe()
+    if (!session.user.value) return loaded
+    const enough = new Promise<void>((resolve) => setTimeout(resolve, PROFILE_WAIT_MS))
+    return Promise.race([loaded, enough])
   }
 
   /** Refresh an expiring access token first, then load the profile with whatever token is stored. */
   async function restoreSession(): Promise<void> {
     if (accessToken.value) {
-      if (isTokenExpired(accessToken.value) && !(await refreshAccessToken())) {
+      if (isTokenExpired(accessToken.value) && !(await renewSession())) {
         // Both tokens are invalid: clear any stale state, the router guard redirects to /login.
         session.clearAuth()
         initialized.value = true
         return
       }
-      await fetchMe()
+      await loadProfile()
     }
     initialized.value = true
   }
@@ -286,10 +337,53 @@ function createSignIn(session: SessionState, fetchMe: () => Promise<void>) {
     initialized,
     login,
     loginWithTokens,
-    logout: session.clearAuth,
-    refreshAccessToken,
     initialize,
   }
+}
+
+/** Signing out of one or every device; a password change renews this device's session. */
+function createSignOut(session: SessionState) {
+  function forgetSession(): void {
+    session.clearAuth()
+    forgetUnsentTexts()
+  }
+
+  /**
+   * End this device's session on the server (best effort, bounded), then forget it here.
+   * The API client renews an expired access token on the way, as for every request.
+   */
+  async function logout(): Promise<void> {
+    if (session.accessToken.value) {
+      const controller = new AbortController()
+      const timer = setTimeout(() => {
+        controller.abort()
+      }, LOGOUT_TIMEOUT_MS)
+      try {
+        await authApi.logout(controller.signal)
+      } catch {
+        // Offline, slow or already ended: this device signs out regardless.
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    forgetSession()
+  }
+
+  /** Sign out every device, this one included; throws, still signed in, when the server refuses. */
+  async function logoutEverywhere(): Promise<void> {
+    await authApi.endAllSessions()
+    forgetSession()
+  }
+
+  /**
+   * Change the password. The server ends every session, this device's too, and
+   * returns the tokens of a new one, which this device continues with.
+   */
+  async function changePassword(input: PasswordChangeInput): Promise<void> {
+    session.saveTokens(await authApi.changePassword(input))
+  }
+
+  return { logout, logoutEverywhere, changePassword }
 }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -302,6 +396,8 @@ export const useAuthStore = defineStore('auth', () => {
     () => organizations.value.find((o) => o.id === activeOrganizationId.value) ?? null,
   )
   const isAdmin = computed(() => activeOrganization.value?.role === 'admin')
+  /** Manages the instance runners, which serve every organization. */
+  const isInstanceAdmin = computed(() => user.value?.is_instance_admin === true)
   const hasOrganizations = computed(() => organizations.value.length > 0)
 
   async function createOrganization(name: string): Promise<boolean> {
@@ -317,7 +413,7 @@ export const useAuthStore = defineStore('auth', () => {
       notifications.success('Organization created', `"${org.name}" is ready.`)
       return true
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to create organization'
+      const msg = errorMessage(e, 'Failed to create organization')
       notifications.error('Creation failed', msg)
       return false
     }
@@ -332,9 +428,11 @@ export const useAuthStore = defineStore('auth', () => {
     isAuthenticated,
     activeOrganization,
     isAdmin,
+    isInstanceAdmin,
     hasOrganizations,
     ...profile,
     ...createSignIn(session, profile.fetchMe),
+    ...createSignOut(session),
     createOrganization,
   }
 })

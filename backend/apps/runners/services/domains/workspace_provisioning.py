@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -18,13 +17,10 @@ from apps.runners.domain.desktop import (
 )
 from apps.runners.domain.provisioning import (
     ProvisioningRequest,
-    clones_image_instance,
     disk_size_for,
     provisioning_command,
-    validate_repository_urls,
 )
 from apps.runners.enums import TaskType
-from apps.runners.exceptions import RunnerOfflineError
 from apps.runners.models.workspaces import Workspace
 from apps.runners.repositories.workspaces import NewWorkspace, QemuResources
 from apps.runners.services.infra.task_dispatch import WorkspaceDispatch
@@ -33,6 +29,7 @@ from apps.runners.services.qemu_resources import (
     resolve_qemu_resources,
     validate_runner_qemu_limits,
 )
+from apps.runners.services.runner_access import reachable
 from apps.runners.services.windows_activation import windows_activation_payload
 from apps.runners.services.workspace_capacity import WorkspaceCapacityService
 from apps.runners.services.workspace_configuration import (
@@ -75,7 +72,6 @@ class WorkspaceRequest:
 
     image_instance_id: uuid.UUID | None
     name: str = ""
-    repos: list[str] = field(default_factory=list[str])
     #: The runner the user expects to hold the image version.
     runner_id: uuid.UUID | None = None
     qemu_vcpus: int | None = None
@@ -84,6 +80,14 @@ class WorkspaceRequest:
     desktop_width: int | None = None
     desktop_height: int | None = None
     attachments: Attachments = field(default_factory=Attachments)
+
+
+@dataclass(frozen=True)
+class _Placement:
+    """The runner a new workspace runs on and the organization it belongs to."""
+
+    runner: Runner
+    organization_id: uuid.UUID
 
 
 class WorkspaceProvisioningService:
@@ -104,21 +108,9 @@ class WorkspaceProvisioningService:
         self.task_dispatch = task_dispatch
 
     @staticmethod
-    def _derive_workspace_name(
-        name: str, repos: list[str], workspace_id: uuid.UUID
-    ) -> str:
-        """Return a non-empty workspace name from user input or sensible defaults."""
-        trimmed = name.strip()
-        if trimmed:
-            return trimmed
-
-        if repos:
-            last_segment = repos[0].rstrip("/").split("/")[-1]
-            cleaned = re.sub(r"\.git$", "", last_segment)
-            if cleaned:
-                return cleaned
-
-        return f"workspace-{str(workspace_id)[:8]}"
+    def _derive_workspace_name(name: str, workspace_id: uuid.UUID) -> str:
+        """Return the trimmed user input, or a name derived from the workspace id."""
+        return name.strip() or f"workspace-{str(workspace_id)[:8]}"
 
     def _placement_for_image_instance(
         self,
@@ -127,7 +119,7 @@ class WorkspaceProvisioningService:
         user: User | None,
         organization_id: uuid.UUID | None = None,
         requested_runner_id: uuid.UUID | None = None,
-    ) -> Runner:
+    ) -> _Placement:
         """Resolve the runner from the image, not origin_workspace.
 
         ``origin_workspace`` is provenance only. Captured images stay
@@ -154,13 +146,19 @@ class WorkspaceProvisioningService:
         else:
             runner = image.runner
 
-        if organization_id and runner.organization_id != organization_id:
+        if organization_id is None:
+            raise ConflictError("An organization is required to create a workspace")
+        # Instance runners hold other organizations' images too.
+        if not runner.serves(organization_id) or image.owner_organization_id not in {
+            None,
+            organization_id,
+        }:
             raise NotFoundError("Image version", str(image.id))
         if requested_runner_id is not None and requested_runner_id != runner.id:
             raise ConflictError(
                 "Selected runner does not have the selected image version"
             )
-        return runner
+        return _Placement(runner, organization_id)
 
     async def _resolve(
         self,
@@ -177,16 +175,18 @@ class WorkspaceProvisioningService:
 
     async def _admit_guest(
         self,
-        runner: Runner,
+        placement: _Placement,
         image: ImageInstance,
         requested: ResourceRequest,
         *,
         owner: User | None,
         current: ResourceRequest | None = None,
     ) -> QemuResources:
-        """Check the runner can host the guest now; return its QEMU resources."""
-        if not runner.is_online:
-            raise RunnerOfflineError(str(runner.id))
+        """Check the runner can host the guest now; return its QEMU resources.
+
+        *placement* is the runner and the organization the workspace belongs to.
+        """
+        runner = reachable(placement.runner)
         validate_runner_qemu_limits(runner)
         resources = resolve_qemu_resources(
             runner=runner,
@@ -199,7 +199,7 @@ class WorkspaceProvisioningService:
             resources,
         )
         await sync_to_async(WindowsLicenseAdmission().preflight)(
-            organization_id=runner.organization_id,
+            organization_id=placement.organization_id,
             guest_os=image.guest_os,
             owner_id=getattr(owner, "id", None),
         )
@@ -222,7 +222,6 @@ class WorkspaceProvisioningService:
         image_instance_id = request.image_instance_id
         if image_instance_id is None:
             raise ConflictError("An image version is required")
-        repos = validate_repository_urls(request.repos)
         resolved = await self._resolve(request.attachments, user, organization_id)
         selected_image = await sync_to_async(self.image_instances.get_by_id)(
             image_instance_id
@@ -233,14 +232,14 @@ class WorkspaceProvisioningService:
         if selected_image.status != "ready":
             raise ConflictError(f"Image version '{image_instance_id}' is not ready")
 
-        runner = self._placement_for_image_instance(
+        placement = self._placement_for_image_instance(
             selected_image,
             user=user,
             organization_id=organization_id,
             requested_runner_id=request.runner_id,
         )
         vcpus, memory_mb, disk_size_gb = await self._admit_guest(
-            runner,
+            placement,
             selected_image,
             (request.qemu_vcpus, request.qemu_memory_mb, request.qemu_disk_size_gb),
             owner=user,
@@ -256,18 +255,15 @@ class WorkspaceProvisioningService:
 
         # Persist workspace, associations, plugin activations and task atomically.
         workspace_id = generate_uuid()
-        workspace_name = self._derive_workspace_name(request.name, repos, workspace_id)
+        workspace_name = self._derive_workspace_name(request.name, workspace_id)
         task_id = generate_uuid()
 
         disk_size_gb = disk_size_for(disk_size_gb, selected_image)
-        # A clone carries its source's files; repos are cloned only on fresh images.
-        repos = [] if clones_image_instance(selected_image) else repos
         command = provisioning_command(
             ProvisioningRequest(
                 workspace_id=workspace_id,
                 workspace_name=workspace_name,
                 image=selected_image,
-                repos=repos,
                 qemu_vcpus=vcpus,
                 qemu_memory_mb=memory_mb,
                 qemu_disk_size_gb=disk_size_gb,
@@ -278,7 +274,8 @@ class WorkspaceProvisioningService:
         )(
             NewWorkspace(
                 workspace_id=workspace_id,
-                runner=runner,
+                runner=placement.runner,
+                organization_id=placement.organization_id,
                 name=workspace_name,
                 base_image_instance=selected_image,
                 qemu_vcpus=vcpus,
@@ -286,7 +283,6 @@ class WorkspaceProvisioningService:
                 qemu_disk_size_gb=disk_size_gb,
                 desktop_width=geometry[0],
                 desktop_height=geometry[1],
-                repos=list(repos),
                 created_by=user,
             ),
             _selection(resolved, organization_id, request.attachments),
@@ -300,7 +296,7 @@ class WorkspaceProvisioningService:
         # uses the same UUID the backend assigned.
         await self.task_dispatch.dispatch_workspace_task(
             WorkspaceDispatch(
-                runner=runner,
+                runner=placement.runner,
                 event=command.event,
                 task=task,
                 workspace=workspace,
@@ -315,7 +311,7 @@ class WorkspaceProvisioningService:
         )
         logger.info(
             "create_workspace_dispatched",
-            runner_id=str(runner.id),
+            runner_id=str(placement.runner.id),
             workspace_id=workspace_id,
             task_id=task_id,
         )
@@ -346,15 +342,16 @@ class WorkspaceProvisioningService:
         if image.status != "ready":
             raise ConflictError(f"Image version '{image_instance_id}' is not ready")
 
-        runner = self._placement_for_image_instance(
+        placement = self._placement_for_image_instance(
             image,
             user=user,
             organization_id=organization_id,
         )
+        runner = placement.runner
         source = image.origin_workspace
         source = source if isinstance(source, Workspace) else None
         resources = await self._admit_guest(
-            runner,
+            placement,
             image,
             (None, None, None),
             owner=user,
@@ -368,7 +365,7 @@ class WorkspaceProvisioningService:
         )
 
         workspace_id = generate_uuid()
-        workspace_name = self._derive_workspace_name(name, [], workspace_id)
+        workspace_name = self._derive_workspace_name(name, workspace_id)
         if not name:
             workspace_name = f"{workspace_name} (clone)"
 
@@ -379,7 +376,8 @@ class WorkspaceProvisioningService:
         )(
             NewWorkspace(
                 workspace_id=workspace_id,
-                runner=runner,
+                runner=placement.runner,
+                organization_id=placement.organization_id,
                 name=workspace_name,
                 base_image_instance=image,
                 qemu_vcpus=resources[0],

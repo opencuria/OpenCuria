@@ -2,11 +2,14 @@ import { ApiClient, type ApiClientOptions } from "./api";
 import { createHarnessApi } from "./harness";
 import {
   createAgentSettingsApi,
+  createAccountApi,
   createApiKeysApi,
+  createConnectedAppsApi,
   createCredentialServicesApi,
   createCredentialsApi,
   createDeletionsApi,
   createImagesApi,
+  createInstanceApi,
   createOrganizationsApi,
   createPluginsApi,
   createProviderAccountsApi,
@@ -19,6 +22,7 @@ import { createWorkspaceFilesApi, type WorkspaceFilesApi } from "./files";
 import { createGitApi, createTerminalApi } from "./workspaceTools";
 import { createAppsApi } from "./apps";
 import { createDesktopApi } from "./desktop";
+import { createLoginsApi } from "./logins";
 import { createVoiceApi } from "./voice";
 import { buildDesktopViewerUrl } from "@opencuria/chat-core/desktopSurface";
 import type { DesktopViewerIntent } from "@opencuria/chat-core/desktopViewer";
@@ -66,11 +70,6 @@ export interface OpenCuriaClient {
       signal?: AbortSignal,
     ): Promise<MobileDevice>;
     unregisterDevice(id: string, signal?: AbortSignal): Promise<void>;
-    registerActivity(
-      id: string,
-      pushHandle: string,
-      signal?: AbortSignal,
-    ): Promise<void>;
     activity(id: string, signal?: AbortSignal): Promise<AgentActivitySnapshot>;
   };
   auth: {
@@ -108,6 +107,8 @@ export interface OpenCuriaClient {
   };
   /** Registration, QEMU limits, metrics, storage inventory and operations. */
   runners: ReturnType<typeof createRunnersApi>;
+  /** The installation's version, a newer one and the check for it. */
+  instance: ReturnType<typeof createInstanceApi>;
   /** The plugin catalog; edits and activation need an organization admin. */
   plugins: ReturnType<typeof createPluginsApi>;
   /** Credentials, their services and OAuth grants. */
@@ -122,8 +123,12 @@ export interface OpenCuriaClient {
   providerAccounts: ReturnType<typeof createProviderAccountsApi>;
   /** Subagent depth, Computer Use limits and voice models. */
   agentSettings: ReturnType<typeof createAgentSettingsApi>;
+  /** The signed-in user's name, password, signed-in devices and logout. */
+  account: ReturnType<typeof createAccountApi>;
   /** The signed-in user's API keys. */
   apiKeys: ReturnType<typeof createApiKeysApi>;
+  /** Apps connected through OAuth, the MCP endpoint and app consent. */
+  connectedApps: ReturnType<typeof createConnectedAppsApi>;
   /** Deferred or forced removal of images, builds and definitions. */
   deletions: ReturnType<typeof createDeletionsApi>;
   /** Captured images, image definitions and their builds on runners. */
@@ -148,6 +153,8 @@ export interface OpenCuriaClient {
       signal?: AbortSignal,
     ): Promise<string>;
   };
+  /** Test logins of the workspace's apps and the desktop browser's login menu. */
+  logins: ReturnType<typeof createLoginsApi>;
   /** Workspace PTY: REST start plus Socket.IO input/resize/close. */
   terminal: ReturnType<typeof createTerminalApi>;
   /** Personal and organization skills. */
@@ -195,6 +202,7 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
     apps: createAppsApi(() => api, options.wsBaseUrl),
     git: createGitApi(() => api),
     desktop: desktopApi(api, options.wsBaseUrl),
+    logins: createLoginsApi(() => api),
     terminal: createTerminalApi(() => api, realtime),
     skills: createSkillsApi(() => api),
     voice: createVoiceApi(() => api),
@@ -211,6 +219,7 @@ export function createClient(options: CreateClientOptions): OpenCuriaClient {
 function settingsApis(getApi: () => ApiClient) {
   return {
     runners: createRunnersApi(getApi),
+    instance: createInstanceApi(getApi),
     plugins: createPluginsApi(getApi),
     credentials: createCredentialsApi(getApi),
     credentialServices: createCredentialServicesApi(getApi),
@@ -218,7 +227,9 @@ function settingsApis(getApi: () => ApiClient) {
     windowsLicensing: createWindowsLicensingApi(getApi),
     providerAccounts: createProviderAccountsApi(getApi),
     agentSettings: createAgentSettingsApi(getApi),
+    account: createAccountApi(getApi),
     apiKeys: createApiKeysApi(getApi),
+    connectedApps: createConnectedAppsApi(getApi),
     deletions: createDeletionsApi(getApi),
     images: createImagesApi(getApi),
     scheduledTasks: createScheduledTasksApi(getApi),
@@ -238,13 +249,6 @@ function notificationsApi(api: ApiClient): OpenCuriaClient["notifications"] {
     unregisterDevice: async (id, signal) => {
       await api.delete("/notifications/devices/{device_id}/", {
         path: { device_id: id },
-        signal,
-      });
-    },
-    registerActivity: async (id, pushHandle, signal) => {
-      await api.put("/notifications/devices/{device_id}/activity/", {
-        path: { device_id: id },
-        body: { push_handle: pushHandle },
         signal,
       });
     },

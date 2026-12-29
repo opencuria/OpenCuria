@@ -5,7 +5,11 @@ Timeline patch preview contract: ``display.preview`` is at most four objects
 the browser should render these lines directly and never parse full diffs here.
 Question calls expose bounded ``display.question_rows`` so the timeline
 need not send potentially large tool input/output fields. Published apps
-expose ``display.app`` so clients can offer the install in the transcript.
+expose ``display.app`` so clients can offer the install in the transcript;
+``preview_show`` calls expose ``display.preview_show`` (process, selector,
+text, note, path) so the web app can point at the element in the preview.
+A desktop tool's ``request_user_control`` exposes ``display.desktop_control``
+(reason) so clients offer to take the desktop over.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from typing import Any, Protocol, TypedDict, Unpack
 
 from apps.harness.json_types import is_array, is_object
 from apps.harness.tool_names import mcp_tool_name
+from apps.plugins.bundled import apps as bundled_apps
 
 #: Part types whose full text travels with the lightweight timeline.
 TIMELINE_TEXT_PART_TYPES = ("text", "steer")
@@ -27,8 +32,15 @@ DISPLAY_TEXT_LIMIT = 240
 QUESTION_TEXT_LIMIT = 500
 PATCH_PREVIEW_LINES = 4
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-#: The built-in OpenCuria MCP tool that sends an app to the user's phone.
-APP_PUBLISH_TOOL = mcp_tool_name("opencuria", "mcp", "app_publish")
+#: The Apps core plugin's tool that sends an app to the user's phone.
+APP_PUBLISH_TOOL = mcp_tool_name(
+    bundled_apps.PLUGIN_SLUG, bundled_apps.SERVER_SLUG, "app_publish"
+)
+#: The harness tool that points the user at an element of a web preview
+#: (bridged engines may prefix it).
+PREVIEW_SHOW_TOOL = "preview_show"
+#: The Computer Use desktop tool (its ``request_user_control`` asks for help).
+DESKTOP_TOOL = "cua_repl_desktop"
 
 
 def _short(value: object, limit: int = DISPLAY_TEXT_LIMIT) -> str:
@@ -69,6 +81,21 @@ def _published_app(output: object) -> dict[str, Any] | None:
         "name": _short(result.get("name")),
         "version": version if isinstance(version, int) else None,
         "version_name": _short(result.get("version_name"), 64),
+    }
+
+
+def _preview_show(args: dict[str, Any]) -> dict[str, str] | None:
+    """Bounded element reference of a ``preview_show`` call's arguments."""
+    arguments = _json_object(args.get("arguments"))
+    process = _short(arguments.get("process"), 255)
+    if not process:
+        return None
+    return {
+        "process": process,
+        "selector": _short(arguments.get("selector"), 500),
+        "text": _short(arguments.get("text"), 200),
+        "note": _short(arguments.get("note"), 200),
+        "path": _short(arguments.get("path"), 2000),
     }
 
 
@@ -271,6 +298,16 @@ def _tool_display(fields: _Fields) -> dict[str, Any]:
         app = _published_app(fields.output)
         if app:
             display["app"] = app
+    elif tool_name.endswith(PREVIEW_SHOW_TOOL):
+        shown = _preview_show(fields.args)
+        if shown:
+            display["preview_show"] = shown
+    elif tool_name.endswith(DESKTOP_TOOL):
+        arguments = _json_object(fields.args.get("arguments"))
+        if arguments.get("action") == "request_user_control":
+            display["desktop_control"] = {
+                "reason": _short(arguments.get("reason"), 500)
+            }
     return display
 
 
@@ -339,7 +376,9 @@ _DISPLAYS: dict[str, Callable[[_Fields], dict[str, Any]]] = {
     "compaction": _compaction_display,
     "text": lambda fields: {"step": fields.meta.get("step")},
     "steer": lambda fields: {
-        "steer_id": str(fields.meta.get("steer_id") or fields.call_id or "")
+        "steer_id": str(fields.meta.get("steer_id") or fields.call_id or ""),
+        "skill_ids": fields.meta.get("skill_ids") or [],
+        "client_message_ids": fields.meta.get("client_message_ids") or [],
     },
 }
 
@@ -466,6 +505,7 @@ class TimelineMessageRow:
     finish: str
     error: str
     skill_ids: list[str]
+    client_message_ids: list[str]
     harness_id: str
     notice_dismissed_at: datetime | None
     position: int

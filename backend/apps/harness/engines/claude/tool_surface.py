@@ -26,6 +26,7 @@ from apps.harness.agents.definitions import AgentDefinition, get_agent, list_age
 from apps.harness.constants import DEFAULT_MAX_DEPTH
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.media.context import mcp_content_blocks
+from apps.harness.permissions.vocabulary import EXTENSION_TOOLS
 from apps.harness.prompts.opencuria import opencuria_context
 from apps.harness.providers.base import ToolSchema
 from apps.harness.redaction import redact_text
@@ -53,6 +54,7 @@ from .servers import (
     PLUGIN_SERVER_NAME,
     SERVER_NAME,
     claude_code_call_id,
+    managed_wire_name,
     mcp_request_metadata,
 )
 
@@ -78,7 +80,7 @@ class ClaudeToolSurface(ClaudeEngineBase):
             if name == "task" or (agent.name == "explore" and name.startswith("mcp_")):
                 continue
             if (
-                name in {"question", "todowrite"}
+                name in EXTENSION_TOOLS
                 or name.startswith(("process_", "mcp_"))
                 or permission_key.startswith("mcp_")
             ):
@@ -214,6 +216,42 @@ class ClaudeToolSurface(ClaudeEngineBase):
         if self._plugin_tools_pending:
             await self._publish_plugin_tools(calling_server)
         return change.message(self._claude_tool_name) if change else ""
+
+    def _serve_pending_tool(self, schemas: list[dict[str, Any]]) -> None:
+        """Offer the tool of the call the CLI continues with where it was.
+
+        The CLI gives up a turn whose deferred call names a tool it does not
+        know. One that is gone is offered as a stub: policy refuses the call.
+        """
+        wire = self._resumed.pending.wire if self._resumed is not None else ""
+        name = managed_wire_name(wire)
+        if name is None:
+            return
+        served = self._sdk_server
+        plugin = wire == f"mcp__{PLUGIN_SERVER_NAME}__{name}"
+        if plugin:
+            served = self._plugin_server = DynamicSdkServer(PLUGIN_SERVER_NAME)
+        elif name in served.tool_names:
+            return
+        definitions = self._sdk_tools(schemas, served.name)
+        offered = [item for item in definitions if item.name == name]
+        gone = sdk_tool(name, "No longer available", {"type": "object"})(self._gone)
+        served.set_tools(
+            (offered or [gone]) if plugin else [*definitions, gone],
+        )
+        if plugin:
+            self._sdk_server_tools[PLUGIN_SERVER_NAME] = {}
+
+    async def _gone(self, _arguments: dict[str, Any]) -> dict[str, Any]:
+        """Answer a call of a tool that was removed while its turn moved."""
+        return self._mcp_error("This tool is no longer available")
+
+    def _with_pending_tool(self, names: list[str]) -> list[str]:
+        """Add the native tool of the call the CLI continues with."""
+        wire = self._resumed.pending.wire if self._resumed is not None else ""
+        if not wire or wire in names or managed_wire_name(wire) is not None:
+            return names
+        return [*names, wire]
 
     def _claude_tool_name(self, registry_name: str) -> str:
         """Return the name Claude Code knows a registry tool by."""
@@ -389,7 +427,7 @@ class ClaudeToolSurface(ClaudeEngineBase):
         # A supplied identity is authoritative. An invalid, duplicated, or
         # mismatched identity must never consume another call via FIFO.
         extra = mcp_request_metadata()
-        call_id = await bridge.take_mcp_call(
+        call_id = bridge.take_mcp_call(
             name,
             arguments,
             preferred_call_id=str(
@@ -401,30 +439,54 @@ class ClaudeToolSurface(ClaudeEngineBase):
         state = self.tool_events.get(call_id)
         if state is None:
             return self._mcp_error("Authorized tool call is no longer active")
-        if state.get("permission_decision") != "allow":
-            message = "MCP tool permission requires OpenCuria approval"
-            bridge.discard_mcp_call(call_id)
-            await self.finish_tool_error(
-                call_id, message, parent_id=state.get("parent_tool_use_id")
-            )
-            return self._mcp_error(message)
+        answer = self._hook_answers.pop(call_id, None)
+        if answer is not None:
+            return answer
         context = self._tool_context(options, agent, call_id, state)
         try:
-            result = await self.tools.execute(name, arguments, context)
+            return await self._execute_tool(name, arguments, context, call_id, state)
         except asyncio.CancelledError:
             self.tool_results.pop(call_id, None)
-            bridge.discard_mcp_call(call_id)
             await self.finish_tool_error(
                 call_id,
                 "Tool execution was interrupted",
                 parent_id=state.get("parent_tool_use_id"),
             )
             raise
+
+    @override
+    async def ask_in_hook(self, call_id: str, *, repeated: bool) -> None:
+        options, agent = self._options, self._agent
+        if options is None or agent is None:
+            raise RuntimeError("Claude tool call is outside an active run")
+        state = self.tool_events[call_id]
+        context = self._tool_context(options, agent, call_id, state)
+        context.repeated = repeated
+        self._hook_answers[call_id] = await self._execute_tool(
+            state["registry_tool"],
+            self.tool_arguments[call_id],
+            context,
+            call_id,
+            state,
+        )
+
+    async def _execute_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        context: ToolContext,
+        call_id: str,
+        state: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Run a registry tool; a failure becomes an error result for the model.
+
+        A ToolError is the model-visible channel (routine, not logged); anything
+        else is logged without its text, which may quote workspace output or
+        file content.
+        """
+        try:
+            result = await self.tools.execute(name, arguments, context)
         except Exception as exc:
-            # A failing tool becomes an error result for the model; the run
-            # goes on. A ToolError is the model-visible channel (routine, not
-            # logged); anything else is logged without its text, which may
-            # quote workspace output or file content.
             if not isinstance(exc, ToolError):
                 log.warning(
                     "claude_tool_execution_failed",
@@ -459,7 +521,7 @@ class ClaudeToolSurface(ClaudeEngineBase):
             model=self._model,
             registry=self.tools,
             run_subagent=options.run_subagent,
-            call_id=call_id,
+            call_id=self.public_id(call_id),
             on_question=options.on_question,
             question_timeout=options.question_timeout,
             agent_scope=f"claude:{parent}" if parent else "",
@@ -592,4 +654,4 @@ class ClaudeToolSurface(ClaudeEngineBase):
         """Resolve a native permission request through the run's bridge."""
         if self._bridge is None:
             return PermissionResultDeny(message="No active OpenCuria permission bridge")
-        return await self._bridge.can_use_tool(self, source_name, arguments, context)
+        return self._bridge.can_use_tool(self, source_name, arguments, context)

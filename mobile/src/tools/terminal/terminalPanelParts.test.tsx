@@ -42,21 +42,51 @@ describe("TerminalStatusBar", () => {
     ["ended", "Ended"],
     ["error", "Unavailable"],
   ])("labels the %s status", (status, label) => {
-    wrap(<TerminalStatusBar status={status} menu={terminalMenu()} />);
+    wrap(
+      <TerminalStatusBar
+        status={status}
+        interrupted={false}
+        menu={terminalMenu()}
+      />,
+    );
     expect(screen.getByTestId("terminal-status")).toHaveTextContent(label);
   });
 
+  it("says that a running shell waits for the connection", () => {
+    wrap(
+      <TerminalStatusBar status="running" interrupted menu={terminalMenu()} />,
+    );
+    expect(screen.getByTestId("terminal-status")).toHaveTextContent(
+      "Reconnecting…",
+    );
+    expect(screen.UNSAFE_queryByType(ActivityIndicator)).not.toBeNull();
+  });
+
   it("spins only while the shell starts", () => {
-    wrap(<TerminalStatusBar status="starting" menu={terminalMenu()} />);
+    wrap(
+      <TerminalStatusBar
+        status="starting"
+        interrupted={false}
+        menu={terminalMenu()}
+      />,
+    );
     expect(screen.UNSAFE_queryByType(ActivityIndicator)).not.toBeNull();
     screen.unmount();
-    wrap(<TerminalStatusBar status="running" menu={terminalMenu()} />);
+    wrap(
+      <TerminalStatusBar
+        status="running"
+        interrupted={false}
+        menu={terminalMenu()}
+      />,
+    );
     expect(screen.UNSAFE_queryByType(ActivityIndicator)).toBeNull();
   });
 
   it("runs the chosen option of the menu", () => {
     const menu = terminalMenu();
-    wrap(<TerminalStatusBar status="running" menu={menu} />);
+    wrap(
+      <TerminalStatusBar status="running" interrupted={false} menu={menu} />,
+    );
     fireEvent.press(screen.getByTestId("terminal-menu"));
     fireEvent.press(screen.getByLabelText("Clear"));
     expect(menu.select).toHaveBeenCalledWith("clear");

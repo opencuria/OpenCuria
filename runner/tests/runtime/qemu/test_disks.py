@@ -6,11 +6,13 @@ import asyncio
 import json
 import os
 import re
+import signal
 import stat
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -57,6 +59,65 @@ async def test_overlay_publication_never_clobbers_a_racing_creator(tmp_path):
     info = await inspect(r._disk_path("same"))
     assert info["full-backing-filename"] == str(bases[winner])
     assert (await r.inventory()).complete
+
+
+#: Creates an overlay and is killed where it calls the function named last.
+_KILLED = """
+import asyncio, os, signal, sys
+from pathlib import Path
+from tests.support.qemu import make_runtime
+
+def die(*_args, **_options):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+root = Path(sys.argv[1])
+(root / "killed").mkdir()
+runtime = make_runtime(root / "killed")
+runtime._disk_dir = root / "disks"
+setattr(*{"link": (os, "link"), "unlink": (Path, "unlink")}[sys.argv[2]], die)
+base = str(root / "images" / "base.qcow2")
+asyncio.run(runtime._create_overlay_disk("guest", disk_size_gb=1, base_image=base))
+"""
+
+
+@pytest.mark.parametrize(
+    ("killed_at", "left"), [("link", [False]), ("unlink", [True, False])]
+)
+async def test_a_guest_owns_what_a_kill_left_of_its_new_disk(tmp_path, killed_at, left):
+    r = make_runtime(tmp_path)
+    r._ssh_states, r._host_key_cache = {}, {}
+    r._destroy_workspace_network = AsyncMock()
+    r.conn.listAllNetworks.return_value = []
+    r._get_domain = MagicMock(side_effect=RuntimeError("not defined"))
+    qcow(tmp_path / "images" / "base.qcow2")
+    qcow(r._disk_path("guest2"))
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", _KILLED, str(tmp_path), killed_at
+    )
+    assert await process.wait() == -signal.SIGKILL
+    disk = r._disk_path("guest")
+    files = sorted(r._disk_dir.glob("guest.*"))
+    assert [path == disk for path in files] == left
+    assert not await r.workspace_removed("guest")
+
+    await r.remove_workspace("guest")
+    assert await r.workspace_removed("guest")
+    assert list(r._disk_dir.iterdir()) == [r._disk_path("guest2")]
+
+
+async def test_a_start_removes_the_downloads_a_kill_interrupted(tmp_path):
+    r = make_runtime(tmp_path)
+    r._sync_guest_isolation = MagicMock()
+    images, media = tmp_path / "images", tmp_path / "images" / "windows"
+    media.mkdir()
+    kept = [images / "ubuntu.img", media / "windows.iso", media / "windows.base.json"]
+    for path in kept:
+        path.touch()
+    for path in kept:
+        path.with_name(f"{path.name}.0123abcd.tmp").touch()
+    await r.prepare_host()
+    assert sorted(path for path in images.rglob("*") if path.is_file()) == sorted(kept)
+    r._sync_guest_isolation.assert_called_once_with()
 
 
 @pytest.fixture

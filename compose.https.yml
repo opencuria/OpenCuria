@@ -1,0 +1,8 @@
+# Port 443 of the bundled HTTPS proxy. install.sh adds this file to COMPOSE_FILE next to
+# compose.public.yml while the gateway has an HTTPS site: an https:// PUBLIC_URL or the
+# push proxy on this host. An installation with plain HTTP leaves the port to others.
+services:
+  gateway:
+    ports:
+      - 443:443
+      - 443:443/udp

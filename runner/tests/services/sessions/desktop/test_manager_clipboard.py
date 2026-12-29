@@ -39,7 +39,7 @@ class DesktopClipboardSelectionTests(unittest.IsolatedAsyncioTestCase):
             self.runtime,
             RunnerSettings(state_dir=self.state_dir.name),
         )
-        self.service.configure_desktop_leases(self.state_dir.name, "clipboard-epoch")
+        self.service.configure_state(self.state_dir.name, "clipboard-epoch")
         self.desktop: DesktopManager = self.service.desktop
         self.workspace_id = uuid.uuid4()
         self.service.registry._cache[self.workspace_id] = WorkspaceInfo(

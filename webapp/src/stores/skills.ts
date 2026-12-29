@@ -5,6 +5,7 @@
  * scheduled tasks and message pills. Skills are edited in their plugin.
  */
 
+import { errorMessage } from '@opencuria/client/failures'
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
@@ -22,7 +23,7 @@ export const useSkillStore = defineStore('skills', () => {
     try {
       skills.value = await skillsApi.listSkills()
     } catch (e: unknown) {
-      error.value = e instanceof Error ? e.message : 'Failed to load skills'
+      error.value = errorMessage(e, 'Failed to load skills')
     } finally {
       loading.value = false
     }

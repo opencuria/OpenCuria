@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import structlog
 from claude_agent_sdk import (
+    TERMINAL_TASK_STATUSES,
     AssistantMessage,
     ResultMessage,
     StreamEvent,
@@ -20,18 +22,25 @@ from typing_extensions import override
 
 from apps.harness.agents.definitions import canonical_subagent_type
 from apps.harness.contracts.engine import RunOptions
-from apps.harness.engines.catalog import (
-    CLAUDE_AGENT_SDK_VERSION,
-    CLAUDE_CODE_CLI_VERSION,
-)
 from apps.harness.providers.base import Usage
 from apps.harness.redaction import redact_text
 
 from .engine_base import ClaudeEngineBase
 from .events import ClaudeEventNormalizer, StepState
-from .runtime_state import CLI_TOTAL_COST_KEY
 
 log = structlog.get_logger(__name__)
+
+#: Claude Code's tool result when it cannot ask the host for permission (its
+#: control channel is closed); it reads like the user's refusal.
+CONTROL_CHANNEL_REFUSAL = (
+    "The user doesn't want to take this action right now. STOP what you are "
+    "doing and wait for the user to tell you how to proceed."
+)
+#: What the chat shows instead: the call never reached OpenCuria.
+UNHOOKED_REFUSAL_ERROR = (
+    "System error: Claude Code refused this call without asking OpenCuria "
+    "(its control channel was closed). No one declined it."
+)
 
 
 class ClaudeMessageProjection(ClaudeEngineBase):
@@ -64,9 +73,7 @@ class ClaudeMessageProjection(ClaudeEngineBase):
     async def _handle_result(
         self, message: ResultMessage
     ) -> tuple[ResultMessage, str, Usage]:
-        """Bind the final transcript id; raise a failed run's redacted error."""
-        if message.session_id:
-            await self.bind_external_session(str(message.session_id))
+        """Return the result with its usage; raise a failed run's redacted error."""
         usage = ClaudeEventNormalizer.result_usage(message)
         if message.is_error and message.subtype != "error_max_turns":
             errors = list(message.errors or [])
@@ -78,6 +85,7 @@ class ClaudeMessageProjection(ClaudeEngineBase):
 
     async def _handle_system(self, message: SystemMessage) -> None:
         """Route task lifecycle and session frames."""
+        self._track_task_gate(message)
         if isinstance(message, TaskStartedMessage):
             await self._handle_task_started(message)
         elif isinstance(message, TaskProgressMessage):
@@ -85,11 +93,23 @@ class ClaudeMessageProjection(ClaudeEngineBase):
         elif isinstance(message, TaskNotificationMessage):
             await self.handle_task_notification(message)
         else:
-            if message.subtype in {"init", "session_start", "session_started"}:
-                session_id = str(message.data.get("session_id") or "")
-                if session_id:
-                    await self.bind_external_session(session_id)
             await self.handle_task_updated(message)
+
+    def _track_task_gate(self, message: SystemMessage) -> None:
+        """Tell the task gate about tasks of every type and the CLI's state."""
+        data = message.data or {}
+        task = str(data.get("task_id") or "")
+        if message.subtype == "task_started":
+            self._task_gate.task_started(task)
+        elif message.subtype == "task_notification":
+            self._task_gate.task_settled(task)
+        elif message.subtype == "task_updated":
+            patch = data.get("patch")
+            status = patch.get("status") if isinstance(patch, dict) else None
+            if status in TERMINAL_TASK_STATUSES:
+                self._task_gate.task_settled(task)
+        elif message.subtype == "session_state_changed":
+            self._task_gate.session_state(str(data.get("state") or ""))
 
     async def _handle_task_started(self, message: TaskStartedMessage) -> None:
         """Remember a Workflow run's task id, else admit the task as a subtask."""
@@ -157,7 +177,10 @@ class ClaudeMessageProjection(ClaudeEngineBase):
         self.agent_parent_tool[task] = tool
         self._agent_kind[task] = canonical_type
         self.agent_type_raw[task] = canonical_type
-        if task not in self.started_subtasks:
+        if task in self.started_subtasks:
+            # A hook or the projector announces it at this moment.
+            await self.await_subagent(task)
+        else:
             await self._announce_subtask(task, tool, parent, description)
 
     def _delegating_call(self, task: str, tool: str, *, untyped: bool) -> str:
@@ -215,8 +238,8 @@ class ClaudeMessageProjection(ClaudeEngineBase):
             state.step = int(parent["step"])
             state.started = True
             state.active_calls.add(tool)
-        self.started_subtasks.add(task)
-        await self._send(
+        await self._admit_subagent(
+            task,
             {
                 "type": "subtask_started",
                 "subtask_id": task,
@@ -227,8 +250,15 @@ class ClaudeMessageProjection(ClaudeEngineBase):
                 )[:500],
                 "model": self._model,
                 "parent_tool_use_id": tool,
-            }
+            },
         )
+
+    async def _admit_subagent(self, agent_id: str, event: dict[str, Any]) -> None:
+        """Publish a subagent's start; what it does waits until that is done."""
+        self.started_subtasks.add(agent_id)
+        self._projected_tool_calls.setdefault(agent_id, asyncio.Event())
+        await self._send(event)
+        self._mark_tool_projected(agent_id)
 
     async def handle_user_tool_results(self, message: UserMessage) -> None:
         """Finalize tool calls from SDK tool-result messages if hooks lagged."""
@@ -236,6 +266,11 @@ class ClaudeMessageProjection(ClaudeEngineBase):
         for call_id, value, is_error in tool_results:
             state = self.tool_events.get(call_id)
             if state is None:
+                if is_error and (
+                    ClaudeEventNormalizer.tool_output(value).strip()
+                    == CONTROL_CHANNEL_REFUSAL
+                ):
+                    await self._project_unhooked_refusal(call_id)
                 continue
             result = self.tool_results.pop(call_id, None)
             output = ClaudeEventNormalizer.tool_output(
@@ -259,7 +294,35 @@ class ClaudeMessageProjection(ClaudeEngineBase):
                 ),
             )
             if state.get("tool") == "todowrite":
-                await self.send_todos(state.get("parent_tool_use_id"))
+                await self.send_todos(state)
+
+    async def _project_unhooked_refusal(self, call_id: str) -> None:
+        """Show a refusal the CLI sent without asking OpenCuria as a system error.
+
+        Claude Code answers a permission request it cannot send (its control
+        channel is closed) with a text that reads like the user's refusal. A
+        call that never reached the PreToolUse hook was never put to the user,
+        so its refusal is a system failure, never a user decision.
+        """
+        queued = self.early_queued_calls.pop(call_id, None)
+        if queued is None:
+            return
+        log.error(
+            "claude_tool_refused_without_control_channel",
+            call_id=call_id,
+            tool=queued.tool,
+            secret_safe=True,
+        )
+        await self.publish(
+            {
+                "type": "tool_error",
+                "step": queued.step,
+                "call_id": call_id,
+                "tool": queued.tool,
+                "error": UNHOOKED_REFUSAL_ERROR,
+            },
+            parent_tool_use_id=queued.parent or None,
+        )
 
     async def handle_task_progress(self, message: TaskProgressMessage) -> None:
         """Project SDK task progress while its parent task remains active."""
@@ -303,15 +366,7 @@ class ClaudeMessageProjection(ClaudeEngineBase):
         await self.finish_sdk_subtask(task, tool, status, str(message.summary or ""))
 
     async def handle_task_updated(self, message: SystemMessage) -> None:
-        """Project authoritative task updates and mirrored-session failures."""
-        if message.subtype == "mirror_error":
-            log.error(
-                "claude_session_mirror_failed",
-                error=self._safe_error_text(
-                    (message.data or {}).get("error", "session mirror failed"),
-                ),
-            )
-            raise RuntimeError("Claude session transcript mirror failed")
+        """Project authoritative task updates."""
         if message.subtype != "task_updated":
             return
         data = message.data
@@ -391,8 +446,8 @@ class ClaudeMessageProjection(ClaudeEngineBase):
         self._agent_kind[agent_id] = "general"
         self.agent_type_raw[agent_id] = "general"
         self.agent_depth[agent_id] = options.depth + 1
-        self.started_subtasks.add(agent_id)
-        await self._send(
+        await self._admit_subagent(
+            agent_id,
             {
                 "type": "subtask_started",
                 "subtask_id": agent_id,
@@ -401,7 +456,7 @@ class ClaudeMessageProjection(ClaudeEngineBase):
                 "description": f"{run.label or 'Workflow'} · agent {len(run.agents)}",
                 "model": self._model,
                 "parent_tool_use_id": agent_id,
-            }
+            },
         )
 
     async def handle_workflow_progress(self, workflow: str, entries: object) -> None:
@@ -486,26 +541,3 @@ class ClaudeMessageProjection(ClaudeEngineBase):
         }
         await self._send(event)
         self._subtask_terminal_status[task] = status
-
-    async def bind_external_session(self, external_id: str) -> None:
-        """Bind each validated external transcript ID to this harness run."""
-        if not self.on_binding:
-            return
-        try:
-            external_id = self._runtime_state.valid_external_session_id(external_id)
-        except ValueError:
-            return
-        if external_id in self._bound_session_ids:
-            return
-        self._bound_session_ids.add(external_id)
-        state: dict[str, Any] = {
-            "harness_id": "claude",
-            "cli_version": CLAUDE_CODE_CLI_VERSION,
-            "sdk_version": CLAUDE_AGENT_SDK_VERSION,
-            "model": self._model,
-            "mode": self._mode,
-        }
-        # Binding replaces the stored engine state; carry the cost baseline over.
-        if self._cost_baseline > 0:
-            state[CLI_TOTAL_COST_KEY] = self._cost_baseline
-        await self.on_binding(external_id, state)

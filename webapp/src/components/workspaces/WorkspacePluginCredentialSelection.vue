@@ -8,7 +8,7 @@
 -->
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { AlertCircle, Key, KeyRound, Plug, Plus, Search } from '@lucide/vue'
+import { AlertCircle, Globe, Key, KeyRound, Plug, Plus, Search } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import WorkspacePluginRequirement from './WorkspacePluginRequirement.vue'
 import WorkspacePluginToggle from './WorkspacePluginToggle.vue'
@@ -78,7 +78,13 @@ const selectablePlugins = computed<Plugin[]>(() => [
       name: `Unavailable plugin (${id.slice(0, 8)})`,
       slug: '',
       description: '',
+      origin: 'personal',
       scope: 'personal',
+      icon_url: null,
+      website_url: '',
+      repository_url: '',
+      registry_name: '',
+      registry_version: '',
       enabled: false,
       published: false,
       organization_id: null,
@@ -89,6 +95,12 @@ const selectablePlugins = computed<Plugin[]>(() => [
       skills: [],
       mcp_servers: [],
       credential_requirements: [],
+      category: '',
+      settings: [],
+      has_setup: false,
+      setup_script_linux: '',
+      setup_script_windows: '',
+      setup_timeout_seconds: 900,
       created_at: '',
       updated_at: '',
     }),
@@ -236,6 +248,7 @@ function pluginDetail(plugin: Plugin): string {
 function credentialIcon(credential: Credential) {
   if (credential.credential_type === 'ssh_key') return Key
   if (credential.credential_type === 'mcp_oauth') return Plug
+  if (credential.credential_type === 'website_login') return Globe
   return KeyRound
 }
 /** Service, scope and the selected plugins it serves. */
@@ -413,7 +426,8 @@ function chooseFor(requirement: PluginCredentialRequirement, value: unknown): vo
         <div class="min-w-0">
           <h3 id="workspace-credentials-title" class="text-sm font-semibold">Credentials</h3>
           <p class="text-xs text-muted-foreground">
-            Available to agents as environment variables, files or SSH keys. One per service.
+            Available to agents as environment variables, files or SSH keys; website logins only
+            sign in in the workspace browser. One per service, except website logins.
           </p>
         </div>
         <Button

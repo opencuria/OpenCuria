@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencuria/client/failures'
 import {
   computed,
   inject,
@@ -60,7 +61,7 @@ function createSaveRunner(
         return true
       } catch (e: unknown) {
         if (isCurrent()) {
-          error.value = e instanceof Error ? e.message : options.errorMessage
+          error.value = errorMessage(e, options.errorMessage)
           notifications.error(options.errorMessage, error.value)
         }
         return false

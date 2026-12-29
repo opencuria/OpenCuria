@@ -170,7 +170,7 @@ async def test_patch_event_persists_full_diff_before_emitting_preview(
 
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     message = await sync_to_async(HarnessMessageRepository.create)(
         session_id=session.id, role="assistant"
@@ -243,7 +243,7 @@ def test_patch_updates_and_forks_rebuild_the_same_projection(
     for _ in range(2):
         session = HarnessSessionRepository.create(
             workspace_id=harness_workspace.id,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
         )
         messages.append(
             HarnessMessageRepository.create(session_id=session.id, role="assistant")
@@ -300,7 +300,7 @@ def test_published_app_projection_offers_the_install():
         input_data={"tool": APP_PUBLISH_TOOL, "arguments": {}},
         output=output,
     )
-    assert APP_PUBLISH_TOOL == "mcp_opencuria_mcp_app_publish"
+    assert APP_PUBLISH_TOOL == "mcp_apps_mcp_app_publish"
     assert display["app"] == {
         "app_id": "a" * 36,
         "version_id": "b" * 36,
@@ -314,3 +314,42 @@ def test_published_app_projection_offers_the_install():
         output="Error: No dist/metadata.json found.",
     )
     assert "app" not in failed
+
+
+@pytest.mark.parametrize("tool", ["preview_show", "mcp__opencuria__preview_show"])
+def test_preview_show_projection_names_the_element_to_point_at(tool):
+    from apps.harness.part_display import build_part_display
+
+    arguments = json.dumps(
+        {"process": "web", "selector": "#save", "note": "Here\nit is", "path": "/a"}
+    )
+    display = build_part_display(
+        part_type="tool", input_data={"tool": tool, "arguments": arguments}
+    )
+    assert display["preview_show"] == {
+        "process": "web",
+        "selector": "#save",
+        "text": "",
+        "note": "Here it is",
+        "path": "/a",
+    }
+    unnamed = build_part_display(
+        part_type="tool", input_data={"tool": tool, "arguments": {"text": "x"}}
+    )
+    assert "preview_show" not in unnamed
+
+
+def test_a_request_for_the_user_to_take_over_shows_its_reason():
+    from apps.harness.part_display import build_part_display
+
+    tool = "mcp_computer-use_cua_repl_desktop"
+    arguments = {"action": "request_user_control", "reason": "Solve\nthe captcha"}
+    display = build_part_display(
+        part_type="tool", input_data={"tool": tool, "arguments": arguments}
+    )
+    assert display["desktop_control"] == {"reason": "Solve the captcha"}
+    status = build_part_display(
+        part_type="tool",
+        input_data={"tool": tool, "arguments": json.dumps({"action": "status"})},
+    )
+    assert "desktop_control" not in status

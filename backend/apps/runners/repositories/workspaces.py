@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, NamedTuple
 
-from django.db import connection, transaction
-from django.db.models import F, OuterRef, QuerySet, Subquery, Value
+from django.db import transaction
+from django.db.models import F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -17,11 +17,12 @@ from apps.licensing.repositories import WindowsWorkspaceLicenseRepository
 from apps.runners.domain.desktop import DEFAULT_DESKTOP_HEIGHT, DEFAULT_DESKTOP_WIDTH
 from apps.runners.enums import RunnerStatus, TaskStatus, TaskType
 from apps.runners.models.images import ImageInstance
-from apps.runners.models.runners import Runner
+from apps.runners.models.runners import RUNNER_PRESENCE_FIELDS, Runner
 from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.repositories.disk_usage import WorkspaceDiskUsage
 from apps.runners.repositories.locking import lock_runner
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
+from common.workspace_sharing import WorkspaceSharing
 
 from .workspace_operations import WorkspaceOperationRepository
 
@@ -41,6 +42,7 @@ class NewWorkspace:
 
     workspace_id: uuid.UUID
     runner: Runner
+    organization_id: uuid.UUID
     name: str
     base_image_instance: ImageInstance
     qemu_vcpus: int
@@ -48,7 +50,6 @@ class NewWorkspace:
     qemu_disk_size_gb: int
     desktop_width: int = DEFAULT_DESKTOP_WIDTH
     desktop_height: int = DEFAULT_DESKTOP_HEIGHT
-    repos: list[str] = field(default_factory=list[str])
     created_by: User | None = None
 
 
@@ -60,7 +61,7 @@ class WorkspaceLaunchState(NamedTuple):
 
     status: str | None = None
     active_operation: str | None = None
-    runner_status: str | None = None
+    runner_available: bool = False
     owner_is_active: bool = False
     current_task_id: uuid.UUID | None = None
 
@@ -75,14 +76,11 @@ class WorkspaceRepository:
         if lock:
             # Keep the workspace row locked without locking nullable related
             # rows pulled in by select_related (e.g. created_by).
-            if connection.features.has_select_for_update_of:
-                queryset = queryset.select_for_update(of=("self",))
-            else:
-                queryset = queryset.select_for_update()
+            queryset = queryset.select_for_update(of=("self",))
         return (
             queryset.select_related(
                 "runner",
-                "runner__organization",
+                "organization",
                 "created_by",
                 "base_image_instance",
                 "base_image_instance__origin_definition",
@@ -107,36 +105,71 @@ class WorkspaceRepository:
     @staticmethod
     def get_launch_state(workspace_id: uuid.UUID) -> WorkspaceLaunchState:
         """Return the committed lifecycle facts in one lightweight read."""
-        row = (
-            Workspace.objects.filter(id=workspace_id)
-            .values_list(
+        workspace = (
+            Workspace.objects.select_related("runner", "created_by")
+            .only(
                 "status",
                 "active_operation",
-                "runner__status",
+                "current_task",
                 "created_by__is_active",
-                "current_task_id",
+                *RUNNER_PRESENCE_FIELDS,
             )
+            .filter(id=workspace_id)
             .first()
         )
-        return WorkspaceLaunchState(*row) if row else WorkspaceLaunchState()
+        if workspace is None:
+            return WorkspaceLaunchState()
+        return WorkspaceLaunchState(
+            status=workspace.status,
+            active_operation=workspace.active_operation,
+            runner_available=workspace.runner.takes_work(now=timezone.now()),
+            owner_is_active=workspace.created_by.is_active,
+            current_task_id=workspace.current_task_id,
+        )
 
     @staticmethod
-    def is_created_by(
-        workspace_id: uuid.UUID, *, user_id: int, organization_id: uuid.UUID
-    ) -> bool:
-        """Return whether *user_id* created the workspace in *organization_id*."""
-        return Workspace.objects.filter(
-            id=workspace_id,
-            runner__organization_id=organization_id,
-            created_by_id=user_id,
-        ).exists()
+    def sharing_facts(
+        workspace_id: uuid.UUID, *, organization_id: uuid.UUID, member_id: int
+    ) -> tuple[int, str] | None:
+        """Return the owner and sharing level of a workspace in the organization.
+
+        None also when *member_id* is no active member of the organization.
+        """
+        return (
+            Workspace.objects.filter(
+                id=workspace_id,
+                organization_id=organization_id,
+                organization__memberships__user_id=member_id,
+                organization__memberships__user__is_active=True,
+            )
+            .values_list("created_by_id", "sharing")
+            .first()
+        )
+
+    @staticmethod
+    def list_sharing_facts(
+        organization_id: uuid.UUID,
+    ) -> list[tuple[uuid.UUID, int | None, str]]:
+        """Return the id, owner and sharing level of the organization's workspaces."""
+        return list(
+            Workspace.objects.filter(organization_id=organization_id)
+            .order_by()
+            .values_list("id", "created_by_id", "sharing")
+        )
+
+    @staticmethod
+    def set_sharing(workspace: Workspace, sharing: str) -> Workspace:
+        """Store how far the owner shares the workspace."""
+        workspace.sharing = sharing
+        workspace.save(update_fields=["sharing", "updated_at"])
+        return workspace
 
     @staticmethod
     def list_all() -> QuerySet[Workspace]:
         """Return all workspaces."""
         return Workspace.objects.select_related(
             "runner",
-            "runner__organization",
+            "organization",
             "base_image_instance",
             "base_image_instance__origin_definition",
         ).prefetch_related("credentials__service")
@@ -148,7 +181,7 @@ class WorkspaceRepository:
             Workspace.objects.filter(runner_id=runner_id)
             .select_related(
                 "runner",
-                "runner__organization",
+                "organization",
                 "base_image_instance",
                 "base_image_instance__origin_definition",
             )
@@ -170,24 +203,28 @@ class WorkspaceRepository:
         *,
         runner_id: uuid.UUID | None = None,
         organization_id: uuid.UUID | None = None,
-        user: User | None = None,
+        visible_to: User | None = None,
         exclude_statuses: tuple[str, ...] = (),
     ) -> list[Workspace]:
-        """Read workspaces with optional owner/status filters, newest first.
+        """Read workspaces with optional viewer/status filters, newest first.
 
+        *visible_to* keeps the user's own workspaces and those shared with the
+        members of their organization (the caller checks the membership).
         Runner and organization scopes apply together. Materialize the
         complete query here so callers do not need queryset operations.
         """
         if runner_id:
             query = WorkspaceRepository.list_by_runner(runner_id)
             if organization_id:
-                query = query.filter(runner__organization_id=organization_id)
+                query = query.filter(organization_id=organization_id)
         elif organization_id:
             query = WorkspaceRepository.list_by_organization(organization_id)
         else:
             query = WorkspaceRepository.list_all()
-        if user is not None:
-            query = query.filter(created_by=user)
+        if visible_to is not None:
+            query = query.filter(
+                Q(created_by=visible_to) | ~Q(sharing=WorkspaceSharing.PRIVATE)
+            ).select_related("created_by")
         if exclude_statuses:
             query = query.exclude(status__in=exclude_statuses)
         return list(query)
@@ -198,6 +235,7 @@ class WorkspaceRepository:
         workspace = Workspace.objects.create(
             id=new.workspace_id,
             runner=new.runner,
+            organization_id=new.organization_id,
             name=new.name,
             qemu_vcpus=new.qemu_vcpus,
             qemu_memory_mb=new.qemu_memory_mb,
@@ -205,7 +243,6 @@ class WorkspaceRepository:
             desktop_width=new.desktop_width,
             desktop_height=new.desktop_height,
             base_image_instance=new.base_image_instance,
-            repos=list(new.repos),
             status=WorkspaceStatus.CREATING,
             active_operation=WorkspaceOperation.CREATING,
             created_by=new.created_by,
@@ -292,12 +329,12 @@ class WorkspaceRepository:
 
     @staticmethod
     def list_by_organization(organization_id: uuid.UUID) -> QuerySet[Workspace]:
-        """Return all workspaces for runners in a specific organization."""
+        """Return all workspaces of an organization, on whichever runner."""
         return (
-            Workspace.objects.filter(runner__organization_id=organization_id)
+            Workspace.objects.filter(organization_id=organization_id)
             .select_related(
                 "runner",
-                "runner__organization",
+                "organization",
                 "base_image_instance",
                 "base_image_instance__origin_definition",
             )
@@ -322,7 +359,7 @@ class WorkspaceRepository:
             Workspace.objects.filter(created_by_id=user_id)
             .select_related(
                 "runner",
-                "runner__organization",
+                "organization",
                 "base_image_instance",
                 "base_image_instance__origin_definition",
             )
@@ -449,7 +486,7 @@ class WorkspaceRepository:
             timeout = (
                 Workspace.objects.filter(id=workspace_id)
                 .values_list(
-                    "runner__organization__workspace_auto_stop_timeout_minutes",
+                    "organization__workspace_auto_stop_timeout_minutes",
                     flat=True,
                 )
                 .first()

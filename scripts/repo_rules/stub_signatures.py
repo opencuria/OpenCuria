@@ -229,7 +229,7 @@ def _class_problems(
     where: str, node: ast.ClassDef, library: object, options: TypedDicts
 ) -> Iterator[str]:
     if not inspect.isclass(library):
-        yield f"{where} is no class in the library"
+        yield f"{where} is not a class in the library"
         return
     for item in node.body:
         if not isinstance(item, _FUNCTIONS) or not _public(item.name):

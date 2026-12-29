@@ -12,6 +12,8 @@ from pathlib import Path
 import django_stubs_ext
 from corsheaders.defaults import default_headers
 
+from config.settings.email_setup import email_settings
+
 # Django classes the type checker treats as generic (ModelAdmin[Model], ...)
 # accept subscripts at runtime too.
 django_stubs_ext.monkeypatch()
@@ -19,14 +21,29 @@ django_stubs_ext.monkeypatch()
 # Build paths: BASE_DIR = backend/
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
-# install.sh tag of this deployment (compose.yml); new runners install the same.
-# Only authenticated admins see it. Empty for source checkouts.
-OPENCURIA_VERSION = os.getenv("OPENCURIA_VERSION", "").strip()
+# Version of the installed release (compose.release.yml); new runners install the
+# same. Installations from a source checkout have none: 0.0-local is never
+# compared, checked for updates or offered to a runner.
+OPENCURIA_VERSION = os.getenv("OPENCURIA_VERSION", "").strip() or "0.0-local"
+# Name of the installed release: unique per build, where a version may be built
+# twice. Execution workers tell each other apart by it.
+OPENCURIA_RELEASE = os.getenv("OPENCURIA_RELEASE", "").strip() or OPENCURIA_VERSION
+# Where the newest release is looked up; install.sh uses the same name for mirrors.
+OPENCURIA_RELEASE_POINTERS = (
+    os.getenv("OPENCURIA_RELEASE_POINTERS", "").strip().rstrip("/")
+    or "https://raw.githubusercontent.com/opencuria/OpenCuria/releases"
+)
+# How long a replaced execution worker lets its runs finish before it asks them
+# to continue in the new one.
+EXECUTION_HANDOVER_AFTER_SECONDS = float(
+    os.getenv("EXECUTION_HANDOVER_AFTER_SECONDS", "600")
+)
 
 # Each environment (development.py, production.py) defines what differs:
 # DEBUG, SECRET_KEY, CREDENTIAL_ENCRYPTION_KEY, MCP_OAUTH_* URLs,
-# PUSH_PROXY_URL, ALLOWED_HOSTS, DATABASES, STORAGES, SIO_CORS_ALLOWED_ORIGINS,
-# DESKTOP_COOKIE_SECURE and LOGGING. Settings modules never redefine a name.
+# PUSH_PROXY_URL, ALLOWED_HOSTS, PUBLIC_URL, CSRF_TRUSTED_ORIGINS, DATABASES,
+# STORAGES, SIO_CORS_ALLOWED_ORIGINS, DESKTOP_COOKIE_SECURE and LOGGING.
+# Settings modules never redefine a name.
 
 # Host names (or IP literals) of self-hosted model servers on private networks
 # that provider base URLs may use; every other provider host must be public.
@@ -35,6 +52,12 @@ PROVIDER_PRIVATE_HOSTS = [
     for host in os.getenv("PROVIDER_PRIVATE_HOSTS", "").split(",")
     if host.strip()
 ]
+
+# Web previews of workspace processes (README "Web previews"): a port range on
+# the host of PUBLIC_URL, or a domain whose subdomains are previews.
+# Neither turns previews off; apps.previews validates them on startup.
+PREVIEW_PORTS = os.getenv("PREVIEW_PORTS", "").strip()
+PREVIEW_DOMAIN = os.getenv("PREVIEW_DOMAIN", "").strip().lower().rstrip(".")
 
 # Voice input sends up to 8 MiB of compressed audio as base64 JSON. Keep the
 # request bounded while allowing ten-minute recordings and pointing manifests.
@@ -63,9 +86,13 @@ INSTALLED_APPS = [
     "apps.notifications",
     "apps.plugins",
     "apps.mcp_app",
+    "apps.oauth_server",
+    "apps.gateway",
     "apps.mobile_apps",
+    "apps.previews",
     "apps.workspace_files",
     "apps.licensing",
+    "apps.instance",
     # Composition root: process entry points (management commands) wiring the apps
     "config",
 ]
@@ -74,7 +101,6 @@ MIDDLEWARE = [
     # First, so every other middleware sees the plain body.
     "common.compression.JsonGzipMiddleware",
     "django.middleware.security.SecurityMiddleware",
-    "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -82,6 +108,10 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # Last: the only sync-only middleware decides where Django changes from async
+    # to sync. Every middleware above it runs in that one worker thread call; one
+    # below it would cost two thread switches per request.
+    "whitenoise.middleware.WhiteNoiseMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -105,6 +135,8 @@ TEMPLATES: list[dict[str, object]] = [
 # --- Auth ---
 
 AUTH_USER_MODEL = "accounts.User"
+# Signs in to Django's admin only; the API has AUTH_BACKEND_CLASS.
+AUTHENTICATION_BACKENDS = ["apps.accounts.admin_login.AdminLoginBackend"]
 
 # JWT settings (used by DjangoJWTBackend, ignored by KeycloakBackend)
 JWT_ACCESS_TOKEN_LIFETIME_MINUTES = int(
@@ -131,6 +163,22 @@ SSO_KEYCLOAK_CLIENT_SECRET = os.getenv("SSO_KEYCLOAK_CLIENT_SECRET", "").strip()
 SSO_KEYCLOAK_SCOPE = (
     os.getenv("SSO_KEYCLOAK_SCOPE", "").strip() or "openid email profile"
 )
+
+# Optional outgoing email over SMTP (email_setup.py, common/mail.py): password
+# reset and invitation mails. Without SMTP_HOST no email leaves the instance;
+# features then offer links to copy instead.
+_EMAIL = email_settings(os.environ)
+SMTP_HOST = _EMAIL.host
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_HOST = _EMAIL.host
+EMAIL_PORT = _EMAIL.port
+EMAIL_HOST_USER = _EMAIL.user
+EMAIL_HOST_PASSWORD = _EMAIL.password
+EMAIL_USE_TLS = _EMAIL.use_tls
+EMAIL_USE_SSL = _EMAIL.use_ssl
+EMAIL_TIMEOUT = 15
+DEFAULT_FROM_EMAIL = _EMAIL.sender
+SERVER_EMAIL = _EMAIL.sender
 
 AUTH_PASSWORD_VALIDATORS = [
     {
@@ -180,9 +228,21 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 # execution service) through Redis pub/sub; None keeps them in this process.
 SOCKETIO_REDIS_URL: str | None = REDIS_URL
 
+# Streams and requests wait this long for a runner whose connection ended before
+# they fail. Shorter than the runner's leases (420 s), which end after them.
+RUNNER_RECONNECT_GRACE_SECONDS = float(
+    os.getenv("RUNNER_RECONNECT_GRACE_SECONDS", "300")
+)
+
 # A chat's Computer Use REPL and desktop reservation close after this idle time.
 COMPUTER_USE_SESSION_IDLE_SECONDS = float(
     os.getenv("COMPUTER_USE_SESSION_IDLE_SECONDS", "900")
+)
+
+# A Claude run waits this long between turns for its background tasks (shells,
+# agents), which wake the agent when they end, before it stops them.
+CLAUDE_BACKGROUND_TASK_WAIT_SECONDS = float(
+    os.getenv("CLAUDE_BACKGROUND_TASK_WAIT_SECONDS", str(6 * 60 * 60))
 )
 
 

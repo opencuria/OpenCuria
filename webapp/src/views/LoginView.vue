@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -9,16 +9,32 @@ import { useAuthStore } from '@/stores/auth'
 import type { SsoProvider } from '@opencuria/client/types/account'
 import * as authApi from '@/services/auth.api'
 import { STORED, writeStored } from '@/lib/browserStorage'
+import { loginTarget } from '@/lib/loginTarget'
 import { connect as connectSocket } from '@/services/socket'
 import OpenCuriaLogo from '@/components/branding/OpenCuriaLogo.vue'
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
 
-const email = ref('')
+/** Where to go after the login: back to a preview or an app's consent page that asked, else home. */
+function afterLogin(): string {
+  return loginTarget(route.query['next'])
+}
+
+/** A text query parameter, else an empty string. */
+function queryText(name: string): string {
+  const value = route.query[name]
+  return typeof value === 'string' ? value : ''
+}
+
+// Invitations and password resets send people here with their address.
+const email = ref(queryText('email'))
 const password = ref('')
 const error = ref('')
 const ssoProvider = ref<SsoProvider | null>(null)
+const emailEnabled = ref(false)
+const passwordReset = queryText('reset') === '1'
 
 async function handleLogin() {
   error.value = ''
@@ -33,12 +49,15 @@ async function handleLogin() {
     return
   }
   connectSocket()
-  void router.push(authStore.hasOrganizations ? '/' : '/create-organization')
+  const target = afterLogin()
+  // Pages that need an organization send users without one to its setup.
+  void router.push(!authStore.hasOrganizations && target === '/' ? '/create-organization' : target)
 }
 
 async function loadProviders() {
   const providers = await authApi.getAuthProviders()
   ssoProvider.value = providers.sso.enabled ? providers.sso : null
+  emailEnabled.value = providers.email_enabled
 }
 
 function buildRandomState(length = 32): string {
@@ -60,6 +79,7 @@ function startSsoLogin() {
 
   const state = buildRandomState()
   writeStored(STORED.ssoState, state)
+  writeStored(STORED.ssoNext, afterLogin())
 
   const redirectUri = `${window.location.origin}/sso/callback`
   const query = new URLSearchParams({
@@ -93,6 +113,15 @@ onMounted(async () => {
           <CardTitle class="text-xl">Sign in</CardTitle>
         </CardHeader>
 
+        <p
+          v-if="passwordReset"
+          class="mb-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
+          role="status"
+          data-testid="login-password-reset"
+        >
+          Your password was changed. Sign in with the new one.
+        </p>
+
         <form class="space-y-4" @submit.prevent="handleLogin">
           <div class="space-y-2">
             <Label for="email">Email</Label>
@@ -107,7 +136,17 @@ onMounted(async () => {
           </div>
 
           <div class="space-y-2">
-            <Label for="password">Password</Label>
+            <div class="flex items-center justify-between gap-2">
+              <Label for="password">Password</Label>
+              <RouterLink
+                v-if="emailEnabled"
+                :to="{ path: '/forgot-password', query: email ? { email } : {} }"
+                class="text-xs text-muted-foreground hover:text-foreground"
+                data-testid="login-forgot-password"
+              >
+                Forgot password?
+              </RouterLink>
+            </div>
             <Input
               id="password"
               v-model="password"

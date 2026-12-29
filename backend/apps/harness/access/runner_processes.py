@@ -8,6 +8,7 @@ from typing import Any, Protocol
 
 from typing_extensions import override
 
+from apps.runners.domain.previews import preview_settings, preview_url
 from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.domains.process_manager import ProcessLaunch
@@ -116,6 +117,11 @@ def _serialize_process(process: object) -> dict[str, Any]:
         "exit_code": getattr(process, "exit_code", None),
         "run_count": int(run_count) if run_count is not None else None,
         "kind": str(getattr(process, "kind", "") or "persistent"),
+        "preview_url": preview_url(
+            preview_settings(),
+            getattr(process, "preview_key", None),
+            getattr(process, "preview_port", None),
+        ),
         "session_id": str(session_id) if session_id else None,
         "started_at": started_at.isoformat() if started_at else None,
         "ended_at": ended_at.isoformat() if ended_at else None,

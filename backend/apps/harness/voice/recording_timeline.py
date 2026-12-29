@@ -1,9 +1,9 @@
-"""Readable timeline of a pointing or app recording, the entry point for agents.
+"""Readable timeline of a pointing, app or preview recording, for agents.
 
-Every spoken phrase carries its interval; pointers, taps, screens, shown
-images and file lines, and app events follow in time order, each naming the
-frame, image or file it refers to. The JSON files next to it keep the
-complete data.
+Every spoken phrase carries its interval; pointers, taps and clicks, screens
+and pages, shown images and file lines, and app events follow in time order,
+each naming the frame, image, file or page it refers to. The JSON files next
+to it keep the complete data.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from .schemas import (
     VoiceElement,
     VoiceFrame,
     VoicePointer,
+    VoicePreviewContext,
     VoiceRecordingIn,
     VoiceTarget,
     VoiceView,
@@ -69,7 +70,7 @@ def _point(x: float | None, y: float | None) -> str:
     return f"{round(x or 0)},{round(y or 0)}"
 
 
-def _describe_element(element: VoiceElement | None) -> str:
+def _describe_element(element: VoiceElement | None, *, web: bool = False) -> str:
     """E.g. ``button "Add" (testID add-button)``; empty without details."""
     if element is None:
         return ""
@@ -83,8 +84,10 @@ def _describe_element(element: VoiceElement | None) -> str:
         details.append(f"label {_quoted(element.label)}")
     if element.test_id:
         details.append(f"testID {element.test_id}")
+    if element.selector:
+        details.append(f"selector {element.selector}")
     if element.interactive is False:
-        details.append("not tappable")
+        details.append("not clickable" if web else "not tappable")
     if details:
         parts.append(f"({', '.join(details)})")
     return " ".join(parts)
@@ -120,7 +123,9 @@ def _moved(start: VoicePointer, end: VoicePointer) -> bool:
 
 
 def _press_verb(start: VoicePointer, end: VoicePointer, *, moved: bool) -> str:
-    """Name a finger gesture from its start, end and whether it moved."""
+    """Name a finger gesture (or a click on a page) from its start and end."""
+    if start.target is not None and start.target.kind == "page":
+        return "drag" if moved else "click"
     pointing = start.mode == "point"
     if moved:
         return "point and drag" if pointing else "swipe"
@@ -142,7 +147,8 @@ def _press_line(start: VoicePointer, end: VoicePointer, root: str) -> _Line:
         if quoted:
             text += f"  {_quoted(quoted)}"
     else:
-        what = _describe_element(start.element)
+        web = target is not None and target.kind == "page"
+        what = _describe_element(start.element, web=web)
         text = (f"{verb}  {what + '  ' if what else ''}{_where(start, root)}").rstrip()
         if moved:
             text += f" to {_point(end.x, end.y)}"
@@ -173,27 +179,32 @@ def _press_lines(pointers: list[VoicePointer], root: str) -> list[_Line]:
 
 
 def _hover_lines(pointers: list[VoicePointer], root: str) -> list[_Line]:
-    """Mouse positions on images and the desktop (webapp), thinned out."""
+    """Mouse positions on images, the desktop and pages (webapp), thinned out."""
     lines: list[_Line] = []
-    previous_surface: str | None = None
+    previous: VoiceTarget | None = None
     previous_t = -_HOVER_INTERVAL_MS
     for pointer in pointers:
         if pointer.event == "leave" or pointer.target is None:
-            if previous_surface is not None:
-                lines.append(_Line(pointer.t_ms, 2, "pointer left the image/desktop"))
-            previous_surface = None
+            if previous is not None:
+                left = "page" if previous.kind == "page" else "image/desktop"
+                lines.append(_Line(pointer.t_ms, 2, f"pointer left the {left}"))
+            previous = None
             continue
         surface = pointer.target.path
+        web = pointer.target.kind == "page"
+        what = _describe_element(pointer.element, web=web)
+        where = f"{what + '  ' if what else ''}{_where(pointer, root)}"
         if pointer.event in {"down", "up"}:
             verb = "click" if pointer.event == "down" else "release"
-            lines.append(_Line(pointer.t_ms, 2, f"{verb}  {_where(pointer, root)}"))
+            lines.append(_Line(pointer.t_ms, 2, f"{verb}  {where}"))
         elif (
-            surface != previous_surface
+            previous is None
+            or surface != previous.path
             or pointer.t_ms - previous_t >= _HOVER_INTERVAL_MS
         ):
-            lines.append(_Line(pointer.t_ms, 2, f"pointer  {_where(pointer, root)}"))
+            lines.append(_Line(pointer.t_ms, 2, f"pointer  {where}"))
             previous_t = pointer.t_ms
-        previous_surface = surface
+        previous = pointer.target
     return lines
 
 
@@ -241,6 +252,12 @@ def _frame_line(frame: VoiceFrame, root: str, *, app: bool) -> _Line:
 
 
 def _event_line(event: VoiceAppEvent) -> _Line:
+    if event.kind == "page":
+        title = f"  {_quoted(event.message)}" if event.message.strip() else ""
+        shown = " · ".join(event.texts[:_SCREEN_TEXTS])
+        more = " …" if len(event.texts) > _SCREEN_TEXTS else ""
+        texts = f"  shows: {shown}{more}" if shown else ""
+        return _Line(event.t_ms, 0, f"page  {event.url}{title}{texts}")
     if event.kind == "network":
         method = event.method or "GET"
         if event.status:
@@ -257,6 +274,10 @@ def _event_line(event: VoiceAppEvent) -> _Line:
     return _Line(event.t_ms, 3, f"app log ({event.level or 'info'})  {message}")
 
 
+def _preview_title(preview: VoicePreviewContext) -> str:
+    return f"# Web preview recording: {preview.name} ({preview.url})"
+
+
 def render_recording_timeline(
     payload: VoiceRecordingIn, root: str, saved_at: datetime
 ) -> str:
@@ -270,6 +291,8 @@ def render_recording_timeline(
         version = f" {app.version}" if app.version else ""
         platform = "iOS" if app.platform == "ios" else "Android"
         title = f"# App recording: {app.name}{version} ({platform})"
+    elif payload.preview is not None:
+        title = _preview_title(payload.preview)
     else:
         title = "# App recording" if is_app else "# Pointing recording"
     timing = (
@@ -286,6 +309,11 @@ def render_recording_timeline(
     surfaces += (
         " Image coordinates are pixels of the original image; file lines count from 1."
     )
+    if payload.preview is not None and not payload.frames:
+        surfaces = (
+            "Page coordinates are CSS pixels of the page's visible area; "
+            "preview_show takes the selectors and texts of its elements."
+        )
     lines: list[_Line] = [
         _Line(
             segment.start_ms,
@@ -311,8 +339,13 @@ def render_recording_timeline(
     )
     lines.extend(_event_line(event) for event in payload.events)
     lines.sort(key=lambda line: (line.t_ms, line.order))
+    frames = (
+        " Frames are in `{root}/frames/`. ".replace("{root}", root)
+        if payload.frames or payload.preview is None
+        else " "
+    )
     files = ["transcript.json", "pointer.json"]
-    if payload.events or app is not None:
+    if payload.events or app is not None or payload.preview is not None:
         files.append("events.json")
     files.append("metadata.json")
     body = [
@@ -324,7 +357,7 @@ def render_recording_timeline(
         ),
         (
             "Times are minutes:seconds from the start of the recording. "
-            f"{surfaces} Frames are in `{root}/frames/`; complete data in "
+            f"{surfaces}{frames}Complete data in "
             f"{', '.join(f'`{name}`' for name in files)} next to this file."
         ),
         "",

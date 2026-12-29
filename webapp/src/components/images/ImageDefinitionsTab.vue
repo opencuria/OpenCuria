@@ -4,6 +4,7 @@
  * lists the runners with the next step for each build. Polls every 3s while
  * something builds or is removed, otherwise every 15s.
  */
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ChevronRight, Layers, Plus } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
@@ -25,6 +26,7 @@ import { usePolling } from '@/composables/usePolling'
 import { listRunners } from '@/services/runners.api'
 import * as workspacesApi from '@/services/workspaces.api'
 import { useAuthStore } from '@/stores/auth'
+import { canManageImageBuild } from '@opencuria/chat-core/runnerAccess'
 import type {
   ImageInstance,
   ImageDefinition,
@@ -89,10 +91,6 @@ watch(log, async (value) => {
   const output = logOutput.value
   if (output) output.scrollTop = output.scrollHeight
 })
-
-function errorMessage(e: unknown, fallback: string): string {
-  return e instanceof Error && e.message ? e.message : fallback
-}
 
 function runnerName(runner: Runner): string {
   return runner.name || runner.id.slice(0, 8)
@@ -396,7 +394,7 @@ async function onDeletionRequested(): Promise<void> {
                   :key="runner.id"
                   :runner="runner"
                   :build="buildFor(definition.id, runner.id)"
-                  :can-manage="isAdmin"
+                  :can-manage="canManageImageBuild(definition, runner, auth)"
                   :locked="isDefinitionLocked(definition.status)"
                   :busy="busyKey === `${definition.id}:${runner.id}`"
                   @action="(action) => onRunnerAction(definition, runner, action)"

@@ -17,6 +17,28 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** Send a message, which unlike a read goes out once unless it asks for more. */
+function send(
+  api: ReturnType<typeof apiSession>["api"],
+  repeat = false,
+): Promise<unknown> {
+  return api.post("/harness/sessions/{session_id}/message", {
+    path: { session_id: "s-1" },
+    body: {
+      prompt: "Go",
+      client_message_id: "11111111-1111-4111-8111-111111111111",
+    },
+    repeat,
+  });
+}
+
+/** What a request ends with once its repeats, on fake timers, are over. */
+async function outcomeOf(request: Promise<unknown>): Promise<unknown> {
+  const settled = request.catch((error: unknown) => error);
+  await vi.runAllTimersAsync();
+  return settled;
+}
+
 /** A server whose refresh endpoint gives `refresh()`, its resources protectedAnswer. */
 function server(refresh: () => Response | Promise<Response> = tokenAnswer) {
   return fetchStub((input, init) =>
@@ -26,6 +48,7 @@ function server(refresh: () => Response | Promise<Response> = tokenAnswer) {
 
 describe("token refresh", () => {
   it.each([
+    null,
     {},
     { refresh_token: "new-refresh" },
     { access_token: "", refresh_token: "new-refresh" },
@@ -33,12 +56,32 @@ describe("token refresh", () => {
     { access_token: 7, refresh_token: "new-refresh" },
     { access_token: "new-access", refresh_token: 7 },
   ])("adopts no token pair from the refresh answer %j", async (answer) => {
+    vi.useFakeTimers();
     const { api, setTokens, onAuthenticationExpired } = apiSession(
       server(() => jsonResponse(answer)),
     );
-    await expect(api.get("/skills/")).rejects.toMatchObject({ status: 401 });
+    expect(await outcomeOf(api.get("/skills/"))).toMatchObject({ status: 503 });
     await expect(api.refreshAccessToken()).resolves.toBe(false);
     expect(setTokens).not.toHaveBeenCalled();
+    expect(onAuthenticationExpired).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "/auth/login/",
+    "/auth/login/?lang=en",
+    "/auth/refresh/",
+    "/auth/sso/callback/",
+  ])("takes a 401 from %s for wrong credentials", async (path) => {
+    const fetch = fetchStub(() =>
+      Promise.resolve(jsonResponse({ detail: "wrong" }, 401)),
+    );
+    const { api, onAuthenticationExpired } = apiSession(fetch);
+    await expect(
+      api.post(path as "/auth/login/", {
+        body: { email: "ada@example.test", password: "wrong" },
+      }),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(fetch).toHaveBeenCalledOnce();
     expect(onAuthenticationExpired).not.toHaveBeenCalled();
   });
 
@@ -87,28 +130,63 @@ describe("token refresh", () => {
     const { api, session, onAuthenticationExpired } = apiSession(fetch);
     session.refresh = null;
     await expect(api.get("/skills/")).rejects.toMatchObject({ status: 401 });
+    await expect(api.refreshAccessToken()).resolves.toBe(false);
     expect(refreshCount(fetch)).toBe(0);
     expect(onAuthenticationExpired).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["an unreachable server", () => Promise.reject(new TypeError("offline"))],
-    ["a server error", () => Promise.resolve(tokenAnswer())],
-  ])("keeps the session on %s", async (_name, refresh) => {
-    const fetch = fetchStub((input, init) => {
-      if (!isRefresh(input)) return Promise.resolve(protectedAnswer(init));
-      return refresh().then(
-        // A 5xx answer never rotates tokens, even with a token pair.
-        (response) => new Response(response.body, { status: 503 }),
-      );
-    });
-    const { api, setTokens, onAuthenticationExpired } = apiSession(fetch);
-    await expect(api.get("/skills/")).rejects.toMatchObject({
-      name: "ApiRequestError",
-      status: 401,
-    });
-    expect(setTokens).not.toHaveBeenCalled();
+  it("repeats a request also when the renewed access token is the old one", async () => {
+    // Two tokens that are signed within one second are the same.
+    const fetch = fetchStub((input) =>
+      Promise.resolve(
+        isRefresh(input)
+          ? jsonResponse({ access_token: "old-access", refresh_token: "new" })
+          : fetch.mock.calls.length === 1
+            ? jsonResponse({ detail: "expired" }, 401)
+            : jsonResponse({ ok: true }),
+      ),
+    );
+    const { api, onAuthenticationExpired } = apiSession(fetch);
+    await expect(send(api)).resolves.toEqual({ ok: true });
+    expect(refreshCount(fetch)).toBe(1);
     expect(onAuthenticationExpired).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 429, 500, 502])(
+    "neither ends the session nor calls it over on the refresh answer %s",
+    async (status) => {
+      vi.useFakeTimers();
+      const { api, setTokens, onAuthenticationExpired } = apiSession(
+        server(() => {
+          if (!status) throw new TypeError("offline");
+          // Such an answer never rotates tokens, even with a token pair.
+          return new Response(tokenAnswer().body, { status });
+        }),
+      );
+      expect(await outcomeOf(api.get("/skills/"))).toMatchObject(
+        status
+          ? {
+              status: 503,
+              message: "The server could not confirm your sign-in. Try again.",
+            }
+          : { name: "ConnectionError" },
+      );
+      expect(setTokens).not.toHaveBeenCalled();
+      expect(onAuthenticationExpired).not.toHaveBeenCalled();
+    },
+  );
+
+  it("delivers a message whose token expired while the server restarts", async () => {
+    vi.useFakeTimers();
+    let away = true;
+    const fetch = server(() =>
+      away ? new Response("Bad gateway", { status: 502 }) : tokenAnswer(),
+    );
+    setTimeout(() => {
+      away = false;
+    }, 20_000);
+    const { api } = apiSession(fetch);
+    expect(await outcomeOf(send(api, true))).toEqual({ ok: true });
   });
 
   it("refreshes a token pair that another tab stored after the old one was rejected", async () => {
@@ -135,6 +213,16 @@ describe("token refresh", () => {
     });
     expect(onAuthenticationExpired).not.toHaveBeenCalled();
     await expect(api.get("/skills/")).rejects.toMatchObject({ status: 401 });
+    expect(onAuthenticationExpired).toHaveBeenCalledOnce();
+    expect(refreshCount(fetch)).toBe(1);
+  });
+
+  it("ends the session of a rejected refresh that is asked for again", async () => {
+    const fetch = server(() => jsonResponse({ detail: "revoked" }, 401));
+    const { api, onAuthenticationExpired } = apiSession(fetch);
+    await api.getWithStatus("/skills/");
+    expect(onAuthenticationExpired).not.toHaveBeenCalled();
+    await expect(api.refreshAccessToken()).resolves.toBe(false);
     expect(onAuthenticationExpired).toHaveBeenCalledOnce();
     expect(refreshCount(fetch)).toBe(1);
   });
@@ -169,13 +257,43 @@ describe("token refresh and a changing session", () => {
       isRefresh(input) ? Promise.resolve(tokenAnswer()) : answer.promise,
     );
     const { api, session, onAuthenticationExpired } = apiSession(fetch);
-    const pending = api.get("/skills/");
+    const pending = send(api);
     session.refresh = "replaced-refresh";
     answer.resolve(jsonResponse({ detail: "expired" }, 401));
-    await expect(pending).rejects.toMatchObject({ status: 401 });
+    await expect(pending).rejects.toMatchObject({ status: 503 });
     expect(refreshCount(fetch)).toBe(0);
     expect(onAuthenticationExpired).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["while it was under way", 0],
+    ["while this one renewed the token as well", 1],
+  ])(
+    "uses the token that another tab stored for a request, %s",
+    async (_name, refreshes) => {
+      const answer = deferred<Response>();
+      const fetch = fetchStub((input, init) => {
+        const isFirst = fetch.mock.calls.length === 1;
+        return isRefresh(input) || (isFirst && !refreshes)
+          ? answer.promise
+          : Promise.resolve(protectedAnswer(init));
+      });
+      const { api, session, setTokens } = apiSession(fetch);
+      const pending = send(api);
+      await vi.waitFor(() => {
+        expect(fetch).toHaveBeenCalledTimes(1 + refreshes);
+      });
+      session.access = "new-access";
+      session.refresh = "tab-refresh";
+      answer.resolve(
+        refreshes ? tokenAnswer() : jsonResponse({ detail: "expired" }, 401),
+      );
+      await expect(pending).resolves.toEqual({ ok: true });
+      expect(refreshCount(fetch)).toBe(refreshes);
+      // The pair of the other tab stays: it belongs to the same session.
+      expect(setTokens).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["the access token", { access: "tab-access" }],
@@ -227,7 +345,7 @@ describe("token refresh and a changing session", () => {
     session.refresh = "signed-in-refresh";
     api.notifyTokensChanged();
     answer.resolve(jsonResponse({ detail: "expired" }, 401));
-    await expect(pending).rejects.toMatchObject({ status: 401 });
+    await expect(pending).rejects.toMatchObject({ status: 503 });
     expect(fetch).toHaveBeenCalledOnce();
     expect(onAuthenticationExpired).not.toHaveBeenCalled();
   });
@@ -241,7 +359,7 @@ describe("token refresh and a changing session", () => {
       api.notifyTokensChanged();
       await Promise.resolve();
     });
-    await expect(api.get("/skills/")).rejects.toMatchObject({ status: 401 });
+    await expect(api.get("/skills/")).rejects.toMatchObject({ status: 503 });
     expect(refreshCount(fetch)).toBe(1);
     expect(fetch).toHaveBeenCalledTimes(2);
   });

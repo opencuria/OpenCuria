@@ -1,15 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import type { Organization } from "@opencuria/client/types/account";
+import type {
+  Organization,
+  PasswordChangeInput,
+  ProfileUpdateInput,
+} from "@opencuria/client/types/account";
 import { isUnreachable } from "../../offline/connectivity";
+import { readWhenUnlocked } from "../../platform/keychainLock";
 import type { NativeAuthSession } from "../../platform/storage";
-import { errorMessage } from "../errors";
+import { errorMessage } from "@opencuria/client/failures";
 import { describeServerUrl, normalizeServerUrl } from "./serverConfig";
+import { serverVersion, versionProblem } from "./serverVersion";
 import { isUnauthorized, type SessionAuth } from "./sessionAuth";
 import { savedSession, type SessionHandles } from "./sessionState";
 
 /** A slow server does not keep saved chats away for longer than this. */
 const OFFLINE_AFTER_MS = 5_000;
+/** Signing out waits this long at most for the server to end the session. */
+const LOGOUT_TIMEOUT_MS = 3_000;
 const UNREACHABLE = "Could not reach this OpenCuria server.";
 
 /** What the session actions work with; every part is stable. */
@@ -17,11 +25,24 @@ export interface SessionActionParts {
   handles: SessionHandles;
   disposeScope: (updateClientState?: boolean) => void;
   revokeDevices: () => Promise<boolean>;
+  restoreDevices: () => void;
   auth: SessionAuth;
 }
 
 /** The message for a failed sign-in. */
-function loginFailure(cause: unknown, serverUrl: string): string {
+async function loginFailure(
+  cause: unknown,
+  serverUrl: string,
+  instance: OpenCuriaClient,
+): Promise<string> {
+  if (!isUnreachable(cause)) {
+    // The two not working together explains more than the refusal.
+    const problem = await serverVersion(instance.instance).then(
+      versionProblem,
+      () => null,
+    );
+    if (problem) return `${problem.title}. ${problem.message}`;
+  }
   // Without an answer the transport's message (a Java or URL exception)
   // means nothing to the person signing in.
   return isUnreachable(cause)
@@ -140,10 +161,12 @@ class SessionActions {
    */
   readonly restore = (): (() => void) => {
     let alive = true;
+    const stop = new AbortController();
     const generation = ++this.handles.generationRef.current;
     const live = () => alive && this.isCurrent(generation);
-    void savedSession
-      .load()
+    // Started in the background on a locked phone, the app waits for the
+    // keychain instead of showing the sign-in as if there were none.
+    void readWhenUnlocked(() => savedSession.load(), stop.signal)
       .then(async (saved) => {
         if (!live()) return;
         const session = saved && this.withNormalizedServer(saved, live);
@@ -159,6 +182,7 @@ class SessionActions {
       });
     return () => {
       alive = false;
+      stop.abort();
     };
   };
 
@@ -208,8 +232,9 @@ class SessionActions {
       await instance.auth.login(email.trim(), password);
       if (this.isCurrent(generation)) await this.goLive(instance, generation);
     } catch (cause) {
+      const failure = await loginFailure(cause, config.serverUrl, instance);
       if (this.isCurrent(generation)) {
-        this.handles.setError(loginFailure(cause, config.serverUrl));
+        this.handles.setError(failure);
         // Credentials are cleared only if login itself did not establish a token.
         if (!this.handles.sessionRef.current?.accessToken) {
           this.parts.disposeScope();
@@ -274,8 +299,50 @@ class SessionActions {
     }
   }
 
+  /**
+   * Revoke this device's notifications (that needs its session), end the
+   * session on the server if it answers soon, then forget it here.
+   */
   readonly signOut = async (): Promise<void> => {
     if (!(await this.parts.revokeDevices())) return;
+    await this.endServerSession();
+    await this.forgetSession();
+  };
+
+  /**
+   * Sign out every device, this one included. When the server cannot end
+   * the sessions, the error is thrown and this device stays signed in.
+   */
+  readonly signOutEverywhere = async (): Promise<void> => {
+    const { instance } = this.live("Sign in to sign out everywhere.");
+    if (!(await this.parts.revokeDevices())) return;
+    try {
+      await instance.account.endAllSessions();
+    } catch (cause) {
+      this.parts.restoreDevices();
+      throw cause;
+    }
+    await this.forgetSession();
+  };
+
+  /** Best effort: offline or refused, the tokens leave this device anyway. */
+  private async endServerSession(): Promise<void> {
+    const instance = this.handles.clientRef.current;
+    if (!instance) return;
+    const deadline = new AbortController();
+    const timer = setTimeout(() => {
+      deadline.abort();
+    }, LOGOUT_TIMEOUT_MS);
+    try {
+      await instance.account.logout(deadline.signal);
+    } catch {
+      /* The session ends on the server when its tokens expire. */
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async forgetSession(): Promise<void> {
     this.parts.auth.resetSignedOut(null, false);
     try {
       await savedSession.clear();
@@ -284,6 +351,37 @@ class SessionActions {
         errorMessage(cause, "Could not clear the saved session."),
       );
     }
+  }
+
+  /** The live client and its sign-in; signed out, `message` is thrown. */
+  private live(message: string): {
+    instance: OpenCuriaClient;
+    generation: number;
+  } {
+    const instance = this.handles.clientRef.current;
+    if (!instance) throw new Error(message);
+    return { instance, generation: this.handles.generationRef.current };
+  }
+
+  /** Renames the signed-in user; the session shows the saved name at once. */
+  readonly updateProfile = async (input: ProfileUpdateInput): Promise<void> => {
+    const { instance, generation } = this.live("Sign in to change your name.");
+    const profile = await instance.account.updateProfile(input);
+    await this.parts.auth.applyProfile(profile, generation);
+  };
+
+  /**
+   * Changes the password. The server ends every session, this device's
+   * too, and answers with the tokens of a new one for this device.
+   */
+  readonly changePassword = async (
+    input: PasswordChangeInput,
+  ): Promise<void> => {
+    const { instance, generation } = this.live(
+      "Sign in to change your password.",
+    );
+    const tokens = await instance.account.changePassword(input);
+    await this.parts.auth.replaceTokens(instance, tokens, generation);
   };
 
   /** Switches the session to `id`; the fresh profile must list it. */
@@ -317,9 +415,8 @@ class SessionActions {
   };
 
   readonly createOrganization = async (name: string): Promise<void> => {
-    const active = this.handles.clientRef.current;
-    if (!active) throw new Error("Sign in to create an organization.");
-    const created = await active.organizations.create(name);
+    const { instance } = this.live("Sign in to create an organization.");
+    const created = await instance.organizations.create(name);
     await this.switchOrganization(created.id);
   };
 }

@@ -13,6 +13,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from apps.harness.computer_use.desktop import AgentDesktop
 from apps.harness.mcp_client.discovery import DiscoveredMcpTool, McpTool
 from apps.harness.mcp_client.results import normalize_call_result
+from apps.harness.permissions.approvals import Approval
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tools.base import ToolError, ToolResult
 from apps.plugins.bundled.computer_use import TOOL_POLICY
@@ -33,7 +34,7 @@ class _Connection:
     def __init__(self, result: ToolResult) -> None:
         self.calls = AsyncMock(return_value=result)
 
-    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
+    async def approval(self, tool: str, arguments: dict[str, Any]) -> Approval | None:
         return None
 
     async def call_tool(self, original_name: str, args: dict[str, Any]) -> ToolResult:
@@ -179,7 +180,6 @@ async def test_native_mcp_child_identity_and_replay_are_fenced(monkeypatch):
     engine.model = "chatgpt/gpt-6.1-sol"
     engine.allowed = {tool.name}
     engine.native_managed_tools = {f"mcp__{tool.native_mcp_server}__desktop"}
-    engine.turn_ready.set()
     engine.projector.children["child-thread"] = {
         "finished": False,
         "turn_id": "child-turn",
@@ -248,7 +248,7 @@ async def test_native_mcp_child_identity_and_replay_are_fenced(monkeypatch):
     assert seen == ["codex:child-thread:child-turn", ""]
     ended = AsyncMock()
     monkeypatch.setattr(
-        "apps.harness.engines.codex.engine.close_desktop_agent_scope", ended
+        "apps.harness.engines.codex.engine_base.close_desktop_agent_scope", ended
     )
     await engine._notification(
         {

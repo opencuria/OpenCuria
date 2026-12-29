@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { Plugin } from '@opencuria/chat-core/plugins'
-import { buildPluginMcpServer } from '@opencuria/chat-core/plugins.fixtures'
+import { buildPluginMcpServer, buildPluginSkill } from '@opencuria/chat-core/plugins.fixtures'
 
 import { makePlugin, secretRequirement } from './PluginEditorDialog.fixtures'
 import PluginContentsDetail from './PluginContentsDetail.vue'
@@ -17,14 +17,15 @@ function mountDetail(overrides: Partial<Plugin> = {}) {
 
 describe('PluginContentsDetail', () => {
   it('lists skills by position and shows their instructions on demand', async () => {
-    const skill = (id: string, name: string, position: number) => ({
-      id,
-      name,
-      slug: id,
-      description: `${name} help`,
-      body: `${name} body`,
-      position,
-    })
+    const skill = (id: string, name: string, position: number) =>
+      buildPluginSkill({
+        id,
+        name,
+        slug: id,
+        description: `${name} help`,
+        body: `${name} body`,
+        position,
+      })
     const wrapper = mountDetail({ skills: [skill('b', 'Second', 1), skill('a', 'First', 0)] })
     const triggers = wrapper.findAll('[data-slot="collapsible-trigger"]')
     expect(triggers.map((trigger) => trigger.text())).toEqual([
@@ -90,5 +91,49 @@ describe('PluginContentsDetail', () => {
       editable: false,
     })
     expect(readOnly.text()).toBe('This plugin is empty.')
+  })
+
+  it('shows skill files, licenses, settings and the setup', async () => {
+    const wrapper = mountDetail({
+      skills: [
+        buildPluginSkill({
+          slug: 'pdf',
+          name: 'pdf',
+          license: 'Apache-2.0',
+          compatibility: 'Python 3.11',
+          source_url: 'https://github.com/a/b/tree/c/pdf',
+          files: [{ path: 'scripts/run.py', sha256: 'a'.repeat(64), size: 2048, executable: true }],
+        }),
+      ],
+      settings: [
+        {
+          key: 'region',
+          label: 'Region',
+          description: '',
+          type: 'select',
+          required: false,
+          default: 'eu',
+          options: ['eu'],
+        },
+      ],
+      has_setup: true,
+      setup_script_linux: 'echo ready',
+      setup_script_windows: '',
+    })
+
+    expect(wrapper.get('[data-testid="plugin-skill-meta-pdf"]').text()).toBe(
+      '1 file · 2.0 KB · License: Apache-2.0',
+    )
+    await wrapper.get('[data-slot="collapsible-trigger"]').trigger('click')
+    expect(wrapper.text()).toContain('scripts/run.py')
+    expect(wrapper.get('a[href="https://github.com/a/b/tree/c/pdf"]').text()).toBe('Source')
+    expect(wrapper.get('[data-testid="plugin-setting-region"]').text()).toContain(
+      'Region · optional',
+    )
+    expect(wrapper.get('[data-testid="plugin-setting-region"]').text()).toContain('Default: eu')
+    const setup = wrapper.get('[data-testid="plugin-setup-detail"]')
+    expect(setup.text()).toContain('Linux')
+    expect(setup.text()).toContain('echo ready')
+    expect(setup.text()).not.toContain('Windows')
   })
 })

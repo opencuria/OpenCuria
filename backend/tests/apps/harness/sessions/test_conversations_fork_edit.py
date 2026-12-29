@@ -14,6 +14,7 @@ import pytest
 from asgiref.sync import sync_to_async
 
 from apps.harness.contracts.runs import EditOptions, StartRunOptions
+from apps.harness.models.sessions import HarnessMessage
 from apps.harness.permissions.models import PermissionRequest
 from apps.harness.permissions.repositories import PermissionRequestRepository
 from apps.harness.providers.base import (
@@ -28,6 +29,8 @@ from apps.harness.services import HarnessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.todos.models import Todo
 from apps.harness.todos.repositories import TodoRepository
+from apps.plugins.models import PluginSkill
+from tests.apps.harness.engines.claude.service_fixtures import personal_skill
 from tests.apps.harness.support.fakes import FakeProvider, text_step
 from tests.apps.harness.support.helpers import (
     acreate_session,
@@ -67,7 +70,7 @@ async def test_fork_copies_parts_and_clears_child_session_id(
     """Forked messages carry parts, but subtask child links are cleared."""
     service, _, _ = make_service()
     session = await acreate_session(harness_workspace, title="svc")
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     await service.start_run(
         session,
         "first",
@@ -102,7 +105,7 @@ async def test_fork_title_increment_and_fresh_usage(harness_workspace) -> None:
     """Fork titles increment; cost/tokens start fresh."""
     service, _, _ = make_service()
     session = await acreate_session(harness_workspace, title="svc")
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     await service.start_run(
         session,
         "first",
@@ -132,7 +135,7 @@ async def test_fork_title_increment_and_fresh_usage(harness_workspace) -> None:
 async def test_fork_does_not_copy_todos_and_gates(harness_workspace) -> None:
     """Todos and session gates are scoped per session; forks start empty."""
     session = await acreate_session(harness_workspace, title="svc")
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     await sync_to_async(Todo.objects.create)(
         session=session, content="ship it", status="pending", order=0
     )
@@ -176,7 +179,7 @@ async def test_fork_drops_compaction_tail_start_id_outside_prefix(
     """``tail_start_id`` outside the copied prefix is dropped, not dangling."""
     service, _, _ = make_service()
     session = await acreate_session(harness_workspace, title="svc")
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     await service.start_run(
         session,
         "first",
@@ -218,7 +221,7 @@ async def test_edit_truncates_suffix_and_reruns(harness_workspace) -> None:
     """Editing the first prompt drops later turns and starts a new run."""
     service, _, _ = make_service()
     session = await acreate_session(harness_workspace, title="svc")
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     await _run_two_turns(service, session, org_id, harness_workspace.id)
 
     stored = HarnessMessageRepository.list_for_session(session.id)
@@ -301,7 +304,7 @@ async def test_edit_rejects_suffix_permission_and_question(harness_workspace) ->
     """Pending gates in the dropped suffix end up rejected."""
     service, _, _ = make_service()
     session = await acreate_session(harness_workspace, title="svc")
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     await _run_two_turns(service, session, org_id, harness_workspace.id)
 
     stored = HarnessMessageRepository.list_for_session(session.id)
@@ -394,7 +397,7 @@ async def test_edit_aborts_and_deletes_suffix_child_session(
     """Subagent children referenced by the suffix are aborted, no orphans."""
     service, _, _ = make_service()
     session = await acreate_session(harness_workspace, title="svc")
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     await service.start_run(
         session,
         "first",
@@ -445,7 +448,7 @@ async def test_edit_keeps_prefix_child_session(harness_workspace) -> None:
     """Children referenced only before the edit target survive the edit."""
     service, _, _ = make_service()
     session = await acreate_session(harness_workspace, title="svc")
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     await _run_two_turns(service, session, org_id, harness_workspace.id)
     stored = HarnessMessageRepository.list_for_session(session.id)
     first_assistant = next(m for m in stored if m.role == "assistant")
@@ -483,7 +486,7 @@ async def test_edit_restores_original_title(harness_workspace) -> None:
     """The rerun must not regenerate the title of an existing session."""
     service, _, _ = make_service()
     session = await acreate_session(harness_workspace, title="svc")
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     await service.start_run(
         session,
         "first",
@@ -516,7 +519,7 @@ async def test_edit_empty_overrides_are_noop(harness_workspace) -> None:
     """Empty mode/model/effort strings leave the session config untouched."""
     service, _, _ = make_service()
     session = await acreate_session(harness_workspace, title="svc")
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     await sync_to_async(HarnessSessionRepository.set_model)(session, "keep-model")
     session = await sync_to_async(HarnessSessionRepository.set_reasoning_effort)(
         session, "high"
@@ -594,7 +597,7 @@ async def test_edit_applies_mode_model_effort(harness_workspace) -> None:
     """Explicit overrides are persisted before the rerun starts."""
     service, _, _ = make_service()
     session = await acreate_session(harness_workspace, title="svc")
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     user_msg = await sync_to_async(HarnessMessageRepository.create)(
         session_id=session.id, role="user", content="first"
     )
@@ -621,6 +624,46 @@ async def test_edit_applies_mode_model_effort(harness_workspace) -> None:
     assert assistant.reasoning_effort == "low"
 
 
+async def test_an_edit_keeps_or_replaces_the_skills_of_its_message(
+    harness_workspace,
+) -> None:
+    """Without a new choice the message keeps those that are still usable."""
+    service, _, _ = make_service()
+    session = await acreate_session(harness_workspace, title="svc")
+    owner = harness_workspace.created_by_id
+    first, second, gone = [
+        await sync_to_async(personal_skill)(harness_workspace, name, f"{name} body.")
+        for name in ("First", "Second", "Gone")
+    ]
+    await service.start_run(
+        session,
+        "original",
+        StartRunOptions(user_id=owner, skill_ids=[str(first.id), str(gone.id)]),
+    )
+    await finish_run(service, session.id)
+    await sync_to_async(PluginSkill.objects.filter(id=gone.id).delete)()
+
+    async def edited(skill_ids: list[str] | None) -> HarnessMessage:
+        user = HarnessMessageRepository.list_for_session(session.id)[0]
+        await service.edit_user_message(
+            session.id,
+            message_id=user.id,
+            prompt="edited",
+            options=EditOptions(user_id=owner, skill_ids=skill_ids),
+        )
+        await finish_run(service, session.id)
+        return HarnessMessageRepository.list_for_session(session.id)[0]
+
+    kept = await edited(None)
+    assert kept.skill_ids == [str(first.id)]
+    assert "First body." in kept.skill_context
+    assert "Gone body." not in kept.skill_context
+    replaced = await edited([str(second.id)])
+    assert replaced.skill_ids == [str(second.id)]
+    assert "First body." not in replaced.skill_context
+    assert "Second body." in replaced.skill_context
+
+
 async def test_edit_history_contains_edited_prompt(harness_workspace) -> None:
     """The rerun history is built from the truncated prefix + edit prompt."""
     seen: list[list[str]] = []
@@ -633,7 +676,7 @@ async def test_edit_history_contains_edited_prompt(harness_workspace) -> None:
     recording = RecordingProvider([text_step("ok")])
     service, _, _ = make_service(provider=recording)
     session = await acreate_session(harness_workspace, title="svc")
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     await _run_two_turns(service, session, org_id, harness_workspace.id)
     # Two runs recorded; the edit rerun is the third provider call.
     stored = HarnessMessageRepository.list_for_session(session.id)
@@ -653,13 +696,11 @@ async def test_edit_history_contains_edited_prompt(harness_workspace) -> None:
 
 
 async def test_fork_preserves_session_config(harness_workspace) -> None:
-    """Forks inherit mode/agent/model/effort/skill ids of the source."""
+    """Forks inherit mode/agent/model/effort of the source."""
     session = await acreate_session(harness_workspace, title="svc")
     await sync_to_async(HarnessSessionRepository.set_mode)(session, "plan")
     await sync_to_async(HarnessSessionRepository.set_model)(session, "m-1")
     await sync_to_async(HarnessSessionRepository.set_reasoning_effort)(session, "high")
-    skill_id = str(uuid.uuid4())
-    await sync_to_async(HarnessSessionRepository.set_skill_ids)(session, [skill_id])
     session.refresh_from_db()
 
     forked = await ConversationService().fork_session(session.id)
@@ -667,4 +708,3 @@ async def test_fork_preserves_session_config(harness_workspace) -> None:
     assert forked.agent_name == "plan"
     assert forked.model == "m-1"
     assert forked.reasoning_effort == "high"
-    assert list(forked.skill_ids or []) == [skill_id]

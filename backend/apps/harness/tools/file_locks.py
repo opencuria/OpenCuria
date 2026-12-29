@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import os
+from weakref import WeakValueDictionary
 
-_locks: dict[str, asyncio.Lock] = {}
+#: A lock lives as long as a tool call holds or awaits it.
+_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
 def get_lock(path: str, *, case_sensitive: bool = True) -> asyncio.Lock:

@@ -6,7 +6,7 @@ import type {
   HarnessSession,
 } from "@opencuria/chat-core/harness";
 import type { OpenCuriaClient } from "@opencuria/client/client";
-import { errorMessage } from "../state/errors";
+import { errorMessage } from "@opencuria/client/failures";
 import type { ChatController } from "../state/chat/chatController";
 
 interface ActionInput {

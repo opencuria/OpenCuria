@@ -1,1 +1,1 @@
-"""Codex harness integration (runtime pinned to 0.166.0)."""
+"""Codex harness integration (runtime pinned to 0.179.0)."""

@@ -73,6 +73,11 @@ interface TransportOptions {
   signal?: AbortSignal | undefined;
   /** Extends the deadline for actions the server holds open. */
   timeoutMs?: number | undefined;
+  /**
+   * Send the request again while it gets no answer. Only for requests that may
+   * arrive twice, such as a message with its own id.
+   */
+  repeat?: boolean | undefined;
   /** Overrides the client's cookie policy (OAuth flows). */
   credentials?: RequestCredentials | undefined;
 }

@@ -103,6 +103,7 @@ function peekOffset(index: number): number {
         <template v-else-if="topSheet?.kind === 'queue'">
           <HarnessQueueSheet
             :steers="topSheet.queue ?? []"
+            :sending="topSheet.sending ?? []"
             :scheduled="topSheet.scheduled ?? []"
             :send-disabled="scheduledSendDisabled"
             @withdraw="(steerId) => emit('withdraw-steer', steerId)"

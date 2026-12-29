@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useHarnessStore } from '@/stores/harness'
@@ -15,6 +15,8 @@ import EditWorkspaceDialog from '@/components/workspaces/EditWorkspaceDialog.vue
 import WorkspaceImageInstanceDialog from '@/components/workspaces/WorkspaceImageInstanceDialog.vue'
 import WorkspaceRecreateDialog from '@/components/workspaces/WorkspaceRecreateDialog.vue'
 import WorkspaceToolsSplit from '@/components/workspaces/WorkspaceToolsSplit.vue'
+import WorkspacePreviewsOnly from '@/components/workspaces/WorkspacePreviewsOnly.vue'
+import { workspaceAllows } from '@opencuria/chat-core/workspaceAccess'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import { Button } from '@/components/ui/button'
@@ -38,12 +40,19 @@ const renamingWorkspace = ref(false)
 const processesOpen = ref(false)
 const imageInstanceDialogOpen = ref(false)
 const recreateDialogOpen = ref(false)
-const editDialogOpen = ref(false)
+const editDialog = ref<{ show: () => Promise<void> } | null>(null)
+/** The edit dialog focuses the storage size (opened from the full-disk hint). */
+const editFocusesDisk = ref(false)
 const confirmingRemove = ref(false)
 /** Header entrance animation only when arriving from the home composer send. */
 const animateEntrance = ref(isComposerTransitionPending())
 
 const canPrompt = computed(() => workspaceStore.canUseWorkspace(workspaceId.value))
+const running = computed(() => workspaceStore.workspaceRuns(workspaceId.value))
+/** Members a workspace is shared with for previews only get its previews alone. */
+const previewsOnly = computed(() =>
+  workspace.value ? !workspaceAllows(workspace.value, 'use') : false,
+)
 const isRunnerOfflineState = computed(
   () => !workspace.value?.runner_online && workspace.value?.status !== 'deleted',
 )
@@ -94,13 +103,25 @@ function handleBackToParentChat(): void {
 }
 
 function handleNewHarnessChat(): void {
-  harnessStore.setActiveSession(null)
+  if (harnessStore.activeSessionId) harnessStore.setActiveSession(null)
+  // The route may name a chat the server could not load yet.
+  else void router.replace({ query: { ...route.query, session: undefined } })
 }
 
-async function handleIncreaseDisk(): Promise<void> {
+async function openEditDialog(focusDisk: boolean): Promise<void> {
+  editFocusesDisk.value = focusDisk
   // Resource limits come from the runner; load them before the form renders.
   if (!runnerStore.runners.length) await runnerStore.fetchRunners()
-  editDialogOpen.value = true
+  await nextTick()
+  await editDialog.value?.show()
+}
+
+function handleEditWorkspace(): Promise<void> {
+  return openEditDialog(false)
+}
+
+function handleIncreaseDisk(): Promise<void> {
+  return openEditDialog(true)
 }
 
 function handleDeleteWorkspace(): void {
@@ -152,6 +173,13 @@ function setupSocketListeners(): void {
   )
 
   cleanupFns.push(
+    onEvent('workspace:sharing_changed', (data) => {
+      if (data.workspace_id === workspaceId.value)
+        void workspaceStore.fetchWorkspaceDetail(workspaceId.value)
+    }),
+  )
+
+  cleanupFns.push(
     onEvent('workspace:error', (data) => {
       if (data.workspace_id === workspaceId.value) {
         workspaceStore.handleWorkspaceError(data.workspace_id, data.error)
@@ -178,7 +206,8 @@ function setupSocketListeners(): void {
   cleanupFns.push(
     onReconnect(() => {
       void workspaceStore.fetchWorkspaceDetail(workspaceId.value)
-      if (processesOpen.value) void processesStore.fetchProcesses(workspaceId.value, { live: true })
+      // The Preview tab follows the processes too.
+      void processesStore.fetchProcesses(workspaceId.value, { live: processesOpen.value })
     }),
   )
   cleanupFns.push(
@@ -266,7 +295,9 @@ async function handleSaveWorkspaceName(name: string): Promise<void> {
       <LoadingSpinner :size="24" />
     </div>
 
-    <WorkspaceToolsSplit v-else-if="workspace" :workspace-id="workspaceId" :can-prompt="canPrompt">
+    <WorkspacePreviewsOnly v-else-if="workspace && previewsOnly" :workspace="workspace" />
+
+    <WorkspaceToolsSplit v-else-if="workspace" :workspace-id="workspaceId">
       <template #chat-header>
         <Button
           v-if="parentChatId"
@@ -311,7 +342,8 @@ async function handleSaveWorkspaceName(name: string): Promise<void> {
           @start-workspace="handleStartWorkspace"
           @stop-workspace="handleStopWorkspace"
           @save-workspace-name="handleSaveWorkspaceName"
-          @toggle-side-panel="canPrompt && sidePanelStore.toggle()"
+          @edit-workspace="handleEditWorkspace"
+          @toggle-side-panel="running && sidePanelStore.toggle()"
           @toggle-processes="toggleProcessesPanel"
           @capture-image="imageInstanceDialogOpen = true"
           @recreate-workspace="recreateDialogOpen = true"
@@ -353,10 +385,10 @@ async function handleSaveWorkspaceName(name: string): Promise<void> {
   <!-- Stays mounted: the closed dialog keeps its form in sync with the workspace. -->
   <EditWorkspaceDialog
     v-if="workspace"
-    v-model:open="editDialogOpen"
+    ref="editDialog"
     :workspace="workspace"
     hide-trigger
-    focus-disk
+    :focus-disk="editFocusesDisk"
   />
   <ConfirmDialog
     v-model:open="confirmingRemove"

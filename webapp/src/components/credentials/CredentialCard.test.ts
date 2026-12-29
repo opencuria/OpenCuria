@@ -9,7 +9,14 @@ import CredentialCard from './CredentialCard.vue'
 
 function signIn(role: 'admin' | 'member', userId = 7): void {
   const auth = useAuthStore()
-  auth.user = { id: userId, email: 'me@example.test', first_name: '', last_name: '' }
+  auth.user = {
+    id: userId,
+    email: 'me@example.test',
+    first_name: '',
+    last_name: '',
+    is_instance_admin: false,
+    has_password: true,
+  }
   auth.organizations = [{ id: 'org-1', name: 'Acme', slug: 'acme', role, created_at: '' }]
   auth.activeOrganizationId = 'org-1'
 }
@@ -37,6 +44,22 @@ describe('CredentialCard', () => {
     expect(labels(own)).toEqual(['Edit credential', 'Delete credential'])
     signIn('admin', 8)
     expect(labels(mountCard({ scope: 'personal', created_by_id: 7 }))).toEqual([])
+  })
+
+  it('shows a website login by user name and origins, with its usage to everyone', async () => {
+    signIn('member', 7)
+    const card = mountCard({
+      scope: 'organization',
+      credential_type: 'website_login',
+      username: 'bot@example.test',
+      allowed_origins: ['https://a.test', 'https://b.test'],
+    })
+    expect(card.text()).toContain('Website login')
+    expect(card.text()).toContain('bot@example.test')
+    expect(card.text()).toContain('https://a.test, https://b.test')
+    expect(labels(card)).toEqual(['Usage'])
+    await card.get('[data-testid="credential-usage-c1"]').trigger('click')
+    expect(card.emitted('usage')).toHaveLength(1)
   })
 
   it('lets only admins manage organization credentials', () => {

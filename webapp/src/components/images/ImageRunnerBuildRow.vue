@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { type ImageInstance, type RunnerImageBuild } from '@opencuria/client/types/images'
 import { type Runner } from '@opencuria/client/types/runners'
+import { isInstanceRunner } from '@opencuria/chat-core/runnerAccess'
 import ImageStatusBadge from './ImageStatusBadge.vue'
 import ImageVersionList from './ImageVersionList.vue'
 import {
@@ -38,7 +39,7 @@ import {
 const props = defineProps<{
   runner: Runner
   build: RunnerImageBuild | null
-  /** Admins change builds; members only read status and logs. */
+  /** Admins change builds (`canManageImageBuild`); others only read status and logs. */
   canManage: boolean
   /** The definition is being deleted. */
   locked: boolean
@@ -82,6 +83,12 @@ const versions = computed(() =>
   <div class="py-2 pl-11 pr-3" data-testid="image-runner-row">
     <div class="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1">
       <span class="truncate text-sm text-foreground">{{ name }}</span>
+      <span
+        v-if="isInstanceRunner(runner)"
+        class="text-xs text-muted-foreground"
+        title="Serves all organizations"
+        >Instance</span
+      >
       <span v-if="!online" class="text-xs text-muted-foreground">Offline</span>
       <ImageStatusBadge :status="status" />
       <button

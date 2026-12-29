@@ -25,7 +25,7 @@ from tests.apps.plugins.api_fixtures import (
     put_json,
     workspace_for,
 )
-from tests.apps.runners.factories import create_image
+from tests.apps.runners.factories import create_image, owner_of
 from tests.support.routes import served_by
 
 served = served_by(plugins_api, workspaces_api)
@@ -84,6 +84,7 @@ def test_workspace_selection_create_validation_is_atomic(client: Client):
                 base_image_instance=base,
                 workspace_id=uuid.uuid4(),
                 runner=runner,
+                organization_id=owner_of(runner).id,
                 name="Workspace",
                 created_by=ctx["user"],
                 qemu_vcpus=runner.qemu_default_vcpus,

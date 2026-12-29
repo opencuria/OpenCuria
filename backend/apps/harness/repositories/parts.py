@@ -24,9 +24,12 @@ from apps.harness.part_display import (
     build_part_display,
 )
 from apps.harness.repositories.positions import atomic_with_retries, next_position
+from common.write_fence import fenced_write, hold_write_fence
 
-# Keep copy reads/allocations bounded and INSERTs below SQLite's parameter limit.
+# Keep the reads, allocations and INSERTs of a copy bounded.
 FORK_COPY_BATCH_SIZE = 50
+# What the title column holds; models write longer descriptions of their calls.
+_TITLE_LENGTH = 512
 
 
 class PartFields(TypedDict):
@@ -37,11 +40,13 @@ class PartFields(TypedDict):
 
     #: Part type (required).
     type: str
+    #: The id of a part that must not be created twice; absent: a new one.
+    id: NotRequired[str | None]
     #: Part state; absent: "pending".
     state: NotRequired[str]
     #: Tool call id; absent: "".
     call_id: NotRequired[str]
-    #: Part title; absent: "".
+    #: Part title, cut to what the column holds; absent: "".
     title: NotRequired[str]
     #: Tool arguments; absent or None: {}.
     input: NotRequired[JsonObject | None]
@@ -160,17 +165,23 @@ class HarnessPartRepository:
 
         ``position`` is allocated as ``max(position)+1`` inside a
         transaction; on unique-constraint races the allocation retries
-        so concurrent writers never collide (SQLite-safe fallback).
+        so concurrent writers never collide. A part whose ``id`` exists
+        already is returned as it is.
         """
+        part_id = fields.get("id")
         part_type = fields["type"]
-        title = fields.get("title") or ""
+        title = (fields.get("title") or "")[:_TITLE_LENGTH]
         call_id = fields.get("call_id") or ""
         input_data = fields.get("input") or {}
         output = fields.get("output") or ""
         part_meta = HarnessPartRepository.prepare_meta(part_type, fields.get("meta"))
 
         def insert() -> HarnessPart:
+            hold_write_fence()
+            if part_id and (stored := HarnessPartRepository.get_by_id(part_id)):
+                return stored
             return HarnessPart.objects.create(
+                id=uuid.UUID(part_id) if part_id else uuid.uuid4(),
                 message_id=message_id,
                 type=part_type,
                 state=fields.get("state", "pending"),
@@ -307,7 +318,11 @@ class HarnessPartRepository:
         *,
         exclude_message_ids: set[uuid.UUID],
     ) -> HarnessPart | None:
-        """Read the last checkpoint without loading unrelated history payloads."""
+        """Read the last checkpoint without loading unrelated history payloads.
+
+        A compaction without a summary is an engine's own (Codex): it replaces
+        no message.
+        """
         return (
             HarnessPart.objects.filter(
                 message__session_id=session_id,
@@ -316,6 +331,7 @@ class HarnessPartRepository:
                 state="completed",
             )
             .exclude(message_id__in=exclude_message_ids)
+            .exclude(output="")
             .annotate(message_position=F("message__position"))
             .only("message_id", "output", "meta")
             .order_by(
@@ -375,6 +391,7 @@ class HarnessPartRepository:
         return list(query)
 
     @staticmethod
+    @fenced_write()
     def rebind_call_id(
         part: HarnessPart, call_id: str, *, meta: JsonObject | None = None
     ) -> HarnessPart:
@@ -388,6 +405,7 @@ class HarnessPartRepository:
         return part
 
     @staticmethod
+    @fenced_write()
     def set_input(part: HarnessPart, input_data: JsonObject) -> HarnessPart:
         """Replace a part input payload and refresh its lightweight display."""
         part.input = dict(input_data or {})
@@ -403,6 +421,7 @@ class HarnessPartRepository:
         return part
 
     @staticmethod
+    @fenced_write()
     def append_output_by_id(part_id: uuid.UUID | str, delta: str) -> None:
         """Append a stream delta without loading the growing output column."""
         delta = delta or ""
@@ -424,8 +443,10 @@ class HarnessPartRepository:
         )
 
     @staticmethod
+    @fenced_write()
     def append_output(part: HarnessPart, delta: str) -> HarnessPart:
-        """Append a text/reasoning delta and refresh the lightweight display."""
+        """Append a text/reasoning delta and its display, or change nothing."""
+        shown = (part.output, part.display)
         part.output = f"{part.output or ''}{delta or ''}"
         # Reasoning summaries depend only on the final line. Advance that
         # bounded projection from the delta instead of scanning the full body
@@ -433,10 +454,15 @@ class HarnessPartRepository:
         part.display = append_part_display(
             part.display, part_type=part.type, delta=delta or ""
         )
-        part.save(update_fields=["output", "display", "updated_at"])
+        try:
+            part.save(update_fields=["output", "display", "updated_at"])
+        except BaseException:
+            part.output, part.display = shown
+            raise
         return part
 
     @staticmethod
+    @fenced_write()
     def mark_state(
         part: HarnessPart,
         state: str,
@@ -449,7 +475,7 @@ class HarnessPartRepository:
         part.state = state
         fields = ["state", "updated_at"]
         if title is not None:
-            part.title = title
+            part.title = title[:_TITLE_LENGTH]
             fields.append("title")
         if output is not None:
             part.output = output

@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { GIT_GRAPH_GRID_Y } from '@opencuria/chat-core/gitGraph'
 
 import { graphCommit } from '@/components/git/gitCommits.fixtures'
-import { findScrollViewport, useGitGraphWindow } from './useGitGraphWindow'
+import { useGitGraphWindow } from './useGitGraphWindow'
 
 const ROW = GIT_GRAPH_GRID_Y
 
@@ -44,13 +44,6 @@ afterEach(() => {
 })
 
 describe('useGitGraphWindow', () => {
-  it('finds the ScrollArea viewport in or at the section root', () => {
-    const { root, viewport } = sectionWith(300)
-    expect(findScrollViewport(root)).toBe(viewport)
-    expect(findScrollViewport(viewport)).toBe(viewport)
-    expect(findScrollViewport(null)).toBeNull()
-  })
-
   it('renders only the rows around the viewport with spacers for the rest', () => {
     const { window, root } = graph(500)
     const { root: section, viewport } = sectionWith(ROW * 10)
@@ -68,6 +61,24 @@ describe('useGitGraphWindow', () => {
     expect(window.topSpacerHeight.value).toBe(180 * ROW)
     expect(window.visibleNodes.value.map((node) => node.hash)).toContain('c200')
     expect(window.visibleNodes.value.map((node) => node.hash)).not.toContain('c0')
+  })
+
+  it('keeps the rendered rows while scrolling within a row', () => {
+    const { window, root } = graph(500)
+    const { root: section, viewport } = sectionWith(ROW * 10)
+    root.value = section
+    window.attachScrollTracking()
+    viewport.scrollTop = ROW * 100 + 1
+    viewport.dispatchEvent(new Event('scroll'))
+    const rows = window.visibleRows.value
+    const nodes = window.visibleNodes.value
+    viewport.scrollTop = ROW * 100 + ROW / 2
+    viewport.dispatchEvent(new Event('scroll'))
+    expect(window.visibleRows.value).toBe(rows)
+    expect(window.visibleNodes.value).toBe(nodes)
+    viewport.scrollTop = ROW * 101
+    viewport.dispatchEvent(new Event('scroll'))
+    expect(window.visibleRows.value[0]?.index).toBe(81)
   })
 
   it('keeps branch segments that meet the window and unparseable ones', () => {

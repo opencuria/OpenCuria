@@ -13,6 +13,7 @@ import {
 import { useDesktopStore } from '@/stores/desktop'
 import { sidebarDesktopHost, modalDesktopHost } from '@/lib/desktopSurfaceHost'
 import { activePointingWorkspace } from '@/services/voicePointing'
+import { serverReturns, serverSends } from '@/services/socketEvents.fixtures'
 import * as workspacesApi from '@/services/workspaces.api'
 import { buildDesktopStatus } from '@opencuria/chat-core/desktopViewer.fixtures'
 import { FakeResizeObserver } from '@/components/observers.fixtures'
@@ -39,9 +40,9 @@ vi.mock('@/services/config', () => ({
   getConfig: () => ({ apiBaseUrl: '', wsBaseUrl: '' }),
 }))
 
-vi.mock('@/services/socket', () => ({
-  onEvent: vi.fn(() => () => undefined),
-}))
+vi.mock('@/services/socket', async () =>
+  (await import('@/services/socketEvents.fixtures')).socketModule(),
+)
 
 const getDesktopStatus = vi.mocked(workspacesApi.getDesktopStatus)
 const issueDesktopTicket = vi.mocked(workspacesApi.issueDesktopTicket)
@@ -243,6 +244,76 @@ describe('DesktopSurface', () => {
       expect.any(AbortSignal),
     )
     expect(store.viewerGeneration).toBe(1)
+  })
+
+  it('goes on trying while the desktop cannot be reached', async () => {
+    vi.useFakeTimers()
+    const store = useDesktopStore()
+    store.setConnected('ws-1', '/ws/desktop/ws-1/')
+    mountSurface()
+    await nextTick()
+    connectionMessage(present(document.querySelector('iframe')).contentWindow, 'connected')
+    issueDesktopTicket.mockRejectedValue(new Error('offline'))
+    getDesktopStatus.mockRejectedValue(new Error('offline'))
+    connectionMessage(present(document.querySelector('iframe')).contentWindow, 'disconnected')
+
+    const text = () =>
+      document.querySelector('[data-testid="desktop-surface-loading"]')?.textContent
+    // Three quick attempts, each until it has clearly failed.
+    await vi.advanceTimersByTimeAsync(1_000 + 2_000 + 4_000 + 3 * 15_000)
+    expect(text()).toContain('The desktop cannot be reached. Trying again…')
+    expect(store.isConnected).toBe(true)
+
+    issueDesktopTicket.mockResolvedValue({ ticket: 'back', expires_in: 60 })
+    getDesktopStatus.mockResolvedValue(
+      buildDesktopStatus({ active: true, proxy_url: '/ws/desktop/ws-1/' }),
+    )
+    await vi.advanceTimersByTimeAsync(30_000)
+    const iframe = present(document.querySelector('iframe'))
+    expect(iframe.src).toContain('ticket=back')
+    connectionMessage(iframe.contentWindow, 'connected')
+    await nextTick()
+    expect(text()).toBeUndefined()
+  })
+
+  it.each([
+    ['server', serverReturns],
+    [
+      'runner',
+      () => {
+        serverSends('runner:online', { workspace_id: 'ws-2', runner_id: 'r' })
+        expect(getDesktopStatus).not.toHaveBeenCalled()
+        serverSends('runner:online', { workspace_id: 'ws-1', runner_id: 'r' })
+      },
+    ],
+  ])('takes up a lost viewer as soon as the %s is back', async (_who, returns) => {
+    const store = useDesktopStore()
+    store.setConnected('ws-1', '/ws/desktop/ws-1/')
+    mountSurface()
+    await nextTick()
+    const iframe = present(document.querySelector('iframe'))
+    connectionMessage(iframe.contentWindow, 'disconnected')
+    getDesktopStatus.mockClear()
+
+    returns()
+    await flushPromises()
+    expect(store.viewerGeneration).toBe(1)
+    expect(present(document.querySelector('iframe'))).not.toBe(iframe)
+  })
+
+  it('leaves a viewer alone that outlived the interruption and asks for its state', async () => {
+    const store = useDesktopStore()
+    store.setConnected('ws-1', '/ws/desktop/ws-1/')
+    mountSurface()
+    await nextTick()
+    const iframe = present(document.querySelector('iframe'))
+    connectionMessage(iframe.contentWindow, 'connected')
+    getDesktopStatus.mockClear()
+
+    serverReturns()
+    await flushPromises()
+    expect(getDesktopStatus).toHaveBeenCalledOnce()
+    expect(present(document.querySelector('iframe'))).toBe(iframe)
   })
 
   it('does not restart a stopped desktop when its viewer drops afterwards', async () => {

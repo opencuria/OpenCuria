@@ -5,13 +5,17 @@ import { apiSession, fetchStub, jsonResponse } from "./testUtils";
 /** The error a request fails with when the server answers `response`. */
 async function failureOf(response: Response): Promise<unknown> {
   const { api } = apiSession(fetchStub(() => Promise.resolve(response)));
-  return api.get("/skills/").then(
-    () => {
-      throw new Error("The request succeeded");
-    },
-    (error: unknown) => error,
-  );
+  return api
+    .delete("/runners/{runner_id}/", { path: { runner_id: "r-1" } })
+    .then(
+      () => {
+        throw new Error("The request succeeded");
+      },
+      (error: unknown) => error,
+    );
 }
+
+const UNEXPLAINED = "The server answered with error 400.";
 
 describe("API errors", () => {
   it("is an error with a status, a generic code and the raw payload", () => {
@@ -47,12 +51,12 @@ describe("API errors", () => {
   it.each([
     [{ detail: "Quota reached", message: "ignored" }, "Quota reached"],
     [{ detail: { reason: "x" }, message: "Busy" }, "Busy"],
-    [{ detail: [{ loc: ["body"], msg: "" }] }, "Unknown error"],
-    [{ detail: [{ loc: ["query", "limit"], msg: 5 }] }, "Unknown error"],
-    [{ detail: ["not a record"] }, "Unknown error"],
-    [{ detail: [] }, "Unknown error"],
-    [{}, "Unknown error"],
-    [["not", "a", "record"], "Unknown error"],
+    [{ detail: [{ loc: ["body"], msg: "" }] }, UNEXPLAINED],
+    [{ detail: [{ loc: ["query", "limit"], msg: 5 }] }, UNEXPLAINED],
+    [{ detail: ["not a record"] }, UNEXPLAINED],
+    [{ detail: [] }, UNEXPLAINED],
+    [{}, UNEXPLAINED],
+    [["not", "a", "record"], UNEXPLAINED],
   ])("explains %j as %j", async (body, message) => {
     await expect(failureOf(jsonResponse(body, 400))).resolves.toMatchObject({
       status: 400,
@@ -60,14 +64,24 @@ describe("API errors", () => {
     });
   });
 
-  it("explains an answer without JSON as an unknown error", async () => {
+  it("names the status of an answer without JSON", async () => {
     await expect(
       failureOf(new Response("<html>Bad gateway</html>", { status: 502 })),
     ).resolves.toMatchObject({
       status: 502,
-      message: "Unknown error",
+      message: "The server answered with error 502.",
       code: "error",
       data: undefined,
+    });
+  });
+
+  it("does not take an answer that broke off for a success", async () => {
+    await expect(
+      failureOf(new Response('{"id":"session-', { status: 200 })),
+    ).resolves.toMatchObject({
+      status: 502,
+      message: "The server's answer broke off. Try again.",
+      code: "error",
     });
   });
 

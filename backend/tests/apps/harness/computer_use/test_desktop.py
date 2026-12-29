@@ -13,6 +13,7 @@ from apps.harness.access.environment import ExecutionEnvironmentAccessor
 from apps.harness.computer_use.desktop import AgentDesktop, DesktopBusyError
 from apps.harness.mcp_client.connection import McpServerConnection
 from apps.harness.mcp_client.runtime import McpRuntime
+from apps.harness.runs.departure import RunRecordings
 from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.services.runtime_snapshot import (
@@ -25,6 +26,7 @@ from apps.plugins.services.runtime_snapshot import (
 )
 from tests.apps.harness.computer_use.desktop_fixtures import connection
 from tests.apps.harness.computer_use.lease_fixtures import DesktopWorld
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 async def test_status_distinguishes_other_claim_and_start_always_acquires_own(
@@ -141,6 +143,34 @@ async def test_rejected_stop_keeps_the_claim_and_a_retry_releases_it(
     assert not (await desktop.action("stop"))["own_claim"]
     revisions = [args["activation_revision"] for args in world.runner.actions("unhold")]
     assert revisions == [2, 3]
+
+
+@pytest.mark.parametrize(
+    "failure", [TimeoutError(f"no answer {SECRET}"), RunnerAccessorError(SECRET)]
+)
+async def test_a_finished_run_outlives_a_recording_nobody_can_stop(
+    desktop_workspace: DesktopWorld, monkeypatch: pytest.MonkeyPatch, failure: Exception
+):
+    world = desktop_workspace
+    runtime = McpRuntime()
+    runtime.desktop = desktop = await world.agent()
+    recordings = RunRecordings([], runtime)
+    await connection(desktop, recording=True).call_tool("js", {"code": "1"})
+    [path] = world.runner.recordings.values()
+
+    async def away(*_args: object) -> dict[str, object]:
+        raise failure
+
+    with monkeypatch.context() as restart, rendered_logs() as logs:
+        restart.setattr(world.accessor, "desktop_action", away)
+        assert await recordings.finish() == []
+    logs.assert_secret_safe(
+        "desktop_recording_unfinished", error=type(failure).__name__
+    )
+
+    # The teardown asks again and still delivers the video.
+    assert await recordings.finish() == [path]
+    assert world.runner.recordings == {}
 
 
 async def test_activation_revisions_fence_every_hold_and_unhold(
@@ -326,3 +356,65 @@ def test_desktop_tool_uses_shared_role_and_permission_gates(fake_accessor):
         denied._decide(get_agent("build"), DesktopTool.name, "desktop", "build")
         == "deny"
     )
+
+
+@pytest.mark.parametrize(("logins", "guest_offers"), [(True, True), (False, False)])
+async def test_runtime_offers_browser_login_only_with_attached_logins(
+    desktop_workspace, monkeypatch, logins: bool, guest_offers: bool
+):
+    from apps.harness.mcp_client.runtime import RunScope
+    from apps.harness.mcp_client.scopes import ScopedDesktopTool
+    from apps.harness.tools.browser_login import BrowserLoginTool
+
+    world = desktop_workspace
+
+    async def open_connection(conn, accessor):
+        conn._accessor = accessor
+        conn._session = AsyncMock()
+        return []
+
+    monkeypatch.setattr(McpServerConnection, "open", open_connection)
+    plugin = EffectivePluginSnapshot(
+        id=uuid4(),
+        name="playwright",
+        slug="playwright",
+        description="",
+        organization_id=None,
+        is_global=True,
+        mcp_servers=(
+            PluginMcpServerSnapshot(
+                id=uuid4(),
+                name="playwright",
+                slug="browser",
+                transport="stdio",
+                command="server",
+                resources=PluginResourcesSnapshot(
+                    desktop=DesktopResourceSnapshot(activation="first_tool")
+                ),
+            ),
+        ),
+    )
+    prepared = PreparedPluginRuntime(
+        WorkspacePluginSnapshot(
+            workspace_id=world.workspace, organization_id=uuid4(), plugins=(plugin,)
+        )
+    )
+    runtime = McpRuntime()
+    try:
+        await runtime.setup(
+            prepared=prepared,
+            accessor=world.accessor,
+            scope=RunScope(session_id="chat", user_id="7", browser_logins=logins),
+        )
+        registry = ToolRegistry()
+        names = runtime.register_tools(registry)
+        assert ("browser_login" in names) is guest_offers
+        if guest_offers:
+            tool = registry.get("browser_login")
+            assert isinstance(tool, ScopedDesktopTool)
+            inner = tool._tool
+            assert isinstance(inner, BrowserLoginTool)
+            assert (inner.run.chat_id, inner.run.user_id) == ("chat", "7")
+            assert inner.desktop is runtime.desktop
+    finally:
+        await runtime.aclose()

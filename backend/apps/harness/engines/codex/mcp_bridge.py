@@ -23,6 +23,9 @@ from apps.harness.access.process_launch import ProcessStreamLaunch
 log = structlog.get_logger(__name__)
 
 MAX_LINE = 8 * 1024 * 1024
+#: Seconds a call waits until the chat knows who makes it: as long as what Codex
+#: reported before may take, with a slow database too.
+CLAIM_SECONDS = 60.0
 #: Name of the relay's ``mkdtemp(prefix="opencuria-mcp-")`` socket directory.
 _RELAY_DIRECTORY = re.compile(r"opencuria-mcp-[a-z0-9_]+")
 _RELAY_FAILED = {"code": -32603, "message": "Managed MCP request failed"}
@@ -69,9 +72,10 @@ async def main():
    future=pending.get(reply["id"])
    if future is not None and not future.done():future.set_result(reply.get("response"))
  finally:
-  server.close();await server.wait_closed()
-  for writer in clients:writer.close()
+  server.close()
   for future in pending.values():future.cancel()
+  for writer in clients:writer.close()
+  await server.wait_closed()
   shutil.rmtree(directory)
 asyncio.run(main())
 """
@@ -291,6 +295,8 @@ class ManagedMcpCalls:
         self.contexts: dict[CallKey, dict[str, str]] = {}
         self.used: set[CallKey] = set()
         self.scopes_ready: set[str] = set()
+        #: Turns of children that are over: thread and turn.
+        self.scopes_over: set[tuple[str, str]] = set()
         self.changed = asyncio.Event()
 
     def reset(self) -> None:
@@ -298,6 +304,7 @@ class ManagedMcpCalls:
         self.contexts.clear()
         self.used.clear()
         self.scopes_ready.clear()
+        self.scopes_over.clear()
 
     def observe(self, params: dict[str, Any], call_id: str, tool_name: str) -> None:
         """Record a started native call of the registered *tool_name*."""
@@ -321,30 +328,35 @@ class ManagedMcpCalls:
         """Close a finished child's scopes."""
         self.scopes_ready.discard(thread)
         self.scopes_ready.discard(f"{thread}:{turn_id}")
+        self.scopes_over.add((thread, turn_id))
+        self.changed.set()
 
     async def claim(
         self, params: dict[str, Any], root_thread: Callable[[], str]
     ) -> dict[str, str]:
         """Return the observed context of a relayed call exactly once."""
         source = _source_key(params)
-        async with asyncio.timeout(5):
-            while True:
-                context = self.contexts.get(source)
-                if context is not None and (
-                    source[0] == root_thread()
-                    or source[0] in self.scopes_ready
-                    or f"{source[0]}:{source[1]}" in self.scopes_ready
-                ):
-                    break
+        async with asyncio.timeout(CLAIM_SECONDS):
+            while (context := self._admitted(source, root_thread())) is None:
                 self.changed.clear()
                 await self.changed.wait()
-        context = self.contexts[source]
         if source in self.used:
             raise RuntimeError("Managed MCP call was already dispatched")
         if params.get("tool") != context["tool"]:
             raise RuntimeError("Managed MCP call identity does not match its tool")
         self.used.add(source)
         return context
+
+    def _admitted(self, source: CallKey, root_thread: str) -> dict[str, str] | None:
+        """Return the context of a call whose agent the chat knows, else None."""
+        thread, turn, _ = source
+        if (thread, turn) in self.scopes_over:
+            raise RuntimeError("The agent that made this call has ended")
+        if thread == root_thread or not self.scopes_ready.isdisjoint(
+            {thread, f"{thread}:{turn}"}
+        ):
+            return self.contexts.get(source)
+        return None
 
 
 def _source_key(params: dict[str, Any]) -> CallKey:

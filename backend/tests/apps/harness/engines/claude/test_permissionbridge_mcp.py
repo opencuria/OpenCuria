@@ -41,7 +41,7 @@ async def _approve_twice(
         )
         assert permission_decision(hook_result) == "ask"
         assert engine.tool_arguments[call_id] == _SECRET_ARGUMENTS
-        result = await bridge.can_use_tool(
+        result = bridge.can_use_tool(
             engine, wire, _SECRET_ARGUMENTS, ToolPermissionContext(tool_use_id=call_id)
         )
         assert isinstance(result, PermissionResultAllow)
@@ -167,7 +167,7 @@ async def test_default_allowed_tools_skip_callbacks_and_registered_mcp_dispatche
         None,
     )
     assert permission_decision(native_read) == "ask"
-    native_read_permission = await bridge.can_use_tool(
+    native_read_permission = bridge.can_use_tool(
         engine,
         "Read",
         {"file_path": "/workspace/a.txt"},
@@ -214,7 +214,7 @@ async def test_rejected_mcp_approval_never_dispatches(fake_accessor) -> None:
         None,
     )
     assert permission_decision(hooked) == "ask"
-    result = await bridge.can_use_tool(
+    result = bridge.can_use_tool(
         engine,
         "mcp__opencuria__persist_note",
         args,

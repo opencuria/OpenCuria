@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from django.contrib import admin
+from django.http import HttpRequest
 
 from apps.credentials.models import (
     Credential,
     CredentialService,
     OrgCredentialServiceActivation,
 )
+from apps.credentials.services.catalog import WEBSITE_LOGIN_SERVICE_ID
 
 
 @admin.register(CredentialService)
@@ -39,6 +41,22 @@ class CredentialServiceAdmin(admin.ModelAdmin[CredentialService]):
         "label",
         "oauth_server_url",
     ]
+
+    def has_change_permission(
+        self, request: HttpRequest, obj: CredentialService | None = None
+    ) -> bool:
+        """Refuse changes to the fixed, built-in website login service."""
+        if obj is not None and obj.id == WEBSITE_LOGIN_SERVICE_ID:
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(
+        self, request: HttpRequest, obj: CredentialService | None = None
+    ) -> bool:
+        """Refuse to delete the fixed, built-in website login service."""
+        if obj is not None and obj.id == WEBSITE_LOGIN_SERVICE_ID:
+            return False
+        return super().has_delete_permission(request, obj)
 
 
 @admin.register(Credential)

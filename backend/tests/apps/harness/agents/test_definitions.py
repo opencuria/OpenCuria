@@ -33,6 +33,7 @@ def test_all_agents_defined() -> None:
         "*": "deny",
         "mcp_computer-use_cua_repl_js": "allow",
         "mcp_computer-use_cua_repl_js_reset": "allow",
+        "browser_login": "allow",
     }
     assert get_agent("title").mode == "hidden"
     assert get_agent("summary").mode == "hidden"
@@ -90,7 +91,17 @@ def test_explore_is_read_only() -> None:
     assert evaluator.evaluate("read", "/workspace/a.py", mode="") == "allow"
     assert evaluator.evaluate("grep", "/workspace", mode="") == "allow"
     assert evaluator.evaluate("process", "", mode="") == "deny"
+    assert evaluator.evaluate("browser_login", "", mode="") == "deny"
     assert get_agent("explore").steps is None
+
+
+def test_computer_use_agents_may_sign_in_with_stored_logins() -> None:
+    from apps.harness.permissions.evaluator import PermissionEvaluator
+
+    rules = dict(get_agent("computeruse").permissions)
+    evaluator = PermissionEvaluator(agent_rules=rules)
+    assert evaluator.evaluate("browser_login", "", mode="") == "allow"
+    assert evaluator.evaluate("bash", "ls", mode="") == "deny"
 
 
 def test_hidden_agents_deny_tools() -> None:

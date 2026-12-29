@@ -1,7 +1,6 @@
 # Type checking of the repository's own scripts: the repository rules, the
-# contract generators and the CI helpers (stdlib only, Python 3.11 like
-# ruff.toml). Ruff's settings live in ruff.toml; the rules' tests run with
-# repo_rules/pytest.ini.
+# contract generators, the releases, the live update test and the CI helpers (stdlib
+# only, Python 3.11 like ruff.toml). Ruff's settings live in ruff.toml, pytest's in pytest.ini.
 
 [tool.pyright]
 # Pyright resolves imports through an interpreter; pass one whose environment
@@ -11,7 +10,14 @@ include = ["."]
 exclude = ["**/__pycache__", "**/node_modules", "**/.*"]
 pythonVersion = "3.11"
 # Ratchet: modules checked in strict mode; only ever add.
-strict = ["*.py", "contracts", "repo_rules/*.py"]
+strict = [
+  "*.py",
+  "contracts",
+  "live_update/*.py",
+  "live_update/model/*.py",
+  "release/*.py",
+  "repo_rules/*.py",
+]
 typeCheckingMode = "standard"
 enableTypeIgnoreComments = false
 strictListInference = true
@@ -41,6 +47,9 @@ reportMissingTypeStubs = "error"
 # Tests: fixtures are injected by name and white-box assertions read internals,
 # matching the Ruff test ignores (ANN, SLF001); every other rule applies.
 executionEnvironments = [
+  { root = "contracts/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "live_update/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
+  { root = "release/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "repo_rules/tests", extraPaths = ["."], reportMissingParameterType = "none", reportPrivateUsage = "none" },
   { root = "." },
 ]

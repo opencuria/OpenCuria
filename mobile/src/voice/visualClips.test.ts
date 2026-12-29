@@ -7,6 +7,8 @@ import {
   __uploads,
 } from "../platform/test-mocks/expo-file-system";
 import { recordingFramePath } from "@opencuria/chat-core/visualRecording";
+import { voiceFailure } from "@opencuria/chat-core/voiceInput";
+import { uploadServer } from "../platform/fileUpload.fixtures";
 import { createLocalFiles } from "../platform/localFiles";
 import { nth } from "../platform/expectations.fixtures";
 import { attachVisualClip, type VisualClipClient } from "./visualClips";
@@ -46,17 +48,11 @@ function frame(name: string): string {
   return file.uri;
 }
 
-function client() {
+function connect() {
+  const { client, signed } = uploadServer();
   return {
-    files: {
-      createUpload: vi.fn<VisualClipClient["files"]["createUpload"]>(() =>
-        Promise.resolve({
-          uploadUrl: "https://curia.test/upload/1",
-          expiresAt: 0,
-          maxBytes: 1_000_000,
-        }),
-      ),
-    },
+    signed,
+    files: client.files,
     voice: {
       saveRecording: vi.fn<VisualClipClient["voice"]["saveRecording"]>(() =>
         Promise.resolve({
@@ -71,7 +67,11 @@ beforeEach(() => {
   __files.clear();
   __directories.clear();
   __uploads.length = 0;
-  __setUpload(() => ({ status: 201, body: "{}", headers: {} }));
+  __setUpload((_url, file) => ({
+    status: 201,
+    body: JSON.stringify({ path: `/saved/${file.name}`, size: 4 }),
+    headers: {},
+  }));
 });
 
 describe("attachVisualClip", () => {
@@ -97,21 +97,21 @@ describe("attachVisualClip", () => {
       }),
       [frame("000000.jpg")],
     );
-    const connection = client();
+    const connection = connect();
     const result = await attachVisualClip(
       { client: connection, files: store, clip: clip() },
       TRANSCRIPT,
       new AbortController().signal,
     );
-    expect(connection.files.createUpload).toHaveBeenCalledWith(
-      "ws-1",
-      expect.objectContaining({
+    expect(connection.signed).toEqual([
+      {
+        workspaceId: "ws-1",
         directory: `/workspace/.opencuria/recordings/${RECORDING}/frames`,
         filename: "000000.jpg",
+        size: 4,
         conflict: "replace",
-      }),
-      expect.anything(),
-    );
+      },
+    ]);
     expect(__uploads).toHaveLength(1);
     const manifest = nth(connection.voice.saveRecording.mock.calls, 0)[1];
     expect(manifest).toMatchObject({
@@ -127,7 +127,8 @@ describe("attachVisualClip", () => {
     );
   });
 
-  it("reports a refused upload with its status so the queue can retry or ask", async () => {
+  it("reports a failed upload so that the queue knows whether to retry", async () => {
+    vi.useFakeTimers();
     const store = files();
     const first = recordingFramePath(RECORDING, 0);
     await store.adoptVisual(
@@ -135,22 +136,37 @@ describe("attachVisualClip", () => {
       JSON.stringify({ pointers: [], frames: [{ t_ms: 0, path: first }] }),
       [frame("000000.jpg")],
     );
-    __setUpload(() => ({
-      status: 503,
-      body: JSON.stringify({ detail: "Runner offline" }),
-      headers: {},
-    }));
-    await expect(
-      attachVisualClip(
-        { client: client(), files: store, clip: clip() },
+    const attach = async () => {
+      const failure = attachVisualClip(
+        { client: connect(), files: store, clip: clip() },
         TRANSCRIPT,
         new AbortController().signal,
-      ),
-    ).rejects.toMatchObject({ status: 503, message: "Runner offline" });
+      ).catch(voiceFailure);
+      await vi.advanceTimersByTimeAsync(61_000);
+      return failure;
+    };
+    const refusal = (status: number, detail: string) => () => ({
+      status,
+      body: JSON.stringify({ detail }),
+      headers: {},
+    });
+    __setUpload(refusal(503, "Runner offline"));
+    await expect(attach()).resolves.toMatchObject({
+      kind: "unavailable",
+      message: "Runner offline",
+    });
+    __setUpload(refusal(507, "The disk is full."));
+    await expect(attach()).resolves.toMatchObject({
+      kind: "rejected",
+      message: "The disk is full.",
+    });
+    __setUpload(() => Promise.reject(new Error("Lost.")));
+    await expect(attach()).resolves.toMatchObject({ kind: "offline" });
+    vi.useRealTimers();
   });
 
   it("keeps the text without a timeline once the frames are gone", async () => {
-    const connection = client();
+    const connection = connect();
     const result = await attachVisualClip(
       { client: connection, files: files(), clip: clip() },
       TRANSCRIPT,

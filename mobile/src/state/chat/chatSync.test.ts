@@ -1,6 +1,8 @@
 import type { HarnessPart } from "@opencuria/chat-core/harness";
 import { describe, expect, it, vi } from "vitest";
+import { ApiRequestError } from "@opencuria/client/api";
 import { createClient } from "@opencuria/client/client";
+import { ConnectionError } from "@opencuria/client/connection";
 import type {
   HarnessPermissionRequest,
   HarnessQuestionRequest,
@@ -363,6 +365,57 @@ describe("ChatSync", () => {
       controller.requestPartDetail("root", "part-2"),
     ).rejects.toThrow();
     expect(controller.getSnapshot().error).toBe("Failed to load part details");
+    controller.dispose();
+  });
+
+  it("keeps the open chat without a word while the server restarts", async () => {
+    const root = session("root");
+    const { client, realtime } = makeClient([root]);
+    vi.mocked(client.harness.timeline).mockResolvedValue(
+      timeline(root, [message("reply", "assistant", "Here")]),
+    );
+    const controller: ChatSync = new ChatController(client);
+    await openRoot(controller);
+    const away = new ApiRequestError(502, "Bad Gateway");
+
+    vi.mocked(client.harness.listSessions).mockRejectedValueOnce(away);
+    await expect(controller.refresh()).rejects.toBe(away);
+    vi.mocked(client.harness.timeline).mockRejectedValueOnce(away);
+    await expect(controller.refresh()).rejects.toBe(away);
+    expect(controller.getSnapshot()).toMatchObject({
+      loading: false,
+      error: null,
+      messages: [expect.objectContaining({ content: "Here" })],
+    });
+
+    // Back again: the socket reconnects and the chat is loaded once more.
+    vi.mocked(client.harness.timeline).mockResolvedValue(
+      timeline(root, [message("reply", "assistant", "Here again")]),
+    );
+    realtime.reconnect?.();
+    await vi.waitFor(() => {
+      expect(controller.getSnapshot().messages[0]?.content).toBe("Here again");
+    });
+
+    const refusal = new Error("No access");
+    vi.mocked(client.harness.listSessions).mockRejectedValueOnce(refusal);
+    await expect(controller.refresh()).rejects.toBe(refusal);
+    expect(controller.getSnapshot().error).toBe("No access");
+    controller.dispose();
+  });
+
+  it("names a silent server when there is no chat to show yet", async () => {
+    const { client } = makeClient([session("root")]);
+    const away = new ConnectionError();
+    vi.mocked(client.harness.timeline).mockRejectedValue(away);
+    const controller: ChatSync = new ChatController(client);
+    await expect(controller.openWorkspace("workspace-a", "root")).rejects.toBe(
+      away,
+    );
+    expect(controller.getSnapshot()).toMatchObject({
+      loading: false,
+      error: "The server did not answer. Check your connection and try again.",
+    });
     controller.dispose();
   });
 });

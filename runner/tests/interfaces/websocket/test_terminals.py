@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 import socketio
@@ -13,6 +13,7 @@ import structlog.testing
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
+from src.services.sessions.terminals.session import TerminalGoneError
 from tests.support.interface import make_interface
 from tests.support.pty import PtyRuntime
 
@@ -25,6 +26,7 @@ def interface(tmp_path):
     service.registry._cache[ws] = WorkspaceInfo(
         workspace_id=ws, instance_id="guest", status="running"
     )
+    service.configure_state(str(tmp_path), "epoch")
     interface = make_interface(service, RunnerSettings(state_dir=str(tmp_path)))
     interface._sio.emit = AsyncMock()
     interface._sio.connected = True
@@ -72,7 +74,7 @@ async def test_shell_exit_reports_exited_once(interface) -> None:
     terminal_id = await _start(interface, ws)
     reader = interface._running_tasks[f"terminal:{terminal_id}"]
 
-    runtime.events[0][1].closed = True  # The guest ended the shell.
+    runtime.end(runtime.events[0][1])
     await asyncio.wait_for(reader, 1)
 
     assert _emitted(interface, "terminal:closed") == [
@@ -126,8 +128,7 @@ async def test_expiry_runs_while_backend_is_unreachable(interface) -> None:
     terminal_id = await _start(interface, ws)
     interface._sio.connected = False
     interface._sio.emit.reset_mock()
-    entry = service.terminal_manager._terminals[terminal_id]
-    entry.lease_expires_at = 0
+    service.terminal_manager._terminals[terminal_id].attached_at -= 900
 
     await service.terminal_manager.expire_terminals()
 
@@ -157,15 +158,26 @@ async def test_a_failed_start_reports_a_workspace_error(interface) -> None:
 
 async def test_a_terminal_starts_at_the_requested_size(interface) -> None:
     interface, service, _, ws = interface
-    start = AsyncMock(return_value="term-1")
+    start = AsyncMock()
     service.terminal_manager.start_terminal = start
     service.terminal_manager.read_terminal = _no_output
     await _handler(interface, "task:start_terminal")(
-        {"task_id": "task-1", "workspace_id": str(ws), "cols": 132, "rows": 50}
+        {
+            "task_id": "task-1",
+            "workspace_id": str(ws),
+            "cols": 132,
+            "rows": 50,
+            "owner": "alice",
+        }
     )
-    start.assert_awaited_once_with(ws, cols=132, rows=50)
+    start.assert_awaited_once_with(ws, "task-1", cols=132, rows=50, owner="alice")
     assert _emitted(interface, "terminal:started") == [
-        {"task_id": "task-1", "workspace_id": str(ws), "terminal_id": "term-1"}
+        {
+            "task_id": "task-1",
+            "workspace_id": str(ws),
+            "terminal_id": "task-1",
+            "position": 0,
+        }
     ]
 
 
@@ -174,7 +186,91 @@ async def _no_output(terminal_id: str):
     yield b""
 
 
-async def test_output_is_pumped_base64_and_dropped_during_an_outage(interface) -> None:
+async def test_a_start_is_asked_for_until_the_backend_knows(interface) -> None:
+    """One terminal per task, however often and whenever the start comes."""
+    interface, service, runtime, ws = interface
+    start = _handler(interface, "task:start_terminal")
+    ask = {"task_id": "task-1", "workspace_id": str(ws), "owner": "alice"}
+    emit = interface._sio.emit
+    interface._sio.emit = AsyncMock(
+        side_effect=socketio.exceptions.ConnectionError("not connected")
+    )
+    await asyncio.gather(start(ask), start(ask))
+    assert service.terminal_manager.belongs_to("task-1", ws)
+    assert _emitted(interface, "terminal:started") == [
+        {
+            "task_id": "task-1",
+            "workspace_id": str(ws),
+            "terminal_id": "task-1",
+            "position": 0,
+        }
+    ], "a copy that came while it opened adds nothing"
+
+    interface._sio.emit = emit
+    with patch.object(service.terminal_manager, "repeat_output") as repeat:
+        await start(ask)
+        repeat.assert_called_once_with("task-1")
+
+    assert _emitted(interface, "terminal:started") == [
+        {
+            "task_id": "task-1",
+            "workspace_id": str(ws),
+            "terminal_id": "task-1",
+            "position": 0,
+        }
+    ]
+    assert [event for event, _ in runtime.events] == ["open"]
+    assert list(interface._running_tasks) == ["terminal:task-1"]
+
+
+async def test_a_failure_nobody_heard_of_is_told_the_next_time(interface) -> None:
+    interface, _, _, _ = interface
+    ask = {"task_id": "task-1", "workspace_id": str(uuid.uuid4())}
+    emit = interface._sio.emit
+    interface._sio.emit = AsyncMock(
+        side_effect=socketio.exceptions.ConnectionError("not connected")
+    )
+    await _handler(interface, "task:start_terminal")(ask)
+    interface._sio.emit = emit
+
+    await _handler(interface, "task:start_terminal")(ask)
+
+    [error] = _emitted(interface, "workspace:error")
+    assert error["task_id"] == "task-1"
+
+
+async def test_a_runner_that_leaves_finishes_a_start_and_takes_no_other(
+    interface,
+) -> None:
+    interface, service, runtime, ws = interface
+    start = _handler(interface, "task:start_terminal")
+    opened = asyncio.Event()
+    reached = asyncio.Event()
+    open_pty = runtime.exec_pty
+
+    async def slow(*args: object) -> object:
+        reached.set()
+        await opened.wait()
+        return await open_pty(*args)
+
+    runtime.exec_pty = slow
+    starting = asyncio.create_task(start({"task_id": "t1", "workspace_id": str(ws)}))
+    await asyncio.wait_for(reached.wait(), 1)
+    interface._leaving = True
+    leaving = asyncio.create_task(interface._drain_requests())
+    await start({"task_id": "t2", "workspace_id": str(ws)})
+    assert not leaving.done()
+
+    opened.set()
+    await asyncio.gather(leaving, starting)
+
+    [started] = _emitted(interface, "terminal:started")
+    assert started["terminal_id"] == "t1"
+    assert list(service.terminal_manager._terminals) == ["t1"]
+    assert _emitted(interface, "workspace:error") == []
+
+
+async def test_output_is_pumped_base64_and_goes_on_after_an_outage(interface) -> None:
     interface, _, runtime, ws = interface
     terminal_id = await _start(interface, ws)
     reader = interface._running_tasks[f"terminal:{terminal_id}"]
@@ -193,7 +289,12 @@ async def test_output_is_pumped_base64_and_dropped_during_an_outage(interface) -
     await asyncio.sleep(0.05)
     assert reader.done() is False
     assert _emitted_by(emit, "terminal:output") == [
-        {"workspace_id": str(ws), "terminal_id": terminal_id, "data": "bHP/Cg=="}
+        {
+            "workspace_id": str(ws),
+            "terminal_id": terminal_id,
+            "data": "bHP/Cg==",
+            "position": 5,
+        }
     ]
 
 
@@ -201,7 +302,7 @@ def _emitted_by(emit: AsyncMock, event: str) -> list[object]:
     return [call.args[1] for call in emit.await_args_list if call.args[0] == event]
 
 
-async def test_a_failing_pty_read_closes_the_terminal_once(interface) -> None:
+async def test_unreadable_output_closes_the_terminal_once(interface) -> None:
     interface, service, _, ws = interface
 
     async def broken(terminal_id: str):
@@ -212,7 +313,7 @@ async def test_a_failing_pty_read_closes_the_terminal_once(interface) -> None:
     with structlog.testing.capture_logs() as logs:
         terminal_id = await _start(interface, ws)
         await asyncio.wait_for(interface._running_tasks[f"terminal:{terminal_id}"], 1)
-    assert "pty_read_failed" in [e["event"] for e in logs]
+    assert "terminal_output_failed" in [e["event"] for e in logs]
     assert _emitted(interface, "terminal:closed") == [
         {"workspace_id": str(ws), "terminal_id": terminal_id, "reason": "exited"}
     ]
@@ -244,21 +345,58 @@ async def test_resize_and_close_reach_only_the_owned_terminal(interface) -> None
     resize.assert_awaited_once_with(terminal_id, 100, 30)
 
 
-async def test_undecodable_input_is_logged_not_written(interface) -> None:
+async def test_input_the_guest_did_not_take_is_not_confirmed(interface) -> None:
+    """The backend waits for the ack, which only a handler that returns sends."""
+    interface, service, _, ws = interface
+    terminal_id = await _start(interface, ws)
+    lost = AsyncMock(side_effect=ConnectionError("guest away"))
+    service.terminal_manager.write_terminal = lost
+    ask = {"workspace_id": str(ws), "terminal_id": terminal_id, "data": "bHMK"}
+    with (
+        structlog.testing.capture_logs() as logs,
+        pytest.raises(ConnectionError, match="guest away"),
+    ):
+        await _handler(interface, "terminal:input")(ask)
+    lost.assert_awaited_once_with(terminal_id, b"ls\n")
+    assert [e["event"] for e in logs] == ["terminal_write_failed"]
+    assert _emitted(interface, "terminal:closed") == []
+
+
+async def test_input_off_the_contract_is_dropped(interface) -> None:
     interface, _, runtime, ws = interface
     terminal_id = await _start(interface, ws)
     with structlog.testing.capture_logs() as logs:
         await _handler(interface, "terminal:input")(
-            {"workspace_id": str(ws), "terminal_id": terminal_id, "data": "abcde"}
-        )
-        await _handler(interface, "terminal:input")(
             {"workspace_id": str(ws), "terminal_id": terminal_id}
         )
     assert runtime.written == []
-    assert [e["event"] for e in logs] == [
-        "terminal_write_failed",
-        "realtime_payload_off_contract",
+    assert [e["event"] for e in logs] == ["realtime_payload_off_contract"]
+
+
+async def test_a_runner_that_leaves_calls_no_terminal_closed(interface) -> None:
+    """It has let go of them, while its connection is still open."""
+    interface, service, _, ws = interface
+    terminal_id = await _start(interface, ws)
+    owned = {"workspace_id": str(ws), "terminal_id": terminal_id}
+    interface._leaving = True
+    await interface._cancel_running()
+    await service.terminal_manager.detach()
+
+    await _handler(interface, "terminal:renew")({"terminals": [owned]})
+    unanswered = [
+        asyncio.create_task(_handler(interface, event)({**owned, **more}))
+        for event, more in (
+            ("terminal:input", {"data": "bHMK"}),
+            ("terminal:resize", {"cols": 80, "rows": 24}),
+            ("terminal:close", {}),
+        )
     ]
+    done, _ = await asyncio.wait(unanswered, timeout=0.05)
+
+    assert not done, "a confirmation would say that the terminal has it"
+    assert _emitted(interface, "terminal:closed") == []
+    for task in unanswered:
+        task.cancel()
 
 
 async def test_a_close_while_disconnected_only_stops_the_pump(interface) -> None:
@@ -321,17 +459,6 @@ async def test_the_sweep_survives_failures_until_cancelled(interface) -> None:
     assert [e["event"] for e in logs] == ["terminal_sweep_failed"]
 
 
-async def test_a_failed_cleanup_is_logged_and_the_pump_untracked(interface) -> None:
-    interface, service, _, ws = interface
-    service.terminal_manager.read_terminal = _no_output
-    service.terminal_manager.close_terminal = AsyncMock(side_effect=OSError("gone"))
-    with structlog.testing.capture_logs() as logs:
-        terminal_id = await _start(interface, ws)
-        await asyncio.wait_for(interface._running_tasks[f"terminal:{terminal_id}"], 1)
-    assert "terminal_cleanup_failed" in [e["event"] for e in logs]
-    assert interface._running_tasks == {}
-
-
 async def test_an_off_contract_start_answers_its_task_with_an_error(interface) -> None:
     interface, _, runtime, ws = interface
     start = _handler(interface, "task:start_terminal")
@@ -343,3 +470,46 @@ async def test_an_off_contract_start_answers_its_task_with_an_error(interface) -
     (error,) = _emitted(interface, "workspace:error")
     assert error["task_id"] == "task-1"
     assert "cols" in str(error["error"])
+
+
+async def test_an_attachment_answers_where_the_output_goes_on(interface) -> None:
+    interface, service, _, ws = interface
+    attach = AsyncMock(return_value=7)
+    service.terminal_manager.attach_terminal = attach
+    ask = {"workspace_id": str(ws), "terminal_id": "t1", "owner": "alice"}
+
+    assert await _handler(interface, "terminal:attach")({**ask, "position": 12}) == {
+        "ok": True,
+        "position": 7,
+    }
+    attach.assert_awaited_once_with(ws, "t1", "alice", 12)
+
+
+@pytest.mark.parametrize(
+    ("failure", "answer"),
+    [
+        (
+            TerminalGoneError(),
+            {"ok": False, "code": "unknown", "error": "The terminal has ended"},
+        ),
+        (ConnectionError("guest away"), {"ok": False, "error": "guest away"}),
+    ],
+)
+async def test_only_a_terminal_that_is_gone_is_unknown(
+    interface, failure: Exception, answer: dict[str, object]
+) -> None:
+    """Whoever gets no such answer may ask again."""
+    interface, service, _, ws = interface
+    service.terminal_manager.attach_terminal = AsyncMock(side_effect=failure)
+    ask = {"workspace_id": str(ws), "terminal_id": "t1", "owner": "alice"}
+    assert await _handler(interface, "terminal:attach")(ask) == answer
+
+
+async def test_an_attachment_without_an_owner_is_refused(interface) -> None:
+    interface, _, _, ws = interface
+    terminal_id = await _start(interface, ws)
+    answer = await _handler(interface, "terminal:attach")(
+        {"workspace_id": str(ws), "terminal_id": terminal_id}
+    )
+    assert answer["ok"] is False
+    assert "owner" in answer["error"]

@@ -1,6 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, nextTick, reactive } from 'vue'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import ChatSidebar from './ChatSidebar.vue'
@@ -9,6 +9,7 @@ import { SidebarProvider } from '@/components/ui/sidebar'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
 import { dropdownMenuStubs } from '@/components/ui/stubs.fixtures'
 import { present } from '@/components/queries.fixtures'
+import { subscribeToWorkspace } from '@/services/socket'
 
 enableAutoUnmount(afterEach)
 
@@ -17,11 +18,12 @@ const authStore = {
   activeOrganization: { id: 'org-1', name: 'Acme', role: 'admin' },
   activeOrganizationId: 'org-1',
   isAdmin: true,
-  user: { id: 1, email: 'admin@example.com' },
+  user: { id: 1, email: 'admin@example.com', first_name: '', last_name: '' },
   setActiveOrganization: vi.fn(),
   logout: vi.fn(),
 }
 
+const RECONNECTED = 'reconnected'
 const socketHandlers = new Map<string, (data: unknown) => void>()
 
 const workspaceStore = {
@@ -52,6 +54,7 @@ const workspaceStore = {
   handleStatusChanged: vi.fn(),
   handleOperationChanged: vi.fn(),
   updateWorkspaceRunnerOnline: vi.fn(),
+  updateWorkspaceDiskUsage: vi.fn(),
   handleWorkspaceError: vi.fn(),
 }
 
@@ -79,13 +82,16 @@ const conversationStore = {
   conversations: [defaultConversation] as HarnessConversation[],
   uniqueWorkspaceIds: ['ws-1'],
   fetchConversations: vi.fn(),
+  scheduleAttentionRefresh: vi.fn(),
   markAsRead: vi.fn(),
   markAsUnread: vi.fn(),
   updateSessionStatus: vi.fn(),
+  setAttention: vi.fn(),
+  clearAttention: vi.fn(),
 }
 
 const harnessStore = {
-  viewingSessionId: null,
+  viewingSessionId: null as string | null,
   renameSession: vi.fn(),
   removeSession: vi.fn(),
   handleSessionStatus: vi.fn(),
@@ -144,7 +150,10 @@ vi.mock('@/services/socket', () => ({
     socketHandlers.set(event, handler)
     return () => socketHandlers.delete(event)
   },
-  onReconnect: () => () => undefined,
+  onReconnect: (handler: () => void) => {
+    socketHandlers.set(RECONNECTED, handler)
+    return () => socketHandlers.delete(RECONNECTED)
+  },
 }))
 
 const SidebarTestWrapper = defineComponent({
@@ -191,6 +200,7 @@ describe('ChatSidebar', () => {
     conversationStore.conversations = [makeConversation({ unread: true })]
     conversationStore.uniqueWorkspaceIds = ['ws-1']
     conversationStore.error = null
+    harnessStore.viewingSessionId = null
     workspaceStore.error = null
     workspaceStore.workspaces = [
       {
@@ -224,7 +234,7 @@ describe('ChatSidebar', () => {
     expect(wrapper.text()).toContain('Alpha')
     expect(wrapper.text()).toContain('All workspaces (2)')
     expect(wrapper.text()).not.toContain('Beta')
-    expect(wrapper.text()).not.toContain('Keine Chats — Enter zum Starten')
+    expect(wrapper.text()).not.toContain('No chats yet')
     expect(wrapper.get('[data-testid="inbox-count"]').text()).toBe('1')
     expect(wrapper.findAll('[data-testid="inbox-result-icon"]')).toHaveLength(1)
     expect(wrapper.findAll('[data-testid="unread-dot"]')).toHaveLength(1)
@@ -252,6 +262,140 @@ describe('ChatSidebar', () => {
     expect(workspaceStore.handleStatusChanged).toHaveBeenCalledExactlyOnceWith(status)
     expect(workspaceStore.handleOperationChanged).toHaveBeenCalledExactlyOnceWith(operation)
     expect(workspaceStore.fetchWorkspaces).toHaveBeenCalledOnce()
+  })
+
+  it('shows on its rows what runners and workspaces tell', () => {
+    mountSidebar()
+    const tell = (event: string, data: object) =>
+      socketHandlers.get(event)?.({ workspace_id: 'ws-1', ...data })
+
+    tell('runner:offline', {})
+    tell('runner:online', {})
+    tell('workspace:error', { error: 'No space left' })
+    tell('workspace:disk_usage_changed', { disk_usage: { used: 1 } })
+
+    expect(workspaceStore.updateWorkspaceRunnerOnline.mock.calls).toEqual([
+      ['ws-1', false],
+      ['ws-1', true],
+    ])
+    expect(workspaceStore.handleWorkspaceError).toHaveBeenCalledWith('ws-1', 'No space left')
+    expect(workspaceStore.updateWorkspaceDiskUsage).toHaveBeenCalledWith('ws-1', { used: 1 })
+  })
+
+  it('tells both chat stores how a run goes, and which chat is open', () => {
+    mountSidebar()
+    const busy = { session_id: 's-1', status: 'busy', model: 'm', reasoning_effort: 'high' }
+    socketHandlers.get('harness.session_status')?.(busy)
+    harnessStore.viewingSessionId = 's-1'
+    socketHandlers.get('harness.session_status')?.({ ...busy, status: 'idle' })
+    socketHandlers.get('harness.conversations_changed')?.({})
+
+    expect(conversationStore.updateSessionStatus.mock.calls).toEqual([
+      ['s-1', 'busy', false],
+      ['s-1', 'idle', true],
+    ])
+    expect(harnessStore.handleSessionStatus).toHaveBeenLastCalledWith('s-1', 'idle', {
+      model: 'm',
+      reasoning_effort: 'high',
+    })
+    expect(conversationStore.scheduleAttentionRefresh).toHaveBeenCalledOnce()
+  })
+
+  it('marks the chat of the user when it or its subagent asks, until somebody answered', () => {
+    mountSidebar()
+    const permission = socketHandlers.get('harness.permission_required')
+    const question = socketHandlers.get('harness.question_required')
+
+    permission?.({ session_id: 'child', root_session_id: 's-1' })
+    question?.({ session_id: 's-2', root_session_id: '', status: 'pending' })
+    expect(conversationStore.setAttention.mock.calls).toEqual([
+      ['s-1', 'permission'],
+      ['s-2', 'question'],
+    ])
+    expect(conversationStore.clearAttention).not.toHaveBeenCalled()
+
+    permission?.({ session_id: 'child', root_session_id: 's-1', decision: 'allow' })
+    question?.({ session_id: 's-2', root_session_id: '', status: 'answered' })
+    expect(conversationStore.clearAttention.mock.calls).toEqual([['s-1'], ['s-2']])
+  })
+
+  it('listens to nothing any more once it is closed', () => {
+    const wrapper = mountSidebar()
+    const releases = vi.mocked(subscribeToWorkspace).mock.results.map(({ value }) => value)
+    expect(releases).toHaveLength(2)
+    expect(socketHandlers.size).toBeGreaterThan(0)
+
+    wrapper.unmount()
+
+    for (const release of releases) expect(release).toHaveBeenCalledOnce()
+    expect(socketHandlers.size).toBe(0)
+  })
+
+  it('renames a chat and deletes it only after a confirmation', async () => {
+    const wrapper = mountSidebar()
+    const inbox = wrapper.get('[data-testid="inbox-section"]')
+    const choose = async (label: string) => {
+      const items = inbox.findAll('button')
+      await present(items.find((button) => button.text() === label)).trigger('click')
+    }
+    const answer = async (label: string) => {
+      const buttons = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')]
+      present(buttons.find((button) => button.textContent.trim() === label)).click()
+      await flushPromises()
+    }
+
+    await choose('Rename')
+    const title = inbox.get('[data-testid="conversation-rename-input"]')
+    await title.setValue('A better title')
+    await title.trigger('keydown.enter')
+    await flushPromises()
+    expect(harnessStore.renameSession).toHaveBeenCalledWith('s-1', 'A better title')
+
+    await choose('Delete')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('"First chat"')
+    await answer('Cancel')
+    expect(harnessStore.removeSession).not.toHaveBeenCalled()
+
+    conversationStore.fetchConversations.mockClear()
+    await choose('Delete')
+    await answer('Delete')
+    expect(harnessStore.removeSession).toHaveBeenCalledExactlyOnceWith('s-1')
+    expect(conversationStore.fetchConversations).toHaveBeenCalledOnce()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('follows only workspaces it may use and reloads when a share changes', () => {
+    conversationStore.uniqueWorkspaceIds = []
+    const shared = {
+      ...present(workspaceStore.workspaces[0]),
+      id: 'ws-previews',
+      name: 'Shared',
+      status: 'running',
+      runner_online: true,
+      last_activity_at: new Date().toISOString(),
+      has_active_session: false,
+      access: 'previews' as const,
+    }
+    workspaceStore.workspaces = [...workspaceStore.workspaces, shared]
+    mountSidebar()
+    const followed = vi.mocked(subscribeToWorkspace).mock.calls.map(([id]) => id)
+    expect(followed).toContain('ws-1')
+    expect(followed).not.toContain('ws-previews')
+
+    workspaceStore.fetchWorkspaces.mockClear()
+    conversationStore.fetchConversations.mockClear()
+    socketHandlers.get('workspace:sharing_changed')?.({ workspace_id: 'ws-9', sharing: 'use' })
+    expect(workspaceStore.fetchWorkspaces).toHaveBeenCalledOnce()
+    expect(conversationStore.fetchConversations).toHaveBeenCalledOnce()
+  })
+
+  it('asks for its lists afresh after an interruption', () => {
+    mountSidebar()
+    workspaceStore.fetchWorkspaces.mockClear()
+    socketHandlers.get(RECONNECTED)?.({})
+    expect(workspaceStore.fetchWorkspaces).toHaveBeenCalledOnce()
+    // A request from before the interruption may still be on its way.
+    expect(conversationStore.scheduleAttentionRefresh).toHaveBeenCalledOnce()
   })
 
   it('shows action-required chats at the top and in their workspace', () => {

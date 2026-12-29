@@ -34,6 +34,20 @@ describe('ImageVersionBadge', () => {
     expect(w.emitted('update')).toHaveLength(1)
   })
 
+  it('offers no update to members who may not manage the workspace', () => {
+    const update = base({ update_available: true, latest_id: 'v4', latest_version: 4 })
+    expect(
+      render({ base_image: update, access: 'use' })
+        .find('[data-testid="image-version-update"]')
+        .exists(),
+    ).toBe(false)
+    expect(
+      render({ base_image: update, access: 'manage' })
+        .find('[data-testid="image-version-update"]')
+        .exists(),
+    ).toBe(true)
+  })
+
   it('shows the target while a reset or update is pending', () => {
     const w = render({
       base_image: base({ update_available: true, latest_version: 2 }),

@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, ClassVar, Protocol
 
 import structlog
+from django.conf import settings
 
 log = structlog.get_logger(__name__)
 
@@ -20,8 +21,8 @@ MAX_PENDING = 64
 MAX_EVENTS = 4096
 MAX_QUEUE_BYTES = 32 * 1024 * 1024
 MAX_SERVER_REQUESTS = 32
-#: Seconds to wait for a reply when a method has no entry in REPLY_TIMEOUTS.
-DEFAULT_REPLY_TIMEOUT = 45.0
+#: Seconds a call may take while the runner is there.
+CALL_TIMEOUT = 45.0
 _DENIED = {"code": -32603, "message": "OpenCuria request denied or failed"}
 
 #: A JSON-RPC message object.
@@ -78,6 +79,11 @@ class CodexRPCError(CodexProtocolError):
         super().__init__(f"Codex rejected {method} (code {code})")
 
 
+def _patience() -> float:
+    """Return how long a call may take: the process outlives an absent runner."""
+    return CALL_TIMEOUT + settings.RUNNER_RECONNECT_GRACE_SECONDS
+
+
 class _LineBuffer:
     """Split received bytes into bounded NDJSON lines."""
 
@@ -108,20 +114,32 @@ class _LineBuffer:
 class CodexProtocol:
     """Multiplex bounded notifications, client RPCs and host-executed requests."""
 
-    #: Seconds a method's reply may take; uncertain acceptance is fatal.
+    #: Seconds until a method must be answered, its writing included; uncertain
+    #: acceptance is fatal. The others outlast a runner that is away: a turn is
+    #: under way then. Before it nothing is lost, and a stop should not wait.
     REPLY_TIMEOUTS: ClassVar[Mapping[str, float]] = {
-        "account/login/start": 10.0,
-        "turn/steer": 15.0,
-        "turn/interrupt": 3.0,
+        "initialize": CALL_TIMEOUT,
+        "account/login/start": CALL_TIMEOUT,
+        "thread/start": CALL_TIMEOUT,
+        "thread/resume": CALL_TIMEOUT,
+        "turn/interrupt": 15.0,
     }
+    #: Requests that wait until all that Codex sent before them was dealt with:
+    #: a call must not show up ahead of the text that announces it.
+    IN_ORDER: ClassVar[frozenset[str]] = frozenset({"item/tool/call"})
 
     def __init__(self, stream: CodexStream, handler: ServerRequestHandler) -> None:
         """Start one stream reader; request callbacks never block that reader."""
         self.stream = stream
         self.handler = handler
-        self.events: asyncio.Queue[tuple[Message, int]] = asyncio.Queue(MAX_EVENTS)
+        #: Notifications with their size, and the turns of requests between them.
+        self.events: asyncio.Queue[tuple[Message | asyncio.Event, int]] = asyncio.Queue(
+            MAX_EVENTS
+        )
         self.pending: dict[int, asyncio.Future[Message]] = {}
         self.queued_bytes = 0
+        #: Notifications the process sent so far.
+        self.received = 0
         self.handlers: dict[str | int, asyncio.Task[None]] = {}
         self.sequence = 0
         self.failure: BaseException | None = None
@@ -129,7 +147,8 @@ class CodexProtocol:
         self.lock = asyncio.Lock()
         self.reader = asyncio.create_task(self._read())
 
-    def _fail(self, exc: BaseException) -> None:
+    def fail(self, exc: BaseException) -> None:
+        """End the protocol: whoever waits for the process gets *exc*."""
         if self.failure is not None:
             return
         self.failure = exc
@@ -148,16 +167,14 @@ class CodexProtocol:
         if len(encoded) > MAX_FRAME:
             raise CodexProtocolError("Codex outgoing frame exceeds limit")
         try:
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(_patience()):
                 async with self.lock:
                     if self.failure:
                         raise self.failure
                     for start in range(0, len(encoded), 65536):
                         await self.stream.send(encoded[start : start + 65536])
         except BaseException:
-            self._fail(
-                CodexProtocolError("Codex write interrupted; acceptance unknown")
-            )
+            self.fail(CodexProtocolError("Codex write interrupted; acceptance unknown"))
             raise
 
     async def request(self, method: str, params: Message) -> Message:
@@ -171,13 +188,11 @@ class CodexProtocol:
         future = asyncio.get_running_loop().create_future()
         self.pending[key] = future
         try:
-            await self.send({"id": key, "method": method, "params": params})
-            async with asyncio.timeout(
-                self.REPLY_TIMEOUTS.get(method, DEFAULT_REPLY_TIMEOUT)
-            ):
+            async with asyncio.timeout(self.REPLY_TIMEOUTS.get(method, _patience())):
+                await self.send({"id": key, "method": method, "params": params})
                 message = await future
         except (TimeoutError, asyncio.CancelledError):
-            self._fail(
+            self.fail(
                 CodexProtocolError("Codex request interrupted; acceptance unknown")
             )
             raise
@@ -195,7 +210,15 @@ class CodexProtocol:
         return result
 
     async def event(self) -> Message:
-        """Take the next bounded notification or propagate a transport failure."""
+        """Take the next bounded notification or propagate a transport failure.
+
+        Whoever asks for it has dealt with the ones before.
+        """
+        while isinstance(entry := await self._next_entry(), asyncio.Event):
+            entry.set()
+        return entry
+
+    async def _next_entry(self) -> Message | asyncio.Event:
         if self.failure:
             raise self.failure
         get = asyncio.create_task(self.events.get())
@@ -204,18 +227,26 @@ class CodexProtocol:
             await asyncio.wait({get, failed}, return_when=asyncio.FIRST_COMPLETED)
             if self.failure:
                 raise self.failure
-            message, size = get.result()
+            entry, size = get.result()
             self.queued_bytes -= size
-            return message
+            return entry
         finally:
             get.cancel()
             failed.cancel()
             await asyncio.gather(get, failed, return_exceptions=True)
 
-    async def _handle(self, key: str | int, method: str, params: Message) -> None:
+    async def _handle(
+        self,
+        key: str | int,
+        method: str,
+        params: Message,
+        turn: asyncio.Event | None = None,
+    ) -> None:
         """Answer one server request; a failed request is denied, never fatal."""
         try:
             try:
+                if turn is not None:
+                    await turn.wait()
                 result = await self.handler(method, params)
                 await self.send({"id": key, "result": result})
             except asyncio.CancelledError:
@@ -240,7 +271,7 @@ class CodexProtocol:
                 exc_info=True,
                 secret_safe=True,
             )
-            self._fail(CodexProtocolError("Codex server response failed"))
+            self.fail(CodexProtocolError("Codex server response failed"))
         finally:
             self.handlers.pop(key, None)
 
@@ -275,18 +306,27 @@ class CodexProtocol:
             raise CodexProtocolError("Invalid Codex request ID")
         if key in self.handlers or len(self.handlers) >= MAX_SERVER_REQUESTS:
             raise CodexProtocolError("Codex server request limit or duplicate ID")
-        self.handlers[key] = asyncio.create_task(self._handle(key, method, params))
+        turn = asyncio.Event() if method in self.IN_ORDER else None
+        if turn is not None:
+            self._queue(turn, 0)
+        self.handlers[key] = asyncio.create_task(
+            self._handle(key, method, params, turn)
+        )
 
     def _queue_notification(self, message: Message) -> None:
         """Buffer one notification within the count and byte bounds."""
         size = len(json.dumps(message).encode())
         if self.queued_bytes + size > MAX_QUEUE_BYTES:
             raise CodexEventBufferError("Codex notification byte limit")
+        self._queue(message, size)
+        self.queued_bytes += size
+        self.received += 1
+
+    def _queue(self, entry: Message | asyncio.Event, size: int) -> None:
         try:
-            self.events.put_nowait((message, size))
+            self.events.put_nowait((entry, size))
         except asyncio.QueueFull:
             raise CodexEventBufferError("Codex notification queue overflow") from None
-        self.queued_bytes += size
 
     async def _read(self) -> None:
         buffer = _LineBuffer()
@@ -301,16 +341,19 @@ class CodexProtocol:
         except asyncio.CancelledError:
             raise
         except CodexProtocolError as exc:
-            self._fail(exc)
+            self.fail(exc)
         except Exception:
             # Task boundary: any reader failure fails every pending request.
             log.warning("codex_stream_read_failed", exc_info=True, secret_safe=True)
-            self._fail(
+            self.fail(
                 CodexProtocolError("Codex stream failed or contained invalid NDJSON")
             )
 
     async def close(self) -> None:
         """Flush the process, drain callbacks and close its managed stream."""
+        # Nobody waits for their answers any more.
+        for task in self.handlers.values():
+            task.cancel()
         # Give the app-server time to flush rollout writers and close SQLite
         # before managed tree teardown. Failure still requires lease release.
         try:
@@ -319,7 +362,7 @@ class CodexProtocol:
                 await self.stream.wait_closed()
         except Exception:
             log.info("codex_stream_flush_failed", exc_info=True, secret_safe=True)
-        self._fail(CodexProtocolError("Codex protocol closed"))
+        self.fail(CodexProtocolError("Codex protocol closed"))
         self.reader.cancel()
         tasks = [self.reader, *self.handlers.values()]
         for task in tasks:

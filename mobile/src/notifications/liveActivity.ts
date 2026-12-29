@@ -1,47 +1,52 @@
 import { requireOptionalNativeModule } from "expo";
-import type { AgentActivitySnapshot } from "@opencuria/client/types/account";
-import type { LiveActivity } from "expo-widgets";
-import type { LiveActivities, LiveActivityHandle } from "./liveActivity.types";
-import { notificationLink } from "./target";
+import { Platform } from "react-native";
+import type { ActivityDestination, LiveActivities } from "./liveActivity.types";
 
-function wrap(
-  instance: LiveActivity<AgentActivitySnapshot>,
-): LiveActivityHandle {
-  return {
-    id: instance.getId(),
-    update: (snapshot) =>
-      instance.update(snapshot, new Date(Date.now() + 10 * 60_000)),
-    end: () => instance.end("immediate", undefined, new Date()),
-    token: () => instance.getPushToken(),
-    onToken: (listener) => {
-      const subscription = instance.addPushTokenListener(({ pushToken }) => {
-        if (pushToken) listener(pushToken);
-      });
-      return () => {
-        subscription.remove();
-      };
-    },
-  };
+interface StartToken {
+  token: string;
 }
 
+/** `modules/opencuria-push`; builds before it had one lack these functions. */
+interface LiveActivityModule {
+  configureActivity(destination: ActivityDestination): Promise<void>;
+  /** An `AgentActivitySnapshot` as JSON, the form the server pushes too. */
+  showActivity(snapshot: string): Promise<void>;
+  stopActivity(deviceId: string): Promise<void>;
+  isActivityAllowed(): Promise<boolean>;
+  addListener(
+    event: "onActivityStartToken",
+    listener: (event: StartToken) => void,
+  ): { remove(): void };
+}
+
+const native =
+  requireOptionalNativeModule<Partial<LiveActivityModule>>("OpenCuriaPush");
+
 export const liveActivities: LiveActivities = {
-  available: requireOptionalNativeModule("ExpoWidgets") !== null,
-  async instances() {
-    const { AgentActivity } = await import("./AgentActivity");
-    return AgentActivity.getInstances().map(wrap);
+  available: native?.showActivity !== undefined,
+  isNotification: Platform.OS === "android",
+  startsRemotely:
+    Platform.OS === "ios" && Number.parseFloat(Platform.Version) >= 17.2,
+  async isAllowed() {
+    return (await native?.isActivityAllowed?.()) ?? true;
   },
-  async start(snapshot) {
-    const { AgentActivity } = await import("./AgentActivity");
-    const row = snapshot.activities[0];
-    const url = row
-      ? notificationLink({
-          ...row,
-          organizationId: snapshot.organizationId,
-          deviceId: snapshot.deviceId,
-        })
-      : undefined;
-    return wrap(
-      AgentActivity.start(snapshot, url, new Date(Date.now() + 10 * 60_000)),
+  async configure(destination) {
+    await native?.configureActivity?.(destination);
+  },
+  async show(snapshot) {
+    await native?.showActivity?.(JSON.stringify(snapshot));
+  },
+  async stop(deviceId) {
+    await native?.stopActivity?.(deviceId);
+  },
+  onStartToken(listener) {
+    if (Platform.OS !== "ios") return () => undefined;
+    const subscription = native?.addListener?.(
+      "onActivityStartToken",
+      ({ token }) => {
+        listener(token);
+      },
     );
+    return () => subscription?.remove();
   },
 };

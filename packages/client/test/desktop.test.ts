@@ -35,7 +35,8 @@ describe("desktop API", () => {
     await desktop.status("ws", "viewer");
     await desktop.status("ws");
     await desktop.stop("ws", intent);
-    await desktop.takeControl("ws");
+    await desktop.takeControl("ws", "viewer");
+    await desktop.releaseControl("ws", "viewer");
     await desktop.readClipboard("ws");
     await desktop.writeClipboard("ws", "hello");
 
@@ -53,7 +54,12 @@ describe("desktop API", () => {
       {
         method: "POST",
         url: `${base}/ws/desktop/take-control/`,
-        body: undefined,
+        body: { viewer_client_id: "viewer" },
+      },
+      {
+        method: "POST",
+        url: `${base}/ws/desktop/release-control/`,
+        body: { viewer_client_id: "viewer" },
       },
       {
         method: "POST",

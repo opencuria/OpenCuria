@@ -1,19 +1,13 @@
 /**
  * Queued steers and scheduled messages of the open chat: send, reschedule or
- * withdraw them; withdrawn text goes back into the composer.
+ * withdraw them. A withdrawn message goes back into the composer (see
+ * `useReturnedTexts`), which takes the focus to go on with it.
  */
 import { useHarnessStore } from '@/stores/harness'
 
-/** Options of the composer's `setPrompt` for restored text. */
-interface RestoreOptions {
-  append: true
-  focus: true
-  skillIds?: string[]
-}
-
 export interface ChatQueueActionsOptions {
   canPrompt: () => boolean
-  restore(text: string, options: RestoreOptions): void
+  focusComposer: () => void
 }
 
 export function useChatQueueActions(options: ChatQueueActionsOptions) {
@@ -24,13 +18,11 @@ export function useChatQueueActions(options: ChatQueueActionsOptions) {
     return options.canPrompt() ? harness.activeSessionId : null
   }
 
-  async function withdrawSteer(steerId: string): Promise<void> {
+  async function withdraw(request: (sessionId: string) => Promise<boolean>): Promise<void> {
     const sessionId = promptableSession()
     if (!sessionId) return
-    const text = await harness.withdrawSteer(sessionId, steerId)
-    if (text && harness.activeSessionId === sessionId) {
-      options.restore(text, { append: true, focus: true })
-    }
+    const isOut = await request(sessionId)
+    if (isOut && harness.activeSessionId === sessionId) options.focusComposer()
   }
 
   async function sendScheduled(messageId: string): Promise<void> {
@@ -38,20 +30,18 @@ export function useChatQueueActions(options: ChatQueueActionsOptions) {
     if (sessionId) await harness.sendScheduledMessageNow(sessionId, messageId)
   }
 
-  /** Withdraw a scheduled message back into the composer to edit it. */
-  async function withdrawScheduled(messageId: string): Promise<void> {
-    const sessionId = promptableSession()
-    if (!sessionId) return
-    const message = await harness.withdrawScheduledMessage(sessionId, messageId)
-    if (message && harness.activeSessionId === sessionId) {
-      options.restore(message.content, { append: true, focus: true, skillIds: message.skillIds })
-    }
-  }
-
   async function rescheduleScheduled(messageId: string, at: Date): Promise<void> {
     const sessionId = promptableSession()
     if (sessionId) await harness.rescheduleMessage(sessionId, messageId, at)
   }
 
-  return { withdrawSteer, sendScheduled, withdrawScheduled, rescheduleScheduled }
+  return {
+    withdrawSteer: (steerId: string) =>
+      withdraw((sessionId) => harness.withdrawSteer(sessionId, steerId)),
+    sendScheduled,
+    /** Withdraw a scheduled message to edit it. */
+    withdrawScheduled: (messageId: string) =>
+      withdraw((sessionId) => harness.withdrawScheduledMessage(sessionId, messageId)),
+    rescheduleScheduled,
+  }
 }

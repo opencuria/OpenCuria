@@ -131,6 +131,44 @@ describe("GitRepoState", () => {
     expect(repo?.changes).toHaveLength(1);
   });
 
+  it("keeps unchanged polled details and the history loaded beyond them", async () => {
+    const { controller, git } = setup(
+      snapshot({ commits: [{ hash: "c2" }], has_more: true }),
+    );
+    await controller.refresh();
+    git.history.mockResolvedValue({
+      ok: true,
+      repo_path: "/workspace/app",
+      commits: [{ hash: "c1" }],
+      has_more: false,
+    });
+    await controller.loadMoreHistory();
+    const before = controller.getSnapshot();
+    const shown = selectedGitRepo(before);
+
+    await controller.refresh({ silent: true, force: true });
+    const after = controller.getSnapshot();
+    expect(selectedGitRepo(after)).toBe(shown);
+    expect(after.repos).toBe(before.repos);
+    expect(after.repoDetails).toBe(before.repoDetails);
+
+    // A changed file replaces what changed and keeps the rest.
+    git.repo.mockResolvedValueOnce({
+      ok: true,
+      snapshot: snapshot({
+        commits: [{ hash: "c2" }],
+        has_more: true,
+        changes: [],
+      }),
+    });
+    await controller.refresh({ silent: true, force: true });
+    const changed = selectedGitRepo(controller.getSnapshot());
+    expect(changed?.changes).toEqual([]);
+    expect(changed?.commits.map((commit) => commit.hash)).toEqual(["c2", "c1"]);
+    expect(changed?.commits).toBe(shown?.commits);
+    expect(changed?.branches).toBe(shown?.branches);
+  });
+
   it("shares a running refresh and loads details only once", async () => {
     const { controller, git } = setup();
     const first = controller.refresh();

@@ -117,8 +117,7 @@ def _load_intent(attempt: _Attempt) -> JsonObject:
     if not is_json_object(intent):
         raise RecoveryConflictError("Publication staging intent cannot be verified")
     if (
-        intent.get("version") != 1
-        or intent.get("operation_id") != attempt.operation_id
+        intent.get("operation_id") != attempt.operation_id
         or intent.get("image_instance_id") != attempt.image_instance_id
         or intent.get("target") != str(attempt.target)
         or intent.get("directory_identity") != _identity(stage.stat())

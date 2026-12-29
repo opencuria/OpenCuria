@@ -1,8 +1,10 @@
 <!--
   EditWorkspaceDialog — workspace settings as a small navigation stack: the
-  main page holds the name and resources and links to "Plugins & Credentials"
-  (plugins and credentials), which slides in as a sub page. Both pages stay
-  mounted so the selection keeps validating and summarizing while hidden.
+  main page holds the name, sharing and resources and links to "Plugins &
+  Credentials" (plugins and credentials), which slides in as a sub page. Both
+  pages stay mounted so the selection keeps validating and summarizing while
+  hidden. Members who manage a shared workspace see the name and resources
+  only: sharing, plugins and credentials stay with its owner.
 -->
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
@@ -21,7 +23,9 @@ import { Input } from '@/components/ui/input'
 import { elementRef } from '@/components/elementRef'
 import WorkspaceAccessRow from './WorkspaceAccessRow.vue'
 import WorkspacePluginCredentialSelection from './WorkspacePluginCredentialSelection.vue'
+import WorkspacePluginSettingsForm from './WorkspacePluginSettingsForm.vue'
 import WorkspaceResourcesSection from './WorkspaceResourcesSection.vue'
+import WorkspaceSharingField from './WorkspaceSharingField.vue'
 import { useCredentialStore } from '@/stores/credentials'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { useRunnerStore } from '@/stores/runners'
@@ -38,6 +42,7 @@ import {
   workspaceUpdatePayload,
 } from '@opencuria/chat-core/workspaceCreation'
 import type { WorkspaceSelectionSummary } from '@opencuria/chat-core/workspaceConfiguration'
+import { isOwnWorkspace, type WorkspaceSharing } from '@opencuria/chat-core/workspaceAccess'
 import {
   useWorkspaceDraftHandoff,
   type CredentialLink,
@@ -75,6 +80,9 @@ const qemuMemoryMb = ref(4096)
 const qemuDiskSizeGb = ref(50)
 const desktopWidth = ref(DEFAULT_DESKTOP_WIDTH)
 const desktopHeight = ref(DEFAULT_DESKTOP_HEIGHT)
+const sharing = ref<WorkspaceSharing>('private')
+/** Only the owner shares the workspace and picks its plugins and credentials. */
+const isOwner = computed(() => isOwnWorkspace(props.workspace))
 const submitting = ref(false)
 /** The visible page: settings, or the pushed "Plugins & Credentials". */
 const page = ref<'main' | 'access'>('main')
@@ -139,6 +147,7 @@ function syncForm(workspace: Workspace): void {
   qemuDiskSizeGb.value = form.diskSizeGb
   desktopWidth.value = form.desktopWidth
   desktopHeight.value = form.desktopHeight
+  sharing.value = form.sharing
 }
 watch(
   () => props.workspace,
@@ -206,7 +215,7 @@ async function handleSubmit(): Promise<void> {
     submitting.value ||
     !dirty.value ||
     !name.value.trim() ||
-    !pluginSelectionValid.value ||
+    !selectionValid.value ||
     !resourceSelectionValid.value ||
     props.disabled
   )
@@ -250,15 +259,18 @@ const form = computed(() => ({
   diskSizeGb: qemuDiskSizeGb.value,
   desktopWidth: desktopWidth.value,
   desktopHeight: desktopHeight.value,
+  sharing: sharing.value,
 }))
 const dirty = computed(() => isWorkspaceSettingsChanged(props.workspace, form.value))
+/** Members never see the owner's selection; it stays as it is. */
+const selectionValid = computed(() => !isOwner.value || pluginSelectionValid.value)
 const canSave = computed(
   () =>
     !submitting.value &&
     !props.disabled &&
     dirty.value &&
     !!name.value.trim() &&
-    pluginSelectionValid.value &&
+    selectionValid.value &&
     resourceSelectionValid.value,
 )
 /** Resource changes restart a running workspace; say so before saving. */
@@ -357,7 +369,14 @@ defineExpose({ show: handleOpen })
               />
             </div>
 
+            <WorkspaceSharingField
+              v-if="isOwner"
+              v-model="sharing"
+              :disabled="submitting || props.disabled"
+            />
+
             <WorkspaceAccessRow
+              v-if="isOwner"
               :ref="setAccessRow"
               :summary="selectionSummary"
               :disabled="props.disabled"
@@ -386,6 +405,7 @@ defineExpose({ show: handleOpen })
           data-testid="edit-workspace-access-page"
         >
           <WorkspacePluginCredentialSelection
+            v-if="isOwner"
             v-model:plugin-ids="selectedPluginIds"
             v-model:credential-ids="selectedCredentialIds"
             :disabled="submitting || props.disabled"
@@ -394,6 +414,12 @@ defineExpose({ show: handleOpen })
             @summary-change="selectionSummary = $event"
             @add-credential="(serviceId) => navigateToCredentials(serviceId ? { serviceId } : {})"
             @reconnect-credential="(reconnectId) => navigateToCredentials({ reconnectId })"
+          />
+          <WorkspacePluginSettingsForm
+            v-if="isOwner"
+            :workspace-id="workspace.id"
+            :active="open && page === 'access'"
+            :disabled="submitting || props.disabled"
           />
           <p v-if="draftError" class="mt-4 text-xs text-destructive" role="alert">
             {{ draftError }}

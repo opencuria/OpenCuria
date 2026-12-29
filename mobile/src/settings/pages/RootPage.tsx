@@ -1,6 +1,8 @@
 import React from "react";
 import { Alert } from "react-native";
 import * as Application from "expo-application";
+import { DEVELOPMENT_VERSION } from "@opencuria/chat-core/runnerUpdate";
+import { appRelease, serverVersion } from "../../state/session/serverVersion";
 import type {
   NativeFormLinkRow,
   NativeFormRow,
@@ -9,6 +11,7 @@ import type {
 import { useTheme, type ThemeMode } from "../../ui/theme";
 import { useNotifications } from "../../notifications/NotificationContext";
 import { profileInitials, profileName } from "../profile";
+import { useResource } from "../resources";
 import {
   useSettings,
   useSettingsNavigation,
@@ -40,9 +43,13 @@ function adminOnly<T>(isAdmin: boolean, rows: T[]): T[] {
   return isAdmin ? rows : [];
 }
 
+/** "OpenCuria 1.4 (42)": the release and the build of this app. */
 function appVersion(): string {
+  const release = appRelease();
   return [
-    Application.nativeApplicationVersion,
+    release === DEVELOPMENT_VERSION
+      ? "Development version"
+      : `OpenCuria ${release}`,
     Application.nativeBuildVersion
       ? `(${Application.nativeBuildVersion})`
       : null,
@@ -76,11 +83,25 @@ function appearanceRow(
   };
 }
 
+/** The account's own pages; single sign-on accounts may have no password. */
+function accountLinks(settings: SettingsEnvironment): NativeFormRow[] {
+  if (settings.offline) return [];
+  return [
+    link("profile", "Profile", "person"),
+    // Accounts that sign in with single sign-on may have none.
+    ...(settings.user.has_password
+      ? [link("password", "Password", "lock")]
+      : []),
+    link("devices", "Signed-in devices", "desktopcomputer"),
+  ];
+}
+
 function accountSection(settings: SettingsEnvironment): NativeFormSection {
   return {
     id: "account",
     title: "Account",
     rows: [
+      ...accountLinks(settings),
       {
         kind: "value",
         id: "email",
@@ -94,7 +115,7 @@ function accountSection(settings: SettingsEnvironment): NativeFormSection {
         id: "role",
         label: "Role",
         value: settings.isAdmin ? "Admin" : "Member",
-        symbol: "person",
+        symbol: "person.badge.key",
       },
       {
         kind: "value",
@@ -109,10 +130,9 @@ function accountSection(settings: SettingsEnvironment): NativeFormSection {
 
 /** Last, on its own, as in the Settings app; the version reads below it. */
 function signOutSection(signOut: () => void): NativeFormSection {
-  const version = appVersion();
   return {
     id: "session",
-    footer: version ? `OpenCuria ${version}` : undefined,
+    footer: appVersion(),
     rows: [
       {
         kind: "button",
@@ -215,6 +235,26 @@ function pageSections(isAdmin: boolean): NativeFormSection[] {
   ];
 }
 
+/** The page about the whole installation, for its admins. */
+function useInstanceSections(): NativeFormSection[] {
+  const { client, resources, isInstanceAdmin, offline } = useSettings();
+  const server = useResource(
+    resources,
+    "server-version",
+    () => serverVersion(client.instance),
+    { enabled: isInstanceAdmin && !offline },
+  );
+  // LEGACY(server-without-version): it cannot tell what this page shows.
+  if (!isInstanceAdmin || !server.data) return [];
+  return [
+    {
+      id: "instance",
+      title: "Instance",
+      rows: [link("instance", "Version", "arrow.up.circle")],
+    },
+  ];
+}
+
 /**
  * The first settings page, laid out like ChatGPT's: the account's avatar and
  * name, the organization card, grouped pages under bold section titles, the
@@ -225,6 +265,7 @@ export function RootPage(): React.JSX.Element {
   const navigation = useSettingsNavigation();
   const { mode, setMode } = useTheme();
   const notifications = useNotifications();
+  const instance = useInstanceSections();
   const { user } = settings;
   const profile: NativeFormSection = {
     id: "profile",
@@ -255,6 +296,7 @@ export function RootPage(): React.JSX.Element {
         profile,
         organizationSection(settings, navigation.push),
         ...pageSections(settings.isAdmin),
+        ...instance,
         {
           id: "app",
           title: "App",

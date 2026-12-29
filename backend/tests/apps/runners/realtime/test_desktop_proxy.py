@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import uuid
@@ -11,10 +12,11 @@ from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from asgiref.sync import sync_to_async
+from django.db import OperationalError
 
 from apps.accounts.auth_backends import get_auth_backend
 from apps.organizations.models import MembershipRole
-from apps.runners.models.runners import Runner
 from apps.runners.realtime import kasmvnc_client
 from apps.runners.realtime.desktop_proxy import (
     _get_desktop_proxy_target,
@@ -22,14 +24,20 @@ from apps.runners.realtime.desktop_proxy import (
     desktop_proxy_app,
     inject_kasm_idle_guard,
 )
-from apps.runners.realtime.desktop_stream import DesktopScope, ServerEvent
-from apps.runners.services.desktop_tickets import (
-    issue_desktop_cookie,
-    issue_desktop_ticket,
-    read_desktop_cookie,
+from apps.runners.realtime.desktop_stream import (
+    ClientMessage,
+    DesktopScope,
+    ServerEvent,
 )
-from tests.apps.runners.factories import create_member, create_user
+from common.exceptions import ServiceUnavailableError
+from common.session_watch import announce_changed_sharing, announce_ended_session
+from common.tickets import DESKTOP_TICKETS, EntryGrant
+from tests.apps.accounts.factories import login_grant
+from tests.apps.runners.factories import create_member, create_user, take_away
 from tests.support.rendered_logs import SECRET, rendered_logs
+
+#: The viewer of the isolated proxy tests, whose session lasts (``_authorize``).
+GRANT = EntryGrant(user_id=1, session="s:viewer")
 
 
 @pytest.fixture(autouse=True)
@@ -69,15 +77,29 @@ def pinned_client(monkeypatch) -> dict[str, bytes]:
     return files
 
 
-def _authorize(monkeypatch) -> None:
+@dataclass(frozen=True)
+class _Admission:
+    """Whether the viewer's session lasts and its user may use the workspace."""
+
+    session: AsyncMock
+    access: AsyncMock
+
+
+def _authorize(monkeypatch) -> _Admission:
+    """Admit the viewer; return what may end that."""
+    admission = _Admission(AsyncMock(return_value=True), AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        "apps.runners.realtime.desktop_proxy.grant_lasts", admission.session
+    )
     monkeypatch.setattr(
         "apps.runners.realtime.desktop_proxy._user_can_access_workspace",
-        AsyncMock(return_value=True),
+        admission.access,
     )
     monkeypatch.setattr(
         "apps.runners.realtime.desktop_proxy._get_desktop_proxy_target",
         AsyncMock(return_value=TARGET),
     )
+    return admission
 
 
 def _runner_sio(monkeypatch, answer) -> AsyncMock:
@@ -109,7 +131,7 @@ def _scope(
 ) -> DesktopScope:
     headers: list[tuple[bytes, bytes]] = []
     if cookie:
-        value = issue_desktop_cookie(workspace_id, 1)
+        value = DESKTOP_TICKETS.issue_cookie(str(workspace_id), GRANT)
         headers.append((b"cookie", f"desktop_auth={value}".encode()))
     return {
         "type": kind,
@@ -175,7 +197,8 @@ async def test_proxy_access_is_limited_to_the_workspace_owner(
         AsyncMock(return_value=TARGET),
     )
     monkeypatch.setattr("apps.runners.realtime.desktop_proxy._proxy_http", proxy_http)
-    ticket = issue_desktop_ticket(workspace.id, member.id)
+    grant = await sync_to_async(login_grant)(member)
+    ticket = DESKTOP_TICKETS.issue_ticket(str(workspace.id), grant)
 
     events = await _call_http(
         _scope(workspace_id, "/", cookie=False, query=f"ticket={ticket}".encode())
@@ -187,16 +210,21 @@ async def test_proxy_access_is_limited_to_the_workspace_owner(
 
 @pytest.mark.django_db(transaction=True)
 async def test_proxy_target_needs_an_active_desktop_and_a_connected_runner(
-    workspace, monkeypatch
+    workspace, monkeypatch, settings
 ):
     from apps.runners.services.composition import get_runner_service
 
     workspace_id = str(workspace.id)
+    state = get_runner_service().session_store.state
+    monkeypatch.setattr(state, "desktop_reports", {})
+    with pytest.raises(ServiceUnavailableError):
+        await _get_desktop_proxy_target(workspace_id)
+    state.desktop_reports[str(workspace.runner_id)] = workspace.runner.sid
     assert await _get_desktop_proxy_target(workspace_id) is None
 
-    desktops = dict(get_runner_service().session_store.state.desktops)
+    desktops = dict(state.desktops)
     desktops[workspace_id] = {"port": 6901}
-    monkeypatch.setattr(get_runner_service().session_store.state, "desktops", desktops)
+    monkeypatch.setattr(state, "desktops", desktops)
     assert await _get_desktop_proxy_target(workspace_id) == {
         "runner_id": str(workspace.runner_id),
         "runner_sid": workspace.runner.sid,
@@ -204,15 +232,42 @@ async def test_proxy_target_needs_an_active_desktop_and_a_connected_runner(
         "guest_os": "linux",
     }
 
-    Runner.objects.filter(pk=workspace.runner_id).update(sid="")
+    take_away(workspace.runner)
+    with pytest.raises(ServiceUnavailableError):
+        await _get_desktop_proxy_target(workspace_id)
+    take_away(workspace.runner, seconds=settings.RUNNER_RECONNECT_GRACE_SECONDS)
     assert await _get_desktop_proxy_target(workspace_id) is None
     assert await _get_desktop_proxy_target("not-a-uuid") is None
+
+
+@pytest.mark.parametrize(
+    "failure", [ServiceUnavailableError("not told yet"), OperationalError("away")]
+)
+async def test_a_desktop_that_cannot_be_told_yet_is_refused_for_the_moment_only(
+    monkeypatch, failure
+):
+    """Unlike a stopped desktop (404), so that a viewer goes on trying."""
+    workspace_id = str(uuid.uuid4())
+    _authorize(monkeypatch)
+    monkeypatch.setattr(
+        "apps.runners.realtime.desktop_proxy._get_desktop_proxy_target",
+        AsyncMock(side_effect=failure),
+    )
+
+    page = await _call_http(_scope(workspace_id, "/vnc.html"))
+    send = AsyncMock()
+    await desktop_proxy_app(
+        _scope(workspace_id, "/websockify", kind="websocket"), AsyncMock(), send
+    )
+
+    assert page.status == 503
+    send.assert_awaited_once_with({"type": "websocket.close", "code": 4009})
 
 
 async def test_proxy_target_lookup_bugs_are_not_reported_as_missing_sessions(
     monkeypatch,
 ):
-    """Only invalid ids and database failures mean "no session"; bugs surface."""
+    """Only an invalid id means "no session"; bugs surface."""
     from apps.runners.services.composition import get_runner_service
 
     monkeypatch.setattr(
@@ -336,7 +391,7 @@ async def test_proxy_entry_redeems_ticket_into_cookie_and_credential_free_redire
     workspace_id = str(uuid.uuid4())
     client_id = str(uuid.uuid4())
     _authorize(monkeypatch)
-    ticket = issue_desktop_ticket(workspace_id, 1)
+    ticket = DESKTOP_TICKETS.issue_ticket(str(workspace_id), GRANT)
     scope = _scope(
         workspace_id,
         "/",
@@ -371,7 +426,7 @@ async def test_proxy_entry_redeems_ticket_into_cookie_and_credential_free_redire
     ]
     cookie = headers[b"set-cookie"].decode()
     value = cookie.split(";", 1)[0].removeprefix("desktop_auth=")
-    assert read_desktop_cookie(value, workspace_id) == 1
+    assert DESKTOP_TICKETS.read_cookie(value, workspace_id) == GRANT
     assert f"Path=/ws/desktop/{workspace_id}/" in cookie
     assert "HttpOnly" in cookie
     assert "Secure" in cookie
@@ -389,7 +444,7 @@ async def test_cookie_secure_flag_follows_the_public_url_not_the_request(
     workspace_id = str(uuid.uuid4())
     _authorize(monkeypatch)
     _runner_sio(monkeypatch, _runner_answer(b"<html></html>"))
-    ticket = issue_desktop_ticket(workspace_id, 1)
+    ticket = DESKTOP_TICKETS.issue_ticket(str(workspace_id), GRANT)
     scope = _scope(workspace_id, "/", cookie=False, query=f"ticket={ticket}".encode())
     scope["scheme"] = scheme
 
@@ -416,10 +471,11 @@ async def test_urls_carry_only_a_ticket_and_only_to_the_entry_page(
     workspace_id = str(uuid.uuid4())
     _authorize(monkeypatch)
     if credential == "ticket":
-        query = f"ticket={issue_desktop_ticket(workspace_id, 1)}"
+        query = f"ticket={DESKTOP_TICKETS.issue_ticket(str(workspace_id), GRANT)}"
     else:
         user = request.getfixturevalue("user")
-        query = f"token={get_auth_backend().generate_tokens(user).access_token}"
+        tokens = await sync_to_async(get_auth_backend().generate_tokens)(user)
+        query = f"token={tokens.access_token}"
     sent: list[Mapping[str, object]] = []
 
     async def send(message: ServerEvent) -> None:
@@ -435,6 +491,47 @@ async def test_urls_carry_only_a_ticket_and_only_to_the_entry_page(
         assert sent[0]["status"] == 401
     else:
         assert sent == [{"type": "websocket.close", "code": 4001}]
+
+
+@pytest.mark.parametrize(
+    ("origin", "host", "allowed"),
+    [
+        (None, b"opencuria.test", True),
+        (b"https://opencuria.test", b"opencuria.test", True),
+        # The web app's origin (PUBLIC_URL) behind a proxy that rewrote Host.
+        (b"http://127.0.0.1:5173", b"127.0.0.1:8000", True),
+        # A web preview on the same site, a foreign site, an opaque origin.
+        (b"https://k3x7.opencuria.test", b"opencuria.test", False),
+        (b"http://opencuria.test:8101", b"opencuria.test", False),
+        (b"https://evil.example", b"opencuria.test", False),
+        (b"null", b"opencuria.test", False),
+    ],
+)
+async def test_websockets_with_the_cookie_only_come_from_the_viewer_or_web_app(
+    monkeypatch, settings, origin, host, allowed
+):
+    """SameSite=Lax sends desktop_auth from same-site previews: Origin decides."""
+    settings.PUBLIC_URL = "http://127.0.0.1:5173"
+    workspace_id = str(uuid.uuid4())
+    _authorize(monkeypatch)
+    proxied = AsyncMock()
+    monkeypatch.setattr("apps.runners.realtime.desktop_proxy.proxy_websocket", proxied)
+    scope = _scope(workspace_id, "/", kind="websocket")
+    headers = list(scope.get("headers", []))
+    headers += [(b"host", host), (b"x-forwarded-proto", b"https")]
+    if origin is not None:
+        headers.append((b"origin", origin))
+    scope["headers"] = headers
+    sent: list[Mapping[str, object]] = []
+
+    async def send(message: ServerEvent) -> None:
+        sent.append(message)
+
+    await desktop_proxy_app(scope, AsyncMock(), send)
+
+    assert proxied.await_count == (1 if allowed else 0)
+    if not allowed:
+        assert sent == [{"type": "websocket.close", "code": 4003}]
 
 
 def test_viewer_guard_is_injected_once_before_the_kasm_bundle():
@@ -470,6 +567,42 @@ async def test_proxy_vnc_html_injects_idle_guard(monkeypatch, pinned_client):
     assert header_map[b"cache-control"] == b"no-store"
 
 
+@pytest.mark.parametrize("path", ["/vnc.html", "/index.html"])
+async def test_only_the_scripts_of_a_viewer_page_run(monkeypatch, settings, path):
+    """The clients write what a workspace sends as HTML, on the web app's origin."""
+    settings.PUBLIC_URL = "https://app.test"
+    settings.CSRF_TRUSTED_ORIGINS = []
+    page = b"<html><head><script src=a.js></script></head><body>kasm</body></html>"
+    digest = hashlib.sha256(page).hexdigest()
+    monkeypatch.setattr(
+        kasmvnc_client,
+        "client_files",
+        lambda client=kasmvnc_client.KASMVNC: {path[1:]: digest},
+    )
+    _authorize(monkeypatch)
+    _runner_sio(monkeypatch, _runner_answer(page))
+
+    first, second = [
+        await _call_http(_scope(str(uuid.uuid4()), path)) for _ in range(2)
+    ]
+
+    policy = first.headers[b"content-security-policy"].decode()
+    directives = dict(
+        directive.strip().split(" ", 1) for directive in policy.split(";")
+    )
+    sources = directives["script-src"].split()
+    nonce = sources[0].removeprefix("'nonce-").removesuffix("'")
+    # Neither inline handlers nor scripts of the platform's own origin run.
+    assert sources[1:] == ["'strict-dynamic'", "'wasm-unsafe-eval'"]
+    assert first.body.count(b"<script") == 2
+    assert first.body.count(f'<script nonce="{nonce}"'.encode()) == 2
+    assert policy != second.headers[b"content-security-policy"].decode()
+    assert first.headers[b"cache-control"] == b"no-store"
+    for name in ("object-src", "frame-src", "base-uri", "form-action"):
+        assert directives[name] == "'none'"
+    assert directives["frame-ancestors"] == "'self' https://app.test"
+
+
 async def test_windows_desktops_serve_only_the_pinned_novnc_client(monkeypatch):
     """QEMU displays (Windows) use upstream noVNC; Kasm files are never served."""
     novnc = {
@@ -483,10 +616,7 @@ async def test_windows_desktops_serve_only_the_pinned_novnc_client(monkeypatch):
         return {path: hashlib.sha256(body).hexdigest() for path, body in source.items()}
 
     monkeypatch.setattr(kasmvnc_client, "client_files", files)
-    monkeypatch.setattr(
-        "apps.runners.realtime.desktop_proxy._user_can_access_workspace",
-        AsyncMock(return_value=True),
-    )
+    _authorize(monkeypatch)
     monkeypatch.setattr(
         "apps.runners.realtime.desktop_proxy._get_desktop_proxy_target",
         AsyncMock(return_value={**TARGET, "guest_os": "windows"}),
@@ -500,3 +630,98 @@ async def test_windows_desktops_serve_only_the_pinned_novnc_client(monkeypatch):
     refused = await _call_http(_scope(str(uuid.uuid4()), "/dist/main.bundle.js"))
     assert refused.status == 404
     sio.call.assert_not_awaited()
+
+
+@pytest.mark.django_db(transaction=True)
+async def test_tickets_and_cookies_end_with_their_login_session(monkeypatch, user):
+    """Signing out locks the viewer at once; the user's other devices stay in."""
+    from apps.accounts.services.sessions import LoginSessionService
+
+    workspace_id = str(uuid.uuid4())
+    monkeypatch.setattr(
+        "apps.runners.realtime.desktop_proxy._user_can_access_workspace",
+        AsyncMock(return_value=True),
+    )
+    monkeypatch.setattr(
+        "apps.runners.realtime.desktop_proxy._get_desktop_proxy_target",
+        AsyncMock(return_value=TARGET),
+    )
+    proxy_http = AsyncMock()
+    monkeypatch.setattr("apps.runners.realtime.desktop_proxy._proxy_http", proxy_http)
+    grant = await sync_to_async(login_grant)(user)
+    other_device = await sync_to_async(login_grant)(user)
+    ticket = DESKTOP_TICKETS.issue_ticket(workspace_id, grant)
+
+    async def status(scope: DesktopScope) -> int | None:
+        """The refusal's status, None when the request reached the desktop."""
+        sent: list[ServerEvent] = []
+
+        async def send(message: ServerEvent) -> None:
+            sent.append(message)
+
+        before = proxy_http.await_count
+        await desktop_proxy_app(scope, AsyncMock(), send)
+        if proxy_http.await_count > before:
+            return None
+        start = sent[0]
+        assert start["type"] == "http.response.start"
+        return start["status"]
+
+    def with_cookie(viewer: EntryGrant) -> DesktopScope:
+        scope = _scope(workspace_id, "/vnc.html", cookie=False)
+        value = DESKTOP_TICKETS.issue_cookie(workspace_id, viewer)
+        scope["headers"] = [(b"cookie", f"desktop_auth={value}".encode())]
+        return scope
+
+    assert await status(with_cookie(grant)) is None
+    session_id = uuid.UUID(grant.session.removeprefix("s:"))
+    await sync_to_async(LoginSessionService().end)(user, session_id)
+
+    assert await status(with_cookie(grant)) == 401
+    entry = _scope(workspace_id, "/", cookie=False, query=f"ticket={ticket}".encode())
+    assert await status(entry) == 401
+    assert await status(with_cookie(other_device)) is None
+
+
+@pytest.mark.parametrize("ends", ["session", "access"])
+async def test_the_vnc_stream_closes_when_its_session_or_access_ends(monkeypatch, ends):
+    """The stream also goes without the viewer parameters that renew a lease."""
+    workspace_id = str(uuid.uuid4())
+    admission = _authorize(monkeypatch)
+    accepted = asyncio.Event()
+
+    async def proxy_websocket(scope, receive, send, target) -> None:
+        await send({"type": "websocket.accept"})
+        accepted.set()
+        while (await receive())["type"] != "websocket.disconnect":
+            continue
+        await send({"type": "websocket.send", "text": "late frame"})
+
+    monkeypatch.setattr(
+        "apps.runners.realtime.desktop_proxy.proxy_websocket", proxy_websocket
+    )
+    inbox: asyncio.Queue[ClientMessage] = asyncio.Queue()
+    sent: list[Mapping[str, object]] = []
+
+    async def send(message: ServerEvent) -> None:
+        sent.append(message)
+        if message["type"] == "websocket.close":
+            inbox.put_nowait({"type": "websocket.disconnect", "code": 4401})
+
+    viewer = asyncio.create_task(
+        desktop_proxy_app(_scope(workspace_id, "/", kind="websocket"), inbox.get, send)
+    )
+    await asyncio.wait_for(accepted.wait(), 5)
+
+    if ends == "session":
+        admission.session.return_value = False
+        announce_ended_session(GRANT.user_id)
+    else:
+        admission.access.return_value = False
+        announce_changed_sharing(workspace_id)
+    await asyncio.wait_for(viewer, 5)
+
+    assert sent == [
+        {"type": "websocket.accept"},
+        {"type": "websocket.close", "code": 4401},
+    ]

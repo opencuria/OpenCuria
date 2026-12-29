@@ -26,6 +26,11 @@ export interface WorkspaceToolProps {
    */
   onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
   /**
+   * An agent asked the user to take the desktop over: the desktop offers
+   * Take control even while no Computer Use run drives it.
+   */
+  desktopControlRequested?: boolean | undefined;
+  /**
    * Appends text (terminal output, an `@file:` mention) to the chat composer
    * draft and closes the sheet; undefined while the chat cannot take input.
    */

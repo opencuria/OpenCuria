@@ -11,7 +11,6 @@ from typing_extensions import override
 
 from src.application import RunnerApplication
 from src.config import RunnerSettings
-from src.operations import executor as executor_module
 from src.operations.commands import CommandResult, LifecycleCommands
 from src.operations.evidence import WorkspaceEvidence
 from src.operations.executor import OperationExecutor
@@ -25,12 +24,7 @@ from src.runtime.json_values import JsonObject
 from src.service import WorkspaceService
 from src.services.operation_journal import Journal
 from tests.support.interface import Socket, make_executor
-from tests.support.logs import rendered_logs
 from tests.support.runtime import FakeRuntime
-
-#: Guest-derived text in a journaled record; no part may reach a log line
-#: (pydantic elides the middle of long values, so tests look for a fragment).
-LEAKED = "sk-live-SECRET-TOKEN-123"
 
 
 def command(operation_id: str = "first", target: str = "workspace") -> JsonObject:
@@ -193,7 +187,7 @@ async def test_terminal_inspection_keeps_target_fenced_but_allows_other_targets(
 
 @pytest.mark.asyncio
 async def test_recovery_retries_transient_inspection_and_continues_other_records(
-    tmp_path, monkeypatch
+    tmp_path,
 ):
     journal = Journal(str(tmp_path), defer_recovery=True)
     for operation_id in ("first", "second"):
@@ -201,7 +195,6 @@ async def test_recovery_retries_transient_inspection_and_continues_other_records
     socket = Socket(AsyncMock())
     reconciler = AsyncMock(side_effect=[OSError("runtime unavailable"), None, None])
     executor = make_executor(socket, journal, reconciler=reconciler)
-    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
     await executor.replay()
     assert _result(journal, "first") is None
     second = _result(journal, "second")
@@ -320,7 +313,7 @@ async def test_capture_recovery_matches_workspace_target_and_published_image_ide
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stage", ["restart", "failed_cleanup"])
 async def test_orphan_guest_script_keeps_build_unfinished_until_guest_stops(
-    tmp_path, monkeypatch, stage
+    tmp_path, stage
 ):
     snapshot: JsonObject = {
         "complete": True,
@@ -347,7 +340,6 @@ async def test_orphan_guest_script_keeps_build_unfinished_until_guest_stops(
     if stage == "restart":
         journal.begin("task:build_image", data)
     executor = make_executor(socket, journal, observer=observer)
-    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
     if stage == "failed_cleanup":
         await socket.handlers["/"]["task:build_image"](data)
     await executor.replay()
@@ -529,16 +521,3 @@ async def test_replay_skips_an_off_contract_record_and_delivers_the_rest(tmp_pat
     finally:
         await executor.drain()
         journal.close()
-
-
-def test_an_off_contract_record_is_logged_without_its_values():
-    with rendered_logs() as output:
-        payload = executor_module._result_payload(
-            "workspace:created", {"operation_id": "broken", "diff": LEAKED}
-        )
-
-    assert payload is None
-    text = output.getvalue()
-    assert "operation_result_off_contract" in text
-    assert "PayloadContractError" in text
-    assert "SECRET-TOKEN" not in text

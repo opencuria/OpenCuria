@@ -57,7 +57,6 @@ async def test_usage_streams_current_context_without_counting_history_twice(
     for _ in range(2):
         await runtime._notification(notification())
     assert runtime.stream.usage == Usage(200, 100, 300)
-    assert runtime.stream.usage_total["totalTokens"] == 1500
     context = {
         "prompt_tokens": 400,
         "completion_tokens": 100,
@@ -88,6 +87,18 @@ async def test_usage_ignores_other_threads_stale_turns_and_terminal_updates(
     assert events == []
 
 
+async def test_usage_starts_from_the_total_codex_resumed_with(
+    engine: EngineEvents,
+) -> None:
+    """Codex tells it for the turn before, ahead of this one."""
+    runtime, events = engine
+    await runtime._notification(notification(turnId="old"))
+    assert (runtime.stream.usage, events) == (Usage(), [])
+    total = {"inputTokens": 1300, "outputTokens": 350, "totalTokens": 1650}
+    await runtime._notification(notification(tokenUsage={"total": total}))
+    assert runtime.stream.usage == Usage(100, 50, 150)
+
+
 @pytest.mark.parametrize(
     "invalid",
     [
@@ -105,10 +116,10 @@ async def test_invalid_usage_does_not_clear_previous_snapshots(
     runtime, events = engine
     await runtime._notification(notification())
     stream = runtime.stream
-    previous = stream.usage, stream.usage_total, stream.context_usage
+    previous = stream.usage, stream.context_usage
     events.clear()
     await runtime._notification(
         notification(tokenUsage={"total": invalid, "last": invalid})
     )
-    assert (stream.usage, stream.usage_total, stream.context_usage) == previous
+    assert (stream.usage, stream.context_usage) == previous
     assert events == []

@@ -53,7 +53,10 @@ def _assert_no_images() -> None:
 
 
 def test_bootstrap_creates_admin_org_and_runner_without_images(db) -> None:
-    """Fresh bootstrap creates the control-plane records only."""
+    """Fresh bootstrap creates the control-plane records only.
+
+    The runner is an instance runner: it serves every organization.
+    """
     out = StringIO()
     services_before = set(CredentialService.objects.values_list("id", flat=True))
 
@@ -67,7 +70,7 @@ def test_bootstrap_creates_admin_org_and_runner_without_images(db) -> None:
 
     user = User.objects.get(email="local-admin@example.com")
     org = Organization.objects.get(slug="local-dev")
-    runner = Runner.objects.get(name="local-runner", organization=org)
+    runner = Runner.objects.get(name="local-runner", organization__isnull=True)
     membership = Membership.objects.get(user=user, organization=org)
 
     assert user.is_superuser is True
@@ -103,7 +106,7 @@ def test_bootstrap_is_idempotent(db) -> None:
         token="new-token",
     )
 
-    runner = Runner.objects.get(name="repeat-runner", organization=org)
+    runner = Runner.objects.get(name="repeat-runner", organization__isnull=True)
 
     assert Organization.objects.count() == 1
     assert Runner.objects.count() == 1

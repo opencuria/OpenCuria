@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from django.db import transaction
 from django.db.models import QuerySet
@@ -19,6 +19,29 @@ from common.workspace_lifecycle import WorkspaceStatus
 
 if TYPE_CHECKING:
     from apps.accounts.models import User
+
+
+class PreviewFacts(NamedTuple):
+    """What a preview's host needs to know of its process."""
+
+    preview_key: str | None
+    preview_port: int | None
+    process_id: uuid.UUID
+    process_name: str
+    workspace_id: uuid.UUID
+    organization_id: uuid.UUID
+
+
+class StoredProcess(NamedTuple):
+    """The stored state of a process, without its relations."""
+
+    id: uuid.UUID
+    name: str
+    kind: str
+    status: str
+    pid: int | None
+    exit_code: int | None
+    log_path: str
 
 
 @dataclass(frozen=True)
@@ -187,6 +210,76 @@ class WorkspaceProcessRepository:
         )
 
     @staticmethod
+    def preview_facts(
+        *, key: str | None = None, port: int | None = None
+    ) -> PreviewFacts | None:
+        """Return the persistent process a preview key or preview port names.
+
+        Every request of a preview reads this, so only what it needs.
+        """
+        if key is None and port is None:
+            return None
+        lookup: dict[str, object] = (
+            {"preview_key": key} if key is not None else {"preview_port": port}
+        )
+        row = (
+            WorkspaceProcess.objects.filter(kind="persistent", **lookup)
+            .values_list(
+                "preview_key",
+                "preview_port",
+                "id",
+                "name",
+                "workspace_id",
+                "workspace__organization_id",
+            )
+            .first()
+        )
+        return PreviewFacts(*row) if row else None
+
+    @staticmethod
+    def set_preview_key(process_id: uuid.UUID, key: str) -> bool:
+        """Give a process without a preview key *key*; False if it had one."""
+        return bool(
+            WorkspaceProcess.objects.filter(
+                id=process_id, preview_key__isnull=True
+            ).update(preview_key=key)
+        )
+
+    @staticmethod
+    def claim_preview_port(process_id: uuid.UUID, ports: range) -> int | None:
+        """Give a process the lowest free preview port of *ports*.
+
+        When every port is taken, the port of the persistent process that
+        stopped longest ago moves over; None when all of them run. Ports
+        outside *ports* (a narrowed range) are released first.
+        """
+        with transaction.atomic():
+            WorkspaceProcess.objects.filter(preview_port__isnull=False).exclude(
+                preview_port__gte=ports.start, preview_port__lt=ports.stop
+            ).update(preview_port=None)
+            taken = set(
+                WorkspaceProcess.objects.select_for_update()
+                .filter(preview_port__isnull=False)
+                .values_list("preview_port", flat=True)
+            )
+            port = next((port for port in ports if port not in taken), None)
+            if port is None:
+                stale = (
+                    WorkspaceProcess.objects.select_for_update()
+                    .filter(preview_port__isnull=False)
+                    .exclude(status=ProcessStatus.RUNNING)
+                    .exclude(id=process_id)
+                    .order_by("updated_at")
+                    .first()
+                )
+                if stale is None:
+                    return None
+                port = stale.preview_port
+                WorkspaceProcess.objects.filter(id=stale.id).update(preview_port=None)
+            WorkspaceProcess.objects.filter(id=process_id).update(preview_port=port)
+            return port
+
+    @staticmethod
     def update_for_restart(process_id: uuid.UUID, run: ProcessRestart) -> int:
         """Reset a row for a new run on the same process id.
 
@@ -244,6 +337,16 @@ class WorkspaceProcessRepository:
         if running_only:
             queryset = queryset.filter(status=ProcessStatus.RUNNING)
         return queryset.select_related("created_by")
+
+    @staticmethod
+    def list_stored(
+        workspace_id: uuid.UUID, *, kinds: tuple[str, ...]
+    ) -> list[StoredProcess]:
+        """Return the stored state of a workspace's processes of *kinds*."""
+        rows = WorkspaceProcess.objects.filter(
+            workspace_id=workspace_id, kind__in=list(kinds)
+        ).values_list(*StoredProcess._fields)
+        return [StoredProcess(*row) for row in rows]
 
     @staticmethod
     def list_running_by_workspace(

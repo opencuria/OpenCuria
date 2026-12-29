@@ -1,4 +1,4 @@
-import React, { type RefObject } from "react";
+import React, { useState, type RefObject } from "react";
 import {
   ActivityIndicator,
   StyleSheet,
@@ -13,6 +13,7 @@ import { showToast } from "../../ui/toast";
 import { KEY_ACCESSORY_HEIGHT } from "../KeyAccessoryBar";
 import type { WorkspaceToolProps } from "../types";
 import { DesktopKeyControls, DesktopKeyboardInput } from "./DesktopKeyboard";
+import { DesktopLoginsSheet } from "./DesktopLoginsSheet";
 import { DesktopScreen, type DesktopScreenHandle } from "./DesktopScreen";
 import { DesktopStatusBar } from "./DesktopStatusBar";
 import { DesktopTrackpad } from "./DesktopTrackpad";
@@ -73,15 +74,32 @@ function ScreenOverlay({
   );
 }
 
-/** Take control from Computer Use; a failure becomes a toast. */
-function takeControl(viewer: DesktopViewerState): void {
-  viewer.takeControl().catch(() => {
-    showToast({
-      title: "Could not take control",
-      message: "Computer Use is still running. Try again.",
-      tone: "error",
-    });
-  });
+/**
+ * The status bar's control pill: Give back control while this viewer has
+ * it, Take control while an agent drives or asked for the desktop. A
+ * failure becomes a toast.
+ */
+function controlPill(
+  viewer: DesktopViewerState,
+  connected: boolean,
+  requested: boolean,
+) {
+  const own = viewer.ownControl;
+  if (!connected || !(own || viewer.computerUseActive || requested))
+    return null;
+  return {
+    own,
+    busy: viewer.controlBusy,
+    onPress: () => {
+      (own ? viewer.releaseControl() : viewer.takeControl()).catch(() => {
+        showToast({
+          title: own ? "Could not give control back" : "Could not take control",
+          message: "Try again.",
+          tone: "error",
+        });
+      });
+    },
+  };
 }
 
 /** The viewer page, the pointer and the input of the panel. */
@@ -98,7 +116,9 @@ function useDesktopSession({
     ...{ client, workspaceId, viewer, pointer, setFb },
   });
   const connected = Boolean(page.proxyUrl) && page.viewerStatus === "connected";
-  const canControl = connected && !viewer.computerUseActive;
+  // Agents wait while the user has control, so the user may drive.
+  const canControl =
+    connected && (!viewer.computerUseActive || viewer.ownControl);
   const facts: ConnectionFacts = {
     stopped: !viewer.snapshot.wanted && !viewer.snapshot.connecting,
     startupFailed: viewer.snapshot.startupFailed,
@@ -106,6 +126,8 @@ function useDesktopSession({
     recoveryError: page.recoveryError,
     connected,
     computerUseActive: viewer.computerUseActive,
+    userControl: viewer.userControl,
+    ownControl: viewer.ownControl,
     viewerStatus: page.viewerStatus,
     proxyUrl: page.proxyUrl,
   };
@@ -267,11 +289,15 @@ export function DesktopPanel(props: WorkspaceToolProps): React.JSX.Element {
   const layout = usePanelLayout(props, { ...view, fb: session.fb }, input);
   useScreenBox(session.viewport, layout.box);
   const zoom = useZoom(session.viewport);
+  const [loginsOpen, setLoginsOpen] = useState(false);
   const menu = desktopMenu({
     ...{ client: props.client, workspaceId, inject: page.inject, viewer },
     ...{ canControl, connected: session.connected, retry: page.retry },
     ...{ zoomLevel: zoom.zoomLevel, fitToScreen: zoom.fitToScreen },
     dismissKeyboard: input.dismissKeyboard,
+    openLogins: () => {
+      setLoginsOpen(true);
+    },
   });
   const background = view.fullscreen ? FULLSCREEN_BACKGROUND : theme.background;
   // Slots stay in place across full screen (null instead of removal), so the
@@ -286,16 +312,11 @@ export function DesktopPanel(props: WorkspaceToolProps): React.JSX.Element {
           status={desktopStatus(session.facts)}
           zoomLevel={zoom.zoomLevel}
           onFit={zoom.fitToScreen}
-          takeControl={
-            session.connected && viewer.computerUseActive
-              ? {
-                  busy: viewer.takeControlBusy,
-                  onPress: () => {
-                    takeControl(viewer);
-                  },
-                }
-              : null
-          }
+          control={controlPill(
+            viewer,
+            session.connected,
+            Boolean(props.desktopControlRequested),
+          )}
           menu={menu}
         />
       )}
@@ -313,6 +334,16 @@ export function DesktopPanel(props: WorkspaceToolProps): React.JSX.Element {
         shown={active && canControl && !view.fullscreen}
         bottomInset={bottomInset}
       />
+      {loginsOpen ? (
+        <DesktopLoginsSheet
+          client={props.client}
+          workspaceId={workspaceId}
+          viewerClientId={viewer.coordinator.viewerClientId}
+          onClose={() => {
+            setLoginsOpen(false);
+          }}
+        />
+      ) : null}
     </View>
   );
 }

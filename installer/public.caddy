@@ -1,0 +1,17 @@
+
+# The bundled HTTPS proxy, added by install.sh. An https:// PUBLIC_URL gets a
+# Let's Encrypt certificate and HSTS; http:// serves plain HTTP on port 80. Caddy
+# streams request bodies and upgrades WebSockets without extra settings.
+__PUBLIC_URL__ {
+	@https protocol https
+	header @https Strict-Transport-Security "max-age=31536000"
+
+	# OAuth discovery of the public MCP endpoint (/api/v1/mcp) is the backend's.
+	@backend path /api/* /ws/* /.well-known/oauth-*
+	handle @backend {
+		import backend
+	}
+	handle {
+		import webapp
+	}
+}

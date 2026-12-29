@@ -1,0 +1,40 @@
+# Removes dev releases beyond the newest 50, with their tags and images, and the drafts
+# failed runs left behind. Releases of main stay. The logic is scripts/release/prune.py.
+
+name: Prune old dev releases
+
+on:
+  schedule:
+    - cron: "47 3 * * *" # 03:47 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prune
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Prune old dev releases
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Delete them
+        working-directory: scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m release prune

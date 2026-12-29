@@ -56,14 +56,12 @@ class _FakeClaudeEngine:
     async def run(self, prompt, agent, model, mode, opts):
         self.registry.prompts.append(prompt)
         lease = {"lease_id": str(uuid.uuid4()), "epoch": "api-test-epoch"}
-        external_id = self.kwargs["external_session_id"] or str(uuid.uuid4())
+        external_id = self.kwargs["binding"].id or str(uuid.uuid4())
         answer = f"fake Claude answer: {prompt}"
         try:
             await self.kwargs["on_owner"](lease, "reserved")
-            await self.kwargs["on_binding"](
-                external_id,
-                {"harness_id": "claude", "model": model, "mode": mode},
-            )
+            session = {"id": external_id, "open": True}
+            await self.kwargs["on_binding"]({"session": session})
             await self.kwargs["emit"](
                 {"type": "part_updated", "step": 1, "delta": {"text": answer}}
             )
@@ -317,8 +315,9 @@ async def test_rest_create_followup_and_read_projections_keep_claude_engine(
     await sync_to_async(session.refresh_from_db)()
     assert session.cost == pytest.approx(0.02)
     assert session.tokens == {"prompt": 6, "completion": 4, "total": 10}
-    assert data["registry"].created[1][1]["external_session_id"] == (
-        session.external_session_id
+    assert (
+        data["registry"].created[1][1]["binding"].id
+        == (session.engine_state["session"]["id"])
     )
     assert [message.content for message in messages if message.role == "user"] == [
         "first API turn",
@@ -425,7 +424,7 @@ async def test_rest_claude_gate_resolution_is_restricted_to_session_owner(
     monkeypatch.setattr(data["service"].interactions, resolver_name, resolver)
     monkeypatch.setattr(
         harness_api,
-        "owned_workspace_id",
+        "usable_workspace_id",
         lambda _request, _org_id, _workspace_id: data["owned"].id,
     )
     gate_id = uuid.uuid4()

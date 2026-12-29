@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
@@ -17,7 +17,7 @@ import structlog
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.access.environment import ExecutionEnvironmentAccessor
 from apps.harness.access.guest import guest_of
-from apps.harness.computer_use.desktop import AgentDesktop
+from apps.harness.computer_use.desktop import AgentDesktop, runner_binding
 from apps.harness.mcp_client.session_host import (
     HostAttachment,
     HostRequest,
@@ -25,6 +25,7 @@ from apps.harness.mcp_client.session_host import (
     session_hosts,
 )
 from apps.harness.tools.base import Tool, ToolRegistry
+from apps.harness.tools.browser_login import BrowserLoginTool, LoginRun
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.services import runtime as plugin_runtime
 from apps.plugins.services.runtime_snapshot import (
@@ -76,6 +77,10 @@ class RunScope:
     mode: str = ""
     #: Desktop lease owner and default turn id; a fresh id when empty.
     owner_id: str = ""
+    #: The member who started the run; the built-in server acts for them.
+    user_id: str = ""
+    #: Website logins are attached: a Linux desktop offers ``browser_login``.
+    browser_logins: bool = False
 
 
 _NO_SCOPE = RunScope()
@@ -154,6 +159,7 @@ def _run_context(scope: RunScope, owner_id: str) -> dict[str, object]:
         **dict(scope.runtime_options),
         # The run's mode; the built-in server never grants a looser one.
         "mode": scope.mode,
+        "user_id": scope.user_id,
     }
 
 
@@ -198,6 +204,16 @@ class McpRuntime:
         self._child_order: list[McpRuntime] = []
         #: The run, passed on to servers added mid-run.
         self._scope = _NO_SCOPE
+        #: Website logins are attached and the guest has a Linux desktop.
+        self._browser_logins = False
+
+    @property
+    def holds_desktop(self) -> bool:
+        """Whether one of its servers works on the workspace's desktop now."""
+        leases = [connection.desktop_lease for connection in self.connections]
+        return any(lease is not None and lease.held for lease in leases) or any(
+            child.holds_desktop for child in self._child_order
+        )
 
     async def execution_accessor(
         self, accessor: WorkspaceAccessor
@@ -206,9 +222,7 @@ class McpRuntime:
         if self.desktop is None:
             # A viewer may own the display even without any desktop plugin.
             # Binding discovery neither reserves nor activates a desktop.
-            binding = await accessor.desktop_action("binding", {})
-            if not binding.get("ok"):
-                raise RuntimeError("Runner desktop binding is unavailable")
+            binding = await runner_binding(accessor)
             environment = guest_of(accessor).desktop_environment(binding)
         else:
             environment = self.desktop.environment
@@ -257,6 +271,11 @@ class McpRuntime:
             await session_hosts.close_idle(scope.session_id, reason="server_removed")
         if not snapshot.plugins:
             return
+        if self._scope_enabled:
+            # A server that opens while the runner is away is missing all run
+            # long. What the runner refuses shows where it is needed.
+            with suppress(RuntimeError):
+                await runner_binding(accessor)
         owner_id = scope.owner_id or str(uuid4())
         opening = _Opening(
             accessor=accessor,
@@ -274,6 +293,7 @@ class McpRuntime:
                 entries = await self._attach_kept(entries, opening)
             for entry in entries:
                 await self._add_entry(entry, opening)
+            self._browser_logins = scope.browser_logins and guest.x11_desktop
             if self.skipped:
                 log.warning(
                     "mcp_discovery_health",
@@ -623,7 +643,26 @@ class McpRuntime:
             for connection in self.connections
         ):
             names.append(self._register_desktop_tool(registry, desktop))
+        if desktop is not None and self._browser_logins:
+            names.append(self._register_scoped(registry, self._login_tool(desktop)))
         return names
+
+    def _login_tool(self, desktop: AgentDesktop) -> BrowserLoginTool:
+        return BrowserLoginTool(
+            desktop,
+            LoginRun(chat_id=self._scope.session_id, user_id=self._scope.user_id),
+        )
+
+    def _register_scoped(self, registry: ToolRegistry, tool: Tool[Any]) -> str:
+        """Register a desktop tool; child agents get their own desktop's."""
+        if tool.name in registry.names():
+            raise McpServerHealthError(f"Tool name collision: {tool.name}")
+        registry.register(
+            ScopedDesktopTool(tool, self.agent_scopes)
+            if self.agent_scopes is not None
+            else tool
+        )
+        return tool.name
 
     def _register_desktop_tool(
         self, registry: ToolRegistry, desktop: AgentDesktop

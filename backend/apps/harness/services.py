@@ -10,9 +10,8 @@ from __future__ import annotations
 import asyncio
 import inspect
 import uuid
-from collections.abc import Awaitable, Callable
-from functools import partial
-from typing import Any, Protocol, TypedDict, Unpack
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any, Protocol, TypedDict, TypeVar, Unpack
 
 import structlog
 from asgiref.sync import sync_to_async
@@ -55,7 +54,9 @@ from apps.harness.runs.events import (
 )
 from apps.harness.runs.external_execution import execute_external_run
 from apps.harness.runs.finalization import ProcessCleanup
+from apps.harness.runs.local_runs import LocalRuns
 from apps.harness.runs.state import AdmittedTurn, RunRegistry
+from apps.harness.runs.stored_events import store_event
 from apps.harness.runs.subagent_coordinator import SubagentScope
 from apps.harness.runs.timeline import (
     FRONTEND_EVENT_PART,
@@ -77,12 +78,18 @@ from apps.runners.services.workspace_plugin_runtime import (
     WorkspacePluginRuntimeService,
 )
 from common import realtime
+from common.database_outages import outlast_outage_sync
 from common.exceptions import ConflictError
 from common.generated import realtime_frontend as frontend_events
+from common.write_fence import fenced_write
 
 log = structlog.get_logger(__name__)
 
 EmitFn = Callable[[frontend_events.ServerEvent[Any], dict[str, Any]], Awaitable[None]]
+LeaveMessage = Callable[[HarnessSession, str, StartRunOptions], Awaitable[object]]
+
+#: What an admission stores together with its reservation.
+_Stored = TypeVar("_Stored")
 
 
 class EngineRegistry(Protocol):
@@ -126,7 +133,7 @@ class HarnessSeams(TypedDict, total=False):
     engine_registry: EngineRegistry | None
     #: Engine accounts; absent: EngineConnectionService() on use.
     engine_connections: EngineConnectionService | None
-    #: External run ownership; absent: HarnessRunService() on use.
+    #: Run ownership; absent: HarnessRunService() on use.
     run_service: HarnessRunService | None
 
 
@@ -166,7 +173,6 @@ class HarnessService:
         )
         self.session_settings = SessionSettingsService(
             sessions=self.sessions,
-            skills=self.skills,
             events=self.conversation_events,
             workspace_admission=self.workspace_admission,
         )
@@ -200,7 +206,8 @@ class HarnessService:
         engine_connections = seams.get("engine_connections")
         self._engine_registry = engine_registry
         self._engine_connections = engine_connections
-        self._run_service = seams.get("run_service")
+        self._run_service = seams.get("run_service") or HarnessRunService()
+        self._run_service.drives = self.run_registry.drives
         self._provider_turns: ProviderTurnService | None = None
         self.provider_turn_roots: dict[str, dict[str, Any]] = {}
         self.metadata = SessionMetadataService(
@@ -209,8 +216,19 @@ class HarnessService:
             provider_factory=self.provider_factory,
             emit=self.emit_frontend,
             conversations_changed=self.conversation_events.emit,
+            renamed=self.conversation_events.renamed,
         )
+        #: Starts the run of late steers. An execution worker leaves it as a
+        #: request, which the active worker takes even if this one has ended.
+        self.leave_message: LeaveMessage = self.start_run
         self.collaborators = HarnessCollaborators(self)
+        #: When the runs of this process leave it, and those it takes over.
+        self.handovers = self.collaborators.handovers()
+
+    @property
+    def local_runs(self) -> LocalRuns:
+        """The runs this process owns, for its execution worker."""
+        return self.collaborators.local_runs()
 
     def _run_context(self, session_id: str) -> dict[str, Any]:
         return self.run_registry.get_context(session_id)
@@ -227,9 +245,7 @@ class HarnessService:
         return self._engine_connections
 
     def run_service_for_engine(self) -> HarnessRunService:
-        """Return the configured or default external-run ownership service."""
-        if self._run_service is None:
-            self._run_service = HarnessRunService()
+        """Return the configured or default run ownership service."""
         return self._run_service
 
     def resolve_engine_auth(
@@ -280,12 +296,13 @@ class HarnessService:
         """Delete a session only after external process ownership is settled."""
         await self.collaborators.session_lifecycle().delete(session_id)
 
-    async def ensure_external_attempt_reconciled(
+    async def ensure_run_reconciled(
         self, session: HarnessSession, *, force: bool = False
     ) -> bool:
-        """Reject mutations that could erase a durable external process owner."""
-        if (getattr(session, "harness_id", "native") or "native") == "native":
-            return True
+        """Reject mutations that could erase a run that is still driven.
+
+        *force* recovers one that nobody drives any more.
+        """
         run_service = self.run_service_for_engine()
         attempt = await sync_to_async(
             run_service.repository.get_open_for_session, thread_sensitive=True
@@ -348,17 +365,34 @@ class HarnessService:
         record = self.run_registry.get(key)
         return record is not None and record.is_running
 
-    def reserve_run(self, session: HarnessSession, *, scheduled: bool = False) -> bool:
-        """Mark *session* busy under the workspace admission locks and fence (sync).
+    def reserve_run(
+        self,
+        session: HarnessSession,
+        persist: Callable[[], _Stored],
+        *,
+        scheduled: bool = False,
+    ) -> _Stored | None:
+        """Mark *session* busy and store its turn, in one transaction (sync).
 
-        Manual roots and children stay concurrent; a scheduled launch requires
-        an idle running workspace without another busy root.
+        Runs under the workspace admission locks and fence. Manual roots and
+        children stay concurrent; a scheduled launch requires an idle running
+        workspace without another busy root. Returns None when it is refused.
         """
-        return self.workspace_admission.admit_run(
-            session.workspace_id,
-            scheduled=scheduled,
-            reserve=partial(self.sessions.reserve_run, session.id, scheduled=scheduled),
-        )
+        stored: list[_Stored] = []
+
+        def reserve() -> bool:
+            if not self.sessions.reserve_run(session.id, scheduled=scheduled):
+                return False
+            stored.append(persist())
+            return True
+
+        # A subagent is admitted by its parent's run, whose row is locked first
+        # like in every other write of that run.
+        with fenced_write():
+            self.workspace_admission.admit_run(
+                session.workspace_id, scheduled=scheduled, reserve=reserve
+            )
+        return stored[0] if stored else None
 
     async def start_run(
         self,
@@ -434,9 +468,8 @@ class HarnessService:
         )
         # Stop means stop: queued steers must not survive as a follow-up run.
         await self.collaborators.steering().discard(session)
-        engine_id = getattr(session, "harness_id", "native") or "native"
-        if engine_id != "native" and not self.is_running(session.id):
-            await self.ensure_external_attempt_reconciled(session, force=True)
+        if not self.is_running(session.id):
+            await self.ensure_run_reconciled(session, force=True)
             session = await sync_to_async(self.conversations.get_session)(session.id)
         if session.parent_id is not None:
             child_context = self.run_registry.get_context(str(session.id))
@@ -451,6 +484,16 @@ class HarnessService:
                     )
         return await self.collaborators.cancellation().abort_run_tree(session)
 
+    # -- messages of clients --------------------------------------------------
+
+    def for_message(self, _client_message_id: uuid.UUID) -> HarnessService:
+        """Return itself: requests are told apart where they are stored."""
+        return self
+
+    def is_message_taken(self, _session_id: uuid.UUID) -> bool:
+        """Whether the message of :meth:`for_message` was sent before: unknown."""
+        return False
+
     # -- live steering ------------------------------------------------------
 
     def list_pending_steers(self, session_id: uuid.UUID) -> list[SteerEntry]:
@@ -458,11 +501,21 @@ class HarnessService:
         return self.collaborators.steering().pending(session_id)
 
     async def steer_run(
-        self, session: HarnessSession, prompt: str, *, user_id: int | None = None
+        self,
+        session: HarnessSession,
+        prompt: str,
+        *,
+        user_id: int | None = None,
+        skill_ids: list[str] | None = None,
+        client_message_ids: Sequence[str] = (),
     ) -> SteerEntry:
         """Queue *prompt* so the active run receives it at its next boundary."""
         return await self.collaborators.steering().submit(
-            session, prompt, user_id=user_id
+            session,
+            prompt,
+            user_id=user_id,
+            skill_ids=skill_ids,
+            client_message_ids=client_message_ids,
         )
 
     async def withdraw_steer(
@@ -474,19 +527,6 @@ class HarnessService:
     def drop_run_tracking(self, key: str) -> None:
         """Release local tracking of a settled run."""
         self.collaborators.cancellation().drop_run_tracking(key)
-
-    async def abort_busy_computeruse_for_workspace(
-        self, workspace_id: uuid.UUID
-    ) -> list[HarnessSession]:
-        """Abort busy computer-use sessions for *workspace_id*.
-
-        Parent build/plan sessions are left running. Each aborted child
-        still releases its desktop lease in the computer-use ``finally``.
-        """
-        sessions = await sync_to_async(
-            self.sessions.list_busy_computeruse_for_workspace
-        )(workspace_id)
-        return [await self.abort_run(session.id) for session in sessions]
 
     # -- internals ----------------------------------------------------------
 
@@ -563,8 +603,12 @@ class HarnessService:
         context = self.provider_turn_context(session)
         if context.get("provider_revocation_message"):
             raise ProviderAccountRevokedError()
-        async with self.run_registry.event_lock(str(session.id)):
-            await self.timeline.record(session, assistant, event)
+
+        async def record(storable: dict[str, Any]) -> None:
+            async with self.run_registry.event_lock(str(session.id)):
+                await self.timeline.record(session, assistant, storable)
+
+        await store_event(event, record)
         # A dependency can consume Task.cancel() while persisting or emitting.
         # Keep explicit stop intent authoritative before control returns to the loop.
         if advances_run and self.user_abort_requested(session):
@@ -613,7 +657,9 @@ class HarnessService:
             position = positions.get(str(part_id))
             if position is None:
                 try:
-                    position = await sync_to_async(self.parts.get_position)(part_id)
+                    position = await outlast_outage_sync(
+                        self.parts.get_position, part_id
+                    )
                 except (ValueError, TypeError):
                     position = None
                 if position is not None:

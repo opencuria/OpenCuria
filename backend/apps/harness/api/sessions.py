@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 
 from asgiref.sync import sync_to_async
 from django.http import HttpRequest
@@ -47,7 +48,11 @@ _RUN_ERRORS = (AuthenticationError, NotFoundError, ConflictError, ValueError, Ke
 def _steer_to_out(entry: SteerEntry) -> HarnessSteerOut:
     """Map a :class:`SteerEntry` to its response schema."""
     return HarnessSteerOut(
-        id=uuid.UUID(entry.id), content=entry.content, created_at=entry.created_at
+        id=uuid.UUID(entry.id),
+        content=entry.content,
+        skill_ids=list(entry.skills.ids),
+        client_message_ids=list(entry.client_message_ids),
+        created_at=entry.created_at,
     )
 
 
@@ -64,7 +69,7 @@ def list_harness_sessions(
         return api_key_permission_denied(APIKeyPermission.HARNESS_READ.value)
     org_id = get_organization_id(request)
     try:
-        common.owned_workspace_id(request, org_id, workspace_id)
+        common.usable_workspace_id(request, org_id, workspace_id)
         return Status(200, _workspace_sessions(workspace_id))
     except NotFoundError as exc:
         return common.error_answer(exc)
@@ -93,11 +98,17 @@ def _create_session(
     payload: HarnessSessionCreateIn,
     workspace_id: uuid.UUID,
 ) -> HarnessSession:
-    """Create the session row of a new chat in an owned workspace."""
+    """Create the session row of a new chat in an owned workspace.
+
+    A client that repeats its first message gets the chat it created before.
+    """
     org_id = get_organization_id(request)
+    user_id = authenticated_user(request).id
+    chosen = payload.client_message_id
     return service.create_session(
         NewSession(
-            workspace_id=common.owned_workspace_id(request, org_id, workspace_id),
+            id=uuid.uuid5(workspace_id, f"{user_id}:{chosen}") if chosen else None,
+            workspace_id=common.usable_workspace_id(request, org_id, workspace_id),
             organization_id=org_id,
             prompt=payload.prompt,
             agent_name=payload.agent_name or "build",
@@ -106,8 +117,7 @@ def _create_session(
             mode=payload.mode or "build",
             model=payload.model or "",
             reasoning_effort=payload.reasoning_effort or "",
-            skill_ids=payload.skill_ids or [],
-            user_id=authenticated_user(request).id,
+            user_id=user_id,
         ),
     )
 
@@ -120,14 +130,14 @@ async def _start_first_run(
 ) -> None:
     """Start a new chat's first run; a refused run leaves no empty chat behind."""
     try:
-        await service.start_run(
+        await common.service_for(service, payload.client_message_id).start_run(
             session,
             payload.prompt,
             StartRunOptions(
                 organization_id=get_organization_id(request),
                 workspace_id=str(session.workspace_id),
                 user_id=authenticated_user(request).id,
-                skill_ids=payload.skill_ids or [],
+                skill_ids=payload.skill_ids,
             ),
         )
     except Exception:
@@ -166,10 +176,15 @@ async def create_harness_session(
         return common.error_answer(exc)
 
 
-def _apply_run_settings(
-    session: HarnessSession, payload: HarnessMessageIn
+def _with_run_settings(
+    service: HarnessFacade, session: HarnessSession, payload: HarnessMessageIn
 ) -> HarnessSession:
-    """Switch mode, model and effort of an idle session before its next run."""
+    """Switch mode, model and effort of an idle session before its next run.
+
+    A repeated message changes nothing: its settings were applied the first time.
+    """
+    if service.is_running(session.id) or service.is_message_taken(session.id):
+        return session
     settings = SessionSettingsService()
     if payload.mode and payload.mode.strip():
         session = settings.set_mode(session.id, payload.mode)
@@ -184,19 +199,21 @@ async def _send_message(
     call: common.SessionRequest, payload: HarnessMessageIn
 ) -> HarnessSessionOut:
     """Start a follow-up run (settings switch only while idle)."""
-    service, session, caller = call.service, call.session, call.caller
+    session, caller = call.session, call.caller
+    service = common.service_for(call.service, payload.client_message_id)
     SessionAccessService.require_user_promptable(session.parent_id)
-    if not await sync_to_async(service.is_running)(session.id):
-        session = await sync_to_async(_apply_run_settings)(session, payload)
-    await service.start_run(
-        session,
-        payload.prompt,
-        StartRunOptions(
-            organization_id=caller.org_id,
-            workspace_id=str(session.workspace_id),
-            user_id=caller.user.id,
-            skill_ids=payload.skill_ids if payload.skill_ids else None,
-        ),
+    session = await sync_to_async(_with_run_settings)(service, session, payload)
+    await common.deliver(
+        service.start_run(
+            session,
+            payload.prompt,
+            StartRunOptions(
+                organization_id=caller.org_id,
+                workspace_id=str(session.workspace_id),
+                user_id=caller.user.id,
+                skill_ids=payload.skill_ids,
+            ),
+        )
     )
     return await sync_to_async(common.fresh_session_out)(session.id)
 
@@ -227,12 +244,18 @@ async def send_harness_message(
 
 
 async def _engine_request(
-    request: HttpRequest, caller: common.Member, session_id: uuid.UUID
+    request: HttpRequest,
+    caller: common.Member,
+    session_id: uuid.UUID,
+    client_id: uuid.UUID | None,
 ) -> common.SessionRequest:
-    """Return an owned session whose engine the caller may drive."""
+    """Return an owned session whose engine the caller may drive.
+
+    Its service does what is asked under *client_id* once.
+    """
     call = await common.session_request(request, caller, session_id)
     common.require_session_owner(call.session, caller.user)
-    return call
+    return replace(call, service=common.service_for(call.service, client_id))
 
 
 @session_router.post(
@@ -246,16 +269,22 @@ async def steer_harness_session(
     """Queue a message the active run picks up at its next step boundary.
 
     Answers 409 ``no_active_run`` when the run already ended; clients then
-    send the message as a regular prompt. A message still queued when the
-    run settles automatically starts a follow-up run.
+    send the message as a regular prompt, with the same ``client_message_id``. A
+    message still queued when the run settles automatically starts a follow-up run.
+    409 ``message_already_sent``: a regular prompt already took this message.
     """
     if not check_api_key_permission(request, _RUN):
         return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
-        call = await _engine_request(request, caller, session_id)
+        call = await _engine_request(
+            request, caller, session_id, payload.client_message_id
+        )
         entry = await call.service.steer_run(
-            call.session, payload.prompt, user_id=caller.user.id
+            call.session,
+            payload.prompt,
+            user_id=caller.user.id,
+            skill_ids=payload.skill_ids,
         )
     except _RUN_ERRORS as exc:
         return common.error_answer(exc)
@@ -268,14 +297,20 @@ async def steer_harness_session(
     summary="Withdraw a queued message before the running turn picked it up",
 )
 async def withdraw_harness_steer(
-    request: HttpRequest, session_id: uuid.UUID, steer_id: uuid.UUID
+    request: HttpRequest,
+    session_id: uuid.UUID,
+    steer_id: uuid.UUID,
+    client_request_id: uuid.UUID | None = None,
 ) -> Answer[HarnessSteerOut]:
-    """Remove a queued message; 404 ``not_found`` once the run consumed it."""
+    """Remove a queued message; 404 ``not_found`` once the run consumed it.
+
+    A repeat with the same ``client_request_id`` is answered like the first one.
+    """
     if not check_api_key_permission(request, _RUN):
         return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
-        call = await _engine_request(request, caller, session_id)
+        call = await _engine_request(request, caller, session_id, client_request_id)
         entry = await call.service.withdraw_steer(call.session, str(steer_id))
     except (AuthenticationError, NotFoundError) as exc:
         return common.error_answer(exc)
@@ -295,7 +330,7 @@ async def fork_harness_session(
         return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
-        session = await sync_to_async(common.owned_session)(
+        session = await sync_to_async(common.usable_session)(
             request, caller.org_id, session_id
         )
         forked = await ConversationService().fork_session(
@@ -311,19 +346,22 @@ async def _edit_message(
 ) -> HarnessSessionOut:
     """Edit a user message and rerun the session from there."""
     session, caller = call.session, call.caller
-    await call.service.edit_user_message(
-        session.id,
-        message_id=message_id,
-        prompt=payload.prompt,
-        options=EditOptions(
-            mode=common.non_empty(payload.mode),
-            model=common.non_empty(payload.model),
-            reasoning_effort=common.non_empty(payload.reasoning_effort),
-            skill_ids=payload.skill_ids if payload.skill_ids else None,
-            organization_id=caller.org_id,
-            workspace_id=str(session.workspace_id),
-            user_id=caller.user.id,
-        ),
+    service = common.service_for(call.service, payload.client_message_id)
+    await common.deliver(
+        service.edit_user_message(
+            session.id,
+            message_id=message_id,
+            prompt=payload.prompt,
+            options=EditOptions(
+                mode=common.non_empty(payload.mode),
+                model=common.non_empty(payload.model),
+                reasoning_effort=common.non_empty(payload.reasoning_effort),
+                skill_ids=payload.skill_ids or None,
+                organization_id=caller.org_id,
+                workspace_id=str(session.workspace_id),
+                user_id=caller.user.id,
+            ),
+        )
     )
     return await sync_to_async(common.fresh_session_out)(session.id)
 
@@ -360,7 +398,7 @@ def _rename(
     request: HttpRequest, caller: common.Member, session_id: uuid.UUID, title: str
 ) -> HarnessSessionOut:
     """Rename an owned session."""
-    session = common.owned_session(request, caller.org_id, session_id)
+    session = common.usable_session(request, caller.org_id, session_id)
     if not (title or "").strip():
         raise ValueError("title must not be empty")
     return common.session_out(SessionSettingsService().update_title(session.id, title))
@@ -393,14 +431,20 @@ async def patch_harness_session(
 async def delete_harness_session(
     request: HttpRequest, session_id: uuid.UUID
 ) -> Answer[None]:
-    """Delete a session, aborting any active run first (owner-scoped)."""
+    """Delete a session, aborting any active run first.
+
+    Its starter deletes it, and so do members who manage its workspace.
+    """
     if not check_api_key_permission(request, _RUN):
         return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
         call = await common.session_request(request, caller, session_id)
+        await sync_to_async(common.require_session_removal)(
+            request, caller.org_id, call.session
+        )
         await call.service.delete_session(call.session.id)
-    except (NotFoundError, ConflictError) as exc:
+    except (NotFoundError, ConflictError, AuthenticationError) as exc:
         return common.error_answer(exc)
     return Status(204, None)
 
@@ -442,15 +486,22 @@ async def set_harness_session_mode(
     summary="Abort the active run of a harness session",
 )
 async def abort_harness_session(
-    request: HttpRequest, session_id: uuid.UUID
+    request: HttpRequest,
+    session_id: uuid.UUID,
+    client_request_id: uuid.UUID | None = None,
 ) -> Answer[HarnessSessionOut]:
-    """Cancel the active run task and mark message/parts aborted."""
+    """Cancel the active run task and mark message/parts aborted.
+
+    A repeat with the same ``client_request_id`` is answered like the first one: it
+    does not stop a run that started since.
+    """
     if not check_api_key_permission(request, _RUN):
         return api_key_permission_denied(_RUN.value)
     caller = await common.async_member(request)
     try:
         call = await common.session_request(request, caller, session_id)
-        aborted = await call.service.abort_run(call.session.id)
+        service = common.service_for(call.service, client_request_id)
+        aborted = await service.abort_run(call.session.id)
         return Status(200, await sync_to_async(common.session_out)(aborted))
     except (NotFoundError, ConflictError) as exc:
         return common.error_answer(exc)

@@ -11,6 +11,7 @@ import Constants from "expo-constants";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { PublishedApp } from "@opencuria/client/types/apps";
 import { RemoteList } from "../state/remoteList";
+import { sameFields } from "../state/same";
 import { showToast, type ToastOptions } from "../ui/toast";
 import { useLatest } from "../ui/useLatest";
 import { errorText } from "../workspaces/workspaceOperations";
@@ -257,7 +258,9 @@ function useAppIcons(
       .icons(sources)
       .then((next) => {
         if (current)
-          setIcons((previous) => (sameIcons(previous, next) ? previous : next));
+          setIcons((previous) =>
+            sameFields(previous, next) ? previous : next,
+          );
       })
       .catch(() => undefined);
     return () => {
@@ -489,15 +492,4 @@ export function useApps(
     remove,
     icons,
   };
-}
-
-function sameIcons(
-  left: Readonly<Record<string, string>>,
-  right: Readonly<Record<string, string>>,
-): boolean {
-  const keys = Object.keys(left);
-  return (
-    keys.length === Object.keys(right).length &&
-    keys.every((key) => left[key] === right[key])
-  );
 }

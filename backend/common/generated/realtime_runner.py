@@ -42,6 +42,10 @@ class ArtifactEnsureResult(TypedDict, extra_items=JsonValue):
     request_id: str
     ok: bool
     error: NotRequired[str]
+    code: NotRequired[Literal['runtime_damaged']]
+    """
+    Why provisioning failed, when clients act on it: runtime_damaged means the workspace holds a damaged runtime that a fresh copy could not replace.
+    """
     path: NotRequired[str]
     version: NotRequired[str]
     platform: NotRequired[str]
@@ -437,6 +441,10 @@ class HarnessDesktopActionResult(TypedDict, extra_items=JsonValue):
     request_id: str
     ok: NotRequired[bool]
     error: NotRequired[str]
+    code: NotRequired[str]
+    """
+    Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect.
+    """
 
 
 class HarnessExecWait(TypedDict):
@@ -466,6 +474,10 @@ class HarnessExecWaitResult(TypedDict):
     stdout: NotRequired[str]
     stderr: NotRequired[str]
     error: NotRequired[str]
+    code: NotRequired[str]
+    """
+    Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect.
+    """
 
 
 class HarnessList(TypedDict):
@@ -499,6 +511,10 @@ class HarnessListResult(TypedDict):
     path: str
     entries: list[HarnessListEntry]
     error: NotRequired[str]
+    code: NotRequired[str]
+    """
+    Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect.
+    """
 
 
 class HarnessReadFile(TypedDict):
@@ -549,6 +565,10 @@ class HarnessReadFileResult(TypedDict):
     chunked: NotRequired[bool]
     total_chunks: NotRequired[int]
     error: NotRequired[str]
+    code: NotRequired[str]
+    """
+    Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect.
+    """
 
 
 class HarnessWriteFileChunk(TypedDict):
@@ -589,6 +609,10 @@ class HarnessWriteFileResult(TypedDict):
     path: str
     ok: NotRequired[bool]
     error: NotRequired[str]
+    code: NotRequired[str]
+    """
+    Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect.
+    """
 
 
 class HarnessWriteFileStart(TypedDict):
@@ -702,6 +726,10 @@ class ProcessGetResult(TypedDict):
     process: NotRequired[BackgroundProcess | None]
     process_id: NotRequired[str]
     error: NotRequired[str]
+    code: NotRequired[str]
+    """
+    Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect.
+    """
 
 
 class ProcessListResult(TypedDict):
@@ -713,6 +741,10 @@ class ProcessListResult(TypedDict):
     request_id: str
     processes: list[BackgroundProcess]
     error: NotRequired[str]
+    code: NotRequired[str]
+    """
+    Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect.
+    """
 
 
 class ProcessRequest(TypedDict):
@@ -756,6 +788,10 @@ class ProcessStartResult(TypedDict):
     status: NotRequired[str]
     run_count: NotRequired[int]
     error: NotRequired[str]
+    code: NotRequired[str]
+    """
+    Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect.
+    """
 
 
 class ProcessStopResult(TypedDict, extra_items=JsonValue):
@@ -768,6 +804,10 @@ class ProcessStopResult(TypedDict, extra_items=JsonValue):
     process_id: NotRequired[str]
     stopped: NotRequired[bool]
     error: NotRequired[str]
+    code: NotRequired[str]
+    """
+    Machine-readable reason of the error; interrupted: the runner restarted and cannot tell whether the request took effect.
+    """
 
 
 class ProcessVerify(TypedDict):
@@ -778,6 +818,14 @@ class ProcessVerify(TypedDict):
     workspace_id: str
     request_id: str
     expected: list[JsonObject]
+
+
+class RequestAck(TypedDict):
+    """
+    The replies of these requests arrived; the runner may drop them.
+    """
+
+    request_ids: list[str]
 
 
 class RunnerHeartbeat(TypedDict):
@@ -804,19 +852,40 @@ class DesktopLeases(TypedDict):
     epoch: str
 
 
-class RunnerRegister(TypedDict):
+class RunnerUpdate(TypedDict):
     """
-    First event after every (re)connect: the runner is ready for commands.
+    Update the runner to a version. The runner fetches and verifies the release itself. This call never changes: every older runner must understand it.
     """
 
-    status: Literal['ready']
-    inventory_epoch: str
+    request_id: str
+    version: str
+
+
+class RunnerUpdateAck(TypedDict):
     """
-    Identity of this runner process's inventory scans.
+    Whether the runner accepted the update.
     """
-    desktop_leases: DesktopLeases
+
+    ok: bool
+    error: NotRequired[str]
+
+
+class RunnerUpdateState(TypedDict):
     """
-    Desktop lease fencing of this runner process.
+    Progress or outcome of a runner self-update.
+    """
+
+    state: Literal['waiting', 'preparing', 'switching', 'done', 'failed']
+    """
+    waiting: for running image builds and captures.
+    """
+    target: str
+    """
+    Version the update installs.
+    """
+    reason: NotRequired[str]
+    """
+    Why the update failed, without secrets or paths.
     """
 
 
@@ -899,7 +968,15 @@ class StreamControlAck(TypedDict):
     workspace_id: str
     eof: NotRequired[bool]
     closed: NotRequired[bool]
+    direct: NotRequired[bool]
+    """
+    Whether a started TCP stream needs no process in the workspace.
+    """
     error: NotRequired[str]
+    resumed: NotRequired[bool]
+    """
+    The stream was already running under this connection id.
+    """
 
 
 class StreamInput(TypedDict):
@@ -912,6 +989,10 @@ class StreamInput(TypedDict):
     data: str
     """
     Base64 encoded bytes.
+    """
+    sequence: NotRequired[int]
+    """
+    Number of this write, from 1; a repeated number is applied once (streams.resume).
     """
 
 
@@ -927,6 +1008,10 @@ class StreamOutput(TypedDict):
     """
     Base64 encoded bytes.
     """
+    position: NotRequired[int]
+    """
+    Offset of the first byte of data in this stream (streams.resume).
+    """
 
 
 class StreamOutputAck(TypedDict):
@@ -936,6 +1021,10 @@ class StreamOutputAck(TypedDict):
 
     ok: bool
     error: NotRequired[str]
+    closed: NotRequired[bool]
+    """
+    The owner closed the stream: the runner ends it. Any other refusal is retried.
+    """
 
 
 class StreamReplyAck(TypedDict):
@@ -945,6 +1034,10 @@ class StreamReplyAck(TypedDict):
 
     ok: bool
     error: NotRequired[str]
+    closed: NotRequired[bool]
+    """
+    The owner closed the stream: the runner ends it. Any other refusal is retried.
+    """
 
 
 class StreamStart(TypedDict):
@@ -964,6 +1057,34 @@ class StreamStart(TypedDict):
     port: NotRequired[int]
     tls: NotRequired[bool]
     server_hostname: NotRequired[str | None]
+
+
+class TerminalAttach(TypedDict):
+    """
+    Attach a client of the owner to a running PTY; output follows from the position.
+    """
+
+    workspace_id: str
+    terminal_id: str
+    owner: str
+    position: NotRequired[int | None]
+    """
+    Next output byte the client needs; null: everything still kept.
+    """
+
+
+class TerminalAttachAck(TypedDict):
+    """
+    Whether the PTY still runs and where its output continues.
+    """
+
+    ok: bool
+    position: NotRequired[int]
+    error: NotRequired[str]
+    code: NotRequired[Literal['unknown']]
+    """
+    unknown: the terminal is gone.
+    """
 
 
 class TerminalClose(TypedDict):
@@ -1018,6 +1139,10 @@ class TerminalOutput(TypedDict):
     """
     Base64 encoded bytes.
     """
+    position: NotRequired[int]
+    """
+    Offset of the first byte of data in the terminal's output.
+    """
 
 
 class TerminalRenew(TypedDict):
@@ -1048,6 +1173,10 @@ class TerminalStart(TypedDict):
     workspace_id: str
     cols: NotRequired[int]
     rows: NotRequired[int]
+    owner: NotRequired[str]
+    """
+    Opaque id of the user the terminal belongs to.
+    """
 
 
 class TerminalStarted(TypedDict):
@@ -1058,6 +1187,10 @@ class TerminalStarted(TypedDict):
     task_id: str
     workspace_id: str
     terminal_id: str
+    position: NotRequired[int]
+    """
+    Offset of the next output byte.
+    """
 
 
 class VmMetric(TypedDict):
@@ -1096,6 +1229,34 @@ class FilesFindResult(TypedDict):
     truncated: bool
     error: NotRequired[str]
     code: NotRequired[str]
+
+
+class RunnerRegister(TypedDict):
+    """
+    First event after every (re)connect: the runner is ready for commands.
+    """
+
+    status: Literal['ready']
+    inventory_epoch: str
+    """
+    Identity of this runner process's inventory scans.
+    """
+    desktop_leases: DesktopLeases
+    """
+    Desktop lease fencing of this runner process.
+    """
+    version: NotRequired[str]
+    """
+    Version of the runner; absent before 1.0.
+    """
+    capabilities: NotRequired[list[str]]
+    """
+    Optional behaviour this runner supports. The backend branches on these, never on the version: streams.resume, requests.replay, terminals.attach, runner.update.
+    """
+    update: NotRequired[RunnerUpdateState | None]
+    """
+    The last self-update of this host, if any.
+    """
 
 
 class RunnerSystemMetrics(TypedDict):
@@ -1220,6 +1381,7 @@ HARNESS_PROCESS_LIST_RESULT: Final = RunnerToBackendEvent[ProcessListResult]("ha
 HARNESS_PROCESS_GET_RESULT: Final = RunnerToBackendEvent[ProcessGetResult]("harness:process_get_result", ProcessGetResult)
 HARNESS_PROCESS_STOP_RESULT: Final = RunnerToBackendEvent[ProcessStopResult]("harness:process_stop_result", ProcessStopResult)
 HARNESS_PROCESS_VERIFY_RESULT: Final = RunnerToBackendEvent[ProcessListResult]("harness:process_verify_result", ProcessListResult)
+RUNNER_UPDATE_STATUS: Final = RunnerToBackendEvent[RunnerUpdateState]("runner:update_status", RunnerUpdateState)
 
 #: Events the runner emits and the backend handles.
 RUNNER_TO_BACKEND: Final = (
@@ -1256,6 +1418,7 @@ RUNNER_TO_BACKEND: Final = (
     HARNESS_PROCESS_GET_RESULT,
     HARNESS_PROCESS_STOP_RESULT,
     HARNESS_PROCESS_VERIFY_RESULT,
+    RUNNER_UPDATE_STATUS,
 )
 
 
@@ -1342,6 +1505,7 @@ HARNESS_PROCESS_STOP: Final = BackendToRunnerEvent[ProcessRequest]("harness:proc
 HARNESS_PROCESS_VERIFY: Final = BackendToRunnerEvent[ProcessVerify]("harness:process_verify", ProcessVerify)
 HARNESS_CANCEL: Final = BackendToRunnerEvent[HarnessCancel]("harness:cancel", HarnessCancel)
 GIT_OPERATION: Final = BackendToRunnerEvent[GitOperation]("git:operation", GitOperation)
+REQUEST_ACK: Final = BackendToRunnerEvent[RequestAck]("request:ack", RequestAck)
 
 #: Events the backend emits and the runner handles.
 BACKEND_TO_RUNNER: Final = (
@@ -1374,6 +1538,7 @@ BACKEND_TO_RUNNER: Final = (
     HARNESS_PROCESS_VERIFY,
     HARNESS_CANCEL,
     GIT_OPERATION,
+    REQUEST_ACK,
 )
 
 
@@ -1457,6 +1622,12 @@ WORKSPACE_STREAM_INPUT: Final = BackendToRunnerCall[StreamInput, StreamControlAc
 WORKSPACE_STREAM_CLOSE: Final = BackendToRunnerCall[StreamClose, StreamControlAck](
     "workspace:stream_close", StreamClose, StreamControlAck
 )
+RUNNER_UPDATE: Final = BackendToRunnerCall[RunnerUpdate, RunnerUpdateAck](
+    "runner:update", RunnerUpdate, RunnerUpdateAck
+)
+TERMINAL_ATTACH: Final = BackendToRunnerCall[TerminalAttach, TerminalAttachAck](
+    "terminal:attach", TerminalAttach, TerminalAttachAck
+)
 
 #: Events the backend sends with sio.call (payload and the runner's ack).
 BACKEND_TO_RUNNER_CALLS: Final = (
@@ -1481,6 +1652,8 @@ BACKEND_TO_RUNNER_CALLS: Final = (
     WORKSPACE_STREAM_START,
     WORKSPACE_STREAM_INPUT,
     WORKSPACE_STREAM_CLOSE,
+    RUNNER_UPDATE,
+    TERMINAL_ATTACH,
 )
 
 #: Largest Socket.IO message (one WebSocket frame) in either direction; larger payloads travel as chunk events. entrypoint.sh passes the same value to Uvicorn (--ws-max-size).

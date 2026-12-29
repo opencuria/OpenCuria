@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta
 
 import pytest
@@ -10,6 +11,7 @@ from django.utils import timezone
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
 from apps.harness.repositories.scheduled_messages import ScheduledMessageRepository
 from apps.harness.repositories.sessions import HarnessSessionRepository
+from tests.support.row_locks import race_behind_lock
 
 pytestmark = pytest.mark.django_db
 
@@ -17,7 +19,12 @@ Status = HarnessScheduledMessage.Status
 Repo = ScheduledMessageRepository
 
 
-def _new(session, send_at: datetime | None = None, **fields) -> HarnessScheduledMessage:
+def _new(
+    session,
+    send_at: datetime | None = None,
+    client_message_id: uuid.UUID | None = None,
+    **fields,
+) -> HarnessScheduledMessage:
     message = Repo.create(
         session_id=session.id,
         created_by_id=session.workspace.created_by_id,
@@ -27,6 +34,7 @@ def _new(session, send_at: datetime | None = None, **fields) -> HarnessScheduled
         reasoning_effort="high",
         skill_ids=[],
         send_at=send_at or timezone.now() + timedelta(hours=1),
+        client_message_id=client_message_id,
     )
     if fields:
         HarnessScheduledMessage.objects.filter(pk=message.pk).update(**fields)
@@ -59,13 +67,13 @@ def test_open_messages_can_be_rescheduled_but_not_while_sending(
 ) -> None:
     failed = _new(harness_session, status=Status.FAILED, error="boom")
     later = timezone.now() + timedelta(days=1)
-    moved = Repo.reschedule(harness_session.id, failed.id, later)
+    moved = Repo.update_open(harness_session.id, failed.id, send_at=later)
     assert moved is not None
     assert (moved.status, moved.error, moved.send_at) == (Status.PENDING, "", later)
     sending = _new(harness_session, status=Status.SENDING)
-    assert Repo.reschedule(harness_session.id, sending.id, later) is None
+    assert Repo.update_open(harness_session.id, sending.id, send_at=later) is None
     other = _other_session(harness_session)
-    assert Repo.reschedule(other.id, failed.id, later) is None
+    assert Repo.update_open(other.id, failed.id, send_at=later) is None
 
 
 def test_open_messages_can_be_withdrawn_once(harness_session) -> None:
@@ -75,6 +83,27 @@ def test_open_messages_can_be_withdrawn_once(harness_session) -> None:
     sending = _new(harness_session, status=Status.SENDING)
     assert Repo.withdraw(harness_session.id, sending.id) is None
     assert Repo.get(sending.id) is not None
+
+
+def test_a_client_schedules_its_message_once(harness_session) -> None:
+    chosen = uuid.uuid4()
+    first = _new(harness_session, client_message_id=chosen)
+    assert _new(harness_session, client_message_id=chosen) == first
+    assert Repo.get_for_client(harness_session.id, chosen) == first
+    other = _other_session(harness_session)
+    assert Repo.get_for_client(other.id, chosen) is None
+    assert Repo.get_for_client(harness_session.id, uuid.uuid4()) is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_requests_at_once_schedule_one_message(harness_session) -> None:
+    chosen = uuid.uuid4()
+
+    def schedule() -> uuid.UUID:
+        return _new(harness_session, client_message_id=chosen).id
+
+    stored = race_behind_lock(schedule, [schedule, schedule])
+    assert stored == [HarnessScheduledMessage.objects.get().id] * 2
 
 
 def test_a_claim_fences_an_open_message_once(harness_session) -> None:

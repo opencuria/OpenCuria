@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useElementSize } from '@vueuse/core'
-import { CloudOff, Loader2, MousePointer2, Send, Square, X } from '@lucide/vue'
+import { CloudOff, Loader2, MousePointer2, RotateCcw, Send, Square, X } from '@lucide/vue'
 import { voiceWaveformBars } from '@opencuria/chat-core/voiceInput'
 import { Button } from '@/components/ui/button'
 import { pointingEngaged, pointingError } from '@/services/voicePointing'
@@ -68,10 +68,12 @@ const bars = computed(() =>
       <span
         v-else-if="controls.state === 'processing' && controls.waiting"
         class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground"
+        :title="controls.waiting.message"
         data-testid="voice-waiting"
       >
-        <CloudOff :size="14" class="shrink-0" />
-        <span class="truncate">Waiting for connection… The recording is kept.</span>
+        <CloudOff v-if="controls.waiting.offline" :size="14" class="shrink-0" />
+        <RotateCcw v-else :size="14" class="shrink-0" />
+        <span class="truncate">{{ controls.waiting.message }}</span>
       </span>
       <span v-else class="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
         <Loader2 :size="14" class="shrink-0 animate-spin" />

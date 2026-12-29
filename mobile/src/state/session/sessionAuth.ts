@@ -8,9 +8,10 @@ import type {
 import { appScope } from "./accountScope";
 import { offlineStore } from "../../offline/offlineStore";
 import { clearVoiceClips } from "../../voice/voiceClipStore";
+import { forgetAccounts } from "../../notifications/forgetAccounts";
 import { SerialQueue } from "../../platform/serialQueue";
 import type { NativeAuthSession } from "../../platform/storage";
-import { errorMessage } from "../errors";
+import { errorMessage } from "@opencuria/client/failures";
 import { normalizeServerUrl } from "./serverConfig";
 import { savedSession, type SessionHandles } from "./sessionState";
 
@@ -94,12 +95,13 @@ export class SessionAuth {
     handles.setError(error);
     handles.setSessionExpired(expired);
     handles.setBooting(false);
-    // Saved chats and waiting recordings need a valid sign-in, like the
-    // server's: they leave the device with it.
+    // Saved chats, waiting recordings and what the lock screen shows need a
+    // valid sign-in, like the server's: they leave the device with it.
     void offlineStore()
       .clear()
       .catch(() => undefined);
     clearVoiceClips();
+    void forgetAccounts().catch(() => undefined);
     return generation;
   };
 
@@ -138,17 +140,8 @@ export class SessionAuth {
       getAccessToken: () => current()?.accessToken ?? null,
       getRefreshToken: () => current()?.refreshToken ?? null,
       getOrganizationId: () => current()?.organizationId ?? null,
-      setTokens: async (tokens: TokenPair) => {
-        const session = current();
-        if (!session) return;
-        const updated = {
-          ...session,
-          accessToken: tokens.access_token,
-          refreshToken: tokens.refresh_token,
-        };
-        this.handles.setCurrentSession(updated);
-        await this.saveSession(updated, generation);
-      },
+      setTokens: (tokens: TokenPair) =>
+        this.storeTokens(tokens, current(), generation),
       onAuthenticationExpired: () => {
         if (generation === generationRef.current)
           void this.expireAuthentication();
@@ -159,13 +152,44 @@ export class SessionAuth {
     return instance;
   };
 
+  /** Keep `tokens` for `session` (none: its sign-in ended) and save them. */
+  private async storeTokens(
+    tokens: TokenPair,
+    session: NativeAuthSession | null,
+    generation: number,
+  ): Promise<void> {
+    if (!session) return;
+    const updated = {
+      ...session,
+      accessToken: tokens.access_token,
+      refreshToken: tokens.refresh_token,
+    };
+    this.handles.setCurrentSession(updated);
+    await this.saveSession(updated, generation);
+  }
+
+  /**
+   * Take over the tokens of a new session the server opened for this
+   * device (after a password change), as a login does: kept and saved for
+   * the current sign-in, then the client and its connection use them.
+   */
+  readonly replaceTokens = async (
+    instance: OpenCuriaClient,
+    tokens: TokenPair,
+    generation: number,
+  ): Promise<void> => {
+    const { generationRef, sessionRef } = this.handles;
+    if (generation !== generationRef.current) return;
+    await this.storeTokens(tokens, sessionRef.current, generation);
+    instance.api.notifyTokensChanged();
+  };
+
   readonly readProfile = async (
     instance: OpenCuriaClient,
     generation: number,
   ): Promise<void> => {
     const profile = await this.fetchProfile(instance, generation);
-    if (!profile || generation !== this.handles.generationRef.current) return;
-    await this.applyProfile(profile, generation);
+    if (profile) await this.applyProfile(profile, generation);
   };
 
   /** The profile, after one token refresh when the access token expired. */
@@ -193,17 +217,20 @@ export class SessionAuth {
     }
   }
 
-  /** Take a server profile over and save it for offline use. */
-  private async applyProfile(
+  /**
+   * Take a profile from the server over (read or just saved) and save it
+   * for offline use, unless its sign-in ended meanwhile.
+   */
+  readonly applyProfile = async (
     profile: AuthUser,
     generation: number,
-  ): Promise<void> {
+  ): Promise<void> => {
     const handles = this.handles;
     const orgs = Array.isArray(profile.organizations)
       ? profile.organizations
       : [];
     const current = handles.sessionRef.current;
-    if (!current) return;
+    if (!current || generation !== handles.generationRef.current) return;
     const next = {
       ...current,
       organizationId: selectedOrganization(orgs, current.organizationId),
@@ -221,7 +248,7 @@ export class SessionAuth {
         .saveProfile(profile, orgs)
         .catch(() => undefined);
     await this.saveSession(next, generation);
-  }
+  };
 
   /**
    * Show what this device saved for the session's account while the server

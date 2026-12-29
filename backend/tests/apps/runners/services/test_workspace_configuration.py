@@ -17,6 +17,7 @@ from apps.plugins.models import Plugin, WorkspacePluginActivation
 from apps.plugins.repositories.plugins import WorkspacePluginActivationRepository
 from apps.plugins.services.plugins import PluginService
 from apps.runners.enums import TaskType
+from apps.runners.exceptions import WorkspaceOwnerRequiredError
 from apps.runners.models.images import (
     CapturedImage,
     ImageInstance,
@@ -36,7 +37,8 @@ from apps.runners.services.workspace_configuration import (
     WorkspaceSelection,
 )
 from common.exceptions import ConflictError, NotFoundError
-from tests.apps.runners.factories import create_user
+from common.workspace_sharing import WorkspaceSharing
+from tests.apps.runners.factories import create_member, create_user, owner_of
 
 pytestmark = pytest.mark.django_db(transaction=True)
 Selection = tuple[ImageInstance, Credential, Plugin]
@@ -52,21 +54,21 @@ def selection(runner: Runner, user: Any) -> Selection:
         env_var_name="WORKSPACE_TOKEN",
     )
     OrgCredentialServiceActivation.objects.create(
-        organization=runner.organization, credential_service=catalog
+        organization=owner_of(runner), credential_service=catalog
     )
     credential = CredentialSvc().create_personal_credential(
         service_id=catalog.id,
         name="Token",
         value="workspace-secret",
         user=user,
-        org_id=runner.organization_id,
+        org_id=owner_of(runner).id,
     )
     plugin = Plugin.objects.create(name="Tools", slug="configuration-tools")
     PluginService().set_org_activation(
-        plugin.id, org_id=runner.organization_id, user=user, active=True
+        plugin.id, org_id=owner_of(runner).id, user=user, active=True
     )
     line = CapturedImage.objects.create(
-        organization=runner.organization, runner=runner, created_by=user, name="Image"
+        organization=owner_of(runner), runner=runner, created_by=user, name="Image"
     )
     image = ImageInstance.objects.create(
         runner=runner,
@@ -95,6 +97,7 @@ def _create(
         NewWorkspace(
             workspace_id=workspace_id,
             runner=runner,
+            organization_id=owner_of(runner).id,
             name="Configured",
             created_by=user,
             base_image_instance=image,
@@ -103,7 +106,7 @@ def _create(
             qemu_disk_size_gb=runner.qemu_default_disk_size_gb,
         ),
         WorkspaceSelection(
-            organization_id=runner.organization_id,
+            organization_id=owner_of(runner).id,
             credentials=[credential],
             plugin_ids=[plugin.id, plugin.id],
             credentials_present=True,
@@ -165,7 +168,7 @@ def _configure(
             desktop_values=(1280, 720),
         ),
         user=user,
-        organization_id=runner.organization_id,
+        organization_id=owner_of(runner).id,
     )
 
 
@@ -289,7 +292,11 @@ def test_plugin_only_update_preserves_patch_and_attribution_semantics(
     selection: Selection,
     selection_change: str,
 ) -> None:
-    """Omitted selections are untouched; explicit lists replace and touch state."""
+    """Omitted selections are untouched; explicit lists replace and touch state.
+
+    A plugin that stays selected keeps its row (and with it its setting
+    values and who enabled it).
+    """
     _, _, plugin = selection
     original = WorkspacePluginActivation.objects.create(
         workspace=workspace, plugin=plugin, enabled_by=user
@@ -303,7 +310,7 @@ def test_plugin_only_update_preserves_patch_and_attribution_semantics(
         workspace.id,
         WorkspaceChanges(plugin_ids=plugin_ids),
         user=user,
-        organization_id=runner.organization_id,
+        organization_id=owner_of(runner).id,
     )
     rows = list(WorkspacePluginActivation.objects.filter(workspace=workspace))
     if selection_change == "omitted":
@@ -315,7 +322,7 @@ def test_plugin_only_update_preserves_patch_and_attribution_semantics(
             assert rows == []
         else:
             assert len(rows) == 1
-            assert rows[0].pk != original.pk
+            assert rows[0].pk == original.pk
             assert rows[0].plugin_id == plugin.id
             assert rows[0].enabled_by_id == user.id
 
@@ -325,7 +332,7 @@ def test_update_rejects_inaccessible_or_reserved_workspace(
     workspace: Workspace, user: Any, runner: Runner, boundary: str
 ) -> None:
     """Authorization and lifecycle fences precede configuration writes."""
-    org_id = runner.organization_id
+    org_id = owner_of(runner).id
     expected = NotFoundError
     if boundary == "owner":
         workspace.created_by = create_user("other-config-owner")
@@ -383,7 +390,114 @@ def test_update_rechecks_workspace_after_acquiring_runner_lock(
             workspace.id,
             WorkspaceChanges(name="Stale write"),
             user=user,
-            organization_id=runner.organization_id,
+            organization_id=owner_of(runner).id,
+        )
+    workspace.refresh_from_db()
+    assert workspace.name == "Fixture Workspace"
+
+
+def _shared(workspace: Workspace, sharing: str) -> Any:
+    """Share *workspace* and return another active member of its organization."""
+    workspace.sharing = sharing
+    workspace.save(update_fields=["sharing"])
+    return create_member(workspace.organization)
+
+
+@pytest.mark.parametrize(
+    ("changes", "owner_only"),
+    [
+        (WorkspaceChanges(name="n"), False),
+        (WorkspaceChanges(sharing=WorkspaceSharing.PRIVATE), True),
+        (WorkspaceChanges(credentials=[]), True),
+        (WorkspaceChanges(plugin_ids=[]), True),
+    ],
+)
+def test_sharing_credentials_and_plugins_are_owner_only_changes(
+    changes: WorkspaceChanges, owner_only: bool
+) -> None:
+    assert changes.owner_only is owner_only
+
+
+def test_the_owner_shares_a_workspace(
+    workspace: Workspace, user: Any, runner: Runner
+) -> None:
+    updated, task = WorkspaceConfigurationService().update(
+        workspace.id,
+        WorkspaceChanges(sharing=WorkspaceSharing.USE),
+        user=user,
+        organization_id=owner_of(runner).id,
+    )
+    assert task is None
+    assert updated.sharing == WorkspaceSharing.USE
+    workspace.refresh_from_db()
+    assert workspace.sharing == WorkspaceSharing.USE
+
+
+def test_managers_rename_a_shared_workspace(
+    workspace: Workspace, runner: Runner
+) -> None:
+    manager = _shared(workspace, WorkspaceSharing.MANAGE)
+    updated, _ = WorkspaceConfigurationService().update(
+        workspace.id,
+        WorkspaceChanges(name="Team box"),
+        user=manager,
+        organization_id=owner_of(runner).id,
+    )
+    assert updated.name == "Team box"
+    assert updated.created_by_id != manager.id
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        WorkspaceChanges(sharing=WorkspaceSharing.PRIVATE),
+        WorkspaceChanges(name="Renamed", credentials=[]),
+        WorkspaceChanges(plugin_ids=[]),
+    ],
+    ids=["sharing", "credentials", "plugins"],
+)
+def test_managers_never_change_what_only_the_owner_may(
+    workspace: Workspace,
+    user: Any,
+    runner: Runner,
+    selection: Selection,
+    changes: WorkspaceChanges,
+) -> None:
+    _, credential, plugin = selection
+    workspace.credentials.add(credential)
+    WorkspacePluginActivation.objects.create(
+        workspace=workspace, plugin=plugin, enabled_by=user
+    )
+    manager = _shared(workspace, WorkspaceSharing.MANAGE)
+
+    with pytest.raises(WorkspaceOwnerRequiredError):
+        WorkspaceConfigurationService().update(
+            workspace.id, changes, user=manager, organization_id=owner_of(runner).id
+        )
+
+    workspace.refresh_from_db()
+    assert (workspace.name, workspace.sharing) == (
+        "Fixture Workspace",
+        WorkspaceSharing.MANAGE,
+    )
+    assert list(workspace.credentials.all()) == [credential]
+    assert WorkspacePluginActivation.objects.filter(workspace=workspace).count() == 1
+
+
+@pytest.mark.parametrize(
+    "sharing",
+    [WorkspaceSharing.PRIVATE, WorkspaceSharing.PREVIEWS, WorkspaceSharing.USE],
+)
+def test_members_below_manage_cannot_configure_a_workspace(
+    workspace: Workspace, runner: Runner, sharing: str
+) -> None:
+    member = _shared(workspace, sharing)
+    with pytest.raises(NotFoundError):
+        WorkspaceConfigurationService().update(
+            workspace.id,
+            WorkspaceChanges(name="Forbidden"),
+            user=member,
+            organization_id=owner_of(runner).id,
         )
     workspace.refresh_from_db()
     assert workspace.name == "Fixture Workspace"

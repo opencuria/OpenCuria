@@ -52,7 +52,6 @@ export const api = workspace({
   id: "ws-api",
   name: "api",
   base_image: baseImage,
-  repos: ["https://github.com/acme/api"],
 });
 export const docs = workspace({
   id: "ws-docs",
@@ -106,6 +105,9 @@ export function mockClient() {
       delete: jest.fn().mockResolvedValue({}),
       recreate: jest.fn().mockResolvedValue({}),
       captureImage: jest.fn().mockResolvedValue({}),
+    },
+    logins: {
+      workspace: jest.fn().mockResolvedValue({ origin: null, files: [] }),
     },
     runners: { list: jest.fn().mockResolvedValue([runner]) },
     plugins: { list: jest.fn().mockResolvedValue([plugin]) },

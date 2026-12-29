@@ -5,7 +5,7 @@ import { useTheme } from "../ui/theme";
 import { ToastHost } from "../ui/ToastHost";
 import { isOrganizationAdmin } from "./profile";
 import { ResourceStore } from "./resources";
-import { ADMIN_PAGES, parseRoute, renderFrom } from "./routes";
+import { mayOpenPage, parseRoute, renderFrom } from "./routes";
 import {
   SettingsEnvironmentContext,
   SettingsNavigationContext,
@@ -19,10 +19,12 @@ import { SettingsNavigator } from "./SettingsNavigator";
 import { pathStackMoves } from "./settingsPath";
 import { SettingsPage } from "./SettingsPage";
 import { RootPage } from "./pages/RootPage";
+import { InstancePage } from "./pages/InstancePage";
 import { NewOrganizationPage } from "./pages/NewOrganizationPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { WorkspacePolicyPage } from "./pages/WorkspacePolicyPage";
 import { renderAccessRoute } from "./pages/access";
+import { renderAccountRoute } from "./pages/account";
 import { renderInfrastructureRoute } from "./pages/infrastructure";
 import { renderModelsRoute } from "./pages/models";
 
@@ -40,7 +42,10 @@ type SessionProps = Pick<
   | "onOpenWorkspace"
   | "selectOrganization"
   | "createOrganization"
+  | "updateProfile"
+  | "changePassword"
   | "signOut"
+  | "signOutEverywhere"
 >;
 
 export interface SettingsScreenProps extends SessionProps {
@@ -54,6 +59,7 @@ export interface SettingsScreenProps extends SessionProps {
 
 const SCREEN_PAGES = {
   policy: () => <WorkspacePolicyPage />,
+  instance: () => <InstancePage />,
   notifications: () => <NotificationsPage />,
   "new-organization": () => <NewOrganizationPage />,
   deletion: (argument: string) => {
@@ -64,6 +70,7 @@ const SCREEN_PAGES = {
 
 const GROUPS = [
   (page: string, argument: string) => renderFrom(SCREEN_PAGES, page, argument),
+  renderAccountRoute,
   renderModelsRoute,
   renderAccessRoute,
   renderInfrastructureRoute,
@@ -72,12 +79,12 @@ const GROUPS = [
 function renderRoute(
   value: string,
   choices: Map<string, SettingsChoice>,
-  isAdmin: boolean,
+  user: Pick<SettingsEnvironment, "isAdmin" | "isInstanceAdmin">,
 ): React.ReactNode {
   const { page, argument } = parseRoute(value);
   const choice = page === "choice" ? choices.get(argument) : undefined;
   if (choice) return <ChoicePage choice={choice} />;
-  if (!isAdmin && ADMIN_PAGES.has(page)) return unavailablePage();
+  if (!mayOpenPage(page, user)) return unavailablePage();
   for (const render of GROUPS) {
     const node = render(page, argument);
     if (node !== undefined) return node;
@@ -173,7 +180,8 @@ function useEnvironment(
   const { client, organizationId, organizations } = props;
   const { user, serverUrl, offline, workspaces, refreshWorkspaces } = props;
   const { onCatalogChanged, onOpenWorkspace, selectOrganization } = props;
-  const { createOrganization, signOut } = props;
+  const { createOrganization, updateProfile, changePassword } = props;
+  const { signOut, signOutEverywhere } = props;
   return useMemo<SettingsEnvironment>(
     () => ({
       client,
@@ -183,6 +191,7 @@ function useEnvironment(
       organization:
         organizations.find((entry) => entry.id === organizationId) ?? null,
       isAdmin: isOrganizationAdmin(organizations, organizationId),
+      isInstanceAdmin: user.is_instance_admin,
       serverUrl,
       offline: Boolean(offline),
       resources,
@@ -192,7 +201,10 @@ function useEnvironment(
       onOpenWorkspace,
       selectOrganization,
       createOrganization,
+      updateProfile,
+      changePassword,
       signOut,
+      signOutEverywhere,
     }),
     [
       client,
@@ -208,7 +220,10 @@ function useEnvironment(
       onOpenWorkspace,
       selectOrganization,
       createOrganization,
+      updateProfile,
+      changePassword,
       signOut,
+      signOutEverywhere,
     ],
   );
 }
@@ -261,7 +276,7 @@ export function SettingsScreen(
               onPathChange={setPath}
               root={<RootPage />}
               renderRoute={(value) =>
-                renderRoute(value, choices.current, environment.isAdmin)
+                renderRoute(value, choices.current, environment)
               }
             />
           </View>

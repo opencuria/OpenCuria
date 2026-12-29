@@ -6,6 +6,8 @@ import uuid
 from collections.abc import Mapping
 from typing import Any
 
+from django.utils import timezone
+
 from apps.credentials.services.credentials import CredentialSvc
 from apps.harness.sessions.conversations import ConversationService
 from apps.mcp_app import resolve
@@ -15,12 +17,12 @@ from apps.mcp_app.results import compact, timestamp
 from apps.plugins.services.plugins import PluginService
 from apps.plugins.services.workspace_selection import WorkspacePluginService
 from apps.runners.domain.guest_os import distro_guest_os, image_minimums
-from apps.runners.enums import RunnerStatus
 from apps.runners.services.composition import get_runner_service
 from apps.runners.services.image_definitions import ImageDefinitionService
 from apps.runners.services.image_versions import ImageVersionService
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.guest_os import WINDOWS, normalize_guest_os
+from common.workspace_sharing import WorkspaceAccess
 
 #: Image recipe states hidden from new workspaces (mirrors the webapp).
 _HIDDEN_DEFINITION_STATUSES = frozenset(
@@ -28,9 +30,10 @@ _HIDDEN_DEFINITION_STATUSES = frozenset(
 )
 
 
-def workspace_summary(workspace: resolve.OwnedWorkspace) -> dict[str, Any]:
+def workspace_summary(workspace: resolve.VisibleWorkspace) -> dict[str, Any]:
     """Return the compact list entry for a workspace."""
     summary = workspace.summary()
+    shared = workspace.access != WorkspaceAccess.OWNER
     return compact(
         {
             "workspace_id": workspace.id,
@@ -42,6 +45,9 @@ def workspace_summary(workspace: resolve.OwnedWorkspace) -> dict[str, Any]:
             "image": summary["base_image_name"],
             "needs_intervention": workspace.needs_intervention or None,
             "last_activity_at": workspace.last_activity_at,
+            "created_at": workspace.created_at,
+            "owner": workspace.owner if shared else None,
+            "access": workspace.access.value if shared else None,
         }
     )
 
@@ -49,7 +55,10 @@ def workspace_summary(workspace: resolve.OwnedWorkspace) -> dict[str, Any]:
 def _record_details(ctx: ToolContext, workspace_id: uuid.UUID) -> dict[str, Any]:
     """Return the runner, image, resources and desktop of a workspace."""
     record = get_runner_service().workspace_access.get_workspace_for_user(
-        workspace_id, user=ctx.user, organization_id=ctx.organization_id
+        workspace_id,
+        user=ctx.user,
+        organization_id=ctx.organization_id,
+        access=WorkspaceAccess.PREVIEWS,
     )
     runner = record.runner
     ref = ImageVersionService().version_ref(record.base_image_instance)
@@ -75,7 +84,6 @@ def _record_details(ctx: ToolContext, workspace_id: uuid.UUID) -> dict[str, Any]
             }
         ),
         "desktop": f"{record.desktop_width}x{record.desktop_height}",
-        "repos": list(record.repos or []),
         "created_at": record.created_at,
     }
 
@@ -93,29 +101,36 @@ def workspace_plugin_state(plugin: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def workspace_details(
-    ctx: ToolContext, workspace: resolve.OwnedWorkspace
+    ctx: ToolContext, workspace: resolve.VisibleWorkspace
 ) -> dict[str, Any]:
-    """Return the full workspace view with attachments, chats and schedules."""
+    """Return the full workspace view with attachments, chats and schedules.
+
+    Credentials and plugins are the owner's; chats need the use of it.
+    """
     data = workspace_summary(workspace)
-    data.update(
-        compact(
-            {
-                **_record_details(ctx, workspace.id),
-                "credentials": [
-                    {
-                        "credential_id": credential.id,
-                        "name": credential.name,
-                        "type": credential.service.credential_type,
-                    }
-                    for credential in CredentialSvc().list_workspace_credentials(
-                        workspace.id
-                    )
-                    if credential.service.credential_type != "provider_secret"
-                ],
-            }
-        )
-    )
-    data["plugins"] = [
+    data.update(compact(_record_details(ctx, workspace.id)))
+    data["sharing"] = workspace.sharing
+    if workspace.access == WorkspaceAccess.OWNER:
+        data.update(_owner_selections(ctx, workspace))
+    if workspace.access.allows(WorkspaceAccess.USE):
+        data.update(_chats_and_schedules(ctx, workspace))
+    return data
+
+
+def _owner_selections(
+    ctx: ToolContext, workspace: resolve.VisibleWorkspace
+) -> dict[str, Any]:
+    """Return the credentials and plugins the owner chose for the workspace."""
+    credentials = [
+        {
+            "credential_id": credential.id,
+            "name": credential.name,
+            "type": credential.service.credential_type,
+        }
+        for credential in CredentialSvc().list_workspace_credentials(workspace.id)
+        if credential.service.credential_type != "provider_secret"
+    ]
+    plugins = [
         compact(
             {
                 "plugin_id": plugin["id"],
@@ -127,8 +142,15 @@ def workspace_details(
             workspace=workspace.record, org_id=ctx.organization_id
         )
     ]
+    return {**compact({"credentials": credentials}), "plugins": plugins}
+
+
+def _chats_and_schedules(
+    ctx: ToolContext, workspace: resolve.VisibleWorkspace
+) -> dict[str, Any]:
+    """Return the workspace's recent chats and the caller's schedules in it."""
     chats = ConversationService().list_conversations(workspace_ids=[workspace.id])
-    data["recent_chats"] = [
+    recent = [
         compact(
             {
                 "chat_id": chat["session_id"],
@@ -140,8 +162,7 @@ def workspace_details(
         )
         for chat in chats[:5]
     ]
-    data["total_chats"] = len(chats)
-    data["scheduled_tasks"] = [
+    schedules = [
         compact(
             {
                 "scheduled_task_id": task.id,
@@ -159,7 +180,11 @@ def workspace_details(
         )
         if task.workspace_id == workspace.id
     ]
-    return data
+    return {
+        "recent_chats": recent,
+        "total_chats": len(chats),
+        "scheduled_tasks": schedules,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +225,7 @@ def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
             if (
                 build.status != "active"
                 or instance is None
-                or build.runner.status != RunnerStatus.ONLINE.value
+                or not build.runner.takes_work(now=timezone.now())
             ):
                 continue
             targets.append(
@@ -229,7 +254,7 @@ def _selectable_images(ctx: ToolContext) -> list[dict[str, Any]]:
             line.status != "active"
             or latest is None
             or latest.status != "ready"
-            or line.runner.status != RunnerStatus.ONLINE.value
+            or not line.runner.takes_work(now=timezone.now())
         ):
             continue
         images.append(
@@ -315,7 +340,7 @@ def workspace_options_view(ctx: ToolContext) -> dict[str, Any]:
         {
             "runner_id": runner.id,
             "name": runner.name or str(runner.id)[:8],
-            "online": runner.status == RunnerStatus.ONLINE.value,
+            "online": runner.takes_work(now=timezone.now()),
             "defaults": {
                 "vcpus": runner.qemu_default_vcpus,
                 "memory_mb": runner.qemu_default_memory_mb,

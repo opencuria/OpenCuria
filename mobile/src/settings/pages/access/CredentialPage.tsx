@@ -1,6 +1,10 @@
 import React, { useState } from "react";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { Credential } from "@opencuria/client/types/credentials";
+import {
+  emptyWebsiteLoginForm,
+  type WebsiteLoginForm,
+} from "@opencuria/chat-core/websiteLogins";
 import { Alert, Linking } from "react-native";
 import type {
   NativeFormRow,
@@ -24,7 +28,12 @@ import {
   oauthStatus,
 } from "./credentials";
 import { formatDate } from "../../format";
-import { useCredentials } from "./resources";
+import { useCredentialUsage, useCredentials } from "./resources";
+import {
+  usageSection,
+  websiteLoginDetailRows,
+  websiteLoginRows,
+} from "./websiteLoginSections";
 import { showFailure, showSuccess } from "../../feedback";
 
 export const BROWSER_HANDOFF_NOTE =
@@ -106,6 +115,7 @@ function detailRows(credential: Credential): NativeFormRow[] {
       label: "Type",
       value: `${credentialTypeLabel(credential.credential_type)} · ${credentialScopeLabel(credential)}`,
     },
+    ...websiteLoginDetailRows(credential),
     ...monospaceValue("env", "Environment variable", credential.env_var_name),
     ...monospaceValue("path", "Target path", credential.target_path),
     ...(credential.credential_type === "mcp_oauth"
@@ -157,13 +167,39 @@ function valueRow(
       };
 }
 
-/** What the edit section shows and changes. */
-interface CredentialEdit {
-  name: string;
-  setName: (name: string) => void;
-  value: string;
-  setValue: (value: string) => void;
+/**
+ * An edit of a credential: the stored name, an empty value and the stored
+ * website login until the user changes them.
+ */
+function useCredentialEdit(credential: Credential | undefined) {
+  const [name, setName] = useState<string | null>(null);
+  const [value, setValue] = useState("");
+  const [login, setLogin] = useState<Partial<WebsiteLoginForm>>({});
+  return {
+    name: name ?? credential?.name ?? "",
+    setName,
+    value,
+    setValue,
+    login: {
+      ...emptyWebsiteLoginForm(
+        credential?.username,
+        credential?.allowed_origins,
+      ),
+      ...login,
+    },
+    editLogin: (next: Partial<WebsiteLoginForm>) => {
+      setLogin((current) => ({ ...current, ...next }));
+    },
+    reset: () => {
+      setName(null);
+      setValue("");
+      setLogin({});
+    },
+  };
 }
+
+/** What the edit section shows and changes. */
+type CredentialEdit = ReturnType<typeof useCredentialEdit>;
 
 function editSection(
   credential: Credential,
@@ -186,6 +222,9 @@ function editSection(
         onChange: edit.setName,
       },
       ...(replace ? [replace] : []),
+      ...(credential.credential_type === "website_login"
+        ? websiteLoginRows(edit.login, edit.editLogin, true)
+        : []),
     ],
   };
 }
@@ -293,7 +332,8 @@ const CREDENTIAL_PAGE = { testID: "settings-credential" } as const;
 
 /**
  * One credential: its service and target, renaming or replacing its value
- * for those who manage it, OAuth reconnection in the browser, and deletion.
+ * (a website login: its user name, secrets and origins, and its usage) for
+ * those who manage it, OAuth reconnection in the browser, and deletion.
  */
 export function CredentialPage({
   credentialId,
@@ -304,12 +344,12 @@ export function CredentialPage({
   const credentials = useCredentials();
   useForegroundReload(credentials.reload);
   const actions = useCredentialActions(credentials.reload);
-  // The stored name until the user edits it.
-  const [editedName, setName] = useState<string | null>(null);
-  const [value, setValue] = useState("");
   const credential = credentials.data?.find(
     (entry) => entry.id === credentialId,
   );
+  const websiteLogin = credential?.credential_type === "website_login";
+  const usage = useCredentialUsage(credentialId, websiteLogin);
+  const edit = useCredentialEdit(credential);
 
   if (!credential)
     return (
@@ -326,16 +366,19 @@ export function CredentialPage({
     );
 
   const manageable = canManageCredential(credential, user.id, isAdmin);
-  const name = editedName ?? credential.name;
-  const update = credentialUpdate(credential, name, value);
+  const update = credentialUpdate(
+    credential,
+    edit.name,
+    edit.value,
+    websiteLogin ? edit.login : undefined,
+  );
   const save = () => {
     if (!update) return;
     void actions.run({
       id: "save",
       action: async () => {
         await client.credentials.update(credential.id, update);
-        setValue("");
-        setName(null);
+        edit.reset();
       },
       success: "Credential updated",
       failure: "Update failed",
@@ -343,9 +386,8 @@ export function CredentialPage({
   };
   const sections: NativeFormSection[] = [
     { id: "details", rows: detailRows(credential) },
-    ...(manageable
-      ? [editSection(credential, { name, setName, value, setValue })]
-      : []),
+    ...(manageable ? [editSection(credential, edit)] : []),
+    ...(websiteLogin ? [usageSection(usage)] : []),
     linkSection(credential, manageable, serverUrl),
     // Destructive actions stand alone, last.
     {

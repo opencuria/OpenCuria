@@ -5,3 +5,13 @@ from __future__ import annotations
 
 class CodexRecoveryError(RuntimeError):
     """A safe actionable failure; native workspace side effects are not retried."""
+
+
+#: Ends the message of a turn that broke off in the middle.
+BROKEN_OFF = (
+    "what the turn did in the workspace is kept. Send another message to continue."
+)
+#: The message of a turn that broke off before Codex began it.
+NOT_BEGUN = (
+    "Codex could not start the turn, so nothing was done. Send your message again."
+)

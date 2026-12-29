@@ -46,7 +46,7 @@ class EditorRuntime(FakeGitRuntime):
             instance_id, command, workdir, env, max_output=max_output
         )
 
-    async def put_archive(self, instance_id, path, data):
+    async def _extract_archive(self, instance_id, path, data):
         with tarfile.open(fileobj=io.BytesIO(data)) as archive:
             archive.extractall(self.host_path(path), filter="data")
 
@@ -257,6 +257,41 @@ async def test_paths_stay_exact_and_literal(editor: Editor) -> None:
     assert saved["ok"]
     assert (editor.root / " padded ").read_text() == "changed\n"
     assert (editor.root / " padded").read_text() == "must stay unchanged\n"
+
+
+async def test_a_guest_that_never_answers_blocks_only_its_own_saves(
+    tmp_path: Path,
+) -> None:
+    reached, slow, other = asyncio.Event(), uuid.uuid4(), uuid.uuid4()
+
+    class SilentGuest(EditorRuntime):
+        async def exec_command_wait(
+            self, instance_id, command, workdir=None, env=None, *, max_output: int
+        ):
+            reached.set()
+            await asyncio.Event().wait()
+            raise AssertionError
+
+    runtimes = {slow: SilentGuest(tmp_path), other: EditorRuntime(tmp_path)}
+    files = FileManager(
+        WorkspaceTargets(
+            lambda workspace: WorkspaceInfo(workspace, str(workspace), "running"),
+            runtimes.__getitem__,
+        )
+    )
+    stuck = asyncio.create_task(
+        files.save_editor_file(slow, "/workspace/a.txt", "a", "missing")
+    )
+    try:
+        await asyncio.wait_for(reached.wait(), 5)
+        saved = await asyncio.wait_for(
+            files.save_editor_file(other, "/workspace/a.txt", "a", "missing"), 5
+        )
+        assert saved["ok"]
+        assert not stuck.done()
+    finally:
+        stuck.cancel()
+        await asyncio.gather(stuck, return_exceptions=True)
 
 
 async def test_save_preserves_encoding_and_mode_and_rejects_stale_writes(

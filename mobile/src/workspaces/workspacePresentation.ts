@@ -25,6 +25,11 @@ import {
   workspaceWindowsView,
   type WindowsLicenseTone,
 } from "@opencuria/chat-core/windowsLicense";
+import {
+  isOwnWorkspace,
+  sharedByLabel,
+  workspaceAllows,
+} from "@opencuria/chat-core/workspaceAccess";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import type { NativeSymbol } from "../ui/controls.types";
 import type { NativeMenuAction } from "../ui/NativeMenu";
@@ -133,7 +138,8 @@ const CLOSED_STATUSES = new Set(["deleted", "deleting", "pending_deletion"]);
 
 /**
  * The new-chat workspace menu: the list's order, and a workspace's status
- * only when it is not simply running.
+ * only when it is not simply running. Workspaces shared for previews only
+ * take no chats.
  */
 export function workspacePickerActions(
   workspaces: readonly Workspace[],
@@ -141,7 +147,11 @@ export function workspacePickerActions(
 ): NativeMenuAction[] {
   return groupWorkspaces(workspaces).flatMap((group) =>
     group.workspaces
-      .filter((workspace) => !CLOSED_STATUSES.has(workspace.status))
+      .filter(
+        (workspace) =>
+          !CLOSED_STATUSES.has(workspace.status) &&
+          workspaceAllows(workspace, "use"),
+      )
       .map((workspace) => {
         const state = workspaceState(workspace);
         return {
@@ -221,15 +231,20 @@ function storageWarning(workspace: Workspace): string | null {
   return view.level === "ok" ? null : `Storage ${String(view.percent)}% full`;
 }
 
-/** One line under the name: status, image and any storage warning. */
+/**
+ * One line under the name: status, image (or who shares the workspace) and
+ * any storage warning.
+ */
 export function workspaceSubtitle(
   workspace: Workspace,
   state: WorkspaceState = workspaceState(workspace),
 ): { text: string; tone: NativeFormTone } {
   const warning = storageWarning(workspace);
-  const parts = [state.label, workspaceImageLabel(workspace), warning].filter(
-    (part): part is string => Boolean(part),
-  );
+  const parts = [
+    state.label,
+    sharedByLabel(workspace) ?? workspaceImageLabel(workspace),
+    warning,
+  ].filter((part): part is string => Boolean(part));
   return {
     text: parts.join(" · "),
     tone: warning ? "warning" : statusTextTone(state.tone),
@@ -307,70 +322,117 @@ export function resetActionTitle(workspace: Workspace): string {
     : "Reset workspace";
 }
 
-/** Reset is offered for workspaces based on a tracked image, as in the webapp. */
+/**
+ * Reset is offered for workspaces based on a tracked image, as in the
+ * webapp, to those who manage them.
+ */
 export function canRecreate(workspace: Workspace): boolean {
   return (
+    workspaceAllows(workspace, "manage") &&
     Boolean(workspace.base_image ?? workspace.pending_base_image) &&
     workspace.runner_online &&
     ["running", "stopped", "failed"].includes(workspace.status)
   );
 }
 
-/** The full action menu of a workspace row, as in the webapp's "…" menu. */
+/**
+ * The image of a workspace when a newer version of it waits for those who
+ * manage the workspace; null otherwise.
+ */
+export function availableImageUpdate(
+  workspace: Workspace,
+): Workspace["base_image"] {
+  const base = workspace.base_image;
+  return base?.update_available &&
+    !workspace.pending_base_image &&
+    workspaceAllows(workspace, "manage")
+    ? base
+    : null;
+}
+
+/** Start or stop, for those who manage the workspace; null for the others. */
+export function powerAction(
+  workspace: Workspace,
+  { actions }: WorkspaceState,
+): {
+  id: string;
+  title: string;
+  symbol: NativeSymbol;
+  disabled: boolean;
+} | null {
+  if (!workspaceAllows(workspace, "manage")) return null;
+  return workspace.status === "running" && workspace.runner_online
+    ? {
+        id: "stop",
+        title: "Stop",
+        symbol: "stop.fill",
+        disabled: !actions.stop,
+      }
+    : {
+        id: "start",
+        title: "Start",
+        symbol: "play.fill",
+        disabled: !actions.start,
+      };
+}
+
+/** Capture, reset and removal: each only for those who may ever take it. */
+function changeActions(
+  workspace: Workspace,
+  { actions }: WorkspaceState,
+): NativeMenuAction[] {
+  const capture: NativeMenuAction = {
+    id: "capture",
+    title: "Capture image",
+    symbol: "camera",
+    disabled: !actions.capture,
+  };
+  const reset: NativeMenuAction = {
+    id: "reset",
+    title: resetActionTitle(workspace),
+    symbol: "arrow.counterclockwise",
+    disabled: !actions.reset,
+  };
+  const remove: NativeMenuAction = {
+    id: "remove",
+    title:
+      workspace.status === "delete_failed"
+        ? "Retry removal"
+        : "Remove workspace",
+    symbol: "trash",
+    destructive: true,
+    disabled: !actions.remove,
+  };
+  return [
+    ...(isOwnWorkspace(workspace) ? [capture] : []),
+    ...(canRecreate(workspace) ? [reset] : []),
+    ...(workspaceAllows(workspace, "manage") ? [remove] : []),
+  ];
+}
+
+/**
+ * The full action menu of a workspace row, as in the webapp's "…" menu.
+ * Members see only what their access to a shared workspace lets them do.
+ */
 export function workspaceMenuActions(
   workspace: Workspace,
   state: WorkspaceState,
   { canOpenChat }: { canOpenChat: boolean },
 ): NativeMenuAction[] {
   if (workspace.status === "deleted") return [];
-  const { actions } = state;
-  const running = workspace.status === "running" && workspace.runner_online;
+  const open: NativeMenuAction = {
+    id: "open",
+    title: "Open chat",
+    symbol: "bubble.left",
+    disabled: !canOpenChat,
+  };
+  const power = powerAction(workspace, state);
   return [
-    {
-      id: "open",
-      title: "Open chat",
-      symbol: "bubble.left",
-      disabled: !canOpenChat,
-    },
-    running
-      ? {
-          id: "stop",
-          title: "Stop",
-          symbol: "stop.fill",
-          disabled: !actions.stop,
-        }
-      : {
-          id: "start",
-          title: "Start",
-          symbol: "play.fill",
-          disabled: !actions.start,
-        },
-    { id: "details", title: "Edit workspace", symbol: "pencil" },
-    {
-      id: "capture",
-      title: "Capture image",
-      symbol: "camera",
-      disabled: !actions.capture,
-    },
-    ...(canRecreate(workspace)
-      ? [
-          {
-            id: "reset",
-            title: resetActionTitle(workspace),
-            symbol: "arrow.counterclockwise",
-            disabled: !actions.reset,
-          },
-        ]
-      : []),
-    {
-      id: "remove",
-      title:
-        workspace.status === "delete_failed"
-          ? "Retry removal"
-          : "Remove workspace",
-      symbol: "trash",
-      destructive: true,
-      disabled: !actions.remove,
-    },
+    ...(workspaceAllows(workspace, "use") ? [open] : []),
+    ...(power ? [power] : []),
+    workspaceAllows(workspace, "manage")
+      ? { id: "details", title: "Edit workspace", symbol: "pencil" }
+      : { id: "details", title: "Details", symbol: "info.circle" },
+    ...changeActions(workspace, state),
   ];
 }

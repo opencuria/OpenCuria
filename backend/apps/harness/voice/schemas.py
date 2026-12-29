@@ -1,8 +1,9 @@
 """Bounded wire contracts for dictation and synchronized pointing recordings.
 
-Pointing recordings come from the webapp (workspace images, the desktop) and
-from the mobile app (workspace images and text files, the screen of an open
-app with its taps, logs and backend requests). Limits match
+Pointing recordings come from the webapp (workspace images, the desktop and
+web previews with their clicks, pages, logs and requests) and from the mobile
+app (workspace images and text files, the screen of an open app with its
+taps, logs and backend requests). Limits match
 `@opencuria/chat-core/visualRecording`.
 """
 
@@ -101,14 +102,15 @@ class VoiceTranscript(Schema):
 
 
 class VoiceTarget(Schema):
-    """Original image pixels, a recorded desktop or app frame, or a text file.
+    """Original image pixels, a recorded frame, a text file or a web page.
 
     A file is a grid of characters: ``width`` is its longest line's length,
     ``height`` its number of lines; pointer ``x``/``y`` are a zero-based column
-    and line.
+    and line. A page of a web preview is its visible area in CSS pixels;
+    ``path`` is the page's path on the preview.
     """
 
-    kind: Literal["image", "desktop", "app", "file"]
+    kind: Literal["image", "desktop", "app", "file", "page"]
     path: str = Field(min_length=1, max_length=2048)
     # Files: up to a million lines of up to a million characters.
     width: int = Field(ge=1, le=1_000_000)
@@ -123,13 +125,15 @@ class VoiceTarget(Schema):
 
 
 class VoiceElement(Schema):
-    """The app control under a finger, or a file's line (role ``line``)."""
+    """The control under a finger or pointer, or a file's line (role ``line``)."""
 
     role: str = Field(default="", max_length=40)
     label: str = Field(default="", max_length=MAX_SHORT_TEXT)
     text: str = Field(default="", max_length=MAX_SHORT_TEXT)
     test_id: str = Field(default="", max_length=MAX_SHORT_TEXT)
     type: str = Field(default="", max_length=80)
+    #: CSS selector of a web page's element (``preview_show`` takes it).
+    selector: str = Field(default="", max_length=200)
     interactive: bool | None = None
     bounds: tuple[int, int, int, int] | None = None
 
@@ -184,16 +188,28 @@ class VoiceView(Schema):
 
 
 class VoiceAppEvent(Schema):
-    """A log line, error or backend request an open app reported."""
+    """A log line, error, backend request or (web preview) page an app reported.
+
+    A page event names the page's ``url`` path, its title as ``message`` and
+    the texts it shows.
+    """
 
     t_ms: RecordingMs
-    kind: Literal["log", "error", "network"]
+    kind: Literal["log", "error", "network", "page"]
     level: Literal["debug", "info", "warn", "error"] | None = None
     message: str = Field(default="", max_length=1000)
     method: str = Field(default="", max_length=12)
     url: str = Field(default="", max_length=500)
     status: int | None = Field(default=None, ge=0, le=999)
     duration_ms: int | None = Field(default=None, ge=0, le=MAX_DURATION_MS * 10)
+    texts: list[str] = Field(default_factory=list, max_length=MAX_FRAME_TEXTS)
+
+    @model_validator(mode="after")
+    def short_texts(self) -> VoiceAppEvent:
+        """Page texts stay short."""
+        if any(len(text) > MAX_SHORT_TEXT for text in self.texts):
+            raise ValueError("Page texts are too long")
+        return self
 
 
 class VoiceAppContext(Schema):
@@ -203,6 +219,14 @@ class VoiceAppContext(Schema):
     name: str = Field(min_length=1, max_length=255)
     version: str = Field(default="", max_length=64)
     platform: Literal["android", "ios"]
+
+
+class VoicePreviewContext(Schema):
+    """The web preview a preview recording shows."""
+
+    #: The process the preview belongs to.
+    name: str = Field(min_length=1, max_length=255)
+    url: str = Field(min_length=1, max_length=500)
 
 
 class VoiceRecordingIn(Schema):
@@ -226,6 +250,7 @@ class VoiceRecordingIn(Schema):
         default_factory=list[VoiceAppEvent], max_length=MAX_APP_EVENTS
     )
     app: VoiceAppContext | None = None
+    preview: VoicePreviewContext | None = None
 
 
 class VoiceRecordingOut(Schema):

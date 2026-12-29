@@ -10,14 +10,21 @@ from django.utils import timezone
 
 from apps.harness.models.sessions import HarnessMessage
 from apps.notifications.models import MobileDevice, PushDelivery
-from apps.notifications.policy import CLAIM_LEASE, MAX_ATTEMPTS
+from apps.notifications.policy import ALERT_GRACE, ALERT_LIFETIME, CLAIM_LEASE
 from apps.notifications.proxy import DeliveryResult
 from apps.notifications.repositories import NotificationRepository
 from apps.notifications.services.delivery import NotificationDelivery
 from apps.notifications.services.devices import NotificationService
-from apps.notifications.services.outbox import NotificationOutbox
 from apps.organizations.models import Membership
-from tests.apps.notifications.conftest import fake_proxy, finish, registration, sent
+from tests.apps.notifications.conftest import (
+    SENT,
+    end_run,
+    fake_proxy,
+    mark_read,
+    registration,
+    sent,
+    start_run,
+)
 from tests.support.rendered_logs import SECRET, rendered_logs
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -25,9 +32,30 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def queue_completion(setup):
     """Finish the run and queue its notification; return the alert job."""
-    finish(setup[4])
-    NotificationOutbox().record_finished(setup[4].id)
-    return PushDelivery.objects.get(kind="alert")
+    end_run(setup[4])
+    return PushDelivery.objects.get()
+
+
+def attempt(proxy) -> bool:
+    """Attempt the next due alert; False when none is due."""
+
+    async def run() -> bool:
+        due = await NotificationDelivery(proxy).next_attempt()
+        if due is None:
+            return False
+        await due
+        return True
+
+    return asyncio.run(run())
+
+
+@pytest.fixture(autouse=True)
+def no_grace(request, monkeypatch) -> None:
+    """Alerts are due at once unless a test watches the clock."""
+    if "clock" not in request.fixturenames:
+        monkeypatch.setattr(
+            "apps.notifications.services.outbox.ALERT_GRACE", timedelta()
+        )
 
 
 def test_alerts_are_end_to_end_encrypted_for_the_device(setup, device, device_keys):
@@ -36,12 +64,13 @@ def test_alerts_are_end_to_end_encrypted_for_the_device(setup, device, device_ke
     message.save()
     queue_completion(setup)
     transport = fake_proxy()
-    asyncio.run(NotificationDelivery(transport).process_one())
+    assert attempt(transport)
     (sent_alert,) = sent(transport)
     assert sent_alert.handle == "alert-handle"
     assert sent_alert.timestamp is None
     assert len(sent_alert.collapse_id) == 32
-    assert 890 <= sent_alert.ttl <= 900
+    lifetime = ALERT_LIFETIME.total_seconds()
+    assert lifetime - 10 <= sent_alert.ttl <= lifetime
     for value in ("Build feature", "Push workspace", str(session.id), "finished"):
         assert value not in json.dumps(sent_alert.__dict__)
     plaintext = device_keys.open(sent_alert.payload)
@@ -77,9 +106,8 @@ def test_android_alert_uses_the_same_encrypted_contract(setup, device_keys):
     )
     queue_completion(setup)
     proxy = fake_proxy()
-    delivery = NotificationDelivery(proxy)
-    asyncio.run(delivery.process_one())
-    (alert,) = sent(delivery.proxy)
+    assert attempt(proxy)
+    (alert,) = sent(proxy)
     assert alert.handle == "android-handle"
     data = device_keys.open(alert.payload)["data"]
     assert data["sessionId"] == str(session.id)
@@ -89,15 +117,14 @@ def test_android_alert_uses_the_same_encrypted_contract(setup, device_keys):
 def test_transient_delivery_retries_then_acknowledges(setup, device):
     queue_completion(setup)
     transport = fake_proxy(DeliveryResult("retry", "proxy_503_provider_unavailable"))
-    delivery = NotificationDelivery(transport)
-    assert asyncio.run(delivery.process_one())
-    job = PushDelivery.objects.get(kind="alert")
+    assert attempt(transport)
+    job = PushDelivery.objects.get()
     assert job.status == "pending"
     assert job.attempts == 1
     assert job.available_at > timezone.now()
     PushDelivery.objects.filter(id=job.id).update(available_at=timezone.now())
-    transport.send.return_value = DeliveryResult("sent")
-    assert asyncio.run(delivery.process_one())
+    transport.send.return_value = SENT
+    assert attempt(transport)
     job.refresh_from_db()
     assert job.status == "sent"
     assert job.attempts == 2
@@ -107,46 +134,76 @@ def test_retry_waits_as_long_as_the_proxy_asks(setup, device):
     queue_completion(setup)
     transport = fake_proxy(DeliveryResult("retry", "proxy_429_rate_limited", 300))
     before = timezone.now()
-    assert asyncio.run(NotificationDelivery(transport).process_one())
-    job = PushDelivery.objects.get(kind="alert")
+    assert attempt(transport)
+    job = PushDelivery.objects.get()
     assert job.status == "pending"
     assert job.available_at >= before + timedelta(seconds=300)
 
 
-def test_retries_stop_at_the_attempt_limit_and_the_lifetime(setup, device):
+def test_an_outage_delays_an_alert_but_does_not_lose_it(courier, setup, device):
+    """The proxy being down for an hour used to swallow the alert."""
+    courier.proxy.send.return_value = DeliveryResult("retry", "proxy_unreachable")
     job = queue_completion(setup)
-    PushDelivery.objects.filter(id=job.id).update(attempts=MAX_ATTEMPTS - 1)
-    transport = fake_proxy(DeliveryResult("retry", "proxy_503"))
-    asyncio.run(NotificationDelivery(transport).process_one())
+    courier.run(hours=1)
+    courier.proxy.send.return_value = SENT
+    courier.proxy.send.reset_mock()
+    courier.run(minutes=2)
+    (alert,) = sent(courier.proxy)
+    # The provider holds it only for what is left of its lifetime.
+    assert alert.ttl <= (ALERT_LIFETIME - timedelta(hours=1)).total_seconds()
     job.refresh_from_db()
-    assert (job.status, job.attempts) == ("failed", MAX_ATTEMPTS)
-    PushDelivery.objects.filter(id=job.id).update(status="pending", attempts=0)
-    transport.send.return_value = DeliveryResult("retry", "proxy_429", 900)
-    asyncio.run(NotificationDelivery(transport).process_one())
+    assert job.status == "sent"
+
+
+def test_an_alert_nobody_could_receive_in_time_expires(courier, setup, device):
+    courier.proxy.send.return_value = DeliveryResult("retry", "proxy_429", 900)
+    job = queue_completion(setup)
+    courier.run(hours=5)
     job.refresh_from_db()
-    # The proxy's Retry-After lands after the lifetime: give up now.
     assert (job.status, job.error_code) == ("expired", "proxy_429")
+    # Found only after its time, e.g. when the worker was down.
+    PushDelivery.objects.filter(id=job.id).update(status="pending")
+    courier.proxy.send.reset_mock()
+    courier.run()
+    job.refresh_from_db()
+    assert (job.status, job.error_code) == ("expired", "delivery_expired")
+    assert not courier.proxy.send.called
 
 
-def test_late_attempts_ask_the_provider_to_keep_only_the_remaining_lifetime(
-    setup, device
-):
+def test_whoever_watches_the_run_elsewhere_is_not_alerted(courier, setup, device):
+    """Every client marks the chat it shows as read when the run finishes."""
     job = queue_completion(setup)
-    PushDelivery.objects.filter(id=job.id).update(
-        due_at=timezone.now() - timedelta(minutes=10)
-    )
-    transport = fake_proxy()
-    asyncio.run(NotificationDelivery(transport).process_one())
-    (alert,) = sent(transport)
-    assert 290 <= alert.ttl <= 300
+    courier.run(seconds=ALERT_GRACE.total_seconds() - 1)
+    mark_read(setup[3])
+    courier.run(minutes=5)
+    assert sent(courier.proxy) == []
+    job.refresh_from_db()
+    assert (job.status, job.error_code) == ("failed", "already_read")
+
+
+def test_a_run_that_went_on_is_no_longer_announced(courier, setup, device):
+    job = queue_completion(setup)
+    courier.run(seconds=2)
+    start_run(setup[3])
+    courier.run(minutes=5)
+    assert sent(courier.proxy) == []
+    job.refresh_from_db()
+    assert job.error_code == "run_continued"
+
+
+def test_a_chat_shows_one_alert_at_a_time(courier, setup, device):
+    """A chat's next alert replaces the last one on the phone."""
+    queue_completion(setup)
+    courier.run(minutes=1)
+    end_run(start_run(setup[3]))
+    courier.run(minutes=1)
+    first, second = sent(courier.proxy)
+    assert first.collapse_id == second.collapse_id
 
 
 def test_rejected_handle_disables_only_that_destination(setup, device):
     queue_completion(setup)
-    delivery = NotificationDelivery(
-        fake_proxy(DeliveryResult("invalid", "proxy_410_unregistered"))
-    )
-    asyncio.run(delivery.process_one())
+    assert attempt(fake_proxy(DeliveryResult("invalid", "proxy_410_unregistered")))
     device.refresh_from_db()
     assert not device.notifications_enabled
     assert not device.encrypted_push_handle
@@ -161,7 +218,7 @@ def test_undecryptable_stored_keys_fail_without_retrying(setup, device, field, v
     job = queue_completion(setup)
     MobileDevice.objects.filter(id=device.id).update(**{field: value})
     transport = fake_proxy()
-    asyncio.run(NotificationDelivery(transport).process_one())
+    assert attempt(transport)
     job.refresh_from_db()
     assert (job.status, job.error_code) == ("failed", "invalid_destination")
     assert not transport.send.called
@@ -170,16 +227,16 @@ def test_undecryptable_stored_keys_fail_without_retrying(setup, device, field, v
 def test_membership_revocation_and_expired_jobs_never_reach_the_proxy(setup, device):
     queue_completion(setup)
     proxy = fake_proxy()
-    delivery = NotificationDelivery(proxy)
     Membership.objects.filter(user=setup[1]).delete()
-    asyncio.run(delivery.process_one())
+    assert attempt(proxy)
     assert not proxy.send.called
-    assert PushDelivery.objects.get(kind="alert").error_code == "registration_expired"
+    assert PushDelivery.objects.get().error_code == "registration_expired"
     PushDelivery.objects.all().update(
-        status="pending", due_at=timezone.now() - timedelta(minutes=16)
+        status="pending", due_at=timezone.now() - ALERT_LIFETIME
     )
-    asyncio.run(delivery.process_one())
-    assert PushDelivery.objects.get(kind="alert").status == "expired"
+    assert attempt(proxy)
+    assert not proxy.send.called
+    assert PushDelivery.objects.get().status == "expired"
 
 
 @pytest.mark.parametrize("revocation", ["password_change", "secret_key_rotation"])
@@ -198,8 +255,7 @@ def test_revoked_registrations_get_nothing_until_the_app_registers_again(
         # A new push identity: the proxy refuses handles of the old server key.
         settings.SECRET_KEY = "rotated-secret-key"
     proxy = fake_proxy()
-    delivery = NotificationDelivery(proxy)
-    asyncio.run(delivery.process_one())
+    assert attempt(proxy)
     assert not proxy.send.called
     assert not MobileDevice.objects.filter(id=device.id).exists()
     assert not PushDelivery.objects.exists()
@@ -210,10 +266,9 @@ def test_revoked_registrations_get_nothing_until_the_app_registers_again(
     message = HarnessMessage.objects.create(
         session=session, role="assistant", position=2
     )
-    finish(message)
-    NotificationOutbox().record_finished(message.id)
-    asyncio.run(delivery.process_one())
-    (alert,) = sent(delivery.proxy)
+    end_run(message)
+    assert attempt(proxy)
+    (alert,) = sent(proxy)
     assert device_keys.open(alert.payload)["title"] == "Agent finished"
 
 
@@ -222,7 +277,7 @@ def test_unexpected_failures_retry_and_log_no_content(setup, device):
     transport = fake_proxy()
     transport.send.side_effect = RuntimeError(f"Build feature · {SECRET}")
     with rendered_logs() as logs:
-        asyncio.run(NotificationDelivery(transport).process_one())
+        assert attempt(transport)
     job.refresh_from_db()
     assert (job.status, job.error_code) == ("pending", "delivery_failed")
     logs.assert_secret_safe("mobile_push_delivery_failed")

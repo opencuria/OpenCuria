@@ -48,7 +48,7 @@ class QemuImageBuilds(QemuWindowsInstall, QemuPublication):
         """Run an SSH command and stream combined output line-by-line."""
         ssh = await self._get_ssh(instance_id)
         guest_command = await self._guest_command(instance_id, command)
-        process = await open_channel(
+        process: asyncssh.SSHClientProcess[str] = await open_channel(
             ssh.create_process(
                 guest_command, stdin=asyncssh.DEVNULL, stderr=asyncssh.STDOUT
             )

@@ -27,6 +27,10 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger(__name__)
 
+#: Newest ready versions the instance keeps of each of its own lines, like the
+#: default of ``Organization.image_versions_to_keep``.
+INSTANCE_VERSIONS_TO_KEEP = 2
+
 
 def _kept_ids(
     ready_ids: list[uuid.UUID], keep: int, latest: ImageInstance | None
@@ -48,8 +52,14 @@ class ImageRetentionService:
     """Own retention labels, retirement decisions and per-line recovery."""
 
     @staticmethod
-    def keep_for(org_id: uuid.UUID) -> int:
-        """Return the configured retention of an organization (at least one)."""
+    def keep_for(org_id: uuid.UUID | None) -> int:
+        """Return the configured retention of an owner (at least one).
+
+        The instance (``None``) keeps ``INSTANCE_VERSIONS_TO_KEEP`` versions
+        of its lines: global recipes built on instance runners.
+        """
+        if org_id is None:
+            return INSTANCE_VERSIONS_TO_KEEP
         keep = RetentionRepository.configured_keep(org_id)
         return max(int(keep or 1), 1)
 
@@ -97,7 +107,7 @@ class ImageRetentionService:
         ]
 
     @staticmethod
-    def apply(line: ImageLine, org_id: uuid.UUID) -> list[str]:
+    def apply(line: ImageLine, org_id: uuid.UUID | None) -> list[str]:
         """Request deferred deletion of expired, unused versions of one line."""
         requested: list[str] = []
         keep = ImageRetentionService.keep_for(org_id)

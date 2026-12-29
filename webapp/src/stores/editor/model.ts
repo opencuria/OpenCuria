@@ -1,4 +1,5 @@
 /** Editor tabs and documents, and the pure rules that derive what a tab shows. */
+import { errorMessage } from '@opencuria/client/failures'
 import { ApiRequestError } from '@opencuria/client/api'
 
 type EditorTabKind = 'file' | 'diff' | 'commit'
@@ -98,8 +99,8 @@ const NO_DOCUMENT_VIEW: DocumentView = {
   isBinary: false,
 }
 
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Unable to load the file. Please retry.'
+export function fileErrorMessage(error: unknown): string {
+  return errorMessage(error, 'Unable to load the file. Please retry.')
 }
 
 export function isStaleDocument(error: unknown): boolean {

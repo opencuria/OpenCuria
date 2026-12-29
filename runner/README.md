@@ -55,10 +55,23 @@ the runner host at the provider where possible.
 
 ## Operations
 
-- Restart the runner only when no agent run is active. Lost SSH streams end their
-  commands; issued commands and agent runs are never replayed.
+- The runner may be restarted at any time (`systemctl restart opencuria-runner`), and
+  after a crash systemd starts it again: agent runs, commands and terminals go on in
+  the guests, and the next process takes them over without losing output. Only a
+  running image build or capture ends, as failed. The start or stop of a VM is
+  finished first; if that takes longer than 45 s, or after a crash, the VM ends up
+  off and can be started again.
+- Installed runners live in `/opt/opencuria/runners/<version>/`, each with its own
+  `.venv` and `.env`; `/opt/opencuria/runner` is a link to the one that runs. An
+  update (`sudo opencuria runner-update`, also started by the button in Settings > Runners
+  through `src/services/self_update.py`) prepares the new version completely, waits
+  for image builds, restarts the service once and brings the previous version back if
+  the new one is not connected within three minutes. The two sides talk through
+  `RUNNER_STATE_DIR/control/`: `drain` (start no new build), `status.json` (what the
+  runner does) and `update.json` (how the update goes on).
 - Keep `RUNNER_STATE_DIR` together with disks and snapshots across upgrades. Never
-  share it between runners or delete it to resolve a failed operation.
+  share it between runners or delete it to resolve a failed operation. A database in
+  it that turns out to be damaged is set aside as `<name>.damaged` for an empty one.
 - Images count as ready only with a verified `.manifest.json`; every new
   workspace or clone on a published image checks its size and SHA-256 first. A
   publication's digest covers the bytes read back from storage after the flush.
@@ -71,12 +84,14 @@ the runner host at the provider where possible.
 ## Code map
 
 - `src/operations/`: admission, recovery and replay of lifecycle commands
-  (`executor.py`); `journal.py` only stores records.
+  (`executor.py`); `src/services/operation_journal.py` only stores records.
 - `src/runtime/`: runtime contract (`base.py`), the QEMU runtime (`qemu/`) and
   pinned runtime artifacts (`artifact_manifest.json`, `artifacts/`: Codex
   app-server, Computer Use from [`packages/computer-use`](../packages/computer-use/)).
-  Failures publish a stable `diagnostic_code` (`diagnostics.py`), never exception
-  text.
+  A guest installation that fails verification is renamed aside under the guest
+  lock (`.<name>-corrupt-*` next to it), replaced once per start and then
+  deleted, logged as `runtime_artifact_replaced`. Failures publish a stable
+  `diagnostic_code` (`diagnostics.py`), never exception text.
 - `src/services/`: workspace services composed by `src/service.py`: lifecycle,
   files, Git (`git/`), terminals, streams, background processes and desktops
   (`sessions/`).

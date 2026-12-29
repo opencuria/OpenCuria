@@ -1,7 +1,7 @@
 """
 Production settings for opencuria backend.
 
-PostgreSQL, DEBUG=False, strict security.
+DEBUG=False, strict security.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F403 -- extends the base settings
 from .base import LOG_LEVEL, REDIS_URL
+from .database_setup import postgresql_databases
 from .logging_setup import logging_settings
 
 DEBUG = False
@@ -66,23 +67,18 @@ CACHES = {
 # The bundled proxy puts the client address last in X-Forwarded-For.
 NINJA_NUM_PROXIES = 1
 
-# PostgreSQL for production
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": os.getenv("DB_NAME", "opencuria"),
-        "USER": os.getenv("DB_USER", "opencuria"),
-        "PASSWORD": os.getenv("DB_PASSWORD", ""),
-        "HOST": os.getenv("DB_HOST", "localhost"),
-        "PORT": os.getenv("DB_PORT", "5432"),
-    }
-}
+DATABASES = postgresql_databases(os.environ)
 
 # CSRF
 CSRF_TRUSTED_ORIGINS = os.getenv(
     "CSRF_TRUSTED_ORIGINS",
     os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173"),
 ).split(",")
+
+# The web app's origin (compose: PUBLIC_URL), where previews send logins.
+PUBLIC_URL = (
+    os.getenv("PUBLIC_URL", "").strip() or CSRF_TRUSTED_ORIGINS[0].strip()
+).rstrip("/")
 
 # Compose sets CSRF_TRUSTED_ORIGINS to PUBLIC_URL; the proxy terminates TLS.
 DESKTOP_COOKIE_SECURE = all(

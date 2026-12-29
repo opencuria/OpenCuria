@@ -8,9 +8,11 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from structlog.testing import capture_logs
 
 from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.models.sessions import HarnessSession
+from apps.harness.repositories.run_fence import RunOwnershipLostError
 from apps.harness.runs.background_tasks import BackgroundTaskSupervisor
 from apps.harness.runs.state import RunPhase
 from apps.harness.services import HarnessService
@@ -264,7 +266,7 @@ async def test_shutdown_persists_native_interruption_and_releases_real_provider_
     monkeypatch.setattr(service.metadata, "generate_title", title)
     session = await sync_to_async(HarnessSessionRepository.create)(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         created_by_id=harness_workspace.created_by_id,
         title="Shutdown test",
         model="fake-model",
@@ -355,3 +357,60 @@ async def test_unconfirmed_external_cleanup_retains_durable_answer_snapshot():
     notify_account_revoked(account)
     await asyncio.sleep(0)
     assert not revoked.is_set()
+
+
+async def test_an_impatient_caller_never_cuts_the_shutdown_short():
+    """Every cancellation of the caller waits; it learns of it at the end."""
+    supervisor = BackgroundTaskSupervisor()
+    settling, release = asyncio.Event(), asyncio.Event()
+    settled = []
+
+    async def settle() -> None:
+        settling.set()
+        await release.wait()
+        settled.append(True)
+
+    stopping = asyncio.create_task(supervisor.shutdown(settle))
+    await settling.wait()
+    for _ in range(3):
+        stopping.cancel()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not stopping.done()
+    release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await stopping
+    assert settled == [True]
+
+
+async def test_a_failed_background_task_is_logged_and_forgotten():
+    supervisor = BackgroundTaskSupervisor()
+
+    async def fail() -> None:
+        raise RuntimeError("no persistence")
+
+    with capture_logs() as logs:
+        await asyncio.wait({supervisor.spawn(fail())})
+        await supervisor.shutdown(AsyncMock())
+
+    assert [(log["event"], log["error"]) for log in logs] == [
+        ("harness_supervised_task_failed", "no persistence")
+    ]
+
+
+async def test_work_for_a_run_that_is_gone_ends_without_an_error():
+    """Its chat was deleted or it moved on while the work was under way."""
+    supervisor = BackgroundTaskSupervisor()
+
+    async def write() -> None:
+        raise RunOwnershipLostError
+
+    with capture_logs() as logs:
+        await asyncio.wait({supervisor.spawn(write())})
+        await asyncio.sleep(0)
+
+    assert [(log["event"], log["log_level"]) for log in logs] == [
+        ("harness_supervised_task_superseded", "info")
+    ]
+    assert not supervisor.busy

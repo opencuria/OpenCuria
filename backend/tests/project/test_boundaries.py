@@ -27,6 +27,7 @@ REPOSITORY_ONLY_APPS = {
     "apps.accounts",
     "apps.credentials",
     "apps.harness",
+    "apps.instance",
     "apps.licensing",
     "apps.mcp_app",
     "apps.mobile_apps",
@@ -257,10 +258,11 @@ def test_oauth_egress_stays_pinned(trees, dependencies) -> None:
     reach the network only through the pinned transport").
     """
     internal = ("apps", "common", "config", "django")
-    leaves = {"apps.credentials.exceptions", "common.public_egress"}
+    transports = {"common.http_bodies", "common.public_egress"}
+    leaves = {"apps.credentials.exceptions", *transports}
     violations = [
         f"{module} -> {imported}"
-        for module in ("apps.credentials.oauth.transport", "common.public_egress")
+        for module in ("apps.credentials.oauth.transport", *transports)
         for imported in dependencies[module]
         if imported.split(".")[0] in internal
         and not _within(imported, leaves - {module})

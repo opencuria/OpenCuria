@@ -8,6 +8,8 @@ declare module 'vue-router' {
     requiresAuth?: boolean
     /** The user needs an active organization. */
     requiresOrg?: boolean
+    /** A signed-out user comes back here after the login (`loginTarget`). */
+    returnAfterLogin?: boolean
     title?: string
     /** The layout hides its mobile top bar. */
     hideTopBar?: boolean

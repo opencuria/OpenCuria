@@ -122,13 +122,8 @@ HELPERS: tuple[Entry, ...] = (
     Entry("*/tests/**/*_fixtures.py", "Builders and fakes shared by a folder's tests."),
 )
 
-ENTRY_POINTS: tuple[Entry, ...] = (
-    Entry(
-        "backend/manage.py",
-        "Django's command line: selects the settings module and hands argv to "
-        "django.core.management; tests/config/test_settings.py covers the selection.",
-    ),
-)
+#: Modules that only start something, each with the reason why no test names it.
+ENTRY_POINTS: tuple[Entry, ...] = ()
 
 
 def module_name(file_name: str) -> str:

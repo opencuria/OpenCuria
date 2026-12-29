@@ -1,12 +1,66 @@
-# Bundled reverse proxy for compose.yml (profile "proxy"). An https:// PUBLIC_URL
-# gets a Let's Encrypt certificate and HSTS; http:// serves plain HTTP on port 80.
-# Caddy streams request bodies and upgrades WebSockets without extra settings.
-# install.sh appends the site of a push proxy on the same host (--proxy).
-{$PUBLIC_URL} {
-	@https protocol https
-	header @https Strict-Transport-Security "max-age=31536000"
+# The gateway: always in front of the release that serves, whose name (1-44) is in the
+# file active.release next to this one. Caddy reads it for every request, so an update
+# moves all traffic with one atomic rename, without a reload and without touching a
+# connection. install.sh writes both files to gateway/ in the installation and appends
+# the public site (COMPOSE_PROFILES=proxy) and the sites of web previews
+# (--preview-domain, --preview-ports) and of a push proxy on this host (--proxy).
+{
+	# A web preview's host gets its certificate on its first visit (usually the
+	# backend's own), if the backend knows the preview: made-up names never
+	# trigger a request.
+	on_demand_tls {
+		ask http://localhost:8000/api/v1/previews/tls/
+	}
+	# Whoever reaches the ports for your own reverse proxy is that proxy: its
+	# X-Forwarded headers pass unchanged.
+	servers :8000 {
+		trusted_proxies static 0.0.0.0/0 ::/0
+	}
+	servers :8080 {
+		trusted_proxies static 0.0.0.0/0 ::/0
+	}
+}
 
-	@backend path /api/* /ws/*
-	reverse_proxy @backend backend:8000
-	reverse_proxy webapp:80
+# While a container restarts, requests wait for it instead of failing. WebSockets
+# outlive the switch to another release and a reload; the old release closes them when
+# it stops.
+(backend) {
+	reverse_proxy {
+		to backend-{file.active.release}:8000
+		lb_try_duration 60s
+		lb_try_interval 250ms
+		stream_close_delay 1h
+		transport http {
+			# Below the 5 seconds after which the API closes idle connections.
+			keepalive 4s
+		}
+		{block}
+	}
+}
+
+(webapp) {
+	reverse_proxy {
+		to webapp-{file.active.release}:80
+		lb_try_duration 60s
+		lb_try_interval 250ms
+	}
+}
+
+# BACKEND_PORT: the local runner and your own reverse proxy. The backend takes the
+# last X-Forwarded-For entry as the client, so a proxy's list must stay as it is.
+http://:8000 {
+	@forwarded header X-Forwarded-For *
+	handle @forwarded {
+		import backend {
+			header_up X-Forwarded-For {header.X-Forwarded-For}
+		}
+	}
+	handle {
+		import backend
+	}
+}
+
+# WEBAPP_PORT
+http://:8080 {
+	import webapp
 }

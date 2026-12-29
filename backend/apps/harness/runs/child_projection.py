@@ -83,7 +83,6 @@ class ExternalChildProjection:
                     event.get("reasoning_effort") or session.reasoning_effort or "high"
                 ),
                 parent_id=session.id,
-                skill_ids=list(session.skill_ids or []),
                 harness_id=session.harness_id,
                 created_by_id=getattr(session, "created_by_id", None),
             )
@@ -94,7 +93,6 @@ class ExternalChildProjection:
                 role="user",
                 content=content,
                 engine_meta=engine_meta,
-                skill_ids=list(session.skill_ids or []),
                 harness_id=session.harness_id,
             )
             child_assistant = await sync_to_async(
@@ -120,7 +118,6 @@ class ExternalChildProjection:
                     "tool_parts": {},
                     "step_parts": {},
                     "subtask_parts": {},
-                    "skill_bodies": [],
                     "external_projection": True,
                     "external_parent_session_id": str(session.id),
                     "external_parent_message_id": str(assistant.id),
@@ -194,6 +191,7 @@ class ExternalChildProjection:
         session = child_ctx["session"]
         assistant = child_ctx["assistant"]
         status = str(event.get("status") or "completed")
+        await self.ports.timeline.settle_stream(session)
         await sync_to_async(self.ports.messages.refresh, thread_sensitive=True)(
             assistant
         )
@@ -228,6 +226,14 @@ class ExternalChildProjection:
         )
         child_ctx["finished"] = True
         self.ports.drop_run_tracking(str(session.id))
+
+    def forget_children(self, root_key: str) -> None:
+        """Drop the children of a run another worker took over, as they are."""
+        children = self.ports.run_registry.get_context(root_key).get(
+            "external_children", {}
+        )
+        for child_ctx in children.values():
+            self.ports.drop_run_tracking(str(child_ctx["session"].id))
 
     async def finalize_children(self, session: HarnessSession) -> None:
         """Close any child projections left open by a cancelled native stream."""

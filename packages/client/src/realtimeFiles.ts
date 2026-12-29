@@ -38,8 +38,10 @@ interface PendingRequest {
   path: string;
   reject: (error: Error) => void;
   timer?: ReturnType<typeof setTimeout>;
-  /** Emits the request once the transport connects; unset after sending. */
-  send?: (() => void) | undefined;
+  /** Emits the request; again on the next connection when this one is lost. */
+  send: () => void;
+  /** Waits for a connection. */
+  deferred: boolean;
   releaseRoom: () => void;
   removeAbortListener?: () => void;
 }
@@ -122,8 +124,8 @@ function replyError(data: Record<string, unknown>): FileTransferError | null {
 
 /**
  * Workspace directory listing and file search over Socket.IO: each request is
- * correlated with its reply by id, joins the workspace room while pending and
- * waits briefly for a reconnecting transport.
+ * correlated with its reply by id, joins the workspace room while pending,
+ * waits briefly for a reconnecting transport and goes out again on it.
  */
 export class RealtimeFileRequests {
   private pending = new Map<string, PendingFile>();
@@ -142,7 +144,8 @@ export class RealtimeFileRequests {
       this.sendDeferred();
     });
     port.onInterrupt((error) => {
-      this.rejectAll(error);
+      if (error.code === "disconnected" && port.available()) this.deferAll();
+      else this.rejectAll(error);
     });
   }
 
@@ -234,16 +237,18 @@ export class RealtimeFileRequests {
           workspaceId: request.workspaceId,
           path: request.path,
           reject,
+          send: () => {
+            request.emit(requestId);
+          },
+          deferred: false,
           releaseRoom: this.port.holdWorkspace(request.workspaceId),
         },
         resolve,
       );
       this.pending.set(requestId, pending);
-      this.armTimer(pending, this.timeoutMs, timedOut());
       this.watchAbort(pending, request.signal);
-      this.sendOrDefer(pending, () => {
-        request.emit(requestId);
-      });
+      if (this.port.connected()) this.send(pending);
+      else this.defer(pending);
     });
   }
 
@@ -258,21 +263,29 @@ export class RealtimeFileRequests {
     };
   }
 
+  private send(pending: PendingFile): void {
+    pending.deferred = false;
+    this.armTimer(pending, this.timeoutMs, timedOut());
+    pending.send();
+  }
+
   /**
    * Holding the room joined it before this request; while disconnected, the
    * connect handler joins and then sends.
    */
-  private sendOrDefer(pending: PendingFile, send: () => void): void {
-    if (this.port.connected()) {
-      send();
-      return;
-    }
-    pending.send = send;
+  private defer(pending: PendingFile): void {
+    if (pending.deferred) return;
+    pending.deferred = true;
     this.armTimer(
       pending,
       Math.min(CONNECT_WAIT_MS, this.timeoutMs),
       notConnected(),
     );
+  }
+
+  /** Nobody answers on a lost connection: ask again on the next one. */
+  private deferAll(): void {
+    for (const pending of this.pending.values()) this.defer(pending);
   }
 
   private armTimer(pending: PendingFile, delay: number, error: Error): void {
@@ -284,13 +297,8 @@ export class RealtimeFileRequests {
 
   /** Send requests held while disconnected; their reply deadline starts now. */
   private sendDeferred(): void {
-    for (const pending of [...this.pending.values()]) {
-      const send = pending.send;
-      if (!send) continue;
-      pending.send = undefined;
-      this.armTimer(pending, this.timeoutMs, timedOut());
-      send();
-    }
+    for (const pending of [...this.pending.values()])
+      if (pending.deferred) this.send(pending);
   }
 
   private onResult(kind: FileRequestKind, data: unknown): void {

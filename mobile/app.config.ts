@@ -151,7 +151,13 @@ function plugins({
     ],
     [
       "expo-widgets",
-      { groupIdentifier, enablePushNotifications: true, widgets },
+      {
+        groupIdentifier,
+        enablePushNotifications: true,
+        // A finished run reaches the Live Activity as fast as its alert.
+        frequentUpdates: true,
+        widgets,
+      },
     ],
     [
       "expo-image-picker",
@@ -203,6 +209,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     extra: {
       eas: { projectId: "0b5e3cf0-67d2-4a79-9d66-c482ca4b6873" },
       pushProxyUrl: PUSH_PROXY_URL,
+      // The release this build belongs to; the app compares it with the server's.
+      opencuriaVersion: process.env["OPENCURIA_VERSION"] ?? "0.0-local",
     },
   };
 };

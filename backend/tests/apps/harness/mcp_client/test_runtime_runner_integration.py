@@ -21,6 +21,7 @@ from apps.harness.contracts.runs import StartRunOptions
 from apps.harness.mcp_client.discovery import McpTool
 from apps.harness.native.provider_steps import ModelBinding
 from apps.harness.native.runner import HarnessRunner
+from apps.harness.permissions.approvals import Approval
 from apps.harness.permissions.service import PermissionService
 from apps.harness.providers.base import (
     Delta,
@@ -82,7 +83,7 @@ class FakeMcpConnection:
         self.closed = False
         self.healthy = not fail
 
-    async def approval_reason(self, tool: str, arguments: dict[str, Any]) -> str | None:
+    async def approval(self, tool: str, arguments: dict[str, Any]) -> Approval | None:
         return None
 
     async def call_tool(self, original_name: str, args: dict[str, Any]) -> ToolResult:
@@ -162,16 +163,22 @@ async def test_runner_run_with_fake_mcp_tool_round_trip():
 
 
 async def test_mcp_tool_error_becomes_tool_error_message():
-    connection = FakeMcpConnection(fail="kaput")
+    connection = FakeMcpConnection(fail="broken")
     fake_tool = fake_mcp_tool(connection)
-    with pytest.raises(ToolError, match="kaput"):
+    with pytest.raises(ToolError, match="broken"):
         await fake_tool.execute({"text": "x"}, _ctx("o", "w"))
     assert connection.calls == [("echo", {"text": "x"})]
 
 
+@pytest.mark.parametrize("started_by_owner", [False, True])
 @pytest.mark.django_db(transaction=True)
-async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace):
-    """Service run registers the stub MCP tool and closes runtime after."""
+async def test_harness_service_mcp_wiring_success_and_cleanup(
+    harness_workspace, started_by_owner
+):
+    """Service run registers the stub MCP tool and closes runtime after.
+
+    The MCP servers act for the member who started the run (system runs: "").
+    """
 
     session = _create_harness_session(harness_workspace)
     closed: list[str] = []
@@ -206,6 +213,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
 
         async def setup(self, prepared, accessor, scope, *, core_tool_names):
             seen["skills"] = prepared.snapshot.plugin_skills
+            seen["user_id"] = scope.user_id
 
         def register_tools(self, registry: ToolRegistry) -> list[str]:
             fake_tool = fake_mcp_tool(FakeMcpConnection())
@@ -219,14 +227,16 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
         async def aclose(self) -> None:
             closed.append("closed")
 
+    starter = harness_workspace.created_by_id if started_by_owner else None
     mcp_runtime_module.McpRuntime = StubRuntime
     try:
         assistant = await service.start_run(
             session,
             "hello",
             StartRunOptions(
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 workspace_id=str(harness_workspace.id),
+                user_id=starter,
             ),
         )
         task = service.run_registry.get_task(str(session.id))
@@ -241,6 +251,7 @@ async def test_harness_service_mcp_wiring_success_and_cleanup(harness_workspace)
     assert assistant.finish == "stop"
     assert closed == ["closed"]
     assert "tool" in seen
+    assert seen["user_id"] == ("" if starter is None else str(starter))
 
 
 def _create_harness_session(harness_workspace):
@@ -248,7 +259,7 @@ def _create_harness_session(harness_workspace):
 
     return HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         title="mcp run",
         agent_name="build",
         mode="build",
@@ -300,7 +311,7 @@ async def test_harness_service_mcp_missing_credentials_fail_run(harness_workspac
             session,
             "hello",
             StartRunOptions(
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 workspace_id=str(harness_workspace.id),
             ),
         )
@@ -354,7 +365,7 @@ async def test_harness_run_survives_failing_http_mcp_startup(harness_workspace):
             session,
             "hello",
             StartRunOptions(
-                organization_id=harness_workspace.runner.organization_id,
+                organization_id=harness_workspace.organization_id,
                 workspace_id=str(harness_workspace.id),
             ),
         )

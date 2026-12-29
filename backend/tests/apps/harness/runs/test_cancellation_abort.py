@@ -64,7 +64,7 @@ async def test_abort_marks_message_and_parts(harness_workspace, monkeypatch) -> 
         session,
         "hanging run",
         StartRunOptions(
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             workspace_id=str(harness_workspace.id),
         ),
     )
@@ -180,7 +180,7 @@ async def test_abort_rejects_pending_permission_and_question(
     service, _, events = make_service()
     session = await acreate_session(harness_workspace)
     permission = await sync_to_async(PermissionRequestRepository.create)(
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         session_id=session.id,
         workspace_id=harness_workspace.id,
         tool="bash",
@@ -188,7 +188,7 @@ async def test_abort_rejects_pending_permission_and_question(
         title="$ reboot",
     )
     question = await sync_to_async(QuestionRequestRepository.create)(
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         session_id=session.id,
         workspace_id=harness_workspace.id,
         questions=[{"question": "Continue?"}],
@@ -229,7 +229,7 @@ async def test_abort_run_child_session_pending_gates_without_sync_orm(
         harness_workspace, title="child", agent_name="general", parent_id=parent.id
     )
     permission = await sync_to_async(PermissionRequestRepository.create)(
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         session_id=child.id,
         workspace_id=harness_workspace.id,
         tool="bash",
@@ -237,7 +237,7 @@ async def test_abort_run_child_session_pending_gates_without_sync_orm(
         title="$ reboot",
     )
     question = await sync_to_async(QuestionRequestRepository.create)(
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
         session_id=child.id,
         workspace_id=harness_workspace.id,
         questions=[{"question": "Continue?"}],
@@ -300,67 +300,13 @@ async def test_abort_run_cancels_child_session_task(
     assert child_task.done()
 
 
-@pytest.mark.django_db(transaction=True)
-async def test_abort_busy_computeruse_leaves_parent_running(
-    harness_workspace,
-) -> None:
-    """Take-control aborts computer-use children without aborting the parent."""
-    service, _, _ = make_service()
-    parent = await acreate_session(harness_workspace)
-    computeruse = await sync_to_async(HarnessSessionRepository.create)(
-        workspace_id=parent.workspace_id,
-        organization_id=parent.organization_id,
-        title="cu",
-        parent_id=parent.id,
-        agent_name="computeruse",
-        mode="build",
-        model="fake-model",
-    )
-    explore = await sync_to_async(HarnessSessionRepository.create)(
-        workspace_id=parent.workspace_id,
-        organization_id=parent.organization_id,
-        title="explore",
-        parent_id=parent.id,
-        agent_name="explore",
-        mode="build",
-        model="fake-model",
-    )
-    hang = asyncio.Event()
-
-    async def never() -> None:
-        await hang.wait()
-
-    parent_task = asyncio.create_task(never())
-    cu_task = asyncio.create_task(never())
-    explore_task = asyncio.create_task(never())
-    service.run_registry.start_execution(str(parent.id), parent_task)
-    service.run_registry.start_execution(str(computeruse.id), cu_task)
-    service.run_registry.start_execution(str(explore.id), explore_task)
-    await sync_to_async(HarnessSessionRepository.mark_status)(parent, "busy")
-    await sync_to_async(HarnessSessionRepository.mark_status)(computeruse, "busy")
-    await sync_to_async(HarnessSessionRepository.mark_status)(explore, "busy")
-
-    aborted = await service.abort_busy_computeruse_for_workspace(parent.workspace_id)
-
-    assert [session.id for session in aborted] == [computeruse.id]
-    assert cu_task.done()
-    assert not parent_task.done()
-    assert not explore_task.done()
-    hang.set()
-    parent_task.cancel()
-    explore_task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await parent_task
-    with pytest.raises(asyncio.CancelledError):
-        await explore_task
-
-
 def _cancellation(registry: RunRegistry) -> RunCancellation:
     return RunCancellation(
         RunCancellationPorts(
             close_steering=Mock(),
             emit_empty_steer_queue=Mock(),
-            ensure_external_attempt_reconciled=Mock(),
+            ensure_run_reconciled=Mock(),
+            release_stale_busy=Mock(),
             run_service_for_engine=Mock(),
             spawn_background=Mock(),
             conversations=Mock(),

@@ -1,123 +1,199 @@
-"""Real guest-script subprocesses exercise restart/late-start kill fencing."""
+"""Managed launches as the runner makes them, and the streams that own them."""
 
+import ast
 import asyncio
+import inspect
 import json
 import sys
 import time
 import uuid
-from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 import pytest
 
 from src.models import WorkspaceInfo
+from src.runtime import guest_agent_env, guest_broker, guest_channels, guest_launcher
 from src.runtime.base import RuntimeBackend
-from src.runtime.guest_paths import GUEST_TMP
+from src.runtime.guest_launcher import LAUNCH_FRAME_LIMIT
+from src.runtime.guest_paths import GUEST_TMP, guest_control_path, guest_temp_path
 from src.runtime.managed_process import (
+    BROKER,
+    ProcessGoneError,
     ProcessLaunch,
+    ProcessState,
+    TerminalSize,
     managed_argv,
+    managed_close_argv,
+    managed_input,
+    managed_status_argv,
+    relay_argv,
+    validate_guest_token,
 )
 from src.services.sessions.streams.intents import StreamIntent
 from src.services.sessions.streams.manager import StreamManager
 from src.services.workspace_targets import WorkspaceTargets
-from tests.support.local_runtime import pipes, stdout_of
+from tests.support.guest import current_token, start_process
 from tests.support.runtime import runtime_of
 from tests.support.streams import (
     ManagedProcessRuntime,
     control_path,
-    current_token,
     intents,
-    session_process,
+    read_line,
+    session_client,
     stream_row,
 )
-from tests.support.waiting import eventually, eventually_in_thread
+from tests.support.waiting import eventually
+
+TOKEN = {"boot_id": "boot-1", "init_starttime": "42"}
 
 
-@pytest.fixture(autouse=True)
-def local_control_root(tmp_path, monkeypatch):
-    """Use real scripts without requiring root guest-filesystem permissions."""
-    monkeypatch.setattr(
-        "src.services.sessions.streams.admission.STREAM_CONTROL_ROOT",
-        str(tmp_path / "guest-streams"),
+def documents_of(encoded: bytes) -> list[object]:
+    """Return the documents on a start command's input."""
+    documents: list[object] = []
+    while encoded:
+        length = int.from_bytes(encoded[:4], "big")
+        documents.append(json.loads(encoded[4 : 4 + length]))
+        encoded = encoded[4 + length :]
+    return documents
+
+
+def test_a_start_carries_its_command_and_environment_on_its_input_only() -> None:
+    launch = ProcessLaunch(
+        ["server", "--key", "argv-secret"],
+        "/workspace",
+        {"TOKEN": "env-secret"},
+        "/control/abc",
+        TOKEN,
+        kind="terminal",
+        size=TerminalSize(100, 30),
     )
 
+    argv = managed_argv(launch)
 
-async def launch(path, code):
-    return await asyncio.create_subprocess_exec(
-        *managed_argv(
-            ProcessLaunch(
-                command=[sys.executable, "-c", code],
-                workdir=None,
-                env={},
-                control_path=str(path),
-                expected_token=current_token(),
-            )
-        ),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-
-
-async def published(path):
-    for _ in range(200):
-        if (path / "identity").exists():
-            return json.loads((path / "identity").read_text())
-        await asyncio.sleep(0.01)
-    raise AssertionError("identity not published")
+    assert documents_of(managed_input(launch)) == [launch.env, launch.command, BROKER]
+    assert "-secret" not in " ".join(argv)
+    assert argv[-3:-1] == ["/control/abc", "start"]
+    config = json.loads(argv[-1])
+    assert config == {
+        "kind": "terminal",
+        "workdir": "/workspace",
+        "isolated_agent": None,
+        "expected_token": TOKEN,
+        "buffer": 4 * 1024 * 1024,
+        "cols": 100,
+        "rows": 30,
+    }
 
 
-@pytest.mark.asyncio
-async def test_anchor_retains_descendants_and_recovery_close(tmp_path):
-    path = tmp_path / "control"
-    proc = await launch(
-        path,
-        "import subprocess,sys; subprocess.Popen([sys.executable,'-c',"
-        "'import time; time.sleep(90)']); print('ready',flush=True)",
-    )
-    await published(path)
-    assert await stdout_of(proc).readline() == b"ready\n"
-    await asyncio.sleep(0.1)
-    assert proc.returncode is None
-    assert await ManagedProcessRuntime().close_managed_process("instance", str(path))
-    await asyncio.wait_for(proc.wait(), 10)
-    late = await launch(path, "raise Exception('must not execute')")
-    assert await late.wait() == 125
+def test_the_guest_commands_fit_a_windows_command_line() -> None:
+    """Of the C runtime; the shell's own limit applies to scripts only."""
+    launch = ProcessLaunch(["cat"], control_path="/control/abc", expected_token=TOKEN)
+
+    for argv in (
+        managed_argv(launch),
+        managed_close_argv("/control/abc"),
+        managed_status_argv("/control/abc"),
+        relay_argv("/control/abc"),
+    ):
+        assert sum(len(part) + 3 for part in argv) < 32_767
 
 
-@pytest.mark.asyncio
-async def test_close_before_start_is_durable(tmp_path):
-    path = tmp_path / "control"
-    runtime = ManagedProcessRuntime()
-    await runtime.close_managed_process("instance", str(path))
-    proc = await launch(path, "raise Exception('late')")
-    assert await proc.wait() == 125
-    await runtime.close_managed_process("instance", str(path))
+@pytest.mark.parametrize(
+    "parts", [(guest_agent_env, guest_launcher), (guest_channels, guest_broker)]
+)
+def test_the_modules_of_a_guest_program_define_no_name_twice(
+    parts: tuple[ModuleType, ModuleType],
+) -> None:
+    """Joined to one program, the later one would replace the other's."""
+    names = [
+        {
+            node.id if isinstance(node, ast.Name) else node.name
+            for statement in ast.parse(inspect.getsource(part)).body
+            for node in (statement, *getattr(statement, "targets", []))
+            if isinstance(node, ast.Name | ast.FunctionDef | ast.ClassDef)
+        }
+        for part in parts
+    ]
+
+    assert all(len(each) > 10 for each in names)
+    assert names[0] & names[1] == {"TYPE_CHECKING"} & names[0]
 
 
-@pytest.mark.asyncio
-async def test_pid_reuse_is_unknown_not_killed(tmp_path):
-    path = tmp_path / "control"
-    proc = await launch(path, "import time; time.sleep(90)")
-    identity = await published(path)
-    identity["starttime"] = "wrong"
-    (path / "identity").write_text(json.dumps(identity))
-    with pytest.raises(RuntimeError):
-        await ManagedProcessRuntime().close_managed_process("instance", str(path))
-    assert proc.returncode is None
-    stat = await asyncio.to_thread(Path(f"/proc/{identity['pid']}/stat").read_text)
-    identity["starttime"] = str(int(stat.rsplit(")", 1)[1].split()[19]))
-    (path / "identity").write_text(json.dumps(identity))
-    await ManagedProcessRuntime().close_managed_process("instance", str(path))
-    await proc.wait()
+def test_too_long_a_command_is_refused_before_it_is_sent() -> None:
+    launch = ProcessLaunch(["x" * LAUNCH_FRAME_LIMIT], control_path="/control/abc")
+
+    with pytest.raises(ValueError, match="too long"):
+        managed_input(launch)
 
 
-@pytest.mark.asyncio
-async def test_old_guest_boot_never_signals_new_group(tmp_path):
-    path = tmp_path / "control"
-    path.mkdir()
-    (path / "identity").write_text(json.dumps({"boot_id": "old-boot", "pid": 1}))
-    assert await ManagedProcessRuntime().close_managed_process("instance", str(path))
-    proc = await launch(path, "raise Exception()")
-    assert await proc.wait() == 125
+def test_a_managed_launch_needs_a_control_path_and_a_token() -> None:
+    with pytest.raises(ValueError, match="control path"):
+        managed_argv(ProcessLaunch(["cat"], expected_token=TOKEN))
+    with pytest.raises(ValueError, match="guest token"):
+        managed_argv(ProcessLaunch(["cat"], control_path="/control/abc"))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"isolated_home": None}, "agent home"),
+        ({"isolated_home": "/root"}, "agent home"),
+        ({"command": []}, "agent command"),
+        ({"command": ["a", ""]}, "agent command"),
+        ({"command": ["a\x00b"]}, "agent command"),
+        ({"workdir": None}, "agent workdir"),
+        ({"workdir": "relative"}, "agent workdir"),
+        ({"workdir": "/a\x00b"}, "agent workdir"),
+        ({"process_profile": "agent"}, "Claude authentication"),
+        ({"env": {"TOKEN": "x"}}, "empty environment"),
+    ],
+)
+def test_an_invalid_isolated_launch_never_reaches_the_guest(
+    change: dict[str, Any], message: str
+) -> None:
+    launch: dict[str, Any] = {
+        "command": ["helper"],
+        "workdir": "/workspace",
+        "env": {},
+        "control_path": "/control/abc",
+        "expected_token": TOKEN,
+        "process_profile": "helper",
+        "isolated_home": guest_temp_path("opencuria-agent-home-" + "0" * 32),
+        **change,
+    }
+    with pytest.raises(ValueError, match=message):
+        managed_argv(ProcessLaunch(**launch))
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        None,
+        [],
+        {},
+        {"boot_id": "boot"},
+        {**TOKEN, "more": "x"},
+        {**TOKEN, "boot_id": ""},
+        {**TOKEN, "boot_id": "x" * 129},
+        {**TOKEN, "boot_id": 1},
+        {**TOKEN, "init_starttime": "soon"},
+        {**TOKEN, "init_starttime": 42},
+    ],
+)
+def test_only_complete_evidence_of_a_boot_is_a_token(token: object) -> None:
+    with pytest.raises(ValueError, match="Invalid managed guest token"):
+        validate_guest_token(token)
+
+
+def test_the_guests_answer_becomes_a_state() -> None:
+    answer = '{"state": "ended", "code": 3, "stdout": 5, "stderr": 0, "new": true}'
+
+    assert ProcessState.parse(answer) == ProcessState("ended", 3, 5, 0)
+    assert ProcessState.parse('{"state": "absent"}') == ProcessState("absent")
+    for invalid in ("[]", "{}", '{"state": "detached"}', '{"state": ["ended"]}'):
+        with pytest.raises((ValueError, TypeError)):
+            ProcessState.parse(invalid)
 
 
 class _Leases:
@@ -200,7 +276,7 @@ async def test_restart_intents_no_secrets_and_failure_retained(tmp_path, kind):
         env={"TOKEN": "secret-value"},
         owner=owner,
     )
-    await published(await control_path(first, "stdio"))
+    assert (await control_path(first, "stdio") / "identity").exists()
     assert "secret-value" not in intents(first).path.read_bytes().decode(
         errors="ignore"
     )
@@ -215,7 +291,7 @@ async def test_restart_intents_no_secrets_and_failure_retained(tmp_path, kind):
     assert await restarted.close_owner_streams(owner["lease_id"])
     assert await restarted.close_owner_streams(owner["lease_id"])
     assert (await stream_row(restarted, "stdio"))["workspace_id"] == str(workspace)
-    await session_process(session).wait()
+    await session_client(session).wait()
     with pytest.raises(ValueError, match="Stream owner has ended"):
         await restarted.stream_start_process(workspace, "other", ["true"], owner=owner)
 
@@ -250,7 +326,7 @@ async def test_close_joins_spawn_and_multiple_callers(tmp_path):
     assert not a.done()
     assert not b.done()
     runtime.gate.set()
-    with pytest.raises(ValueError, match="Duplicate connection_id"):
+    with pytest.raises(ProcessGoneError, match="closed"):
         await start
     assert (await a)["closed"]
     assert (await b)["closed"]
@@ -299,7 +375,7 @@ async def test_persisted_starting_intent_without_transport(tmp_path):
         owner,
         WorkspaceInfo(workspace, "instance", "running"),
     )
-    path = str(tmp_path / "guest-control")
+    path = guest_control_path("crashed")
     await intents(m).reserve(intent_of(owner, workspace, "crashed", path))
     restarted = manager(
         tmp_path,
@@ -309,8 +385,8 @@ async def test_persisted_starting_intent_without_transport(tmp_path):
         WorkspaceInfo(workspace, "instance", "running"),
     )
     assert await restarted.close_owner_streams(owner["lease_id"])
-    proc = await launch(Path(path), "raise Exception()")
-    assert await proc.wait() == 125
+    late = ProcessLaunch(["true"], control_path=path)
+    assert await start_process(late) == {"ok": False, "code": "closed"}
 
 
 @pytest.mark.asyncio
@@ -429,64 +505,6 @@ def test_intent_storage_private_modes(tmp_path):
     store = StreamIntentStore(state)
     assert state.stat().st_mode & 0o777 == 0o700
     assert store.path.stat().st_mode & 0o777 == 0o600
-
-
-@pytest.mark.asyncio
-async def test_failed_child_launch_identity_not_false_live(tmp_path):
-    path = tmp_path / "failed-child"
-    proc = await asyncio.create_subprocess_exec(
-        *managed_argv(
-            ProcessLaunch(
-                command=["/definitely/not/an/executable"],
-                workdir=None,
-                env={},
-                control_path=str(path),
-                expected_token=current_token(),
-            )
-        ),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    await published(path)
-    await proc.communicate()
-    assert proc.returncode != 0
-    assert await ManagedProcessRuntime().close_managed_process("instance", str(path))
-    late = await launch(path, 'raise Exception("late")')
-    assert await late.wait() == 125
-
-
-@pytest.mark.asyncio
-async def test_supervisor_drops_stdin_while_descendant_lives(tmp_path):
-    path = tmp_path / "stdin"
-    proc = await asyncio.create_subprocess_exec(
-        *managed_argv(
-            ProcessLaunch(
-                command=[
-                    sys.executable,
-                    "-c",
-                    (
-                        "import subprocess,sys; subprocess.Popen([sys.executable,'-c',"
-                        "'import time; time.sleep(90)'],stdin=subprocess.DEVNULL); "
-                        "print('ready',flush=True)"
-                    ),
-                ],
-                workdir=None,
-                env={},
-                control_path=str(path),
-                expected_token=current_token(),
-            )
-        ),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    identity = await published(path)
-    assert await stdout_of(proc).readline() == b"ready\n"
-    stdin = Path(f"/proc/{identity['pid']}/fd/0")
-    assert await eventually_in_thread(lambda: not stdin.exists(), timeout=1)
-    assert proc.returncode is None
-    await ManagedProcessRuntime().close_managed_process("instance", str(path))
-    await proc.wait()
 
 
 @pytest.mark.asyncio
@@ -610,34 +628,6 @@ async def test_confirmation_pending_spawn_bounded_and_retained(tmp_path, monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("field", ["boot_id", "init_starttime"])
-async def test_prepared_deferred_launch_rejects_old_guest_token(tmp_path, field):
-    token = current_token()
-    token[field] = "old-boot" if field == "boot_id" else str(int(token[field]) + 1)
-    path = tmp_path / "deferred"
-    marker = tmp_path / "must-not-run"
-    argv = managed_argv(
-        ProcessLaunch(
-            command=[
-                sys.executable,
-                "-c",
-                f"from pathlib import Path; Path({str(marker)!r}).touch()",
-            ],
-            workdir=None,
-            env={},
-            control_path=str(path),
-            expected_token=token,
-        )
-    )
-    # Transport executes an argv prepared for an earlier incarnation.
-    await asyncio.sleep(0.01)
-    proc = await asyncio.create_subprocess_exec(*argv)
-    assert await proc.wait() == 125
-    assert not marker.exists()
-    assert not (path / "identity").exists()
-
-
-@pytest.mark.asyncio
 async def test_token_persisted_before_runtime_spawn(tmp_path):
     workspace = uuid.uuid4()
     owner = {"lease_id": str(uuid.uuid4()), "epoch": str(uuid.uuid4())}
@@ -732,7 +722,7 @@ async def test_shared_desktop_unhold_preserves_mcp_streams_but_release_closes_th
     }
     owner = {"lease_id": "shared-agent", "epoch": "epoch"}
     await desktop.desktop_action(workspace, "reserve", intent)
-    processes = []
+    clients = []
     try:
         for name in ("cua", "playwright"):
             session = await streams.stream_start_process(
@@ -742,27 +732,25 @@ async def test_shared_desktop_unhold_preserves_mcp_streams_but_release_closes_th
                 workdir=str(tmp_path),
                 owner=owner,
             )
-            processes.append(session_process(session))
+            clients.append(session_client(session))
         await desktop.desktop_action(
             workspace, "hold", {**intent, "activation_revision": 1}
         )
         await desktop.desktop_action(
             workspace, "unhold", {**intent, "activation_revision": 2}
         )
-        for proc in processes:
-            assert proc.returncode is None
-            stdin, stdout = pipes(proc).stdin, pipes(proc).stdout
-            stdin.write(b"still alive\n")
-            await stdin.drain()
-            assert await asyncio.wait_for(stdout.readline(), 3) == b"still alive\n"
+        for client in clients:
+            assert client.state is None
+            await client.write(b"still alive\n")
+            assert await read_line(client) == b"still alive\n"
         await desktop.desktop_action(
             workspace, "hold", {**intent, "activation_revision": 3}
         )
     finally:
         result = await desktop.desktop_action(workspace, "release", intent)
         assert result["ok"]
-    for proc in processes:
-        assert await asyncio.wait_for(proc.wait(), 5) != 0
+    for client in clients:
+        assert await asyncio.wait_for(client.wait(), 5) != 0
     assert not await store.list_unfinished(str(workspace))
 
 

@@ -28,6 +28,16 @@ describe('HarnessChatContainer', () => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
+  it('says why the chat is not there instead of offering a new one', async () => {
+    const wrapper = mount(HarnessChatContainer, {
+      props: { messages: [], loadError: 'The server did not answer.' },
+    })
+    expect(wrapper.text()).toContain('The server did not answer.')
+    expect(wrapper.text()).not.toContain('Start a chat')
+    await wrapper.get('[data-testid="chat-load-error"] button').trigger('click')
+    expect(wrapper.emitted('reload')).toHaveLength(1)
+  })
+
   it('keeps a local message without created_at at the end', () => {
     const wrapper = mount(HarnessChatContainer, {
       props: {

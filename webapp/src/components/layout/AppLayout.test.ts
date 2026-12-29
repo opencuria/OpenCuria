@@ -9,6 +9,7 @@ import AppLayout from './AppLayout.vue'
 enableAutoUnmount(afterEach)
 
 vi.mock('@/composables/useAttentionTabTitle', () => ({ useAttentionTabTitle: vi.fn() }))
+vi.mock('@/composables/useNewVersion', () => ({ useNewVersion: vi.fn() }))
 
 const Page = { template: '<p data-testid="page">page</p>' }
 const slot = { template: '<div><slot /></div>' }

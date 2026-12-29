@@ -292,9 +292,9 @@ def test_publication_hash_cache_invalidates_same_size_and_mtime(tmp_path, monkey
     digest = host.sha256_digest
     calls = []
 
-    def counted(stream):
+    def counted(stream, stopped):
         calls.append(True)
-        return digest(stream)
+        return digest(stream, stopped)
 
     monkeypatch.setattr(host, "sha256_digest", counted)
     expected = r._publication_digest(disk)

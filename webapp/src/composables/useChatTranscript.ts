@@ -1,9 +1,14 @@
-/** The transcript the chat panel shows for its workspace. */
+/**
+ * The transcript the chat panel shows for its workspace: the open chat, one that
+ * is still to be loaded, or a new one.
+ */
 import { computed } from 'vue'
 import { useHarnessStore } from '@/stores/harness'
+import { useUnsentMessageStore } from '@/stores/unsentMessages'
 
-export function useChatTranscript(workspaceId: () => string) {
+export function useChatTranscript(workspaceId: () => string, isAwaitingChat: () => boolean) {
   const harness = useHarnessStore()
+  const unsentMessages = useUnsentMessageStore()
 
   /**
    * Deterministic per-turn streaming anchor: the running (not completed)
@@ -31,12 +36,29 @@ export function useChatTranscript(workspaceId: () => string) {
   /** The open chat, or a new chat's prompt while the server creates the chat. */
   const messages = computed(() => {
     if (harness.activeSessionId) return harness.activeMessages
-    const pending = harness.pendingPrompts[workspaceId()]
+    if (isAwaitingChat()) return []
+    const pending = unsentMessages.firstPrompts[workspaceId()]
     return pending ? [pending] : []
   })
 
-  /** Skeleton only for the true initial workspace load (never over chat). */
-  const loading = computed(() => harness.loading && messages.value.length === 0)
+  /** The open chat has nothing to show, not even that it is empty. */
+  const isUnloaded = computed(() => {
+    const sessionId = harness.activeSessionId
+    return sessionId !== null && !harness.messagesBySession[sessionId]
+  })
 
-  return { streamingMessageId, messages, loading }
+  /** Why the open chat could not be loaded; null while it is still asked for. */
+  const loadError = computed(() =>
+    isUnloaded.value ? (harness.loadErrors[harness.activeSessionId ?? ''] ?? null) : null,
+  )
+
+  /** Skeleton only until the workspace and the chat are there (never over chat). */
+  const loading = computed(
+    () =>
+      (harness.loading || isAwaitingChat() || isUnloaded.value) &&
+      !loadError.value &&
+      messages.value.length === 0,
+  )
+
+  return { streamingMessageId, messages, loading, loadError }
 }

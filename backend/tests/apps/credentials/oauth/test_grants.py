@@ -20,7 +20,7 @@ from apps.credentials.oauth.grants import OAuthGrantService
 from apps.credentials.oauth.metadata import registration_fingerprint
 from apps.credentials.oauth.repositories import McpOAuthRepository
 from apps.organizations.models import Membership, Organization
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from tests.apps.accounts.factories import create_user
 
 

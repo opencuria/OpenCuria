@@ -1,14 +1,16 @@
 """Managed desktop ownership and cancellation fences."""
 
 import asyncio
-import contextlib
 from collections.abc import Awaitable, Callable
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+from django.db import OperationalError
 from typing_extensions import override
 
+from apps.harness.access.base import RunnerAccessorError
+from apps.harness.computer_use import desktop_leases
 from apps.harness.computer_use.desktop_leases import DesktopLease
 from apps.harness.mcp_client.connection import McpServerConnection
 from tests.apps.harness.computer_use.desktop_fixtures import PLUGIN_ID, SERVER_ID
@@ -87,35 +89,117 @@ async def test_cancelled_reserve_compensated():
     assert [a for a, _ in accessor.calls] == ["binding", "reserve", "release"]
 
 
-async def test_renew_rejection_interrupts_without_recreate(monkeypatch):
-    accessor = Accessor()
-    failed = []
-    lease = DesktopLease(accessor, kind="mcp", on_failure=lambda: failed.append(True))
-    original = accessor.answer
+class Renewals:
+    """A reserved lease whose renewals a test answers, on a fast clock."""
 
-    async def action(name, args):
-        if name == "renew":
-            return {"ok": False}
-        return await original(name, args)
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, ttl: float) -> None:
+        monkeypatch.setattr(desktop_leases, "RENEW_SECONDS", 0.02)
+        monkeypatch.setattr(desktop_leases, "RETRY_SECONDS", 0.005)
+        self.accessor = Accessor()
+        self.accessor.handler = self._handle
+        self.ttl = ttl
+        #: Answers of the next renewals; afterwards they succeed.
+        self.renewals: list[Reply | Exception] = []
+        self.status: Reply | Exception = {"ok": True, "epoch": "epoch"}
+        self.renewed = asyncio.Condition()
+        self.succeeded = 0
+        self.lost = asyncio.Event()
+        self.lease = DesktopLease(self.accessor, kind="mcp", on_failure=self.lost.set)
 
-    accessor.handler = action
-    await lease.reserve()
-    renewal = lease._renew_task
-    assert renewal is not None
-    renewal.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await renewal
+    async def _handle(self, name: str, args: dict[str, Any]) -> Reply:
+        answer: Reply | Exception = await self.accessor.answer(name, args)
+        if name == "binding":
+            answer = {**answer, "lease_ttl_seconds": self.ttl}
+        elif name == "renew" and self.renewals:
+            answer = self.renewals.pop(0)
+        elif name == "renew":
+            async with self.renewed:
+                self.succeeded += 1
+                self.renewed.notify_all()
+        elif name == "lease_status":
+            answer = self.status
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
-    async def sleep(_):
-        return None
+    async def succeed(self, times: int) -> None:
+        async with asyncio.timeout(2), self.renewed:
+            await self.renewed.wait_for(lambda: self.succeeded >= times)
 
-    monkeypatch.setattr("apps.harness.computer_use.desktop_leases.asyncio.sleep", sleep)
-    await lease._renew()
-    assert failed == [True]
-    assert not lease.healthy
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RunnerAccessorError("the runner is offline"),
+        TimeoutError("no answer"),
+        OperationalError("the database is away"),
+        {"ok": False},
+    ],
+)
+async def test_failed_renewals_are_repeated_and_end_nothing(monkeypatch, failure):
+    one = Renewals(monkeypatch, ttl=60)
+    one.renewals = [failure, failure, failure]
+    # A refusal alone does not say that the lease ended.
+    one.status = {"ok": True, "epoch": "epoch", "lease_live": True}
+    await one.lease.reserve()
+    await one.succeed(2)
+    assert one.lease.healthy
+    assert not one.lost.is_set()
+    one.lease.check_health()
+    await one.lease.aclose()
+
+
+@pytest.mark.parametrize(
+    ("renewal", "status"),
+    [
+        ({"ok": True, "epoch": "epoch", "lease_state": "expired"}, {}),
+        ({"ok": True, "epoch": "other", "lease_state": "held"}, {}),
+        (RunnerAccessorError("Desktop lease ended"), {"lease_live": False}),
+        ({"ok": False}, {"lease_live": True, "epoch": "other"}),
+    ],
+)
+async def test_a_lease_that_ended_at_the_runner_is_lost_at_once(
+    monkeypatch, renewal, status
+):
+    one = Renewals(monkeypatch, ttl=60)
+    one.renewals = [renewal]
+    one.status = {"ok": True, "epoch": "epoch", **status}
+    await one.lease.reserve()
+    await asyncio.wait_for(one.lost.wait(), 1)
+    assert one.succeeded == 0
+    assert not one.lease.healthy
     with pytest.raises(RuntimeError):
-        await lease.hold()
-    await lease.aclose()
+        await one.lease.hold()
+    await one.lease.aclose()
+
+
+async def test_a_lease_that_cannot_be_renewed_is_lost_when_it_expires(monkeypatch):
+    one = Renewals(monkeypatch, ttl=0.2)
+    one.renewals = [TimeoutError("no answer")] * 1000
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    await one.lease.reserve()
+    await asyncio.wait_for(one.lost.wait(), 2)
+    assert loop.time() - began >= 0.19
+    assert not one.lease.healthy
+    await one.lease.aclose()
+
+
+async def test_a_renewal_that_hangs_does_not_outlast_the_lease(monkeypatch):
+    """Whoever holds a lease never relies on it after the runner dropped it."""
+    one = Renewals(monkeypatch, ttl=0.1)
+    answer = one.accessor.handler
+    assert answer is not None
+
+    async def hang(name: str, args: dict[str, Any]) -> Reply:
+        if name == "renew":
+            await asyncio.Event().wait()
+        return await answer(name, args)
+
+    one.accessor.handler = hang
+    await one.lease.reserve()
+    await asyncio.wait_for(one.lost.wait(), 1)
+    await one.lease.aclose()
 
 
 async def test_first_tool_holds_after_lock_and_rechecks_closed():
@@ -330,3 +414,30 @@ async def test_hold_rejection_signals_owner_without_sdk_teardown():
     conn._stack.aclose.assert_not_awaited()
     conn._session.call_tool.assert_not_awaited()
     await conn.aclose()
+
+
+@pytest.mark.parametrize("ending", [TimeoutError, asyncio.CancelledError])
+async def test_a_hold_nobody_answers_ends_neither_the_lease_nor_the_run(
+    ending: type[BaseException],
+):
+    """The request's own time is up, or the user stops the run that waits."""
+    accessor = Accessor()
+    interrupted = asyncio.Event()
+
+    async def away(name: str, args: dict[str, Any]) -> Reply:
+        accessor.calls.append((name, args))
+        raise ending("the runner restarts for an update")
+
+    lease = DesktopLease(accessor, kind="mcp", on_failure=interrupted.set)
+    await lease.reserve()
+    accessor.handler = away
+    with pytest.raises(ending, match="restarts"):
+        await lease.hold()
+    assert (lease.healthy, lease.held, interrupted.is_set()) == (True, False, False)
+
+    accessor.handler = None
+    await lease.hold()
+    assert lease.held
+    revisions = [a["activation_revision"] for n, a in accessor.calls if n == "hold"]
+    assert revisions == [1, 2]
+    await lease.aclose()

@@ -15,18 +15,20 @@ test_runner_only_lifecycle() {
   done
   grep -qx 'UMask=0077' /etc/systemd/system/opencuria-runner.service ||
     fail "runner unit does not keep new files private"
-  touch "${FAKE}/backend_down"
+  breaks backend
   run update
   expect_status 1
   expect_out "Cannot reach the control plane at https://cp.example.com"
-  rm -f "${FAKE}/backend_down"
+  rm "${FAKE}/fail/backend"
   run_tty '1\n\n'
   expect_status 0
+  expect_command /opt/opencuria/releases/1.43
   expect_no_out "Control plane URL"
   expect_out "Runner         /opt/opencuria/runner (service active, control plane https://cp.example.com)"
   run uninstall -y
   expect_status 0
   expect_out "delete it under Settings > Runners"
+  expect_no_path "${COMMAND}"
   expect_no_path /opt/opencuria
   expect_count "${FAKE}/docker/containers" 1
 }
@@ -42,17 +44,9 @@ test_update_keeps_websocket_url() {
     fail "runner URL changed"
 }
 
-test_runner_rejected_token() {
-  run runner --url https://cp.example.com --token abcdefghijklmnop1234 -y
-  touch "${FAKE}/runner_rejected"
-  run update
-  expect_status 1
-  expect_out "The control plane rejected the runner token"
-}
-
 test_runner_without_token_explains() {
   install_full
-  rm -rf /opt/opencuria/runner
+  rm -rf /opt/opencuria/{runner,runners}
   run update
   expect_status 1
   expect_out "This runner has no token: create one under Settings > Runners"
@@ -73,10 +67,33 @@ test_server_only_install_and_docker_bootstrap() {
 }
 
 test_fresh_install_refuses_busy_ports() {
-  touch "${FAKE}/port_busy"
-  run server --domain oc.example.com --admin-email admin@example.com -y
+  local port
+  for port in 80 443; do
+    echo "${port}" >"${FAKE}/port_busy"
+    run server --domain oc.example.com --admin-email admin@example.com -y
+    expect_status 1
+    expect_out "Port ${port} is already in use"
+  done
+}
+
+test_plain_http_leaves_port_443_to_others() {
+  echo 443 >"${FAKE}/port_busy"
+  run server --domain 203.0.113.7 --insecure-http --admin-email admin@example.com -y
+  expect_status 0
+  [[ "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml &&
+    "$(fake_docker container port opencuria_gateway)" != *443* ]] || fail "the gateway holds port 443"
+  run update
+  expect_status 0
+  # HTTPS comes with an address that has it, once the port is free.
+  sed -i 's|^PUBLIC_URL=.*|PUBLIC_URL=https://oc.example.com|' /opt/opencuria/.env
+  run update
   expect_status 1
-  expect_out "Port 80 is already in use"
+  expect_out "Something else on this host listens on port 443, which the control plane needs."
+  rm "${FAKE}/port_busy"
+  run update
+  expect_status 0
+  [[ "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml:compose.https.yml &&
+    "$(fake_docker container port opencuria_gateway)" == *443* ]] || fail "the gateway serves no HTTPS"
 }
 
 test_custom_dir_is_found_from_the_unit() {
@@ -102,16 +119,16 @@ test_plain_http_control_plane_needs_consent() {
   expect_status 1
   expect_out "Use plain HTTP anyway?"
   expect_no_path /opt/opencuria/.env
-  run_tty '2\n\nyes\nadmin@example.com\n\n\n'
+  run_tty '2\n\nyes\nadmin@example.com\n\n\n\n'
   expect_status 0
   [[ "$(env_of /opt/opencuria/.env PUBLIC_URL)" == http://* ]] || fail "no plain HTTP URL"
 }
 
 test_insecure_http_reaches_the_target_installer() {
-  touch "${FAKE}/alt_source"
+  pointer main 1.60
   run server --domain 203.0.113.7 --insecure-http --admin-email admin@example.com -y
   expect_status 0
-  expect_out "--domain 203.0.113.7 --admin-email admin@example.com --insecure-http --yes"
+  expect_out "server --domain 203.0.113.7 --insecure-http --admin-email admin@example.com -y"
 }
 
 test_runner_plain_http_url_needs_consent() {

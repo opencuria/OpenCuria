@@ -26,6 +26,12 @@ jest.mock("expo-clipboard", () => ({
   setStringAsync: jest.fn(() => Promise.resolve(true)),
 }));
 
+const mockToasts: unknown[] = [];
+jest.mock("../../ui/toast", () => ({
+  ...jest.requireActual<typeof import("../../ui/toast")>("../../ui/toast"),
+  showToast: (toast: unknown) => mockToasts.push(toast),
+}));
+
 const mockClearSharedCookies = jest.fn(() => Promise.resolve());
 jest.mock("../../apps/appRuntime", () => ({
   clearSharedCookies: () => mockClearSharedCookies(),
@@ -93,10 +99,12 @@ async function renderConnected({
   area = { width: 390, height: 700 },
   insets = { top: 0, left: 0, right: 0, bottom: 0 },
   onFullscreenChange,
+  desktopControlRequested,
 }: {
   area?: { width: number; height: number };
   insets?: { top: number; left: number; right: number; bottom: number };
   onFullscreenChange?: (fullscreen: boolean) => void;
+  desktopControlRequested?: boolean;
 } = {}) {
   const fake = fakeClient();
   render(
@@ -112,6 +120,7 @@ async function renderConnected({
           media={null}
           bottomInset={0}
           onFullscreenChange={onFullscreenChange}
+          desktopControlRequested={desktopControlRequested}
         />
       </ThemeProvider>
     </SafeAreaProvider>,
@@ -132,6 +141,7 @@ beforeEach(() => {
   mockPageLoads = 0;
   mockIncognito = undefined;
   mockClearSharedCookies.mockClear();
+  mockToasts.length = 0;
 });
 
 afterEach(() => {
@@ -210,7 +220,7 @@ function startComputerUse(fake: ReturnType<typeof fakeClient>) {
   );
 }
 
-it("leaves the screen uncovered and read-only while Computer Use drives it, with Take control in the bar", async () => {
+it("leaves the screen uncovered and read-only while Computer Use drives it, until the user takes control", async () => {
   const fake = await renderConnected();
   startComputerUse(fake);
   expect(screen.getByTestId("desktop-status")).toHaveTextContent(
@@ -225,10 +235,47 @@ it("leaves the screen uncovered and read-only while Computer Use drives it, with
   await actAsync(() => {
     fireEvent.press(screen.getByTestId("desktop-take-control"));
   });
-  expect(fake.desktop.takeControl).toHaveBeenCalledWith("ws");
-  expect(screen.queryByTestId("desktop-take-control")).toBeNull();
-  expect(screen.getByTestId("desktop-status")).toHaveTextContent("Connected");
+  expect(fake.desktop.takeControl).toHaveBeenCalledWith(
+    "ws",
+    "11111111-2222-4333-8444-555555555555",
+  );
+  expect(screen.getByTestId("desktop-status")).toHaveTextContent(
+    "You have control; agents wait",
+  );
   expect(screen.getByTestId("desktop-show-keyboard")).toBeTruthy();
+
+  await actAsync(() => {
+    fireEvent.press(screen.getByTestId("desktop-release-control"));
+  });
+  expect(fake.desktop.releaseControl).toHaveBeenCalledWith(
+    "ws",
+    "11111111-2222-4333-8444-555555555555",
+  );
+  // Computer Use continues; the user may take control again.
+  expect(screen.getByTestId("desktop-status")).toHaveTextContent(
+    "Computer Use is in control",
+  );
+  expect(screen.getByTestId("desktop-take-control")).toBeTruthy();
+  expect(screen.queryByTestId("desktop-show-keyboard")).toBeNull();
+});
+
+it("offers Take control when an agent asked for the desktop and names a failure", async () => {
+  const fake = await renderConnected({ desktopControlRequested: true });
+  expect(screen.getByTestId("desktop-status")).toHaveTextContent("Connected");
+  fake.desktop.takeControl.mockRejectedValueOnce(new Error("Gone"));
+  await actAsync(() => {
+    fireEvent.press(screen.getByTestId("desktop-take-control"));
+  });
+  expect(mockToasts).toEqual([
+    expect.objectContaining({ title: "Could not take control", tone: "error" }),
+  ]);
+  expect(screen.getByTestId("desktop-take-control")).toBeTruthy();
+});
+
+it("offers no control pill while nobody drives or asked for the desktop", async () => {
+  await renderConnected();
+  expect(screen.queryByTestId("desktop-take-control")).toBeNull();
+  expect(screen.queryByTestId("desktop-release-control")).toBeNull();
 });
 
 it("pastes the phone clipboard and stops the desktop from the menu", async () => {
@@ -256,6 +303,38 @@ it("pastes the phone clipboard and stops the desktop from the menu", async () =>
   });
   expect(screen.getByTestId("desktop-status")).toHaveTextContent("Stopped");
   expect(screen.getByTestId("desktop-stopped")).toBeTruthy();
+});
+
+it("fills a login from the menu with this viewer and closes the logins", async () => {
+  const fake = await renderConnected();
+  fireEvent.press(screen.getByTestId("desktop-menu"));
+  await actAsync(() => {
+    fireEvent.press(screen.getByLabelText("Logins"));
+  });
+  expect(fake.logins.desktop).toHaveBeenCalledWith("ws");
+  expect(
+    screen.getByTestId("desktop-logins-sheet", { includeHiddenElements: true }),
+  ).toBeTruthy();
+  await actAsync(() => {
+    fireEvent.press(
+      screen.getByTestId("website-login-fill:cred-1", {
+        includeHiddenElements: true,
+      }),
+    );
+  });
+  expect(fake.logins.fillDesktop).toHaveBeenCalledWith("ws", {
+    viewer_client_id: "11111111-2222-4333-8444-555555555555",
+    origin: "https://example.com",
+    credential_id: "cred-1",
+  });
+  expect(
+    screen.queryByTestId("desktop-logins-sheet", {
+      includeHiddenElements: true,
+    }),
+  ).toBeNull();
+  expect(mockToasts).toEqual([
+    expect.objectContaining({ title: "Login filled", tone: "success" }),
+  ]);
 });
 
 it("shows the screen alone, like a full-screen video, while a phone is turned sideways", async () => {

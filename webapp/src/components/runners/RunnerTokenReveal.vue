@@ -5,12 +5,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { RunnerCreateResult } from '@opencuria/client/types/runners'
+import { INSTALL_SCRIPT_URL } from '@opencuria/chat-core/installer'
 import { getConfig } from '@/services/config'
 import CopyButton from '@/components/common/CopyButton.vue'
 
 const props = defineProps<{ result: RunnerCreateResult; commandLabel: string }>()
-
-const INSTALL_SCRIPT_URL = 'https://opencuria.dev/install.sh'
 
 /**
  * One-line runner setup for a KVM host, pointing at this control plane and

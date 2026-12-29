@@ -1,5 +1,6 @@
 import { Keyboard, Share, Text, View } from "react-native";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import type { HarnessPart } from "@opencuria/chat-core/harness";
 import { formatSendTime } from "@opencuria/chat-core/sendLater";
 import { ThemeProvider } from "../../ui/theme";
 import { prop } from "../../ui/testing.fixtures";
@@ -12,6 +13,7 @@ import {
 import {
   MENU_DISMISS_MS,
   PromptSelectionContext,
+  SkillsContext,
   type SelectionTouch,
 } from "./transcriptShared";
 
@@ -308,11 +310,23 @@ describe("PromptBubble selection", () => {
   });
 });
 
+function steer(meta: Record<string, unknown> = {}): HarnessPart {
+  return {
+    id: "s1",
+    session_id: "session-1",
+    type: "steer",
+    state: "completed",
+    title: "",
+    output: "Use pnpm",
+    meta: { steer_id: "q1", ...meta },
+  };
+}
+
 describe("SteerBubble and MentionImage", () => {
   it("shows a steer as a quieter bubble sent while working", () => {
     render(
       <ThemeProvider>
-        <SteerBubble partId="s1" markdown="Use pnpm" mediaVisible />
+        <SteerBubble part={steer()} mediaVisible />
       </ThemeProvider>,
     );
     expect(screen.getByTestId("chat-steer-content-s1")).toHaveTextContent(
@@ -320,6 +334,20 @@ describe("SteerBubble and MentionImage", () => {
     );
     expect(screen.getByText("Sent while working")).toBeTruthy();
     expect(screen.queryByTestId("chat-steer-images-s1")).toBeNull();
+    expect(screen.queryByTestId("chat-steer-skills-s1")).toBeNull();
+  });
+
+  it("names the skills a steer was sent with", () => {
+    render(
+      <ThemeProvider>
+        <SkillsContext.Provider value={[{ id: "sk1", name: "Review" }]}>
+          <SteerBubble part={steer({ skill_ids: ["sk1"] })} mediaVisible />
+        </SkillsContext.Provider>
+      </ThemeProvider>,
+    );
+    expect(screen.getByTestId("chat-steer-skills-s1")).toHaveTextContent(
+      "Review",
+    );
   });
 
   it("shows a mentioned picture through the chat's markdown", () => {

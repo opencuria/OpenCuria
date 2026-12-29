@@ -25,10 +25,15 @@ const emit = defineEmits<{
 const authStore = useAuthStore()
 const { mode, setTheme } = useTheme()
 
-const userInitials = computed(() => {
-  const email = authStore.user?.email ?? ''
-  return email.charAt(0).toUpperCase() || '?'
+/** The user's full name, else their email address. */
+const accountLabel = computed(() => {
+  const user = authStore.user
+  if (!user) return ''
+  const name = [user.first_name, user.last_name].map((part) => part.trim()).filter(Boolean)
+  return name.join(' ') || user.email
 })
+
+const userInitials = computed(() => accountLabel.value.charAt(0).toUpperCase() || '?')
 </script>
 
 <template>
@@ -49,7 +54,7 @@ const userInitials = computed(() => {
                 :title="isConnected ? 'Live' : 'Offline'"
               />
             </span>
-            <span class="truncate text-xs">{{ authStore.user?.email ?? '—' }}</span>
+            <span class="truncate text-xs">{{ accountLabel || '—' }}</span>
           </SidebarMenuButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent class="w-60 text-xs" align="end" side="top">

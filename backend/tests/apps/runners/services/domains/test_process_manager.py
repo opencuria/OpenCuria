@@ -17,7 +17,7 @@ from apps.runners.models.workspaces import WorkspaceProcess
 from apps.runners.services.domains.process_manager import ProcessLaunch
 from common.exceptions import ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
-from tests.apps.runners.factories import create_runner, create_workspace
+from tests.apps.runners.factories import create_runner, create_workspace, take_away
 from tests.apps.runners.services.domains.process_fixtures import (
     process_definition,
     runner_answers,
@@ -99,6 +99,29 @@ async def test_never_started_definitions_keep_their_row_and_first_log(
     )
 
 
+async def test_only_new_previews_are_warmed_up(service, workspace, user, settings):
+    settings.PUBLIC_URL = "https://oc.test"
+    settings.PREVIEW_DOMAIN = "preview.oc.test"
+    service.process_rpc.call = AsyncMock(return_value={"pid": 2121})
+    manager = service.process_manager
+    manager.preview_hosts = Mock()
+    launch = ProcessLaunch(command="npm run dev", name="web", workdir="/workspace")
+
+    started = await manager.start_process(workspace.id, launch, user=user)
+    manager.preview_hosts.warm_up.assert_called_once_with(started.preview_key)
+
+    # The preview and its certificate stay while the process restarts.
+    again = await manager.start_process(workspace.id, launch, user=user)
+    await manager.restart_process(workspace.id, "web", user=user)
+    assert again.preview_key == started.preview_key
+    manager.preview_hosts.warm_up.assert_called_once()
+
+    # A definition restored from an image gets its preview with its first run.
+    definition = process_definition(workspace)
+    restored = await manager.restart_process(workspace.id, definition.id, user=user)
+    manager.preview_hosts.warm_up.assert_called_with(restored.preview_key)
+
+
 async def test_a_concurrent_create_restarts_the_winner_at_run_one(
     service, workspace, user, pushes
 ):
@@ -171,7 +194,7 @@ async def test_runner_start_error_marks_the_row_failed(service, workspace, user)
 
 
 async def test_start_ignores_replies_of_a_foreign_runner(service, workspace, user):
-    foreign = create_runner(workspace.runner.organization)
+    foreign = create_runner(workspace.organization)
     runner_answers(
         service,
         workspace,
@@ -353,6 +376,26 @@ def _sent_payload(rpc: AsyncMock) -> dict[str, object]:
     """The payload of the last process RPC the service sent."""
     assert rpc.await_args is not None
     return rpc.await_args.kwargs["payload"]
+
+
+@pytest.mark.parametrize(("away", "stops"), [(1, 1), (301, 0)])
+async def test_a_chat_cleans_up_after_a_short_absence_of_the_runner(
+    service, workspace, settings, away, stops
+):
+    """What it started must not run on because the runner restarted just then."""
+    settings.RUNNER_RECONNECT_GRACE_SECONDS = 300
+    take_away(workspace.runner, seconds=away)
+    row = SimpleNamespace(id=uuid.uuid4())
+    service.process_manager.processes = Mock(
+        list_running_session_processes=Mock(return_value=[row])
+    )
+    service.process_state.stop_running = AsyncMock(return_value=row)
+
+    stopped = await service.process_manager.stop_session_processes(
+        workspace.id, uuid.uuid4()
+    )
+
+    assert len(stopped) == service.process_state.stop_running.await_count == stops
 
 
 async def test_a_failed_session_cleanup_stop_is_logged_by_error_type_only(

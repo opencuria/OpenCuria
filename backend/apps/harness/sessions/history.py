@@ -94,7 +94,12 @@ class _AssistantReplay:
             # the answer segments that surround it.
             self.flush()
             self.messages.append(
-                LLMMessage(role="user", content=part.output, message_id=self.message_id)
+                LLMMessage(
+                    role="user",
+                    content=part.output,
+                    message_id=self.message_id,
+                    skill_context=str((part.meta or {}).get("skill_context") or ""),
+                )
             )
         elif (
             part.type == "tool"
@@ -215,6 +220,7 @@ class ProviderHistoryService:
                         role="user",
                         content=message.history_content,
                         message_id=str(message.id),
+                        skill_context=message.skill_context,
                     )
                 )
                 continue

@@ -64,12 +64,13 @@ export function spokenLabel(
   return parts.filter(Boolean).join(", ");
 }
 
-/** An item row's label: leading text and caption, title and subtitle. */
+/** An item row's label: leading text and caption, title, subtitle and badge. */
 export function itemRowLabel(row: NativeFormItemRow): string {
   const leading = [row.leadingText, row.leadingCaption]
     .filter(Boolean)
     .join(" ");
-  return spokenLabel(leading, row.title, row.subtitle);
+  const badge = !row.accessory && row.badge;
+  return spokenLabel(leading, row.title, row.subtitle, badge);
 }
 
 /** An agenda row's times and caption, in the ink of its tone. */

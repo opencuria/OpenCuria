@@ -1,7 +1,64 @@
 {
-  "runtime_version": "0.166.0",
-  "source": "Codex 0.166.0 bundled model/list (unauthenticated pinned runtime defaults)",
+  "runtime_version": "0.179.0",
+  "source": "Codex 0.179.0 bundled model/list (unauthenticated pinned runtime defaults)",
   "models": [
+    {
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3-Astra",
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra",
+        "persistent"
+      ],
+      "default_effort": "low",
+      "is_default": true
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "name": "GPT-6.2-Sol",
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "default_effort": "low",
+      "is_default": false
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "name": "GPT-6.2-Astra",
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "default_effort": "low",
+      "is_default": false
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "name": "GPT-6.1 Terra",
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "default_effort": "low",
+      "is_default": false
+    },
     {
       "id": "gpt-6.1-sol",
       "name": "GPT-6.1-Sol",
@@ -14,7 +71,7 @@
         "ultra"
       ],
       "default_effort": "low",
-      "is_default": true
+      "is_default": false
     },
     {
       "id": "gpt-6-astra",
@@ -60,20 +117,6 @@
     {
       "id": "gpt-5.6-sol",
       "name": "GPT-5.6-Sol",
-      "reasoning_efforts": [
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max",
-        "ultra"
-      ],
-      "default_effort": "low",
-      "is_default": false
-    },
-    {
-      "id": "gpt-6.1-terra",
-      "name": "GPT-6.1 Terra",
       "reasoning_efforts": [
         "low",
         "medium",

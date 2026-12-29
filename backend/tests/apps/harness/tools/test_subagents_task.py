@@ -202,6 +202,7 @@ async def test_todo_updated_event_after_todowrite(
     assert result.output == "noted"
     updated = [e for e in events if e["type"] == "todo_updated"]
     assert updated
+    assert updated[0]["todos"][0]["id"]
     assert updated[0]["todos"][0]["content"] == "do it"
     assert updated[0]["todos"][0]["status"] == "in_progress"
 

@@ -10,6 +10,7 @@ import {
   runPresentation,
   scheduleAgenda,
   taskState,
+  taskStatus,
   taskStatusLine,
   type AgendaGroup,
 } from "./scheduledTaskPresentation";
@@ -134,6 +135,12 @@ describe("scheduled task agenda", () => {
 });
 
 describe("scheduled task runs", () => {
+  it("shows a previous failure until the next run starts", () => {
+    expect(taskStatus("scheduled", true)).toBe("critical");
+    expect(taskStatus("running", true)).toBe("positive");
+    expect(taskStatus("scheduled", false)).toBeUndefined();
+  });
+
   it("shows why a run failed or was skipped and marks manual runs", () => {
     const failed = runPresentation(
       run({ status: "error", error: "Workspace did not start." }),

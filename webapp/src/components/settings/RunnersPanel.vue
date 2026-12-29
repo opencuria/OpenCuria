@@ -1,10 +1,14 @@
 <!--
   RunnersPanel — runner list plus create dialog. Polls every 10s. Admin-only tab.
+  Only runners the user manages (`canManageRunner`) open their storage detail.
 -->
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useAuthStore } from '@/stores/auth'
 import { useRunnerStore } from '@/stores/runners'
+import { canManageRunner } from '@opencuria/chat-core/runnerAccess'
 import { usePolling } from '@/composables/usePolling'
+import { onEvent } from '@/services/socket'
 import RunnerList from '@/components/runners/RunnerList.vue'
 import CreateRunnerDialog from '@/components/runners/CreateRunnerDialog.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
@@ -19,7 +23,11 @@ const props = defineProps<{
 const emit = defineEmits<{ 'detail-change': [open: boolean] }>()
 const selectedId = ref<string | null>(null)
 const runnerStore = useRunnerStore()
-const selected = computed(() => runnerStore.runners.find((r) => r.id === selectedId.value) ?? null)
+const auth = useAuthStore()
+const selected = computed(
+  () =>
+    runnerStore.runners.find((r) => r.id === selectedId.value && canManageRunner(r, auth)) ?? null,
+)
 
 // Only navigation context changes select a runner. Polling must never undo Back.
 watch(
@@ -37,13 +45,18 @@ watch(
   { immediate: true },
 )
 onUnmounted(() => {
+  offUpdateChanged?.()
   emit('detail-change', false)
 })
 
 const { start } = usePolling(() => runnerStore.fetchRunners(), 10000)
+let offUpdateChanged: (() => void) | undefined
 
 onMounted(() => {
   start()
+  offUpdateChanged = onEvent('runner:update_changed', () => {
+    void runnerStore.fetchRunners()
+  })
 })
 </script>
 

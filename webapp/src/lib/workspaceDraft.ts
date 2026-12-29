@@ -19,7 +19,6 @@ export interface WorkspaceDraftFields {
   credentialIds: string[]
   pluginIds: string[]
   workspaceId?: string
-  repos?: string[]
   runnerId?: string
   qemuVcpus?: number
   qemuMemoryMb?: number
@@ -92,7 +91,6 @@ const FIELD_CHECKS: Checks<WorkspaceDraftFields> = {
   credentialIds: isUniqueStringArray,
   pluginIds: isUniqueStringArray,
   workspaceId: optional(isString),
-  repos: optional((value) => isStringArray(value) && value.length <= 100),
   runnerId: optional(isString),
   qemuVcpus: optional(numberIn(1, 256)),
   qemuMemoryMb: optional(numberIn(512, 1_048_576)),
@@ -195,7 +193,6 @@ export function saveWorkspaceDraft(
       ...fields,
       credentialIds: [...fields.credentialIds],
       pluginIds: [...fields.pluginIds],
-      ...(fields.repos ? { repos: [...fields.repos] } : {}),
     },
   }
   if (storeDraft(draft)) return { id }

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -28,6 +27,7 @@ from apps.scheduled_tasks.services.scheduler import ScheduledTaskScheduler
 from common.utils import hash_token
 from common.workspace_lifecycle import WorkspaceStatus
 from tests.apps.accounts.factories import create_user
+from tests.apps.harness.support.helpers import poll_until
 from tests.apps.runners.factories import create_workspace
 from tests.apps.scheduled_tasks.launch_fixtures import (
     HarnessStub,
@@ -53,7 +53,7 @@ class FakeRunner(RunnerStub):
         return Launch(self.status)
 
     @override
-    def is_active_workspace_owner(self, user_id, workspace_id, /, *, organization_id):
+    def has_active_access(self, user_id, workspace_id, /, *, organization_id, access):
         return self.owner
 
     @override
@@ -190,8 +190,7 @@ async def test_missed_unavailable_and_refused_messages_stay_with_a_reason(chat):
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
-async def test_scheduler_delivers_claimed_messages_in_supervised_tasks(chat):
-    """The scheduler loop hands deliveries to background tasks it supervises."""
+async def test_the_scheduler_delivers_messages_that_are_due(chat):
     await sync_to_async(chat.schedule)(
         "Background", timezone.now() - timedelta(seconds=1)
     )
@@ -201,9 +200,11 @@ async def test_scheduler_delivers_claimed_messages_in_supervised_tasks(chat):
         launcher=dispatcher.launcher, messages=dispatcher
     )
 
-    await dispatcher.dispatch_due(on_claim=scheduler._supervise_message)
-    assert scheduler._launch_tasks
-    await asyncio.gather(*scheduler._launch_tasks)
+    await scheduler.start()
+    try:
+        await poll_until(lambda: delivery.starts and not scheduler.busy)
+    finally:
+        await scheduler.stop()
 
     assert delivery.starts == ["Background"]
     assert await sync_to_async(_rows)() == []

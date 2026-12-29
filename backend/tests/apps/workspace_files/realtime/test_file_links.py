@@ -20,6 +20,7 @@ from tests.apps.workspace_files.conftest import (
     png_bytes,
     run_in_guest,
 )
+from tests.support.database_outage import take_database_away
 from tests.support.waiting import wait_until
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -122,6 +123,12 @@ def test_content_streams_whole_files_ranges_and_revalidation(file_world):
     assert status == 304
     assert body == b""
 
+    resumed = {"Range": "bytes=200000-", "If-Range": etag}
+    status, headers, body = call("GET", url, headers=resumed)
+    assert status == 206
+    assert body == data[200000:]
+    assert headers["content-range"] == f"bytes 200000-255999/{len(data)}"
+
     status, headers, body = call("HEAD", url)
     assert status == 200
     assert body == b""
@@ -159,6 +166,8 @@ def test_folders_download_as_tar_gz(file_world):
     assert headers["content-type"] == "application/gzip"
     assert 'filename="project.tar.gz"' in headers["content-disposition"]
     assert "accept-ranges" not in headers
+    resumed = {"Range": "bytes=9-", "If-Range": headers["etag"]}
+    assert call("GET", api_path(link["download_url"]), headers=resumed)[0] == 200
     with tarfile.open(fileobj=io.BytesIO(gzip.decompress(body))) as archive:
         assert "project/src/main.py" in archive.getnames()
 
@@ -415,9 +424,15 @@ def _upload_url(
     )
 
 
-def test_uploads_create_files_and_rename_on_conflict(file_world):
-    body = b"hello world" * 10_000
-    for expected in ("a.txt", "a_1.txt"):
+def test_uploads_keep_other_files_of_the_name(file_world):
+    """A file that comes again, because its answer got lost, stays one file."""
+    first, second = b"hello world" * 10_000, b"other words" * 10_000
+    for body, expected in (
+        (first, "a.txt"),
+        (second, "a_1.txt"),
+        (first, "a.txt"),
+        (second, "a_1.txt"),
+    ):
         link = _upload_url(file_world, size=len(body)).json()
         status, _, answer = call(
             "PUT",
@@ -427,10 +442,14 @@ def test_uploads_create_files_and_rename_on_conflict(file_world):
         )
         assert status == 201
         assert json.loads(answer)["path"].endswith(f"/in/{expected}")
-        assert (file_world.root / "in" / expected).read_bytes() == body
+    folder = file_world.root / "in"
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == {
+        "a.txt": first,
+        "a_1.txt": second,
+    }
     link = _upload_url(file_world, size=3, conflict="replace").json()
     assert call("PUT", api_path(link["upload_url"]), body=b"new")[0] == 201
-    assert (file_world.root / "in" / "a.txt").read_bytes() == b"new"
+    assert (folder / "a.txt").read_bytes() == b"new"
 
 
 def test_uploads_are_all_or_nothing(file_world):
@@ -452,6 +471,32 @@ def test_uploads_are_all_or_nothing(file_world):
     assert wait_until(
         lambda: not any(n.startswith(".opencuria-upload") for n in names())
     )
+
+
+def test_transfers_are_tried_again_while_the_database_is_away(file_world, monkeypatch):
+    """Clients repeat an upload refused with this code, not one that failed."""
+    (file_world.root / "photo.png").write_bytes(png_bytes())
+    link = file_world.links("/workspace/photo.png")["/workspace/photo.png"]
+    upload = _upload_url(file_world, size=3).json()["upload_url"]
+
+    with monkeypatch.context() as outage:
+        take_database_away(outage)
+        answers = [
+            call("PUT", api_path(upload), body=b"new"),
+            call("GET", api_path(link["content_url"])),
+            call("GET", api_path(link["thumbnail_url"])),
+        ]
+
+    for status, headers, body in answers:
+        assert status == 503
+        assert headers["retry-after"] == "5"
+        assert headers["access-control-allow-origin"] == "*"
+        assert json.loads(body) == {
+            "detail": "The database is not available. Try again.",
+            "code": "workspace_unavailable",
+        }
+    # The same link works once the database is back.
+    assert call("PUT", api_path(upload), body=b"new")[0] == 201
 
 
 def test_upload_links_validate_names_sizes_and_permissions(file_world):

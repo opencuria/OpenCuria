@@ -1,5 +1,7 @@
 """Independent durable delivery loop shared by deployment and tests."""
 
+import math
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
@@ -15,8 +17,14 @@ from apps.runners.models.inventory import InventoryRefresh
 from apps.runners.models.workspaces import LifecycleCommand
 from apps.runners.repositories.deletion_progress import DeletionProgressRepository
 from apps.runners.repositories.inventory import InventoryRepository
-from apps.runners.repositories.lifecycle import ChildFenceNotice, OperationRepository
-from apps.runners.services.composition import RunnerService
+from apps.runners.repositories.lifecycle import (
+    LIFECYCLE_EVENTS,
+    ChildFenceNotice,
+    OperationRepository,
+    TaskRepository,
+)
+from apps.runners.repositories.runners import RunnerRepository
+from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.runners.services.domains.credential_sync import CredentialSyncService
 from common.generated import realtime_frontend as frontend_events
 from common.generated import realtime_runner as runner_events
@@ -32,16 +40,14 @@ BOOT_EVENTS = {
     runner_events.TASK_CREATE_WORKSPACE_FROM_IMAGE_INSTANCE,
     runner_events.TASK_RESUME_WORKSPACE,
 }
-#: Persisted lifecycle event names, resolved back to their catalogue events.
-LIFECYCLE_EVENTS = {
-    str(event): event
-    for event in runner_events.BACKEND_TO_RUNNER_CALLS
-    if event.startswith("task:")
-}
 
 logger = structlog.get_logger(__name__)
 
 T = TypeVar("T")
+
+#: Cadence of the stages no command waits for: retention locks every image
+#: line, licenses of deleted workspaces are freed with them.
+HOUSEKEEPING_SECONDS = 30.0
 
 
 class RunnerEmitter(Protocol):
@@ -162,32 +168,12 @@ async def _delivery_payload(command: LifecycleCommand) -> dict[str, object]:
     return payload
 
 
-async def _fail_undeliverable(command: LifecycleCommand) -> None:
-    """Fail a command whose stored event the runner catalogue does not name."""
-    logger.error(
-        "lifecycle_event_unknown",
-        task_id=str(command.task_id),
-        stored_event=command.event,
-    )
-    await sync_to_async(OperationRepository.fail_unissued)(
-        command.task,
-        f"Unknown runner operation {command.event!r}: it cannot be delivered. "
-        "Retry the action.",
-    )
-
-
 async def _deliver_commands(
     transport: RunnerEmitter, commands: list[LifecycleCommand]
 ) -> None:
     """Deliver due durable commands, each independently."""
     for command in commands:
         try:
-            event = LIFECYCLE_EVENTS.get(command.event)
-            if event is None:
-                # A renamed event or a row of another release: never
-                # deliverable, so the task fails at once instead of retrying.
-                await _fail_undeliverable(command)
-                continue
             if not await sync_to_async(DeletionProgressRepository.delivery_allowed)(
                 command.task_id
             ):
@@ -195,7 +181,9 @@ async def _deliver_commands(
             data = OperationRepository.envelope(
                 command, await _delivery_payload(command)
             )
-            await transport.emit(event, data, room=command.task.runner.sid)
+            await transport.emit(
+                LIFECYCLE_EVENTS[command.event], data, room=command.task.runner.sid
+            )
         except Exception:
             # Retain lease/backoff: transient credential/DB/transport failures
             # must not irreversibly fail an execution that has never started.
@@ -209,6 +197,10 @@ async def _deliver_commands(
 class RecoveryService:
     """One bad command must not stop delivery of other durable commands."""
 
+    def __init__(self) -> None:
+        # Monotonic time counts from the host's boot: the first tick is due.
+        self._housekept_at = -math.inf
+
     async def tick(self, transport: RunnerEmitter) -> None:
         """Advance durable coordinators and deliver due commands independently."""
         stages = _Stages()
@@ -217,10 +209,8 @@ class RecoveryService:
         finished += await stages.run("recreate", RecreateService.tick, [])
         if finished:
             await _notify_finished(finished, stages)
-        await stages.run("retention", ImageRetentionService.tick, [])
-        await stages.run(
-            "windows_licenses", WindowsLicenseAdmission().release_deleted, 0
-        )
+        if time.monotonic() - self._housekept_at >= HOUSEKEEPING_SECONDS:
+            await self._keep_house(stages)
         await _request_inventories(
             transport,
             await stages.run("inventory", InventoryRepository.refresh_candidates, []),
@@ -229,6 +219,11 @@ class RecoveryService:
             transport,
             await stages.run("inspection", OperationRepository.list_for_inspection, []),
         )
+        silent = await stages.run(
+            "silent_runners", RunnerRepository.set_silent_offline, []
+        )
+        for runner_id in silent:
+            logger.warning("runner_silent", runner_id=str(runner_id))
         commands = await stages.run(
             "commands",
             partial(
@@ -239,3 +234,17 @@ class RecoveryService:
         )
         await _deliver_commands(transport, commands)
         stages.raise_failures()
+
+    async def _keep_house(self, stages: _Stages) -> None:
+        """Run the slow stages; after a failure they are due at the next tick."""
+        failed = len(stages.failures)
+        await stages.run("retention", ImageRetentionService.tick, [])
+        await stages.run(
+            "windows_licenses", WindowsLicenseAdmission().release_deleted, 0
+        )
+        await stages.run(
+            "runner_updates", get_runner_service().runner_updates.fail_unreturned, None
+        )
+        await stages.run("old_requests", TaskRepository.forget_requests, None)
+        if len(stages.failures) == failed:
+            self._housekept_at = time.monotonic()

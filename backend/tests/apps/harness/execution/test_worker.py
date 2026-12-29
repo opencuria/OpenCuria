@@ -1,444 +1,570 @@
-"""Tests for the execution worker: ownership, startup, polling, replies and shutdown."""
+"""One execution worker's life: join, serve, drain, end, whatever fails."""
 
 from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Collection
-from types import SimpleNamespace
+from dataclasses import replace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 from asgiref.sync import sync_to_async
 from django.db import OperationalError
 from structlog.testing import capture_logs
-from typing_extensions import override
 
-from apps.harness.contracts.commands import CommandResult
-from apps.harness.execution.commands import (
-    HarnessCommandClient,
-)
-from apps.harness.execution.worker import SupervisedJobs, WorkerSettings
-from apps.harness.models.commands import (
-    ADMISSION_COMMAND_KINDS,
-    CONTROL_COMMAND_KINDS,
-    HarnessCommand,
-    HarnessExecutionHeartbeat,
-)
-from apps.harness.repositories.commands import ExecutionHeartbeatRepository
+from apps.harness.contracts.workers import WorkerIdentity
+from apps.harness.execution.commands import HarnessCommandClient
+from apps.harness.execution.handover import RunHandover
+from apps.harness.execution.membership import MembershipTiming
+from apps.harness.execution.worker import ExecutionWorker, SupervisedJobs
+from apps.harness.json_types import JsonObject
+from apps.harness.models.commands import HarnessCommand, HarnessExecutionHeartbeat
+from apps.harness.plugin_setup import PluginSetupWorker
 from apps.harness.repositories.commands import HarnessCommandRepository as Commands
-from common.exceptions import NotFoundError
+from apps.harness.repositories.execution_workers import (
+    ExecutionWorkerRepository as Workers,
+)
+from apps.harness.services import HarnessService
+from apps.notifications.services.worker import NotificationWorker
+from common.exceptions import ConflictError
 from tests.apps.harness.execution.commands_fixtures import (
-    claim,
-    expire_presence,
+    drainable_double,
     failure_code,
+    fast_settings,
+    idle_jobs,
     job_double,
-    scheduler_double,
+    launching_double,
+    local_runs_double,
+    present,
     service_double,
     worker_for,
 )
 from tests.apps.harness.support.helpers import poll_until
 
+pytestmark = pytest.mark.django_db(transaction=True)
 
-@pytest.mark.django_db(transaction=True)
-async def test_worker_handles_control_while_admission_waits_and_shutdown_settles(
-    execution_guards,
-):
-    entered = asyncio.Event()
-    gate = asyncio.Event()
-    session_id = uuid.uuid4()
 
-    async def start_run(*args, **kwargs):
-        entered.set()
-        await gate.wait()
-        return SimpleNamespace(id=uuid.uuid4())
+def _recorded_jobs(events: list[str]) -> SupervisedJobs:
+    """Jobs that note every step of their lives."""
+    jobs = SupervisedJobs(
+        scheduler=launching_double(),
+        notifications=job_double(),
+        plugin_setups=drainable_double(),
+    )
+    for name in ("scheduler", "notifications", "plugin_setups"):
+        job = getattr(jobs, name)
+        for step in ("start", "drain", "stop"):
+            if hasattr(job, step):
+                getattr(job, step).side_effect = lambda note=f"{name}.{step}": (
+                    events.append(note)
+                )
+    return jobs
 
+
+def _recording_settings(events: list[str], **changes: float):
+    settings = fast_settings(**changes)
+    for name in ("start_transport", "stop_transport"):
+        hook = getattr(settings, name)
+        hook.side_effect = lambda note=name: events.append(note)
+    return settings
+
+
+async def _state(worker: ExecutionWorker) -> str | None:
+    row = await HarnessExecutionHeartbeat.objects.filter(
+        owner_id=worker.owner_id
+    ).afirst()
+    return row.state if row else None
+
+
+async def _reach(worker: ExecutionWorker, *, leading: bool) -> None:
+    await poll_until(lambda: worker._leading is leading)
+
+
+async def test_the_active_worker_prepares_first_and_releases_everything_last():
+    events: list[str] = []
     service = service_double(
-        conversations=SimpleNamespace(
-            get_session=Mock(return_value=SimpleNamespace(id=session_id))
-        ),
-        start_run=AsyncMock(side_effect=start_run),
-        abort_run=AsyncMock(return_value=SimpleNamespace(id=session_id)),
-        run_registry=SimpleNamespace(records={}),
+        shutdown_runs=AsyncMock(side_effect=lambda: events.append("shutdown_runs"))
     )
-    worker = worker_for(service, execution_guards)
+    worker = worker_for(
+        service, jobs=_recorded_jobs(events), settings=_recording_settings(events)
+    )
     await worker.start()
-    start = await sync_to_async(Commands.enqueue)(
-        "start", {"session_id": str(session_id), "prompt": "hello"}
+    await worker.start()
+    try:
+        await _reach(worker, leading=True)
+        assert events == [
+            "start_transport",
+            "notifications.start",
+            "plugin_setups.start",
+            "scheduler.start",
+        ]
+        assert await _state(worker) == "active"
+        assert service.run_service_for_engine().worker_id == worker.owner_id
+    finally:
+        await worker.stop()
+    assert events[4:] == [
+        "scheduler.drain",
+        "notifications.stop",
+        "plugin_setups.stop",
+        "scheduler.stop",
+        "shutdown_runs",
+        "stop_transport",
+    ]
+    assert await _state(worker) is None
+    await worker.stop()
+    assert events[-1] == "stop_transport"
+    assert events.count("stop_transport") == 1
+
+
+async def test_a_worker_that_cannot_prepare_never_replaces_the_active_one():
+    """Joining comes last: a broken release changes nothing."""
+    active = await sync_to_async(present)()
+    settings = fast_settings()
+    assert isinstance(settings.start_transport, AsyncMock)
+    settings.start_transport.side_effect = ConnectionError("redis is away")
+    worker = worker_for(service_double(), settings=settings)
+    with pytest.raises(ConnectionError):
+        await worker.start()
+    assert await _state(worker) is None
+    row = await HarnessExecutionHeartbeat.objects.aget(owner_id=active)
+    assert row.state == "active"
+    assert isinstance(settings.stop_transport, AsyncMock)
+    settings.stop_transport.assert_awaited_once()
+
+
+async def test_a_replaced_worker_hands_the_jobs_on_and_ends_by_itself():
+    events: list[str] = []
+    old = worker_for(service_double(), jobs=_recorded_jobs(events), release="r1")
+    new = worker_for(service_double(), release="r2")
+    await old.start()
+    await _reach(old, leading=True)
+    del events[:]
+    await new.start()
+    try:
+        await asyncio.wait_for(old.wait_drained(), 5)
+        assert events == [
+            "scheduler.drain",
+            "plugin_setups.drain",
+            "notifications.stop",
+        ]
+        assert await _state(old) is None
+        assert await _state(new) == "active"
+        await _reach(new, leading=True)
+    finally:
+        await old.stop()
+        await new.stop()
+
+
+@pytest.mark.parametrize(
+    "holder", ["lane", "scheduler", "plugin_setups", "local_runs", "background"]
+)
+async def test_a_replaced_worker_stays_until_nothing_is_left(holder, monkeypatch):
+    """Runs, launches, setups, requests and detached work each keep it alive."""
+    service = service_double()
+    jobs = SupervisedJobs(
+        scheduler=launching_double(),
+        notifications=job_double(),
+        plugin_setups=drainable_double(),
     )
+    worker = worker_for(service, jobs=jobs)
+    if holder == "lane":
+        held = Mock(busy=True, start=Mock(), look=Mock(), stop=AsyncMock())
+        monkeypatch.setattr(worker, "lane", held)
+    else:
+        held = getattr(service, holder, None) or getattr(jobs, holder)
+        held.busy = True
+    await worker.start()
+    try:
+        await _reach(worker, leading=True)
+        await sync_to_async(present)(state="standby", release="next")
+        await sync_to_async(Workers.activate)("next")
+        await _reach(worker, leading=False)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(worker.wait_drained(), 0.1)
+        assert await _state(worker) == "draining"
+        held.busy = False
+        await asyncio.wait_for(worker.wait_drained(), 5)
+        assert await _state(worker) is None
+    finally:
+        await worker.stop()
+
+
+@pytest.mark.parametrize("name", ["lane", "plugin_setups", "notifications"])
+async def test_a_stop_while_a_job_still_ends_is_not_forgotten(name, monkeypatch):
+    """The process stops while its worker hands the jobs on."""
+    ending, end = asyncio.Event(), asyncio.Event()
+
+    async def loop(*_args: object) -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            ending.set()
+            await end.wait()
+
+    jobs = SupervisedJobs(
+        scheduler=launching_double(),
+        notifications=NotificationWorker(proxy=AsyncMock()),
+        plugin_setups=PluginSetupWorker(runtime=Mock()),
+    )
+    worker = worker_for(service_double(), jobs=jobs)
+    monkeypatch.setattr(PluginSetupWorker, "_loop", loop)
+    monkeypatch.setattr(NotificationWorker, "_run", loop)
+    monkeypatch.setattr(worker.lane, "_run", loop)
+    slow = getattr(worker, name)
+    for other in {worker.lane, *vars(jobs).values()} - {slow}:
+        monkeypatch.setattr(other, "stop", AsyncMock())
+        if hasattr(other, "drain"):
+            monkeypatch.setattr(other, "drain", AsyncMock())
+    await worker.start()
+    await _reach(worker, leading=True)
+    await sync_to_async(present)(release="next")
+    await HarnessExecutionHeartbeat.objects.filter(owner_id=worker.owner_id).aupdate(
+        state="standby"
+    )
+    await asyncio.wait_for(ending.wait(), 3)
+    stop = asyncio.create_task(worker.stop())
+    done, _ = await asyncio.wait({stop}, timeout=0.05)
+    assert not done
+    end.set()
+    done, _ = await asyncio.wait({stop}, timeout=5)
+    assert done
+    assert await _state(worker) is None
+
+
+async def test_a_draining_worker_that_is_activated_again_goes_on(monkeypatch):
+    """The installer's rollback while the old worker still has runs."""
+    service = service_double(local_runs=local_runs_double(busy=True))
+    events: list[str] = []
+    worker = worker_for(service, jobs=_recorded_jobs(events), release="old")
+    await worker.start()
+    try:
+        await _reach(worker, leading=True)
+        await sync_to_async(present)(state="standby", release="new")
+        await sync_to_async(Workers.activate)("new")
+        await _reach(worker, leading=False)
+        await sync_to_async(Workers.activate)("old")
+        await _reach(worker, leading=True)
+        assert events[-3:] == [
+            "notifications.start",
+            "plugin_setups.start",
+            "scheduler.start",
+        ]
+    finally:
+        await worker.stop()
+
+
+async def test_a_worker_standing_by_serves_nothing_until_the_active_one_left():
+    active = worker_for(service_double(), release="new")
+    standby = worker_for(service_double(), release="old")
+    await sync_to_async(Workers.join)(WorkerIdentity(uuid.uuid4(), release="old"))
+    await active.start()
+    await standby.start()
+    start = AsyncMock(side_effect=ValueError("answered"))
+    standby.lane.dispatcher.execute = start
+    try:
+        assert await _state(standby) == "standby"
+        await _reach(active, leading=True)
+        await asyncio.sleep(0.05)
+        assert not standby._leading
+        assert not standby.lane.busy
+        await active.stop()
+        await _reach(standby, leading=True)
+        assert await _state(standby) == "active"
+        with pytest.raises(ValueError, match="answered"):
+            await asyncio.wait_for(
+                HarnessCommandClient(interval=0.005).call("start", {"prompt": "x"}), 3
+            )
+    finally:
+        await active.stop()
+        await standby.stop()
+
+
+def _handover() -> tuple[Mock, list[object]]:
+    """A handover that notes what it is asked for."""
+    asked: list[object] = []
+    handover = Mock(spec=RunHandover)
+    handover.request.side_effect = lambda *, delay: asked.append(delay)
+    handover.withdraw.side_effect = lambda: asked.append(None)
+    handover.join = AsyncMock()
+    return handover, asked
+
+
+async def test_runs_are_asked_to_leave_while_replaced_or_paused():
+    service = service_double(local_runs=local_runs_double(busy=True))
+    handover, asked = _handover()
+    worker = worker_for(
+        service, handover=handover, settings=fast_settings(handover_after=600)
+    )
+    await worker.start()
+    try:
+        await _reach(worker, leading=True)
+        assert asked == []
+        await sync_to_async(Workers.pause)(60)
+        await poll_until(lambda: asked == [0])
+        await sync_to_async(Workers.resume)()
+        await poll_until(lambda: asked == [0, None])
+        await sync_to_async(present)(state="standby", release="next")
+        await sync_to_async(Workers.activate)("next")
+        await poll_until(lambda: asked == [0, None, 600])
+        handover.join.assert_not_awaited()
+    finally:
+        await worker.stop()
+    assert asked == [0, None, 600, 0]
+    handover.join.assert_awaited_once()
+
+
+async def test_a_stop_gives_the_runs_time_to_move_but_not_for_ever():
+    """The runs that do not move in time are ended; nothing waits longer."""
+    order: list[str] = []
+    handover, _asked = _handover()
+
+    async def join() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            order.append("gave up moving")
+
+    handover.join = AsyncMock(side_effect=join)
+    service = service_double(
+        shutdown_runs=AsyncMock(side_effect=lambda: order.append("shutdown_runs"))
+    )
+    worker = worker_for(
+        service,
+        handover=handover,
+        settings=fast_settings(stop_handover_seconds=0.05),
+    )
+    await worker.start()
+    await asyncio.wait_for(worker.stop(), 5)
+    assert order == ["gave up moving", "shutdown_runs"]
+    assert await _state(worker) is None
+
+
+async def test_a_stop_lets_a_launch_and_its_start_finish_before_the_runs_move():
+    """The start of a scheduled run is not lost because its worker stops."""
+    order: list[str] = []
+    draining, entered = asyncio.Event(), asyncio.Event()
+    requested, begun = asyncio.Event(), asyncio.Event()
+
+    async def execute(kind: str, payload: JsonObject) -> str:
+        del payload
+        entered.set()
+        await begun.wait()
+        order.append(kind)
+        return "message"
+
+    handover, _asked = _handover()
+    handover.join = AsyncMock(side_effect=lambda: order.append("join"))
+    scheduler = launching_double()
+    scheduler.drain.side_effect = draining.set
+    scheduler.finish_launches.side_effect = requested.wait
+    scheduler.stop.side_effect = lambda: order.append("scheduler.stop")
+    worker = worker_for(
+        service_double(),
+        jobs=replace(idle_jobs(), scheduler=scheduler),
+        handover=handover,
+        settings=fast_settings(stop_handover_seconds=5),
+    )
+    worker.lane.dispatcher.execute = execute
+    await worker.start()
+    await _reach(worker, leading=True)
+    stopping = asyncio.create_task(worker.stop())
+    await asyncio.wait_for(draining.wait(), 3)
+    # The launch asks for its run only now; no other worker is there to take it.
+    asked = asyncio.create_task(
+        HarnessCommandClient(interval=0.005).call("start", {"prompt": "x"})
+    )
+    await asyncio.wait_for(entered.wait(), 3)
+    assert await _state(worker) == "active"
+    requested.set()
+    await poll_until(lambda: "scheduler.stop" in order)
+    assert "join" not in order
+    begun.set()
+    assert await asyncio.wait_for(asked, 3) == "message"
+    await asyncio.wait_for(stopping, 5)
+    assert order == ["scheduler.stop", "start", "join"]
+    assert await _state(worker) is None
+
+
+async def test_a_stop_leaves_what_waited_for_a_moved_run_to_the_next_worker():
+    """Neither the user's stop nor a message ends with the worker that stops."""
+    moved = asyncio.Event()
+
+    async def execute(kind: str, payload: JsonObject) -> None:
+        del kind, payload
+        await moved.wait()
+        raise ConflictError("The run left")
+
+    handover, _asked = _handover()
+    handover.join = AsyncMock(side_effect=moved.set)
+    worker = worker_for(
+        service_double(),
+        handover=handover,
+        settings=fast_settings(stop_handover_seconds=5),
+    )
+    worker.lane.dispatcher.execute = execute
+    await worker.start()
+    await _reach(worker, leading=True)
+    stop = await sync_to_async(Commands.enqueue)(
+        "abort", {"session_id": str(uuid.uuid4())}
+    )
+    await poll_until(lambda: worker.lane.busy)
+    await asyncio.wait_for(worker.stop(), 5)
+    row = await sync_to_async(Commands.get)(stop.id)
+    assert (row.state, row.owner_id) == ("queued", None)
+
+
+async def test_a_stop_does_not_wait_for_a_launch_for_ever():
+    scheduler = launching_double()
+    scheduler.finish_launches.side_effect = asyncio.Event().wait
+    worker = worker_for(
+        service_double(),
+        jobs=replace(idle_jobs(), scheduler=scheduler),
+        settings=fast_settings(stop_launch_seconds=0.05),
+    )
+    await worker.start()
+    await _reach(worker, leading=True)
+    await asyncio.wait_for(worker.stop(), 5)
+    scheduler.stop.assert_awaited_once()
+    assert await _state(worker) is None
+
+
+@pytest.mark.parametrize("failure", ["hangs", "raises"])
+async def test_a_stop_is_bounded_and_always_leaves_the_workers(failure):
+    """A worker that is gone from the table is recovered from at once."""
+
+    async def shutdown_runs() -> None:
+        if failure == "raises":
+            raise RuntimeError("engine is stuck")
+        await asyncio.Event().wait()
+
+    settings = fast_settings(stop_seconds=0.2)
+    worker = worker_for(service_double(shutdown_runs=shutdown_runs), settings=settings)
+    await worker.start()
+    with capture_logs() as logs:
+        await asyncio.wait_for(worker.stop(), 5)
+    expected = "timed_out" if failure == "hangs" else "step_failed"
+    assert f"harness_execution_stop_{expected}" in [log["event"] for log in logs]
+    assert await _state(worker) is None
+    assert isinstance(settings.stop_transport, AsyncMock)
+    settings.stop_transport.assert_awaited_once()
+
+
+async def test_a_stop_without_the_database_gives_up_early(monkeypatch):
+    """The host goes down: database, Redis and runners are gone already."""
+
+    def refuse(*args: object) -> None:
+        raise OperationalError("could not connect to server")
+
+    worker = worker_for(
+        service_double(shutdown_runs=asyncio.Event().wait),
+        settings=fast_settings(stop_seconds=60, stop_cut_off_seconds=0.3),
+        timing=MembershipTiming(beat=0.02),
+    )
+    await worker.start()
+    # It answers a while longer: until then the stop has its time.
+    stopping = asyncio.create_task(worker.stop())
+    await asyncio.sleep(0.5)
+    assert not stopping.done()
+    for name in ("beat", "leave"):
+        monkeypatch.setattr(Workers, name, refuse)
+    with capture_logs() as logs:
+        await asyncio.wait_for(stopping, 5)
+    assert "harness_execution_stop_timed_out" in [log["event"] for log in logs]
+
+
+async def test_a_step_of_the_stop_that_fails_keeps_no_other_from_ending():
+    ended: list[str] = []
+    jobs = _recorded_jobs(ended)
+    assert isinstance(jobs.notifications, AsyncMock)
+    jobs.notifications.stop.side_effect = RuntimeError("relay is stuck")
+    handover, _asked = _handover()
+    handover.join.side_effect = RuntimeError("nobody adopts")
+    service = service_double(
+        shutdown_runs=AsyncMock(side_effect=lambda: ended.append("shutdown_runs"))
+    )
+    worker = worker_for(service, jobs=jobs, handover=handover)
+    await worker.start()
+    await asyncio.wait_for(worker.stop(), 5)
+    assert ended[-3:] == ["plugin_setups.stop", "scheduler.stop", "shutdown_runs"]
+    assert await _state(worker) is None
+
+
+async def test_a_job_that_does_not_start_is_repeated_and_requests_are_served():
+    jobs = SupervisedJobs(
+        scheduler=launching_double(),
+        notifications=job_double(),
+        plugin_setups=drainable_double(),
+    )
+    notifications = jobs.notifications
+    assert isinstance(notifications, AsyncMock)
+    notifications.start.side_effect = [RuntimeError("no relay"), None]
+    worker = worker_for(service_double(), jobs=jobs)
+    with capture_logs() as logs:
+        await worker.start()
+        try:
+            await _reach(worker, leading=True)
+        finally:
+            await worker.stop()
+    assert "harness_execution_worker_step_failed" in [log["event"] for log in logs]
+    assert notifications.start.await_count == 2
+
+
+async def test_a_worker_given_up_while_it_stood_still_ends_what_it_began():
+    """Somebody else settled its requests and launches: it only ends."""
+    entered = asyncio.Event()
+
+    async def execute(kind: str, payload: JsonObject) -> None:
+        del kind, payload
+        entered.set()
+        await asyncio.Event().wait()
+
+    events: list[str] = []
+    worker = worker_for(service_double(), jobs=_recorded_jobs(events))
+    worker.lane.dispatcher.execute = execute
+    queued = await sync_to_async(Commands.enqueue)("start", {"prompt": "hello"})
+    await worker.start()
     try:
         await asyncio.wait_for(entered.wait(), 3)
-        client = HarnessCommandClient(interval=0.001)
-        assert await asyncio.wait_for(
-            client.call("abort", {"session_id": str(session_id)}), 3
-        ) == str(session_id)
-        await asyncio.wait_for(worker.stop(), 3)
-        completed = await sync_to_async(Commands.get)(start.id)
-        assert completed.state == HarnessCommand.State.COMPLETED
-        assert failure_code(completed) == "execution_interrupted"
+        await _reach(worker, leading=True)
+        del events[:]
+        await sync_to_async(present)(release="next")
+        await HarnessExecutionHeartbeat.objects.filter(
+            owner_id=worker.owner_id
+        ).adelete()
+        await asyncio.wait_for(worker.wait_drained(), 5)
+        assert events == [
+            "scheduler.drain",
+            "plugin_setups.drain",
+            "notifications.stop",
+            "scheduler.stop",
+        ]
     finally:
-        gate.set()
         await worker.stop()
+    row = await sync_to_async(Commands.get)(queued.id)
+    assert row.state == HarnessCommand.State.COMPLETED
+    assert failure_code(row) == "execution_interrupted"
+    assert await _state(worker) is None
 
 
-async def test_worker_cannot_recover_while_another_execution_owner_lives(
-    execution_guards,
-):
-    execution_guards().acquire()
-    scheduler, recovery, start_transport = scheduler_double(), job_double(), AsyncMock()
-    worker = worker_for(
-        service_double(),
-        execution_guards,
-        jobs=SupervisedJobs(
-            scheduler=scheduler, notifications=job_double(), recovery=recovery
-        ),
-        settings=WorkerSettings(
-            start_transport=start_transport, stop_transport=AsyncMock()
-        ),
-    )
-    with pytest.raises(RuntimeError, match="one execution worker"):
-        await worker.start()
-    recovery.start.assert_not_awaited()
-    scheduler.start.assert_not_awaited()
-    start_transport.assert_not_awaited()
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_preentry_command_cancellation_is_completed_by_supervisor(
-    execution_guards,
-):
-    service = service_double(run_registry=SimpleNamespace(records={}))
-    worker = worker_for(service, execution_guards)
-    queued = await sync_to_async(Commands.enqueue)("start", {"prompt": "hello"})
-    claimed = await sync_to_async(claim)(worker.owner_id)
-    entered = False
-
-    async def never_entered():
-        nonlocal entered
-        entered = True
-
-    task = asyncio.create_task(never_entered())
-    worker._commands[task] = claimed
-    await worker.stop()
-    result = await sync_to_async(Commands.get)(queued.id)
-    assert not entered
-    assert result.state == HarnessCommand.State.COMPLETED
-    assert failure_code(result) == "execution_interrupted"
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_result_storage_failure_retries_reply_without_repeating_effect(
-    execution_guards,
-):
-    from django.db import OperationalError
-
-    calls = 0
-
-    class Storage(Commands):
-        @staticmethod
-        @override
-        def complete(
-            command_id: uuid.UUID, owner_id: uuid.UUID, result: CommandResult
-        ) -> bool:
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                raise OperationalError("temporary storage outage")
-            return Commands.complete(command_id, owner_id, result)
-
-    service = service_double(run_registry=SimpleNamespace(records={}))
-    worker = worker_for(service, execution_guards)
-    worker.repository = Storage
-    execute = AsyncMock(return_value="already performed")
-    worker.dispatcher.execute = execute
-    queued = await sync_to_async(Commands.enqueue)("start", {"prompt": "hello"})
-    claimed = await sync_to_async(claim)(worker.owner_id)
-    await worker._execute(claimed)
-    execute.assert_awaited_once()
-    result = await sync_to_async(Commands.get)(queued.id)
-    assert Commands.decode_result(result) == {"ok": True, "value": "already performed"}
-    assert calls == 2
-
-
-@pytest.mark.parametrize(
-    "settings",
-    [WorkerSettings(max_admissions=0), WorkerSettings(max_controls=0)],
-)
-def test_command_capacities_must_be_positive(execution_guards, settings) -> None:
-    with pytest.raises(ValueError, match="capacities must be positive"):
-        worker_for(service_double(), execution_guards, settings=settings)
-
-
-def _recorded_jobs(
-    events: list[str], *, notifications_error: Exception | None = None
-) -> SupervisedJobs:
-    """Jobs that record their lifecycle; the scheduler runs the recovery hook."""
-    scheduler, notifications, recovery = (
-        scheduler_double(),
-        job_double(),
-        job_double(),
-    )
-    start_scheduler = scheduler.start.side_effect
-
-    async def scheduler_start(*, before_dispatch):
-        events.append("scheduler.start")
-        await start_scheduler(before_dispatch=before_dispatch)
-
-    scheduler.start.side_effect = scheduler_start
-    for name, job in (
-        ("scheduler", scheduler),
-        ("notifications", notifications),
-        ("recovery", recovery),
-    ):
-        job.stop.side_effect = lambda name=name: events.append(f"{name}.stop")
-    notifications.start.side_effect = notifications_error or (
-        lambda: events.append("notifications.start")
-    )
-    recovery.start.side_effect = lambda: events.append("recovery.start")
-    return SupervisedJobs(
-        scheduler=scheduler, notifications=notifications, recovery=recovery
-    )
-
-
-def _recording_settings(events: list[str]) -> WorkerSettings:
-    return WorkerSettings(
-        start_transport=AsyncMock(side_effect=lambda: events.append("transport.start")),
-        stop_transport=AsyncMock(side_effect=lambda: events.append("transport.stop")),
-        interval=0.001,
-    )
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_start_repairs_claimed_commands_before_publishing_presence(
-    execution_guards,
-):
+async def test_a_worker_given_up_and_needed_again_starts_its_jobs_anew():
+    """It stood still, its successor died: it leads again with fresh jobs."""
     events: list[str] = []
-    crashed_owner = uuid.uuid4()
-    stale = await sync_to_async(Commands.enqueue)("start", {"prompt": "hello"})
-    await sync_to_async(claim)(crashed_owner)
-    await sync_to_async(ExecutionHeartbeatRepository.beat)(crashed_owner)
-    await sync_to_async(expire_presence)(crashed_owner)
-    shutdown_runs = AsyncMock(side_effect=lambda: events.append("shutdown_runs"))
-    worker = worker_for(
-        service_double(shutdown_runs=shutdown_runs),
-        execution_guards,
-        jobs=_recorded_jobs(events),
-        settings=_recording_settings(events),
-    )
-
-    await worker.start()
+    worker = worker_for(service_double(), jobs=_recorded_jobs(events))
     await worker.start()
     try:
-        assert events == [
-            "transport.start",
-            "scheduler.start",
-            "recovery.start",
-            "notifications.start",
-        ]
-        repaired = await sync_to_async(Commands.get)(stale.id)
-        assert failure_code(repaired) == "execution_interrupted"
-        assert await sync_to_async(ExecutionHeartbeatRepository.is_alive)(
-            worker.owner_id
-        )
-        assert not await sync_to_async(
-            HarnessExecutionHeartbeat.objects.filter(owner_id=crashed_owner).exists
-        )()
+        await _reach(worker, leading=True)
+        del events[:]
+        await HarnessExecutionHeartbeat.objects.filter(
+            owner_id=worker.owner_id
+        ).adelete()
+        await poll_until(lambda: events[-1:] == ["scheduler.start"])
+        assert events.index("scheduler.stop") < events.index("notifications.start")
+        assert await _state(worker) == "active"
     finally:
         await worker.stop()
 
-    assert events[4:] == [
-        "scheduler.stop",
-        "notifications.stop",
-        "recovery.stop",
-        "shutdown_runs",
-        "transport.stop",
-    ]
-    assert not await sync_to_async(ExecutionHeartbeatRepository.is_alive)(
-        worker.owner_id
-    )
 
-
-@pytest.mark.django_db(transaction=True)
-async def test_a_failed_start_stops_every_job_and_keeps_process_ownership(
-    execution_guards,
-):
-    events: list[str] = []
-    jobs = _recorded_jobs(
-        events, notifications_error=RuntimeError("push relay unavailable")
-    )
-    worker = worker_for(
-        service_double(),
-        execution_guards,
-        jobs=jobs,
-        settings=_recording_settings(events),
-    )
-
-    with pytest.raises(RuntimeError, match="push relay unavailable"):
-        await worker.start()
-
-    assert events[-4:] == [
-        "notifications.stop",
-        "recovery.stop",
-        "scheduler.stop",
-        "transport.stop",
-    ]
-    assert worker._poller is None
-    assert not await sync_to_async(ExecutionHeartbeatRepository.is_alive)(
-        worker.owner_id
-    )
-    with pytest.raises(RuntimeError, match="Another live execution process"):
-        execution_guards().acquire()
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(
-    ("error", "expected"),
-    [
-        (
-            ValueError("Unknown command"),
-            {
-                "type": "ValueError",
-                "code": "execution_failed",
-                "message": "Unknown command",
-            },
-        ),
-        (
-            NotFoundError("HarnessSession", "s-1"),
-            {
-                "type": "NotFoundError",
-                "code": "not_found",
-                "message": "HarnessSession 's-1' not found",
-                "resource": "HarnessSession",
-                "identifier": "s-1",
-            },
-        ),
-        (
-            RuntimeError("token sk-secret leaked"),
-            {
-                "type": "RuntimeError",
-                "code": "execution_failed",
-                "message": "Execution request failed",
-            },
-        ),
-    ],
-)
-async def test_a_failed_command_replies_with_its_error_kind(
-    execution_guards, error, expected
-):
-    worker = worker_for(service_double(), execution_guards)
-    worker.dispatcher.execute = AsyncMock(side_effect=error)
-    queued = await sync_to_async(Commands.enqueue)("start", {"prompt": "hello"})
-    claimed = await sync_to_async(claim)(worker.owner_id)
-
-    with capture_logs() as logs:
-        await worker._execute(claimed)
-
-    result = Commands.decode_result(await sync_to_async(Commands.get)(queued.id))
-    assert result == {"ok": False, "error": expected}
-    logged = [log["event"] for log in logs]
-    unexpected = not isinstance(error, (ValueError, NotFoundError))
-    assert logged == (["harness_command_failed"] if unexpected else [])
-
-
-class _FlakyHeartbeats(ExecutionHeartbeatRepository):
-    beats = 0
-
-    @staticmethod
-    @override
-    def beat(owner_id: uuid.UUID) -> None:
-        _FlakyHeartbeats.beats += 1
-        if _FlakyHeartbeats.beats == 2:
-            raise OperationalError("database is locked")
-        ExecutionHeartbeatRepository.beat(owner_id)
-
-    @staticmethod
-    @override
-    def remove(owner_id: uuid.UUID) -> None:
-        raise OperationalError("database is locked")
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_presence_failures_are_logged_and_never_stop_the_worker(
-    execution_guards,
-):
-    _FlakyHeartbeats.beats = 0
-    shutdown_runs = AsyncMock()
-    worker = worker_for(service_double(shutdown_runs=shutdown_runs), execution_guards)
-    worker.heartbeats = _FlakyHeartbeats
-    worker.heartbeat_interval = 0.001
-
-    with capture_logs() as logs:
-        await worker.start()
-        try:
-            await poll_until(lambda: _FlakyHeartbeats.beats >= 4)
-        finally:
-            await worker.stop()
-
-    events = [log["event"] for log in logs]
-    assert "harness_execution_heartbeat_failed" in events
-    assert events[-1] == "harness_execution_heartbeat_remove_failed"
-    shutdown_runs.assert_awaited_once()
-
-
-@pytest.mark.django_db(transaction=True)
-async def test_a_failed_poll_is_logged_and_polling_goes_on(execution_guards):
-    claims = 0
-
-    class FlakyClaims(Commands):
-        @classmethod
-        @override
-        def claim(
-            cls, owner_id: uuid.UUID, *, allowed_kinds: Collection[str] | None = None
-        ) -> HarnessCommand | None:
-            nonlocal claims
-            claims += 1
-            if claims == 1:
-                raise OperationalError("database is locked")
-            return Commands.claim(owner_id, allowed_kinds=allowed_kinds)
-
-    worker = worker_for(service_double(), execution_guards)
-    worker.repository = FlakyClaims
-    worker.dispatcher.execute = AsyncMock(return_value="done")
-    queued = await sync_to_async(Commands.enqueue)("start", {"prompt": "hello"})
-
-    with capture_logs() as logs:
-        await worker.start()
-        try:
-            await poll_until(
-                lambda: Commands.get(queued.id).state == HarnessCommand.State.COMPLETED
-            )
-        finally:
-            await worker.stop()
-
-    assert Commands.decode_result(await sync_to_async(Commands.get)(queued.id)) == {
-        "ok": True,
-        "value": "done",
-    }
-    assert [log["event"] for log in logs].count("harness_command_poll_failed") == 1
-
-
-async def test_capacity_decides_which_command_kinds_are_claimed(execution_guards):
-    worker = worker_for(
-        service_double(),
-        execution_guards,
-        settings=WorkerSettings(max_admissions=1, max_controls=1),
-    )
-    assert worker._allowed_kinds() == ADMISSION_COMMAND_KINDS | CONTROL_COMMAND_KINDS
-
-    held = asyncio.Event()
-
-    async def hold() -> None:
-        await held.wait()
-
-    admission = asyncio.create_task(hold())
-    worker._commands[admission] = HarnessCommand(kind="start")
-    assert worker._allowed_kinds() == CONTROL_COMMAND_KINDS
-
-    control = asyncio.create_task(hold())
-    worker._commands[control] = HarnessCommand(kind="abort")
-    assert worker._allowed_kinds() == set()
-
-    del worker._commands[admission]
-    assert worker._allowed_kinds() == ADMISSION_COMMAND_KINDS
-    held.set()
-    await asyncio.gather(admission, control)
+async def test_the_live_service_creates_runs_for_its_worker():
+    service = HarnessService()
+    worker = worker_for(service)
+    assert service.run_service_for_engine().worker_id == worker.owner_id

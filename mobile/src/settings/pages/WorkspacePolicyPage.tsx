@@ -1,10 +1,12 @@
 import React, { useState } from "react";
+import type { CorePlugin } from "@opencuria/chat-core/plugins";
 import type { OrganizationDetail } from "@opencuria/client/types/account";
 import { formatMinutesAsDuration } from "@opencuria/chat-core/workspaceLifecycle";
 import type {
   NativeFormRow,
   NativeFormSection,
 } from "../../ui/NativeForm.types";
+import { showFailure } from "../feedback";
 import { useResource } from "../resources";
 import { useSettings } from "../SettingsContext";
 import { SettingsPage } from "../SettingsPage";
@@ -181,6 +183,58 @@ function usePolicyForm(data: OrganizationDetail | undefined) {
   return { form, custom, setCustom, edit };
 }
 
+/**
+ * Core capabilities (Computer Use, Apps): on in every workspace; the
+ * organization may switch one off.
+ */
+function useCoreCapabilities(organizationId: string) {
+  const { client, resources } = useSettings();
+  const core = useResource(resources, `core-plugins:${organizationId}`, () =>
+    client.plugins.listCore(),
+  );
+  const [busy, setBusy] = useState<string | null>(null);
+  const toggle = async (capability: CorePlugin, enabled: boolean) => {
+    setBusy(capability.id);
+    try {
+      const saved = await client.plugins.setCore(capability.id, enabled);
+      core.set((current) =>
+        (current ?? []).map((item) => (item.id === saved.id ? saved : item)),
+      );
+    } catch (cause) {
+      showFailure(`Failed to update ${capability.name}`, cause);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return { core, busy, toggle };
+}
+
+function coreSection({
+  core,
+  busy,
+  toggle,
+}: ReturnType<typeof useCoreCapabilities>): NativeFormSection[] {
+  if (!core.data?.length) return [];
+  return [
+    {
+      id: "core",
+      title: "Core capabilities",
+      footer:
+        "On in every workspace without setup. Switch one off to keep agents in this organization from using it.",
+      rows: core.data.map((capability) => ({
+        kind: "toggle" as const,
+        id: `core-${capability.id}`,
+        testID: `core-${capability.id}`,
+        label: capability.name,
+        subtitle: capability.description,
+        value: capability.enabled,
+        disabled: busy === capability.id,
+        onChange: (value: boolean) => void toggle(capability, value),
+      })),
+    },
+  ];
+}
+
 const POLICY_PAGE = {
   title: "Workspace policy",
   testID: "settings-policy",
@@ -196,6 +250,7 @@ function PolicyEditor({
     client.organizations.get(organizationId),
   );
   const { form, custom, setCustom, edit } = usePolicyForm(policy.data);
+  const capabilities = useCoreCapabilities(organizationId);
   const autosave = useAutosave(
     form,
     async (value) => {
@@ -222,6 +277,7 @@ function PolicyEditor({
         autoStopSection({ form, custom, setCustom, edit }, name),
         imagesSection({ form, custom, setCustom, edit }),
         autosaveSection(autosave),
+        ...coreSection(capabilities),
       ]
     : [];
   return (
@@ -236,8 +292,9 @@ function PolicyEditor({
 
 /**
  * Organization-wide workspace policy ("General" in the webapp): auto-stop
- * after inactivity and how many image versions to keep. Admin-only (members
- * never reach it); changes save automatically.
+ * after inactivity, how many image versions to keep and the core
+ * capabilities. Admin-only (members never reach it); changes save
+ * automatically.
  */
 export function WorkspacePolicyPage(): React.JSX.Element {
   const { organizationId } = useSettings();

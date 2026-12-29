@@ -5,11 +5,13 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import WorkspaceToolsSplit from './WorkspaceToolsSplit.vue'
 import { useEditorStore } from '@/stores/editor'
 import { useSidePanelStore } from '@/stores/sidePanel'
+import { useWorkspaceStore } from '@/stores/workspaces'
 import { readEditorFile, saveEditorFile } from '@/services/editor.api'
 import AppSidebar from '@/components/layout/AppSidebar.vue'
 import { SidebarProvider } from '@/components/ui/sidebar'
 import { sidebarChatTargetKey } from '@/stores/workspaceLayout'
 
+import { buildWorkspace } from '@opencuria/client/types/workspaces.fixtures'
 import { readStored, STORED } from '@/lib/browserStorage'
 import { present } from '@/components/queries.fixtures'
 
@@ -87,11 +89,11 @@ function mountLayout() {
       components: { AppSidebar, SidebarProvider, WorkspaceToolsSplit, Chat },
       setup() {
         provide(sidebarChatTargetKey, ref<HTMLElement | null>(null))
-        return { workspaceId: ref('ws-1'), canPrompt: ref(true), hostKey: ref(0) }
+        return { workspaceId: ref('ws-1'), hostKey: ref(0) }
       },
       template: `<SidebarProvider>
       <AppSidebar />
-      <WorkspaceToolsSplit :key="hostKey" :workspace-id="workspaceId" :can-prompt="canPrompt">
+      <WorkspaceToolsSplit :key="hostKey" :workspace-id="workspaceId">
         <Chat />
       </WorkspaceToolsSplit>
     </SidebarProvider>`,
@@ -112,6 +114,7 @@ beforeEach(() => {
   document.cookie = 'sidebar_state=true'
   Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
   setActivePinia(createPinia())
+  useWorkspaceStore().workspaces = [buildWorkspace({ id: 'ws-1' })]
   vi.clearAllMocks()
   mocks.chatMounts = 0
   mocks.chatUnmounts = 0
@@ -173,5 +176,37 @@ describe('editor and sidebar chat layout', () => {
     expect(wrapper.get('[data-testid="files-tool"]').element).toBe(tool)
     expect(mocks.chatMounts).toBe(1)
     expect(mocks.chatUnmounts).toBe(0)
+  })
+
+  it('keeps the tools while the runner is away and closes them with the workspace', async () => {
+    const workspaces = useWorkspaceStore()
+    useSidePanelStore().open('terminal')
+    const editor = useEditorStore()
+    const wrapper = mountLayout()
+    await settle()
+    const terminal = wrapper.get('[data-testid="terminal-tool"]').element
+    await editor.openFile('ws-1', '/workspace/a.ts')
+    await settle()
+    const reads = vi.mocked(readEditorFile).mock.calls.length
+
+    // A restart of the runner: the open shell and the open file stay.
+    workspaces.updateWorkspaceRunnerOnline('ws-1', false)
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(wrapper.get('[data-testid="terminal-tool"]').element).toBe(terminal)
+    expect(wrapper.find('[data-testid="monaco-stub"]').exists()).toBe(true)
+    expect(mocks.reset).not.toHaveBeenCalled()
+    expect(readEditorFile).toHaveBeenCalledTimes(reads)
+
+    // The file may have changed meanwhile.
+    workspaces.updateWorkspaceRunnerOnline('ws-1', true)
+    await settle()
+    expect(readEditorFile).toHaveBeenCalledTimes(reads + 1)
+
+    workspaces.workspaces = [buildWorkspace({ id: 'ws-1', status: 'stopped' })]
+    await settle()
+    expect(wrapper.find('[data-testid="terminal-tool"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="monaco-stub"]').exists()).toBe(false)
+    expect(mocks.reset).toHaveBeenCalled()
   })
 })

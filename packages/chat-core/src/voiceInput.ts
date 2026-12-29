@@ -163,9 +163,9 @@ export function isVoiceAbort(error: unknown): boolean {
 }
 
 /**
- * Classify a failed transcription request. Fetch reports an unreachable
- * server as a `TypeError` in browsers and React Native alike; the API client
- * reports its own deadline as status 0.
+ * Classify a failed transcription request. The API client and a file transfer
+ * report a server they cannot reach with the code `network`, the API client its
+ * own deadline as status 0.
  */
 export function voiceFailure(error: unknown): VoiceFailure {
   const status = field(error, "status");
@@ -177,7 +177,7 @@ export function voiceFailure(error: unknown): VoiceFailure {
       ...statusFailure(status, message),
       ...(typeof code === "string" && code ? { code } : {}),
     };
-  if (field(error, "name") === "TypeError")
+  if (code === "network")
     return { kind: "offline", message: VOICE_OFFLINE_MESSAGE };
   return { kind: "rejected", message: message || REJECTED_MESSAGE };
 }

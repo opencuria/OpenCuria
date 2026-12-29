@@ -54,7 +54,7 @@ def _post(workspace: Workspace):
         data=json.dumps({"repo_path": "/workspace/repo"}),
         content_type="application/json",
         HTTP_X_API_KEY=TOKEN,
-        HTTP_X_ORGANIZATION_ID=str(workspace.runner.organization_id),
+        HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
     )
 
 

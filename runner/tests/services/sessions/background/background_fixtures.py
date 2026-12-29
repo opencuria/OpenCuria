@@ -106,7 +106,7 @@ def service_with_workspace(
         runtime=runtime,
         settings=RunnerSettings(state_dir=state_dir),
     )
-    service.configure_desktop_leases(state_dir, "background-test-epoch")
+    service.configure_state(state_dir, "background-test-epoch")
     workspace_id = uuid.uuid4()
     service.registry._cache[workspace_id] = WorkspaceInfo(
         workspace_id=workspace_id,

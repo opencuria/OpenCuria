@@ -1,12 +1,15 @@
 """DB intent, atomic busy fences, terminal replay and worker recovery."""
 
+import asyncio
 import uuid
 from datetime import timedelta
 from unittest.mock import AsyncMock
 
 import pytest
+from asgiref.sync import sync_to_async
 from django.utils import timezone
 
+from apps.runners.domain.runner_presence import RESUMING_CAPABILITIES
 from apps.runners.enums import TaskType
 from apps.runners.models.images import ImageDefinition
 from apps.runners.models.workspaces import (
@@ -19,6 +22,7 @@ from apps.runners.repositories.lifecycle import (
     OperationRepository,
     TaskRepository,
 )
+from apps.runners.repositories.runners import RunnerRepository
 from apps.runners.services.operation_results import apply_result
 from apps.runners.services.recovery import RecoveryService
 from common.exceptions import ConflictError
@@ -106,8 +110,7 @@ def test_sanitized_outbox_and_offline_expiry(runner, workspace):
     )
     assert "env_vars" not in row.payload
     assert "files" not in row.payload
-    runner.sid = "still-connected"
-    runner.last_heartbeat_at = timezone.now() - timedelta(minutes=5)
+    runner.status = "offline"
     runner.save()
     assert (
         OperationRepository.candidates(
@@ -115,10 +118,7 @@ def test_sanitized_outbox_and_offline_expiry(runner, workspace):
         )
         == []
     )
-    runner.refresh_from_db()
     workspace.refresh_from_db()
-    assert runner.status == "offline"
-    assert runner.sid == "still-connected"
     assert workspace.status == "running"
     LifecycleCommand.objects.filter(task=task).update(
         deadline_at=timezone.now() - timedelta(seconds=1)
@@ -130,15 +130,39 @@ def test_sanitized_outbox_and_offline_expiry(runner, workspace):
     assert task.status == "pending"  # unissued offline work remains queued
 
 
+@pytest.mark.django_db(transaction=True)
+async def test_work_outlives_an_outage_of_the_database(service, runner, settings):
+    """No heartbeat of an hour reached the row: the runner is there all the same."""
+    settings.RUNNER_RECONNECT_GRACE_SECONDS = 300
+    runner.capabilities = sorted(RESUMING_CAPABILITIES)
+    runner.process_epoch = "process-1"
+    runner.last_heartbeat_at = timezone.now()
+    await runner.asave()
+    link = service.runner_links.link(runner)
+    assert link.connected
+    runner.last_heartbeat_at = timezone.now() - timedelta(hours=1)
+    await runner.asave()
+
+    await RecoveryService().tick(AsyncMock())
+
+    await runner.arefresh_from_db()
+    assert runner.status == "offline"
+    link.observe(runner)
+    waiting = asyncio.create_task(link.ready())
+    await asyncio.sleep(0.1)
+    assert not waiting.done()
+    await sync_to_async(RunnerRepository.update_heartbeat)(runner)
+    service.runner_links.refresh()
+    await asyncio.wait_for(waiting, 5)
+    assert link.connected
+
+
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
 async def test_old_session_heartbeat_callback_fenced(runner):
     """Only the current session may report; an offline one only its health."""
-    from asgiref.sync import sync_to_async
-
     from apps.runners.models.runners import Runner
     from apps.runners.realtime.sio_server import _require_runner_id
-    from apps.runners.repositories.runners import RunnerRepository
 
     transport = AsyncMock()
     transport.get_session.return_value = {"runner_id": str(runner.id)}
@@ -371,10 +395,7 @@ async def test_worker_recovers_offline_intent_after_registration(
     transport = AsyncMock()
     await RecoveryService().tick(transport)
     transport.emit.assert_not_awaited()
-    service.runner_lifecycle.register_runner(
-        runner,
-        sid="reconnected",
-    )
+    service.runner_lifecycle.connect_runner(runner, sid="reconnected")
     sio_mock.emit.assert_not_awaited()
 
     await RecoveryService().tick(transport)

@@ -117,7 +117,7 @@ const workspaceCanManageFiles = computed(
       }"
       :session="{ workspaceId: form.workspace_id }"
       :skill-options="skills"
-      :run="{ disabled: busy }"
+      :run="{ disabled: busy, locked: busy }"
       @update:prompt="emit('update', 'prompt', $event)"
       @update:mode="emit('update', 'mode', $event)"
       @update:harness-id="emit('update', 'harness_id', $event)"

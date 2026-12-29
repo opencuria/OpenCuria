@@ -53,10 +53,12 @@ class VirtualRows {
     this.keys = nextKeys
     this.indexes = new Map(nextKeys.map((key, index) => [key, index]))
     const length = nextKeys.length
-    const start = Math.min(Math.max(0, this.range.value.start), Math.max(0, length - TAIL_ROWS))
+    // Rows added in front move the range along: the same rows stay rendered.
+    const added = this.indexes.get(keys[0] ?? '') ?? 0
+    const start = Math.min(added + this.range.value.start, Math.max(0, length - TAIL_ROWS))
     const end = Math.min(
       length,
-      Math.max(start, Math.min(this.range.value.end, start + MAX_RANGE_ROWS)),
+      Math.max(start, Math.min(added + this.range.value.end, start + MAX_RANGE_ROWS)),
     )
     this.setRange({ start, end })
     const livePins = new Set([...this.pinned.value].filter((key) => this.indexes.has(key)))

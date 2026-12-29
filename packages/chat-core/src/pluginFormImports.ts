@@ -1,20 +1,35 @@
 /**
- * Imports for the plugin editors: SKILL.md files and pasted MCP
- * configurations (the `mcpServers` JSON of Claude, Cursor and VS Code, a
- * command line or a URL).
+ * Imports for the plugin editors: SKILL.md files, pasted MCP configurations
+ * (the `mcpServers` JSON of Claude, Cursor and VS Code, a command line or a
+ * URL), MCP Registry entries, skill folders (GitHub, skills.sh, ZIP) and
+ * Claude Code plugins.
  */
 
 import { itemAt } from "./lists";
+import { settingToForm } from "./pluginFormPayloads";
 import {
   emptyMcpForm,
+  emptyRequirementForm,
+  emptySetupForm,
   emptyVariableRow,
   joinCommandLine,
   looksSecret,
+  newUid,
+  setRequirementService,
   splitCommandLine,
+  type PluginFormModel,
   type PluginMcpForm,
+  type PluginSettingForm,
   type PluginSkillForm,
   type VariableRow,
 } from "./pluginForms";
+import type {
+  CredentialService,
+  PluginImport,
+  PluginSetting,
+  RegistryImport,
+  SkillDraft,
+} from "./plugins";
 
 /** A SKILL.md split into frontmatter name/description and body. */
 export interface SkillDocument {
@@ -307,4 +322,163 @@ export function parseMcpConfig(text: string): McpImport {
   if (/^https?:\/\//i.test(source))
     return { servers: [serverFromConfig("", { url: source })] };
   return parseCommandLine(source);
+}
+
+/** A form filled from a registry entry, and what the user still has to do. */
+export interface RegistryFormImport {
+  form: PluginFormModel;
+  /** Servers the import added (to show expanded). */
+  servers: PluginMcpForm[];
+  /** The remote signs in with OAuth but no matching OAuth service exists. */
+  oauthUnavailable: boolean;
+}
+
+/**
+ * Fill a plugin form from an MCP Registry entry: an empty name and
+ * description, its server (added to the others) and where it came from.
+ * An OAuth remote signs in through the matching MCP OAuth service, when one
+ * exists among `services`.
+ */
+export function applyRegistryImport(
+  form: PluginFormModel,
+  imported: RegistryImport,
+  services: readonly CredentialService[],
+): RegistryFormImport {
+  const { servers } = parseMcpConfig(JSON.stringify(imported.mcp_config));
+  let next: PluginFormModel = {
+    ...form,
+    name: form.name.trim() ? form.name : imported.name,
+    description: form.description.trim()
+      ? form.description
+      : imported.description,
+    mcps: [...form.mcps, ...servers],
+    settings: mergeSettings(form.settings, imported.settings),
+    source: {
+      icon: imported.icon ?? null,
+      registryName: imported.registry_name,
+      registryVersion: imported.registry_version,
+      websiteUrl: imported.website_url,
+      repositoryUrl: imported.repository_url,
+    },
+  };
+  const service = services.find(
+    (item) => item.id === imported.oauth_service_id,
+  );
+  const [server] = servers;
+  if (imported.auth !== "oauth" || !server) {
+    return { form: next, servers, oauthUnavailable: false };
+  }
+  if (!service) return { form: next, servers, oauthUnavailable: true };
+  const requirement = emptyRequirementForm();
+  next = {
+    ...next,
+    requirements: [...next.requirements, requirement],
+    mcps: next.mcps.map((mcp) =>
+      mcp.uid === server.uid ? { ...mcp, authType: "oauth" } : mcp,
+    ),
+  };
+  return {
+    form: setRequirementService(next, requirement.uid, service),
+    servers,
+    oauthUnavailable: false,
+  };
+}
+
+/** Adds imported settings whose keys the form does not have yet. */
+function mergeSettings(
+  current: PluginSettingForm[] | undefined,
+  imported: readonly PluginSetting[],
+): PluginSettingForm[] {
+  const rows = [...(current ?? [])];
+  const keys = new Set(rows.map((row) => row.key));
+  for (const setting of imported) {
+    if (keys.has(setting.key)) continue;
+    keys.add(setting.key);
+    rows.push(settingToForm(setting));
+  }
+  return rows;
+}
+
+/** An imported skill as an editor row (its files already stored). */
+function skillDraftToForm(draft: SkillDraft): PluginSkillForm {
+  return {
+    uid: newUid("skill"),
+    name: draft.name,
+    description: draft.description,
+    body: draft.body,
+    files: [...draft.files],
+    meta: {
+      license: draft.license,
+      compatibility: draft.compatibility,
+      metadata: { ...draft.metadata },
+      allowedTools: draft.allowed_tools,
+      sourceUrl: draft.source_url,
+    },
+  };
+}
+
+/**
+ * Adds imported skills; a skill with the name of an existing one replaces
+ * its content but keeps its id (chat selections stay valid).
+ */
+export function mergeSkillDrafts(
+  current: readonly PluginSkillForm[],
+  drafts: readonly SkillDraft[],
+): PluginSkillForm[] {
+  const skills = [...current];
+  for (const draft of drafts) {
+    const row = skillDraftToForm(draft);
+    const index = skills.findIndex(
+      (skill) => skill.name.trim().toLowerCase() === draft.name.toLowerCase(),
+    );
+    const id = index >= 0 ? itemAt(skills, index).id : undefined;
+    if (index < 0) skills.push(row);
+    else skills[index] = id ? { ...row, id } : row;
+  }
+  return skills;
+}
+
+/** Text the user left empty takes the imported one. */
+function orImported<T extends string>(current: T | undefined, imported: T): T {
+  return current?.trim() ? current : imported;
+}
+
+/** Links of an imported plugin; a registry entry and icon stay as they were. */
+function importedSource(
+  source: PluginFormModel["source"],
+  imported: PluginImport,
+): NonNullable<PluginFormModel["source"]> {
+  return {
+    icon: source?.icon ?? null,
+    registryName: source?.registryName ?? "",
+    registryVersion: source?.registryVersion ?? "",
+    websiteUrl: imported.website_url,
+    repositoryUrl: imported.repository_url,
+  };
+}
+
+/**
+ * Fills the editor from a Claude Code plugin: empty name and description,
+ * category, skills, settings, MCP servers and an empty setup script.
+ */
+export function applyPluginImport(
+  form: PluginFormModel,
+  imported: PluginImport,
+): PluginFormModel {
+  const { servers } = parseMcpConfig(JSON.stringify(imported.mcp_config));
+  const setup = form.setup ?? emptySetupForm();
+  return {
+    ...form,
+    skills: mergeSkillDrafts(form.skills, imported.skills),
+    name: orImported(form.name, imported.name),
+    description: orImported(form.description, imported.description),
+    category: orImported(form.category, imported.category),
+    mcps: [...form.mcps, ...servers],
+    settings: mergeSettings(form.settings, imported.settings),
+    setup: {
+      ...setup,
+      linux: orImported(setup.linux, imported.setup_script_linux),
+    },
+    source: importedSource(form.source, imported),
+  };
 }

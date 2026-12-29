@@ -1,4 +1,4 @@
-"""Process and TCP streams relayed to the backend with ACK backpressure."""
+"""Process and TCP streams relayed to the backend until both ends know the end."""
 
 from __future__ import annotations
 
@@ -6,32 +6,33 @@ import asyncio
 import base64
 import contextlib
 import uuid
-from collections.abc import Awaitable, Callable
-from typing import Any, Literal
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 import structlog
-from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 from typing_extensions import NotRequired, TypedDict
 
 from src.generated import realtime_runner as protocol
 from src.realtime import json_object
+from src.runtime.managed_process import ProcessOutput
+from src.services.sessions.streams.session import (
+    STREAM_SETTLE_TIMEOUT,
+    StreamEnd,
+    StreamEndedError,
+    StreamSession,
+)
 
 from .connection import Connection
+from .stream_relay import STREAM_OUTPUT_CHUNK, OutputRelay, StreamName
 
 logger = structlog.get_logger(__name__)
 
-#: Most raw bytes one workspace:stream_output or stream_input carries.
-#: Every output chunk waits for its ACK, so file transfers need large
-#: chunks; reads queued behind a pending ACK are coalesced up to it.
-STREAM_OUTPUT_CHUNK = 1024 * 1024
-#: Raw bytes per guest read, and the most one stream buffers behind a
-#: pending ACK before backpressure reaches the guest process.
+#: Raw bytes per guest read.
 STREAM_READ_CHUNK = 256 * 1024
-STREAM_SENDER_BYTES = 4 * 1024 * 1024
-#: ACK timeout for one workspace:stream_output event.
-STREAM_OUTPUT_ACK_TIMEOUT = 15.0
-#: The output stream a ``workspace:stream_output`` chunk belongs to.
-StreamName = Literal["stdout", "stderr"]
+#: Seconds without an owner: as long as the lease of an owner lasts. A stream that
+#: never had one waits so long for a backend that is away; and so long a backend that
+#: is there is told of an end that nobody takes, for the process that waited is gone.
+_UNOWNED_PATIENCE = 420.0
 
 
 class CloseEvidence(TypedDict):
@@ -41,8 +42,8 @@ class CloseEvidence(TypedDict):
     error: NotRequired[str]
 
 
-class StreamOutputRejectedError(RuntimeError):
-    """Raised when the backend NACKs a stream output chunk."""
+class _UnwantedStreamError(Exception):
+    """Nobody at the backend takes the output of the stream any more."""
 
 
 def _stream_echo(
@@ -72,13 +73,19 @@ def _stream_accepted(
 def _stream_refused(
     workspace_echo: str, connection_id: str, error: Exception
 ) -> protocol.StreamControlAck:
-    """Answer a refused stream control call with the request's own echo."""
-    return {
+    """Answer a refused stream control call with the request's own echo.
+
+    ``closed`` tells the backend that repeating the call is no use.
+    """
+    refused: protocol.StreamControlAck = {
         "ok": False,
         "connection_id": connection_id,
         "workspace_id": workspace_echo,
         "error": str(error),
     }
+    if isinstance(error, StreamEndedError):
+        refused["closed"] = True
+    return refused
 
 
 def _stream_off_contract(data: object, error: str) -> protocol.StreamControlAck:
@@ -112,183 +119,160 @@ def _decode_stream_data(raw: str) -> bytes:
     return decoded
 
 
-class _OutputRelay:
-    """Relay a stream's stdout and stderr to the backend until both end.
-
-    Both runtime streams are pumped *concurrently* (two reader tasks): a
-    stderr-only process must never block on an idle stdout, and vice versa.
-    Chunks leave in arrival order via a single bounded sender queue.
-    """
-
-    def __init__(
-        self,
-        connection_id: str,
-        read: Callable[[StreamName], Awaitable[bytes]],
-        send: Callable[[StreamName, bytes], Awaitable[None]],
-    ) -> None:
-        self._connection_id = connection_id
-        self._read = read
-        self._send = send
-        self._queue: asyncio.Queue[tuple[StreamName, bytes] | None] = asyncio.Queue(
-            maxsize=1024
-        )
-        self._buffered = 0
-        self._has_room = asyncio.Event()
-        self._has_room.set()
-        self._readers: list[asyncio.Task[None]] = []
-        self._sender: asyncio.Task[None] | None = None
-
-    async def run(self) -> None:
-        """Relay until both readers hit EOF and the sender drained."""
-        self._readers = [
-            asyncio.create_task(self._read_loop("stdout")),
-            asyncio.create_task(self._read_loop("stderr")),
-        ]
-        self._sender = asyncio.create_task(self._send_loop())
-        await asyncio.gather(*self._readers)
-        await self._sender
-
-    def cancel(self) -> None:
-        """Cancel the readers and the sender that are still running."""
-        for task in (*self._readers, self._sender):
-            if task is not None and not task.done():
-                task.cancel()
-
-    async def stop(self) -> None:
-        """Cancel the relay and wait for its readers and sender to finish.
-
-        A cancelled sender re-raises its cancellation, as awaiting it did
-        before the relay was a class.
-        """
-        self.cancel()
-        with contextlib.suppress(Exception):
-            await asyncio.gather(*self._readers, return_exceptions=True)
-        with contextlib.suppress(Exception):
-            if self._sender is not None:
-                await self._sender
-
-    async def _read_chunk(self, stream_name: StreamName) -> bytes:
-        """Read one chunk; ``b""`` once the stream ended or cannot be read."""
-        try:
-            return await self._read(stream_name)
-        except ValueError:
-            # Session gone (full close raced us): stop.
-            return b""
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception(
-                "stream_read_failed",
-                connection_id=self._connection_id,
-                stream=stream_name,
-            )
-            return b""
-
-    async def _read_loop(self, stream_name: StreamName) -> None:
-        """Pump one runtime stream into the sender queue."""
-        try:
-            while chunk := await self._read_chunk(stream_name):
-                while self._buffered >= STREAM_SENDER_BYTES:
-                    self._has_room.clear()
-                    await self._has_room.wait()
-                await self._queue.put((stream_name, bytes(chunk)))
-                self._buffered += len(chunk)
-        finally:
-            await self._put_eof()
-
-    async def _put_eof(self) -> None:
-        """Queue one reader's EOF marker.
-
-        Retry briefly if the sender queue is momentarily full (the sender is
-        alive and draining in the success path). Never block forever: on
-        cancel/timeout the outer handler tears down.
-        """
-        for _ in range(100):
-            if not self._queue.full():
-                self._queue.put_nowait(None)
-                return
-            await asyncio.sleep(0.01)
-
-    async def _send_loop(self) -> None:
-        """Send queued chunks with ACK/backpressure; end after both EOFs.
-
-        Same-stream chunks that queued up behind a pending ACK leave as one
-        send of at most ``STREAM_OUTPUT_CHUNK`` bytes, so a burst of small
-        reads costs one backend round trip instead of one per read. Nothing
-        waits to batch, and arrival order across stdout/stderr is preserved.
-        """
-        eofs = 0
-        held: tuple[StreamName, bytes] | None = None
-        while held is not None or eofs < 2:
-            item = held if held is not None else await self._queue.get()
-            held = None
-            if item is None:
-                eofs += 1
-                continue
-            stream_name, payload = item
-            parts = [payload]
-            size = len(payload)
-            while size < STREAM_OUTPUT_CHUNK:
-                try:
-                    queued = self._queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    break
-                if queued is None:
-                    eofs += 1
-                elif (
-                    queued[0] == stream_name
-                    and size + len(queued[1]) <= STREAM_OUTPUT_CHUNK
-                ):
-                    parts.append(queued[1])
-                    size += len(queued[1])
-                else:
-                    held = queued
-                    break
-            self._buffered -= size
-            if self._buffered < STREAM_SENDER_BYTES:
-                self._has_room.set()
-            await self._send(stream_name, b"".join(parts))
-
-
 class StreamHandlers(Connection):
     """Start streams, forward their output and deliver stdin and close."""
 
-    async def _emit_stream_output(
-        self,
-        *,
-        connection_id: str,
-        workspace_id: str,
-        stream: StreamName,
-        payload_b64: str,
-    ) -> None:
-        """Emit one stream output chunk via ACK/backpressure.
+    async def _adopt_streams(self) -> None:
+        """Go on with the streams of the runner's last process."""
+        adopted = await self._service.streams.adopt_streams()
+        for session in adopted.sessions:
+            self._follow_stream(session)
+        for end in adopted.ends:
+            self._start_stream_task(
+                end.connection_id, self._report_stream_end(end, managed=True)
+            )
+        logger.info(
+            "streams_recovered", live=len(adopted.sessions), ended=len(adopted.ends)
+        )
 
-        Uses ``sio.call`` so the backend ACKs every chunk; an ACK
-        timeout fails the stream (cleanup) instead of buffering
-        unbounded fire-and-forget output.
+    def _start_stream_task(
+        self, connection_id: str, work: Coroutine[Any, Any, None]
+    ) -> None:
+        """Run what a stream still has to tell the backend."""
+        key = f"stream:{connection_id}"
+        task = asyncio.create_task(work)
+        self._running_tasks[key] = task
+
+        def finished(ended: asyncio.Task[None]) -> None:
+            if self._running_tasks.get(key) is ended:
+                del self._running_tasks[key]
+
+        task.add_done_callback(finished)
+
+    def _has_stream_task(self, connection_id: str) -> bool:
+        """Whether the backend still hears of the stream."""
+        task = self._running_tasks.get(f"stream:{connection_id}")
+        return task is not None and not task.done()
+
+    def _follow_stream(self, session: StreamSession) -> None:
+        """Relay the output of a stream, once."""
+        if not self._leaving and not self._has_stream_task(session.connection_id):
+            self._start_stream_task(session.connection_id, self._pump_stream(session))
+
+    async def _pump_stream(self, session: StreamSession) -> None:
+        """Relay a stream to the backend, then its end.
+
+        A full close cancels this: its answer carries the close evidence, the
+        only answer the backend's RunnerStreamMux.close reads.
         """
         try:
-            ack = await self._call_backend(
-                protocol.WORKSPACE_STREAM_OUTPUT,
-                {
-                    "connection_id": connection_id,
-                    "workspace_id": workspace_id,
-                    "stream": stream,
-                    "data": payload_b64,
-                },
-                ack_timeout=STREAM_OUTPUT_ACK_TIMEOUT,
+            end = await self._relay_stream(session)
+            if end is not None:
+                await self._service.streams.record_end(session, end)
+                await self._report_stream_end(end, managed=session.owner is not None)
+        except Exception:
+            logger.exception("stream_pump_failed", connection_id=session.connection_id)
+
+    async def _relay_stream(self, session: StreamSession) -> StreamEnd | None:
+        """Relay the output; return how it ended unless nobody wants to know."""
+        await session.spawn_settled.wait()
+        connection_id, workspace_id = session.connection_id, session.workspace_id
+        if session.handle is None:
+            if session.lost is None:
+                return None
+            return StreamEnd(connection_id, workspace_id, error=session.lost)
+        streams = self._service.streams
+
+        async def read(stream: StreamName) -> ProcessOutput:
+            return await streams.stream_output(connection_id, stream, STREAM_READ_CHUNK)
+
+        async def send(stream: StreamName, output: ProcessOutput) -> None:
+            await self._send_stream_output(session, stream, output)
+            streams.stream_ack(
+                connection_id, stream, output.position + len(output.data)
             )
-        except SocketIOTimeoutError as exc:
-            raise TimeoutError("workspace:stream_output ACK timed out") from exc
-        # Backend ACKs every chunk with {ok: bool}: a negative ACK
-        # (unknown/mismatch/invalid/closed stream) closes the runner
-        # side instead of retrying forever.
-        reply = json_object(ack)
-        if reply is not None and reply.get("ok") is False:
-            raise StreamOutputRejectedError(
-                f"stream {connection_id!r} output rejected: "
-                f"{reply.get('error', 'not accepted')}"
+
+        try:
+            await OutputRelay(read, send).run()
+            exit_code = await streams.stream_wait(connection_id)
+        except _UnwantedStreamError:
+            await self._close_stream_evidence(connection_id)
+            return None
+        except Exception as exc:
+            if session.closed:
+                error = "The runner closed the stream"
+            else:
+                logger.exception("stream_relay_failed", connection_id=connection_id)
+                error = str(exc)
+            return StreamEnd(connection_id, workspace_id, error=error)
+        lost = session.owner is not None and exit_code is None
+        return StreamEnd(
+            connection_id,
+            workspace_id,
+            exit_code,
+            "The process ended without a result" if lost else None,
+        )
+
+    def _patience(self, session: StreamSession) -> Callable[[], bool]:
+        """Return whether a stream still waits for a backend that is away."""
+        if session.owner is not None:
+            return lambda: not session.closed  # Its lease ends it.
+        loop = asyncio.get_running_loop()
+        until = loop.time() + _UNOWNED_PATIENCE
+        return lambda: not session.closed and loop.time() < until
+
+    async def _send_stream_output(
+        self, session: StreamSession, stream: StreamName, output: ProcessOutput
+    ) -> None:
+        """Have the backend take one chunk, however often that needs sending."""
+        encoded = base64.b64encode(output.data).decode("ascii")
+        answer = await self._call_until_settled(
+            protocol.WORKSPACE_STREAM_OUTPUT,
+            {
+                "connection_id": session.connection_id,
+                "workspace_id": str(session.workspace_id),
+                "stream": stream,
+                "data": encoded,
+                "position": output.position,
+            },
+            self._patience(session),
+        )
+        if answer is None and session.closed:
+            raise StreamEndedError("The stream was closed")
+        if answer is None or answer.get("ok") is not True:
+            logger.info(
+                "stream_output_unwanted",
+                connection_id=session.connection_id,
+                error=None if answer is None else str(answer.get("error"))[:200],
             )
+            raise _UnwantedStreamError
+
+    async def _report_stream_end(self, end: StreamEnd, *, managed: bool) -> None:
+        """Close an ended stream and tell the backend until it knows.
+
+        One that is away hears of a *managed* one whenever it comes back.
+        """
+        notice: protocol.StreamClosed = {
+            "connection_id": end.connection_id,
+            "workspace_id": str(end.workspace_id),
+            **await self._close_stream_evidence(end.connection_id),
+        }
+        if end.exit_code is not None:
+            notice["exit_code"] = end.exit_code
+        if end.error is not None:
+            notice["error"] = end.error
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+
+        def wanted() -> bool:
+            if not managed:
+                return loop.time() < began + _UNOWNED_PATIENCE
+            told_since = max(began, self._connected_at)
+            away = not self.reachability.connected
+            return away or loop.time() < told_since + _UNOWNED_PATIENCE
+
+        await self._call_until_settled(protocol.WORKSPACE_STREAM_CLOSED, notice, wanted)
+        await self._service.streams.end_delivered(end.connection_id)
 
     async def _close_stream_evidence(self, connection_id: str) -> CloseEvidence:
         """Report termination only when stream_close verifies it."""
@@ -303,120 +287,15 @@ class StreamHandlers(Connection):
             return {"closed": True}
         return {"closed": False, "error": "stream termination unverified"}
 
-    async def _pump_stream_to_backend(
-        self,
-        *,
-        connection_id: str,
-        workspace_id: str,
-    ) -> None:
-        """Forward stream stdout/stderr chunks until EOF, then closed.
-
-        ``stream_close`` (full close) cancels this pump; a natural EOF
-        instead reads the exit code and then removes/closes the service
-        session: no entry is left in ``_streams`` and no double-cancel can
-        race (the task key is popped exactly once, by whoever finishes
-        first, guarded by ``done()`` checks).
-        """
-        task_key = f"stream:{connection_id}"
-
-        async def read(stream_name: StreamName) -> bytes:
-            return await self._service.streams.stream_read_once(
-                connection_id, stream_name, STREAM_READ_CHUNK
-            )
-
-        async def send(stream_name: StreamName, payload: bytes) -> None:
-            await self._emit_stream_output(
-                connection_id=connection_id,
-                workspace_id=workspace_id,
-                stream=stream_name,
-                payload_b64=base64.b64encode(payload).decode("ascii"),
-            )
-
-        relay = _OutputRelay(connection_id, read, send)
-        try:
-            await relay.run()
-            exit_code = await self._stream_exit_code(connection_id)
-            # Natural EOF: remove + close the service session now
-            # that the exit code is known.  Pop the task key first
-            # so a concurrent full close cannot double-cancel.
-            self._running_tasks.pop(task_key, None)
-            closed: protocol.StreamClosed = {
-                "connection_id": connection_id,
-                "workspace_id": workspace_id,
-                **await self._close_stream_evidence(connection_id),
-            }
-            if exit_code is not None:
-                closed["exit_code"] = int(exit_code)
-            await self._emit(protocol.WORKSPACE_STREAM_CLOSED, closed)
-        except asyncio.CancelledError:
-            # A full close (``_close_stream``) or shutdown cancelled us: the
-            # closer closes the stream, and the workspace:stream_close ACK
-            # carries the close evidence, the only answer the backend's
-            # RunnerStreamMux.close reads. No workspace:stream_closed here;
-            # closing here too would make that ACK report an unmanaged
-            # stream as unverified.
-            with contextlib.suppress(asyncio.CancelledError):
-                await relay.stop()
-            raise
-        except TimeoutError:
-            # A genuine ACK timeout from _emit_stream_output: close
-            # the stream and report it so the backend can correlate
-            # the failed stream.
-            await self._abort_stream(
-                relay, connection_id, workspace_id, "stream output ACK timed out"
-            )
-            raise
-        except Exception as exc:
-            await self._abort_stream(relay, connection_id, workspace_id, str(exc))
-            logger.exception("stream_pump_failed", connection_id=connection_id)
-        finally:
-            relay.cancel()
-            self._running_tasks.pop(task_key, None)
-
-    async def _stream_exit_code(self, connection_id: str) -> int | None:
-        """Return the exit code of a finished stream process, if known."""
-        try:
-            return await self._service.streams.stream_wait(connection_id)
-        except ValueError:
-            return None
-        except Exception:
-            logger.exception("stream_wait_failed", connection_id=connection_id)
-            return None
-
-    async def _abort_stream(
-        self,
-        relay: _OutputRelay,
-        connection_id: str,
-        workspace_id: str,
-        error: str | None = None,
-    ) -> None:
-        """Stop the relay, close the stream and report the close evidence."""
-        await relay.stop()
-        closed: protocol.StreamClosed = {
-            "connection_id": connection_id,
-            "workspace_id": workspace_id,
-            **await self._close_stream_evidence(connection_id),
-        }
-        if error is not None:
-            closed["error"] = error
-        try:
-            await self._emit(protocol.WORKSPACE_STREAM_CLOSED, closed)
-        except Exception:
-            logger.warning(
-                "stream_closed_report_failed",
-                connection_id=connection_id,
-                exc_info=True,
-            )
-
     def _register_stream_handlers(self) -> None:
         """Register process and TCP stream events."""
-        self._on_call(
+        self._on_repeated_call(
             protocol.WORKSPACE_STREAM_START, self._on_stream_start, _stream_off_contract
         )
-        self._on_call(
+        self._on_repeated_call(
             protocol.WORKSPACE_STREAM_INPUT, self._on_stream_input, _stream_off_contract
         )
-        self._on_call(
+        self._on_repeated_call(
             protocol.WORKSPACE_STREAM_CLOSE,
             self._on_stream_close,
             _stream_close_off_contract,
@@ -426,22 +305,21 @@ class StreamHandlers(Connection):
         self, data: protocol.StreamStart
     ) -> protocol.StreamControlAck:
         ws_echo, conn_echo = data["workspace_id"], data["connection_id"]
+        # A repeat waits for the first start and gets the same stream.
+        starting = self._stream_starts.setdefault(conn_echo, asyncio.Lock())
         try:
             workspace_id = uuid.UUID(ws_echo)
             if not conn_echo.strip():
                 raise ValueError("connection_id must not be empty")
-            task_key = f"stream:{conn_echo}"
-            existing = self._running_tasks.get(task_key)
-            if existing is not None and not existing.done():
-                raise ValueError(f"Duplicate connection_id: {conn_echo!r}")
-            await self._start_stream(workspace_id, conn_echo, data)
-            pump = asyncio.create_task(
-                self._pump_stream_to_backend(
-                    connection_id=conn_echo,
-                    workspace_id=str(workspace_id),
+            async with starting:
+                session = await self._service.streams.stream_resume(
+                    workspace_id, conn_echo, data.get("owner")
                 )
-            )
-            self._running_tasks[task_key] = pump
+                resumed = session is not None
+                if session is None:
+                    session = await self._start_stream(workspace_id, conn_echo, data)
+                if not session.closed:
+                    self._follow_stream(session)
         except Exception as exc:
             logger.warning(
                 "stream_start_rejected",
@@ -450,11 +328,15 @@ class StreamHandlers(Connection):
                 exc_info=True,
             )
             return _stream_refused(ws_echo, conn_echo, exc)
-        return _stream_accepted(workspace_id, conn_echo)
+        ack = _stream_accepted(workspace_id, conn_echo)
+        ack["direct"] = session.direct
+        if resumed:
+            ack["resumed"] = True
+        return ack
 
     async def _start_stream(
         self, workspace_id: uuid.UUID, connection_id: str, start: protocol.StreamStart
-    ) -> None:
+    ) -> StreamSession:
         """Start the process or TCP stream the request names."""
         streams = self._service.streams
         if start["kind"] == "process":
@@ -463,7 +345,7 @@ class StreamHandlers(Connection):
                 options["owner"] = start["owner"]
             if "process_profile" in start:
                 options["process_profile"] = start["process_profile"]
-            await streams.stream_start_process(
+            return await streams.stream_start_process(
                 workspace_id,
                 connection_id,
                 start.get("command", []),
@@ -471,15 +353,14 @@ class StreamHandlers(Connection):
                 env=start.get("env", {}),
                 **options,
             )
-        else:
-            await streams.stream_start_tcp(
-                workspace_id,
-                connection_id,
-                start.get("host", ""),
-                start.get("port", 0),
-                tls=start.get("tls", False),
-                server_hostname=start.get("server_hostname"),
-            )
+        return await streams.stream_start_tcp(
+            workspace_id,
+            connection_id,
+            start.get("host", ""),
+            start.get("port", 0),
+            tls=start.get("tls", False),
+            server_hostname=start.get("server_hostname"),
+        )
 
     async def _on_stream_input(
         self, data: protocol.StreamInput
@@ -487,11 +368,16 @@ class StreamHandlers(Connection):
         ws_echo, conn_echo = data["workspace_id"], data["connection_id"]
         try:
             workspace_id = uuid.UUID(ws_echo)
-            session = self._service.streams.get_stream(conn_echo)
-            if session.workspace_id != workspace_id:
-                raise ValueError("workspace mismatch for stream")
-            decoded = _decode_stream_data(data["data"])
-            await self._service.streams.stream_write(conn_echo, decoded)
+            session = self._service.streams.find_stream(conn_echo)
+            if session is not None and session.workspace_id != workspace_id:
+                raise StreamEndedError("workspace mismatch for stream")
+            sequence = data.get("sequence")
+            if data["data"] or sequence is not None:
+                await self._service.streams.stream_write(
+                    conn_echo, _decode_stream_data(data["data"]), sequence
+                )
+            else:
+                await self._confirm_stream(conn_echo, session)
         except Exception as exc:
             logger.warning(
                 "stream_input_rejected",
@@ -502,20 +388,37 @@ class StreamHandlers(Connection):
             return _stream_refused(ws_echo, conn_echo, exc)
         return _stream_accepted(workspace_id, conn_echo)
 
+    async def _confirm_stream(
+        self, connection_id: str, session: StreamSession | None
+    ) -> None:
+        """Tell whether a stream goes on, or its end is still to come.
+
+        The backend asks once it meets another process of the runner.
+        """
+        if session is not None:
+            # An unreachable guest: whatever comes of it will be reported.
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(
+                    session.spawn_settled.wait(), STREAM_SETTLE_TIMEOUT
+                )
+            if self._service.streams.find_stream(connection_id) is session:
+                session.confirmed = True
+                return
+        if session is not None or not self._has_stream_task(connection_id):
+            raise StreamEndedError(f"Unknown stream: {connection_id!r}")
+
     async def _check_stream_workspace(
         self, connection_id: str, workspace_id: uuid.UUID
     ) -> None:
         """Refuse to close a live or recorded stream of another workspace."""
-        try:
-            session = self._service.streams.get_stream(connection_id)
-        except ValueError:
-            session = None
-        if session is None:
-            reader = getattr(self._service.streams, "stream_record", None)
-            record = await reader(connection_id) if reader else None
-            if record and record["workspace_id"] != str(workspace_id):
-                raise ValueError("workspace mismatch for stream")
-        elif session.workspace_id != workspace_id:
+        streams = self._service.streams
+        session = streams.find_stream(connection_id)
+        if session is not None:
+            owner = str(session.workspace_id)
+        else:
+            record = await streams.stream_record(connection_id)
+            owner = str(workspace_id) if record is None else record["workspace_id"]
+        if owner != str(workspace_id):
             raise ValueError("workspace mismatch for stream")
 
     async def _on_stream_close(
@@ -542,7 +445,7 @@ class StreamHandlers(Connection):
                 exc_info=True,
             )
             refused = _stream_refused(ws_echo, conn_echo, exc)
-            refused["closed"] = False
+            refused.setdefault("closed", False)
             return refused
         ack = _stream_accepted(workspace_id, conn_echo)
         ack["closed"] = closed
@@ -554,10 +457,16 @@ class StreamHandlers(Connection):
         The guard against a concurrently finishing natural-EOF pump is the
         ``done()`` check on the popped task.
         """
+        starting = self._stream_starts.get(connection_id)
+        if starting and self._service.streams.find_stream(connection_id) is None:
+            # Its start is still being prepared: only then there is what to close.
+            async with starting:
+                pass
         task = self._running_tasks.pop(f"stream:{connection_id}", None)
         if task is not None and not task.done():
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         result = await self._service.streams.stream_close(connection_id)
+        await self._service.streams.end_delivered(connection_id)
         return result.get("closed") is True

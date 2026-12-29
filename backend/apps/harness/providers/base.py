@@ -22,6 +22,9 @@ class LLMMessage:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     tool_call_id: str | None = None
     message_id: str = ""
+    #: Skill instructions sent ahead of a user message. Kept apart until the
+    #: message is hydrated: file references in them are not the user's.
+    skill_context: str = ""
 
 
 @dataclass(frozen=True)

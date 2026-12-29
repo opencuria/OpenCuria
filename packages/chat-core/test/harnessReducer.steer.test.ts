@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { HarnessMessage, HarnessPart } from "../src/harness";
-import { applyPartDelta, hasDeliveredSteer } from "../src/harnessReducer";
+import {
+  applyPartDelta,
+  hasDeliveredSteer,
+  steerMessageIds,
+} from "../src/harnessReducer";
 import { mergeBusyFetchedMessages } from "../src/harnessSnapshots";
 import { itemAt } from "../src/lists";
 
@@ -105,6 +109,45 @@ describe("shared harness steering", () => {
     expect(
       assistant.parts.filter((part) => part.type === "steer"),
     ).toHaveLength(1);
+  });
+
+  it("keeps the skills a steer was sent with", () => {
+    const steer = {
+      steer: "Use pnpm",
+      steer_id: "steer-1",
+      skill_ids: ["skill-1"],
+    };
+    const at = { messageId: "assistant-1", partId: "steer-part-1" };
+    const messages: HarnessMessage[] = [];
+
+    const assistant = applyPartDelta(messages, "session-1", steer, at);
+
+    const meta = { steer_id: "steer-1", skill_ids: ["skill-1"] };
+    expect(itemAt(assistant.parts, 0).meta).toEqual(meta);
+    // A replay completes a part that came without them.
+    itemAt(assistant.parts, 0).meta = { steer_id: "steer-1" };
+    applyPartDelta(messages, "session-1", steer, at);
+    expect(itemAt(assistant.parts, 0).meta).toEqual(meta);
+  });
+
+  it.each([
+    ["live", { meta: { client_message_ids: ["sent-1", 7] } }, ["sent-1"]],
+    ["saved", { display: { client_message_ids: ["sent-1"] } }, ["sent-1"]],
+    ["older", { meta: { steer_id: "steer-1" } }, []],
+  ])("knows a %s steer by the ids it was sent with", (_kind, part, ids) => {
+    expect(steerMessageIds(makePart("steer", part))).toEqual(ids);
+    expect(steerMessageIds(makePart("text", part))).toEqual([]);
+  });
+
+  it("keeps the ids of a live steer", () => {
+    const messages: HarnessMessage[] = [];
+    const assistant = applyPartDelta(
+      messages,
+      "session-1",
+      { steer: "Use pnpm", steer_id: "s", client_message_ids: ["sent-1"] },
+      { messageId: "assistant-1", partId: "steer-part-1" },
+    );
+    expect(steerMessageIds(itemAt(assistant.parts, 0))).toEqual(["sent-1"]);
   });
 
   it("reconciles a live steer with its server-backed part", () => {

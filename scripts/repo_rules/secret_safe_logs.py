@@ -91,7 +91,10 @@ OWN_MESSAGES: tuple[Declared, ...] = (
 #: Exception attributes a log field may carry: values our code sets, no text.
 SAFE_ATTRIBUTES: Mapping[str, str] = {
     "__class__": "the exception's type",
-    "code": "ServiceError code: a fixed identifier chosen by the raising code",
+    "code": (
+        "ServiceError and OAuth error codes: a fixed identifier chosen by the "
+        "raising code"
+    ),
     "event": "stdio framing errors: the fixed event name of the framing check",
     "provider": "provider errors: the provider name the adapter sets",
     "safe_error": "redacted run errors: the text that was already redacted",

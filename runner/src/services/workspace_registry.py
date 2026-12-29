@@ -8,6 +8,7 @@ Other modules read the cache and lifecycle fence only through its public API.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -18,7 +19,11 @@ import structlog
 
 from src.config import RunnerSettings
 from src.models import DesktopSession, WorkspaceInfo
-from src.runtime.base import TEMPORARY_GUEST_PREFIXES, RuntimeBackend
+from src.runtime.base import (
+    OBSERVATION_TIMEOUT,
+    TEMPORARY_GUEST_PREFIXES,
+    RuntimeBackend,
+)
 from src.runtime.diagnostics import WORKSPACE_EXISTS, OperationRejectedError
 from src.runtime.json_values import JsonObject
 
@@ -37,6 +42,10 @@ class DesktopHeartbeatSource(Protocol):
 
     def get_desktop_session(self, workspace_id: uuid.UUID) -> DesktopSession | None:
         """Return the tracked desktop session of a workspace."""
+        ...
+
+    def get_desktop_generation(self, workspace_id: uuid.UUID) -> int:
+        """Return the generation of a workspace's desktop."""
         ...
 
     async def reconcile_heartbeat_session(
@@ -69,6 +78,8 @@ class LifecycleMark:
 
     epoch: int = 0
     active: bool = False
+    #: Counts only operations after which the guest may have ended or changed.
+    guest_epoch: int = 0
 
 
 class WorkspaceRegistry:
@@ -87,6 +98,7 @@ class WorkspaceRegistry:
         self._settings = settings
         self._cache: dict[uuid.UUID, WorkspaceInfo] = {}
         self._epochs: dict[uuid.UUID, int] = {}
+        self._guest_epochs: dict[uuid.UUID, int] = {}
         self._active: set[uuid.UUID] = set()
         self._lifecycle_locks: dict[uuid.UUID, asyncio.Lock] = {}
         self._refresh_lock = asyncio.Lock()
@@ -129,19 +141,24 @@ class WorkspaceRegistry:
     def lifecycle_mark(self, workspace_id: uuid.UUID) -> LifecycleMark:
         """Record the lifecycle fence of one workspace before observing it."""
         return LifecycleMark(
-            self._epochs.get(workspace_id, 0), workspace_id in self._active
+            self._epochs.get(workspace_id, 0),
+            workspace_id in self._active,
+            self._guest_epochs.get(workspace_id, 0),
         )
 
     def lifecycle_marks(self) -> dict[uuid.UUID, LifecycleMark]:
         """Record every workspace's fence before a scan; absent ids are unmarked."""
         return {
-            workspace_id: LifecycleMark(epoch, workspace_id in self._active)
-            for workspace_id, epoch in self._epochs.items()
+            workspace_id: self.lifecycle_mark(workspace_id)
+            for workspace_id in self._epochs
         }
 
-    def lifecycle_changed(self, workspace_id: uuid.UUID, mark: LifecycleMark) -> bool:
-        """Return True when a lifecycle operation started or ended since *mark*."""
-        return mark.epoch != self._epochs.get(workspace_id, 0)
+    def guest_changed(self, workspace_id: uuid.UUID, mark: LifecycleMark) -> bool:
+        """Return True when the guest may have ended or changed since *mark*.
+
+        That is after every lifecycle operation that does not keep the guest.
+        """
+        return mark.guest_epoch != self._guest_epochs.get(workspace_id, 0)
 
     def observation_current(self, workspace_id: uuid.UUID, mark: LifecycleMark) -> bool:
         """Return True when an observation begun at *mark* may still be applied.
@@ -152,25 +169,35 @@ class WorkspaceRegistry:
         return (
             not mark.active
             and workspace_id not in self._active
-            and not self.lifecycle_changed(workspace_id, mark)
+            and mark.epoch == self._epochs.get(workspace_id, 0)
         )
 
+    def _advance_fence(self, workspace_id: uuid.UUID, *, keeps_guest: bool) -> None:
+        """Make what was observed or admitted until now stale."""
+        epochs = [self._epochs] if keeps_guest else [self._epochs, self._guest_epochs]
+        for each in epochs:
+            each[workspace_id] = each.get(workspace_id, 0) + 1
+
     @asynccontextmanager
-    async def lifecycle(self, workspace_id: uuid.UUID) -> AsyncGenerator[None, None]:
+    async def lifecycle(
+        self, workspace_id: uuid.UUID, *, keeps_guest: bool = False
+    ) -> AsyncGenerator[None, None]:
         """Serialize one resource, not heartbeats or unrelated workspaces.
 
         Epochs fence inventory which started before/during an awaited operation.
         Even failures advance the fence: their pre-operation snapshot is unsafe.
+        An operation that keeps the guest makes no live work stale: what waited
+        for its end goes on.
         """
         lock = self._lifecycle_locks.setdefault(workspace_id, asyncio.Lock())
         async with lock:
-            self._epochs[workspace_id] = self._epochs.get(workspace_id, 0) + 1
+            self._advance_fence(workspace_id, keeps_guest=keeps_guest)
             self._active.add(workspace_id)
             try:
                 yield
             finally:
                 self._active.remove(workspace_id)
-                self._epochs[workspace_id] += 1
+                self._advance_fence(workspace_id, keeps_guest=keeps_guest)
 
     @asynccontextmanager
     async def live_boundary(
@@ -184,7 +211,7 @@ class WorkspaceRegistry:
         mark = self.lifecycle_mark(workspace_id)
         lock = self._lifecycle_locks.setdefault(workspace_id, asyncio.Lock())
         async with lock:
-            if self.lifecycle_changed(workspace_id, mark):
+            if self.guest_changed(workspace_id, mark):
                 # Preserve the established missing-workspace error after remove.
                 self.get_cached(workspace_id)
                 raise RuntimeError("Workspace lifecycle changed while waiting")
@@ -218,6 +245,7 @@ class WorkspaceRegistry:
             marks = self.lifecycle_marks()
             # Collect first: a failed/incomplete enumeration must not delete cache.
             observed = await self._observe_runtime()
+            known = len(self._cache)
 
             for ws_id in self._cache.keys() | observed.keys():
                 if not self.observation_current(
@@ -238,7 +266,11 @@ class WorkspaceRegistry:
                 else:
                     # Different incarnation: no old credentials/proof can be inherited.
                     self._cache[ws_id] = incoming
-            logger.info("cache_synced_from_runtime", workspace_count=len(self._cache))
+            # This runs with every heartbeat: only a change is worth a log line.
+            level = logging.INFO if len(self._cache) != known else logging.DEBUG
+            logger.log(
+                level, "cache_synced_from_runtime", workspace_count=len(self._cache)
+            )
 
     def get_cached(self, workspace_id: uuid.UUID) -> WorkspaceInfo:
         """Look up a workspace in the cache or raise."""
@@ -264,12 +296,23 @@ class WorkspaceRegistry:
             return {"desktop_session_tracked": False, "desktop": None}
         # DesktopManager serializes lifecycle probes and owns pruning.
         manager = self.desktop_manager
-        payload, tracked, generation = await manager.reconcile_heartbeat_session(
-            info.workspace_id,
-            manager.get_desktop_session(info.workspace_id),
-            workspace_running=info.status == "running",
-            liveness_probe=self.desktop_live,
-        )
+        try:
+            payload, tracked, generation = await asyncio.wait_for(
+                manager.reconcile_heartbeat_session(
+                    info.workspace_id,
+                    manager.get_desktop_session(info.workspace_id),
+                    workspace_running=info.status == "running",
+                    liveness_probe=self.desktop_live,
+                ),
+                OBSERVATION_TIMEOUT,
+            )
+        except asyncio.TimeoutError:
+            # Unknown, as after a failed probe: the backend keeps what it has.
+            logger.warning(
+                "desktop_heartbeat_unanswered", workspace_id=str(info.workspace_id)
+            )
+            payload, tracked = None, True
+            generation = manager.get_desktop_generation(info.workspace_id)
         return {
             "desktop_epoch": manager.epoch,
             "desktop_generation": generation,
@@ -278,9 +321,13 @@ class WorkspaceRegistry:
         }
 
     async def get_workspace_heartbeat_statuses(self) -> list[JsonObject]:
-        """Return workspace heartbeat payload including live desktop sessions."""
-        payload: list[JsonObject] = []
-        for info in list(self._cache.values()):
+        """Return workspace heartbeat payload including live desktop sessions.
+
+        Workspaces are asked at once and each has a deadline, so a guest that
+        never answers does not keep the states of all others from the backend.
+        """
+
+        async def observe(info: WorkspaceInfo) -> JsonObject:
             item: JsonObject = {
                 "workspace_id": str(info.workspace_id),
                 "status": info.status,
@@ -290,8 +337,9 @@ class WorkspaceRegistry:
             if info.status == "running" and self.process_heartbeat is not None:
                 processes = await self.process_heartbeat(info)
             item["processes"] = processes
-            payload.append(item)
-        return payload
+            return item
+
+        return await asyncio.gather(*map(observe, list(self._cache.values())))
 
     async def get_vm_metrics(self) -> dict[str, dict[str, int]]:
         """Collect host-observed metrics for QEMU workspaces."""

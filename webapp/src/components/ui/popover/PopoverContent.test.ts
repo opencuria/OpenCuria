@@ -27,4 +27,18 @@ describe('PopoverContent', () => {
       positionStrategy: 'absolute',
     })
   })
+
+  it('ends at the window and scrolls what does not fit', async () => {
+    await mountInDocument(
+      { Popover, PopoverContent, PopoverTrigger },
+      `<Popover :open="true">
+        <PopoverTrigger>Open</PopoverTrigger>
+        <PopoverContent>Panel</PopoverContent>
+      </Popover>`,
+    )
+
+    const content = document.querySelector('[data-slot="popover-content"]')
+    expect(content?.classList).toContain('max-h-(--reka-popover-content-available-height)')
+    expect(content?.classList).toContain('overflow-y-auto')
+  })
 })

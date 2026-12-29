@@ -18,6 +18,18 @@ export function lastItem<T>(items: readonly T[]): T | undefined {
   return items[items.length - 1];
 }
 
+/** The last matching item; looks from the end (no `Array#findLast` in ES2021). */
+export function findLastItem<T>(
+  items: readonly T[],
+  matches: (item: T) => boolean,
+): T | undefined {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = itemAt(items, index);
+    if (matches(item)) return item;
+  }
+  return undefined;
+}
+
 /** The first and the last item of a non-empty list. */
 export function firstAndLast<T>(items: readonly T[]): [first: T, last: T] {
   return [itemAt(items, 0), itemAt(items, items.length - 1)];

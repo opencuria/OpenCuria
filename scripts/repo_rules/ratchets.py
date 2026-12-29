@@ -98,7 +98,6 @@ ALLOWLISTS = (
     ("scripts/repo_rules/coverage_floors_ts.py", "UNLOADED"),
     ("scripts/repo_rules/secret_safe_logs.py", "FULL_TEXT"),
     ("scripts/repo_rules/declaration_files.py", "DECLARATIONS"),
-    ("scripts/repo_rules/test_skips.py", "BACKEND_SKIPS"),
     ("scripts/repo_rules/test_skips.py", "RUNNER_SKIPS"),
 )
 #: pyproject.toml lists that may only shrink (allowlists) or only grow.
@@ -190,12 +189,21 @@ def budget_problems(change: Change, names: Iterable[str]) -> list[str]:
     return problems
 
 
-def _group_source(root: str, group: str) -> str | None:
-    """Return the path a floor group measures, or None for the total."""
-    name = group.partition(":")[0].removesuffix("/*").removesuffix("*")
-    if name in {"total", ".", ""}:
-        return None
-    return f"{root}/{name}"
+def _group_remains(files: Iterable[str], root: str, group: str) -> bool:
+    """Whether a floor group still has something to measure.
+
+    ``<folder>/*`` measures the modules directly in a folder. A package marker
+    alone is none: coverage_floors asks for a floor as soon as it holds code.
+    """
+    name = group.partition(":")[0]
+    folder = name.removesuffix("/*")
+    if folder != name:
+        modules = (PurePosixPath(f) for f in files)
+        return any(
+            f.parent == PurePosixPath(root, folder) and f.name != "__init__.py"
+            for f in modules
+        )
+    return name in {"total", ".", "*"} or _exists(files, f"{root}/{name}")
 
 
 def floor_problems(change: Change, kind: str, names: Iterable[str]) -> list[str]:
@@ -213,8 +221,7 @@ def floor_problems(change: Change, kind: str, names: Iterable[str]) -> list[str]
                 if new[group] < floor:
                     problems.append(f"{path}: {group} {floor} -> {new[group]}")
                 continue
-            source = _group_source(root, group)
-            if source is None or _exists(change.after.files, source):
+            if _group_remains(change.after.files, root, group):
                 problems.append(f"{path}: the floor of {group} is gone")
     return problems
 

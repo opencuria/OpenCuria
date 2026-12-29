@@ -34,16 +34,19 @@ function preview(text: string): string {
 }
 
 /**
- * Outgoing messages: steers waiting for the agent's next step, then messages
- * scheduled for later. A scheduled row opens its actions as a native menu.
+ * Outgoing messages: steers waiting for the agent's next step, messages still
+ * on their way to the server, then those scheduled for later. A scheduled row
+ * opens its actions as a native menu.
  */
 export function QueueSheet({
   steers,
+  sending,
   scheduled,
   queue,
   onChangeTime,
 }: {
   steers: HarnessSteer[];
+  sending: HarnessSteer[];
   scheduled: HarnessScheduledMessage[];
   queue: ComposerQueue;
   onChangeTime?: ((message: HarnessScheduledMessage) => void) | undefined;
@@ -78,6 +81,16 @@ export function QueueSheet({
             }}
             testID="composer-queue-withdraw"
           />
+        </View>
+      ))}
+      {sending.map((message) => (
+        <View
+          key={message.id}
+          testID="composer-sending-row"
+          style={styles.queueRow}
+        >
+          <ActivityIndicator size="small" color={theme.mutedText} />
+          <QueueText caption="Sending…" text={message.content} />
         </View>
       ))}
       {scheduled.map((message) => (

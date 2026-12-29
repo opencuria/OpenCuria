@@ -3,7 +3,7 @@
  * ChatSidebar — chat-first navigation: brand, new chat, command palette,
  * inbox, workspace-grouped conversations, scheduled tasks, account.
  */
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { CalendarClock as CalendarClockIcon, Layers, Plus, Search } from '@lucide/vue'
 import CommandPalette from './CommandPalette.vue'
@@ -13,6 +13,7 @@ import SidebarBrandHeader from './sidebar/SidebarBrandHeader.vue'
 import SidebarUserFooter from './sidebar/SidebarUserFooter.vue'
 import ScheduledTasksSection from './sidebar/ScheduledTasksSection.vue'
 import { Button } from '@/components/ui/button'
+import { lazyDialog } from '@/components/common/lazyComponent'
 import {
   Dialog,
   DialogContent,
@@ -31,6 +32,7 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar'
 import { usePolling } from '@/composables/usePolling'
+import { useSignOut } from '@/composables/useSignOut'
 import { useSidebarWorkspaceCollapse } from '@/composables/useSidebarWorkspaceCollapse'
 import { storeToRefs } from 'pinia'
 import {
@@ -52,9 +54,10 @@ import {
   subscribeToWorkspace,
 } from '@/services/socket'
 import type { HarnessConversation } from '@opencuria/chat-core/harness'
+import { workspaceAllows } from '@opencuria/chat-core/workspaceAccess'
 
 // Mounted on first use: the dialog loads runners and images when it mounts.
-const CreateWorkspaceDialog = defineAsyncComponent(
+const CreateWorkspaceDialog = lazyDialog(
   () => import('@/components/workspaces/CreateWorkspaceDialog.vue'),
 )
 
@@ -67,6 +70,7 @@ const { tasks: scheduledTasks } = storeToRefs(scheduledTaskStore)
 const conversationStore = useHarnessConversationStore()
 const harnessStore = useHarnessStore()
 const { isMobile, setOpenMobile } = useSidebar()
+const { signOut } = useSignOut()
 
 const searchOpen = ref(false)
 const createWorkspaceOpen = ref(false)
@@ -209,9 +213,7 @@ function switchOrganization(orgId: string): void {
 }
 
 function handleLogout(): void {
-  authStore.logout()
-  disconnectSocket()
-  void router.push('/login')
+  void signOut()
 }
 
 function handleOpenSettings(): void {
@@ -225,9 +227,12 @@ const { start: startConvPolling } = usePolling(() => conversationStore.fetchConv
 const cleanupFns: (() => void)[] = []
 const workspaceSubscriptions = new Map<string, () => void>()
 
+/** Follow the events of every listed workspace the user may use. */
 function subscribeVisibleWorkspaces(): void {
   const ids = new Set<string>([
-    ...workspaceStore.workspaces.map((workspace) => workspace.id),
+    ...workspaceStore.workspaces
+      .filter((workspace) => workspaceAllows(workspace, 'use'))
+      .map((workspace) => workspace.id),
     ...conversationStore.uniqueWorkspaceIds,
   ])
   for (const [workspaceId, release] of workspaceSubscriptions) {
@@ -251,7 +256,8 @@ function conversationListeners(): (() => void)[] {
     }),
     onReconnect(() => {
       void workspaceStore.fetchWorkspaces()
-      void conversationStore.fetchConversations()
+      // Afresh: a list from before the interruption is not enough.
+      conversationStore.scheduleAttentionRefresh()
     }),
     onEvent('harness.session_status', (data) => {
       conversationStore.updateSessionStatus(
@@ -296,6 +302,11 @@ function workspaceListeners(): (() => void)[] {
     }),
     onEvent('workspace:operation_changed', (data) => {
       workspaceStore.handleOperationChanged(data)
+    }),
+    // A share was granted, changed or revoked: what the user sees changes.
+    onEvent('workspace:sharing_changed', () => {
+      void workspaceStore.fetchWorkspaces()
+      void conversationStore.fetchConversations()
     }),
     onEvent('workspace:error', (data) => {
       workspaceStore.handleWorkspaceError(data.workspace_id, data.error)

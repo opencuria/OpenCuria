@@ -86,3 +86,10 @@ WAIT_SECONDS = integer(
     maximum=120,
     default=0,
 )
+
+ORGANIZATION = string(
+    "Organization ID, slug or name to act in. Usually omit it: IDs and names of "
+    "workspaces, chats, plugins and scheduled tasks name their organization, and "
+    "lists cover every organization. Pass it when a name exists in several "
+    "organizations, or to create something when the user belongs to several."
+)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import TypedDict, Unpack
+from typing import NotRequired, TypedDict, Unpack
 
 from django.utils import timezone
 
@@ -20,15 +20,9 @@ Status = HarnessScheduledMessage.Status
 OPEN_STATUSES = (Status.PENDING, Status.FAILED)
 
 
-class NewScheduledMessage(TypedDict):
-    """A pending message and the run options it is sent with (all keys required)."""
+class RunOptions(TypedDict):
+    """How the run of a message is started (all keys required)."""
 
-    #: Chat the message is sent to (required).
-    session_id: uuid.UUID
-    #: User who scheduled it (required).
-    created_by_id: int
-    #: Message text (required).
-    prompt: str
     #: Agent mode of the run, "" keeps the chat's (required).
     mode: str
     #: Model of the run, "" keeps the chat's (required).
@@ -37,8 +31,36 @@ class NewScheduledMessage(TypedDict):
     reasoning_effort: str
     #: Skills of the run, empty keeps the chat's (required).
     skill_ids: list[str]
+
+
+class NewScheduledMessage(RunOptions):
+    """A pending message and the run options it is sent with (all keys required)."""
+
+    #: Chat the message is sent to (required).
+    session_id: uuid.UUID
+    #: User who scheduled it (required).
+    created_by_id: int
+    #: Message text (required).
+    prompt: str
     #: When to send it (required).
     send_at: datetime
+    #: The client's own id of the message, if it gave one (required).
+    client_message_id: uuid.UUID | None
+
+
+class ScheduledMessageChanges(TypedDict):
+    """What may change while a message waits."""
+
+    #: When to send it (required).
+    send_at: datetime
+    #: Agent mode of the run, "" keeps the chat's (absent: unchanged).
+    mode: NotRequired[str]
+    #: Model of the run, "" keeps the chat's (absent: unchanged).
+    model: NotRequired[str]
+    #: Reasoning effort of the run, "" keeps the chat's (absent: unchanged).
+    reasoning_effort: NotRequired[str]
+    #: Skills of the run, empty keeps the chat's (absent: unchanged).
+    skill_ids: NotRequired[list[str]]
 
 
 class ScheduledMessageRepository:
@@ -46,8 +68,27 @@ class ScheduledMessageRepository:
 
     @staticmethod
     def create(**fields: Unpack[NewScheduledMessage]) -> HarnessScheduledMessage:
-        """Insert one pending message."""
-        return HarnessScheduledMessage.objects.create(**fields)
+        """Insert one pending message; a client's message is there once."""
+        session_id, chosen = fields["session_id"], fields["client_message_id"]
+        if chosen is None:
+            return HarnessScheduledMessage.objects.create(**fields)
+        while True:
+            # Of two requests at once one is stored; the other finds it.
+            HarnessScheduledMessage.objects.bulk_create(
+                [HarnessScheduledMessage(**fields)], ignore_conflicts=True
+            )
+            row = ScheduledMessageRepository.get_for_client(session_id, chosen)
+            if row is not None:
+                return row
+
+    @staticmethod
+    def get_for_client(
+        session_id: uuid.UUID, client_message_id: uuid.UUID
+    ) -> HarnessScheduledMessage | None:
+        """Return the message a client scheduled under its own id."""
+        return HarnessScheduledMessage.objects.filter(
+            session_id=session_id, client_message_id=client_message_id
+        ).first()
 
     @staticmethod
     def get(message_id: uuid.UUID) -> HarnessScheduledMessage | None:
@@ -74,14 +115,16 @@ class ScheduledMessageRepository:
         return HarnessScheduledMessage.objects.filter(session_id=session_id).count()
 
     @staticmethod
-    def reschedule(
-        session_id: uuid.UUID, message_id: uuid.UUID, send_at: datetime
+    def update_open(
+        session_id: uuid.UUID,
+        message_id: uuid.UUID,
+        **fields: Unpack[ScheduledMessageChanges],
     ) -> HarnessScheduledMessage | None:
-        """Move an open message to *send_at*; ``None`` while it is being sent."""
+        """Change an open message, pending from then on; ``None`` while it is sent."""
         updated = HarnessScheduledMessage.objects.filter(
             pk=message_id, session_id=session_id, status__in=OPEN_STATUSES
         ).update(
-            send_at=send_at,
+            **fields,
             status=Status.PENDING,
             error="",
             claimed_at=None,
@@ -149,6 +192,15 @@ class ScheduledMessageRepository:
                 claimed_at=None,
                 updated_at=timezone.now(),
             )
+        )
+
+    @staticmethod
+    def give_back(message_id: uuid.UUID) -> bool:
+        """Let a fenced message wait again: its delivery did not begin."""
+        return bool(
+            HarnessScheduledMessage.objects.filter(
+                pk=message_id, status=Status.SENDING
+            ).update(status=Status.PENDING, claimed_at=None, updated_at=timezone.now())
         )
 
     @staticmethod

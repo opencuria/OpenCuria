@@ -113,6 +113,12 @@ OUT_OF_SCOPE: tuple[ScopeEntry, ...] = (
         "vendored",
         "material-icon-theme SVG icons (MIT), copied as published.",
     ),
+    ScopeEntry(
+        "backend/apps/plugins/bundled/skills/**",
+        "vendored",
+        "Agent Skills folders of the plugin catalog, copied with their licenses at "
+        "pinned commits by `manage.py sync_mcp_catalog` (files end in .vendored).",
+    ),
 )
 
 
@@ -175,12 +181,12 @@ def typescript_generated_problems(texts: Mapping[str, str | None]) -> list[str]:
             for p in sorted(expected - listed)
         ),
         *(
-            f"{TYPESCRIPT_LIST}: {p} is no generated entry of scope.py"
+            f"{TYPESCRIPT_LIST}: {p} is not a generated entry of scope.py"
             for p in sorted(listed - expected)
         ),
         *(f"{PRETTIER_IGNORE}: add {p}" for p in sorted(folders - ignored)),
         *(
-            f"{PRETTIER_IGNORE}: {p} is no generated folder of scope.py"
+            f"{PRETTIER_IGNORE}: {p} is not a generated folder of scope.py"
             for p in sorted(ignored - folders)
         ),
     ]

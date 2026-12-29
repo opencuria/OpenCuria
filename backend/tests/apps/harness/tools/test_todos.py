@@ -41,13 +41,9 @@ async def test_todo_normalization_and_clear(
         f"[{status}] item {index}" for index, status in enumerate(statuses)
     )
     assert result.metadata == {"count": 4}
-    assert [vars(item) for item in service.list(context.session_id).items] == [
-        {
-            "content": f"item {index}",
-            "status": status,
-            "priority": "medium",
-            "order": index,
-        }
+    stored = service.list(context.session_id).items
+    assert [(i.content, i.status, i.priority, i.order) for i in stored] == [
+        (f"item {index}", status, "medium", index)
         for index, status in enumerate(statuses)
     ]
     cleared = await tool.execute({"todos": []}, context)

@@ -1,4 +1,4 @@
-"""Harness persistence for interrupted turns after a backend restart."""
+"""Harness persistence for turns whose execution worker is gone."""
 
 from __future__ import annotations
 
@@ -6,8 +6,10 @@ import uuid
 from datetime import datetime
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 
-from apps.harness.models.engine_runs import HarnessRun, HarnessRunStatus
+from apps.harness.models.commands import ADMISSION_COMMAND_KINDS, HarnessCommand
+from apps.harness.models.engine_runs import LIVE_RUN_STATUSES, HarnessRun
 from apps.harness.models.interactions import QuestionRequest
 from apps.harness.models.provider_turns import ProviderTurn
 from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSession
@@ -18,19 +20,61 @@ class RunRecoveryRepository:
     """Read turn ownership and persist scoped recovery without live execution."""
 
     @classmethod
-    def recover_backend_restart(cls, *, at: datetime, error: str) -> int:
-        """Settle unowned work after exclusive backend ownership is acquired.
+    def settle_unowned(cls, *, at: datetime, error: str) -> int:
+        """Settle busy sessions and open answers that no run belongs to.
 
-        External attempts and their child projections retain the ancestor's
-        durable run/runner-lease fence. This must never run during admission.
+        A session becomes busy together with its run, so these are left over
+        from the previous release (its native runs had no row) or from an
+        interrupted cleanup. The locked sessions admit no run meanwhile.
+        """
+        open_answers = HarnessMessage.objects.filter(
+            session_id=OuterRef("pk"), role="assistant", completed_at__isnull=True
+        )
+        in_use = HarnessSession.objects.filter(
+            Q(status="busy") | Q(Exists(open_answers))
+        )
+        with transaction.atomic():
+            locked = set(
+                in_use.select_for_update(of=("self",), no_key=True).values_list(
+                    "id", flat=True
+                )
+            )
+            # A turn may have ended while this waited for its session.
+            left_over = set(in_use.filter(id__in=locked).values_list("id", flat=True))
+            if left_over:
+                left_over -= cls._owned_session_tree()
+            return cls._settle_sessions(left_over, at=at, error=error)
+
+    @classmethod
+    def release_stale_busy(cls, session_id: uuid.UUID) -> bool:
+        """Idle a session that is busy without a run in its session tree.
+
+        Returns False when a run belongs to it: then the session is really busy.
         """
         with transaction.atomic():
-            unowned = set(
-                HarnessSession.objects.exclude(
-                    id__in=cls._owned_session_tree()
-                ).values_list("id", flat=True)
+            session = (
+                HarnessSession.objects.select_for_update(of=("self",), no_key=True)
+                .filter(id=session_id)
+                .first()
             )
-            return cls._settle_sessions(unowned, at=at, error=error)
+            if session is None or session.status != "busy":
+                return True
+            tree = [session_id]
+            # Only an external engine drives a child inside its own run.
+            parent = session.parent_id if session.harness_id != "native" else None
+            while parent is not None and parent not in tree:
+                tree.append(parent)
+                parent = (
+                    HarnessSession.objects.filter(id=parent)
+                    .values_list("parent_id", flat=True)
+                    .first()
+                )
+            if HarnessRun.objects.filter(
+                session_id__in=tree, status__in=LIVE_RUN_STATUSES
+            ).exists():
+                return False
+            HarnessSession.objects.filter(id=session_id).update(status="idle")
+            return True
 
     @staticmethod
     def _session_tree(roots: set[uuid.UUID]) -> set[uuid.UUID]:
@@ -52,16 +96,12 @@ class RunRecoveryRepository:
     @classmethod
     def _owned_session_tree(cls) -> set[uuid.UUID]:
         roots = set(
-            HarnessRun.objects.filter(
-                status__in=(
-                    HarnessRunStatus.STARTING,
-                    HarnessRunStatus.RUNNING,
-                    HarnessRunStatus.CLOSING,
-                )
-            ).values_list("session_id", flat=True)
+            HarnessRun.objects.filter(status__in=LIVE_RUN_STATUSES).values_list(
+                "session_id", flat=True
+            )
         )
-        # Native execution cannot survive backend restart. External projected
-        # children can still belong to an ancestor's running CLI process.
+        # A native child has a run of its own. External projected children
+        # belong to an ancestor's running CLI process.
         descendants = cls._session_tree(roots) - roots
         return roots | set(
             HarnessSession.objects.filter(id__in=descendants)
@@ -121,80 +161,23 @@ class RunRecoveryRepository:
         return len(messages)
 
     @staticmethod
+    def awaits_admission(session_id: uuid.UUID) -> bool:
+        """Whether a start of the session is queued or being carried out."""
+        return (
+            HarnessCommand.objects.filter(
+                session_id=session_id, kind__in=ADMISSION_COMMAND_KINDS
+            )
+            .exclude(state=HarnessCommand.State.COMPLETED)
+            .exists()
+        )
+
+    @staticmethod
     def first_assistant(session_id: uuid.UUID) -> HarnessMessage | None:
         """Find the first admitted assistant when its ledger link was not saved."""
         return (
             HarnessMessage.objects.filter(session_id=session_id, role="assistant")
             .order_by("position", "created_at")
             .first()
-        )
-
-    @staticmethod
-    def interrupt_message(message_id: uuid.UUID, *, at: datetime, error: str) -> None:
-        """Persist interruption of the identified root assistant."""
-        HarnessMessage.objects.filter(id=message_id).update(
-            finish="aborted", error=error, completed_at=at
-        )
-
-    @staticmethod
-    def linked_descendant_ids(message_id: uuid.UUID) -> set[uuid.UUID]:
-        """Read existing session trees referenced by this turn's subtask parts."""
-        child_ids = set(
-            HarnessPart.objects.filter(
-                message_id=message_id, type="subtask"
-            ).values_list("meta__child_session_id", flat=True)
-        )
-        child_ids.discard(None)
-        child_ids.discard("")
-        session_ids: set[uuid.UUID] = set()
-        frontier = {uuid.UUID(str(child_id)) for child_id in child_ids}
-        while frontier:
-            descendants = set(
-                HarnessSession.objects.filter(id__in=frontier).values_list(
-                    "id", flat=True
-                )
-            )
-            descendants -= session_ids
-            if not descendants:
-                break
-            session_ids.update(descendants)
-            frontier = (
-                set(
-                    HarnessSession.objects.filter(
-                        parent_id__in=descendants
-                    ).values_list("id", flat=True)
-                )
-                - session_ids
-            )
-        return session_ids
-
-    @staticmethod
-    def interrupt_descendants(
-        session_ids: set[uuid.UUID], *, at: datetime, error: str
-    ) -> None:
-        """Abort incomplete descendant assistants and idle their sessions."""
-        HarnessMessage.objects.filter(
-            session_id__in=session_ids, role="assistant", completed_at__isnull=True
-        ).update(finish="aborted", error=error, completed_at=at)
-        HarnessSession.objects.filter(id__in=session_ids).update(status="idle")
-
-    @staticmethod
-    def has_other_incomplete_assistant(
-        session_id: uuid.UUID, message_id: uuid.UUID | None
-    ) -> bool:
-        """Return whether idling this root would disrupt another turn."""
-        rows = HarnessMessage.objects.filter(
-            session_id=session_id, role="assistant", completed_at__isnull=True
-        )
-        if message_id is not None:
-            rows = rows.exclude(id=message_id)
-        return rows.exists()
-
-    @staticmethod
-    def idle_busy_session(session_id: uuid.UUID) -> None:
-        """Clear the busy state without changing other root session states."""
-        HarnessSession.objects.filter(id=session_id, status="busy").update(
-            status="idle"
         )
 
     @staticmethod

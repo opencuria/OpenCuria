@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
+import type { RecentModelEntry } from "@opencuria/chat-core/recentModels";
 import { useLatest } from "../ui/useLatest";
-import { ChatCatalogStore, type CatalogClient } from "./chatCatalogs";
+import { chatCatalogStore, type CatalogClient } from "./chatCatalogs";
 
 /**
  * Engines, model catalogs, agent defaults and recent models of the account
@@ -13,7 +14,7 @@ export function useChatCatalogs(
   offline: boolean,
 ) {
   const store = useMemo(
-    () => new ChatCatalogStore(client?.harness ?? null),
+    () => chatCatalogStore(client?.harness ?? null),
     [client],
   );
   const state = useSyncExternalStore(
@@ -37,5 +38,12 @@ export function useChatCatalogs(
     void loadCatalogs();
   }, [loadCatalogs]);
 
-  return { ...state, loadCatalogs, reloadCatalogs };
+  const rememberModel = useCallback(
+    (used: RecentModelEntry) => {
+      store.rememberModel(used);
+    },
+    [store],
+  );
+
+  return { ...state, loadCatalogs, reloadCatalogs, rememberModel };
 }

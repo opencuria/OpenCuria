@@ -1,5 +1,17 @@
 import { isRecord } from "@opencuria/chat-core/records";
+import {
+  abortReason,
+  connect,
+  ConnectionError,
+  type FetchLike,
+} from "./connection";
 import type { TokenPair } from "./types/account";
+import {
+  READ_TRIES_OFFLINE,
+  REPEAT_MESSAGE,
+  REPEAT_READ,
+  repeatRequest,
+} from "./repeat";
 import {
   apiUrl,
   type ApiPath,
@@ -9,8 +21,6 @@ import {
   type SuccessBody,
   type UntypedCallOptions,
 } from "./restContract";
-
-export type FetchLike = typeof fetch;
 
 export class ApiRequestError extends Error {
   readonly status: number;
@@ -24,6 +34,68 @@ export class ApiRequestError extends Error {
     this.code = code;
     this.data = data;
   }
+}
+
+/** What a gateway answers while the server behind it is away. */
+const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+
+/**
+ * The request got no answer that says what became of it: the server may have
+ * carried it out, now or later.
+ */
+export function isUnanswered(error: unknown): boolean {
+  if (error instanceof ApiRequestError)
+    return error.code === "timeout" || GATEWAY_STATUSES.has(error.status);
+  return error instanceof ConnectionError;
+}
+
+/** The answer to a repeated message; null when the server has taken it since. */
+export async function unlessSent<T>(request: Promise<T>): Promise<T | null> {
+  try {
+    return await request;
+  } catch (error) {
+    if (
+      error instanceof ApiRequestError &&
+      error.code === "message_already_sent"
+    )
+      return null;
+    throw error;
+  }
+}
+
+/** The server does not have what was asked for (any more). */
+export function isGone(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 404;
+}
+
+/** The server answered that everything stays as it is. */
+export function isRefused(error: unknown): boolean {
+  return (
+    error instanceof ApiRequestError &&
+    error.status < 500 &&
+    !isGone(error) &&
+    !isUnanswered(error)
+  );
+}
+
+/** The run ended before the message could join it. */
+export function isNoActiveRun(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.code === "no_active_run";
+}
+
+/** The request did not reach the server; its own refusals carry a code. */
+export function isUnreached(error: unknown): boolean {
+  if (error instanceof ApiRequestError)
+    return error.code === "error" && GATEWAY_STATUSES.has(error.status);
+  return error instanceof ConnectionError;
+}
+
+/** A read is worth another try while the server restarts, not for long offline. */
+function mayReadAgain(error: unknown, tries: number): boolean {
+  return (
+    isUnreached(error) &&
+    (!(error instanceof ConnectionError) || tries < READ_TRIES_OFFLINE)
+  );
 }
 
 export interface ApiClientOptions {
@@ -56,31 +128,35 @@ export interface ApiResponse<T> {
 
 interface RefreshSuccess {
   kind: "refreshed";
-  tokens: TokenPair;
 }
 
 interface RefreshRejected {
   kind: "rejected";
-  status: number;
 }
 
 interface RefreshUnavailable {
   kind: "unavailable";
+  /** Why nobody knows whether the session goes on. */
+  error: unknown;
 }
 
 type RefreshOutcome = RefreshSuccess | RefreshRejected | RefreshUnavailable;
 
-const AUTH_ENDPOINT_PREFIX = "/auth/";
-const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+/**
+ * Sign-in endpoints: a 401 there means wrong credentials, not an expired
+ * token, so it never triggers a refresh. Every other endpoint (also the own
+ * account's under /auth/: profile, sessions, password, logout) refreshes.
+ */
+const SIGN_IN_PATHS: ReadonlySet<string> = new Set([
+  "/auth/login/",
+  "/auth/refresh/",
+  "/auth/sso/callback/",
+]);
 
-/** The reason the caller aborted with; an AbortError when it gave none. */
-function abortReason(signal: AbortSignal): Error {
-  const reason: unknown = signal.reason;
-  if (reason instanceof Error) return reason;
-  const error = new Error("Request aborted");
-  error.name = "AbortError";
-  return error;
+function signsIn(path: string): boolean {
+  return SIGN_IN_PATHS.has(path.split("?", 1)[0] ?? path);
 }
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 function assertNotAborted(signal: AbortSignal): void {
   if (signal.aborted) throw abortReason(signal);
@@ -116,7 +192,10 @@ function validationDetail(detail: unknown): string | null {
   return field.length ? `${field.join(".")}: ${msg}` : msg;
 }
 
-function errorPayload(data: unknown): { detail: string; code: string } {
+function errorPayload({ data, status }: ApiResponse<unknown>): {
+  detail: string;
+  code: string;
+} {
   const payload = isRecord(data) ? data : {};
   const { detail, message, code } = payload;
   return {
@@ -125,7 +204,8 @@ function errorPayload(data: unknown): { detail: string; code: string } {
         ? detail
         : typeof message === "string"
           ? message
-          : (validationDetail(detail) ?? "Unknown error"),
+          : (validationDetail(detail) ??
+            `The server answered with error ${String(status)}.`),
     code: typeof code === "string" && code ? code : "error",
   };
 }
@@ -160,7 +240,26 @@ interface UnauthorizedAttempt {
   preserveHttpErrors: boolean;
 }
 
-const UNAVAILABLE: RefreshUnavailable = { kind: "unavailable" };
+/** A request that was refused while the server could not renew its token. */
+function sessionUnverified(): ApiRequestError {
+  return new ApiRequestError(
+    503,
+    "The server could not confirm your sign-in. Try again.",
+  );
+}
+
+/** An answer that broke off, as when the server is stopped while it sends. */
+function answerLost(): ApiRequestError {
+  return new ApiRequestError(502, "The server's answer broke off. Try again.");
+}
+
+/** A refresh that failed says nothing about the session. */
+function unavailable(error?: unknown): RefreshUnavailable {
+  return {
+    kind: "unavailable",
+    error: isUnanswered(error) ? error : sessionUnverified(),
+  };
+}
 
 /** Bearer and organization headers of an API context. */
 export function authHeaders(
@@ -269,7 +368,7 @@ export class ApiClient {
       timeoutMs,
     ).then((result) => {
       if (!result.ok) {
-        const error = errorPayload(result.data);
+        const error = errorPayload(result);
         throw new ApiRequestError(
           result.status,
           error.detail,
@@ -396,15 +495,30 @@ export class ApiClient {
     );
   }
 
+  /**
+   * Reads are tried again while the server is unreachable, and so are the
+   * requests that ask for it (`repeat`) while they get no answer; never for
+   * another user, organization or server than the first try.
+   */
   private call(
     method: HttpMethod,
     path: string,
     options: UntypedCallOptions = {},
   ): Promise<unknown> {
-    return this.request(
-      this.spec(method, apiUrl(path, options), options),
-      options.signal,
-      options.timeoutMs,
+    const spec = this.spec(method, apiUrl(path, options), options);
+    const { signal, timeoutMs } = options;
+    const send = () => this.request(spec, signal, timeoutMs);
+    if (method !== "get" && !options.repeat) return send();
+    const [policy, isLost] = options.repeat
+      ? [REPEAT_MESSAGE, isUnanswered]
+      : [REPEAT_READ, mayReadAgain];
+    const { generation } = this.getContext();
+    return repeatRequest(
+      send,
+      policy,
+      (error, tries) =>
+        isLost(error, tries) && this.getContext().generation === generation,
+      signal,
     );
   }
 
@@ -441,10 +555,7 @@ export class ApiClient {
     const context = this.getContext();
     const response = await this.send(request, context, signal);
     assertNotAborted(signal);
-    if (
-      response.status !== 401 ||
-      request.path.startsWith(AUTH_ENDPOINT_PREFIX)
-    )
+    if (response.status !== 401 || signsIn(request.path))
       return this.toApiResponse<T>(response);
     return this.toApiResponse<T>(
       await this.afterUnauthorized(request, {
@@ -456,46 +567,33 @@ export class ApiClient {
     );
   }
 
-  /** The response a 401 stands for after one refresh (or reuse) of the token. */
+  /**
+   * The response a 401 stands for: once more with a token that was renewed, by
+   * this request, another one or another tab. The 401 itself remains only for a
+   * session that is over; while nobody could tell, there is no answer.
+   */
   private async afterUnauthorized(
     request: RequestSpec,
     attempt: UnauthorizedAttempt,
   ): Promise<Response> {
     const { context: initial, signal } = attempt;
+    let renewal: RefreshOutcome = unavailable();
+    if (this.sameScope(initial, this.getContext())) {
+      if (!initial.refreshToken) return attempt.response;
+      renewal = await this.refresh(initial);
+      assertNotAborted(signal);
+    }
     const current = this.getContext();
-    if (!this.sameGenerationScope(initial, current)) return attempt.response;
-    // Another concurrent request may already have refreshed the token. Retry this
-    // original request once rather than starting a second refresh flight.
-    if (initial.accessToken !== current.accessToken)
+    // Another user, organization or server: the request was not made for it.
+    if (!this.sameGenerationScope(initial, current)) throw sessionUnverified();
+    if (
+      renewal.kind === "refreshed" ||
+      current.accessToken !== initial.accessToken
+    )
       return this.send(request, current, signal);
-    const outcome = await this.refresh(initial);
-    assertNotAborted(signal);
-    if (outcome.kind === "refreshed")
-      return this.retryRefreshed(request, attempt, outcome.tokens);
-    if (outcome.kind === "rejected" && !attempt.preserveHttpErrors)
-      this.expireIfCurrent(initial);
+    if (renewal.kind === "unavailable") throw renewal.error;
+    if (!attempt.preserveHttpErrors) this.expireIfCurrent(initial);
     return attempt.response;
-  }
-
-  /**
-   * Retry with the rotated token. A protected endpoint's second 401 is an
-   * error, but is not authority to clear a freshly rotated session. Only
-   * refresh 401/403 expires auth.
-   */
-  private retryRefreshed(
-    request: RequestSpec,
-    attempt: UnauthorizedAttempt,
-    tokens: TokenPair,
-  ): Promise<Response> {
-    const afterRefresh = this.getContext();
-    if (!this.sameGenerationScope(attempt.context, afterRefresh))
-      return Promise.resolve(attempt.response);
-    return this.send(
-      request,
-      afterRefresh,
-      attempt.signal,
-      tokens.access_token,
-    );
   }
 
   private sameGenerationScope(left: ApiContext, right: ApiContext): boolean {
@@ -515,18 +613,17 @@ export class ApiClient {
   }
 
   private async refresh(context: ApiContext): Promise<RefreshOutcome> {
-    if (!context.refreshToken) return UNAVAILABLE;
+    if (!context.refreshToken) return unavailable();
     const key = refreshKey(context);
     const existing = this.refreshFlights.get(key);
     if (existing) return existing;
-    if (this.rejectedRefreshes.has(key))
-      return { kind: "rejected", status: 401 };
+    if (this.rejectedRefreshes.has(key)) return { kind: "rejected" };
 
     // Refresh is shared by REST and realtime. Give it its own deadline so a
     // stalled refresh cannot pin the single-flight entry for every future load.
     const flight = this.withRequestTimeout((signal) =>
       this.exchangeRefreshToken(context, key, signal),
-    ).catch((): RefreshUnavailable => UNAVAILABLE);
+    ).catch(unavailable);
     this.refreshFlights.set(key, flight);
     try {
       return await flight;
@@ -547,30 +644,26 @@ export class ApiClient {
     key: string,
     signal: AbortSignal,
   ): Promise<RefreshOutcome> {
-    try {
-      if (!this.sameScope(context, this.getContext())) return UNAVAILABLE;
-      const response = await this.fetchImpl(
-        `${context.baseUrl}/auth/refresh/`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refresh_token: context.refreshToken }),
-          credentials: this.options.credentials ?? "omit",
-          signal,
-        },
-      );
-      assertNotAborted(signal);
-      if (response.status === 401 || response.status === 403) {
-        this.rejectedRefreshes.add(key);
-        return { kind: "rejected", status: response.status };
-      }
-      if (!response.ok) return UNAVAILABLE;
-      const tokens = await readTokenPair(response);
-      assertNotAborted(signal);
-      return tokens ? await this.adoptTokens(context, tokens) : UNAVAILABLE;
-    } catch {
-      return UNAVAILABLE;
+    const response = await connect(
+      this.fetchImpl,
+      `${context.baseUrl}/auth/refresh/`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: context.refreshToken }),
+        credentials: this.options.credentials ?? "omit",
+        signal,
+      },
+    );
+    assertNotAborted(signal);
+    if (response.status === 401 || response.status === 403) {
+      this.rejectedRefreshes.add(key);
+      return { kind: "rejected" };
     }
+    if (!response.ok) return unavailable();
+    const tokens = await readTokenPair(response);
+    assertNotAborted(signal);
+    return tokens ? await this.adoptTokens(context, tokens) : unavailable();
   }
 
   /** Store rotated tokens unless the context changed while refreshing. */
@@ -578,7 +671,7 @@ export class ApiClient {
     context: ApiContext,
     tokens: TokenPair,
   ): Promise<RefreshOutcome> {
-    if (!this.sameScope(context, this.getContext())) return UNAVAILABLE;
+    if (!this.sameScope(context, this.getContext())) return unavailable();
     await this.options.setTokens(tokens);
     const afterSet = this.getContext();
     if (
@@ -586,9 +679,9 @@ export class ApiClient {
       afterSet.organizationId !== context.organizationId ||
       afterSet.refreshToken !== tokens.refresh_token
     ) {
-      return UNAVAILABLE;
+      return unavailable();
     }
-    return { kind: "refreshed", tokens };
+    return { kind: "refreshed" };
   }
 
   private expireIfCurrent(context: ApiContext): void {
@@ -605,33 +698,32 @@ export class ApiClient {
   private async send(
     request: RequestSpec,
     context: ApiContext,
-    signal: AbortSignal | undefined,
-    accessToken = context.accessToken,
+    signal: AbortSignal,
   ): Promise<Response> {
-    return this.fetchImpl(`${context.baseUrl}${request.path}`, {
+    return connect(this.fetchImpl, `${context.baseUrl}${request.path}`, {
       method: request.method,
       headers: {
         "Content-Type": "application/json",
-        ...authHeaders(context, accessToken),
+        ...authHeaders(context, context.accessToken),
       },
       ...(request.body === undefined
         ? {}
         : { body: JSON.stringify(request.body) }),
       credentials: request.credentials,
-      ...(signal ? { signal } : {}),
+      signal,
     });
   }
 
   private async toApiResponse<T>(response: Response): Promise<ApiResponse<T>> {
-    if (response.status === 204) {
-      return { ok: response.ok, status: response.status, data: undefined as T };
-    }
+    const { ok, status } = response;
+    if (status === 204) return { ok, status, data: undefined as T };
     let data: unknown;
     try {
       data = await response.json();
     } catch {
-      data = undefined;
+      // Cut off: the server carried the request out and nobody learned the result.
+      if (ok) throw answerLost();
     }
-    return { ok: response.ok, status: response.status, data: data as T };
+    return { ok, status, data: data as T };
   }
 }

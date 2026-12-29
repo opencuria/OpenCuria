@@ -9,7 +9,6 @@ from collections.abc import Callable, Coroutine
 from functools import partial
 from typing import Any
 
-import aiohttp
 import socketio
 import structlog
 
@@ -18,14 +17,20 @@ from src.generated import realtime_runner as protocol
 from src.operations.executor import COMMANDS, OperationExecutor
 from src.service import WorkspaceService
 
+from .client import Outage
 from .desktop import DesktopHandlers
 from .files import FileHandlers
 from .git import GitHandlers
 from .harness import HarnessHandlers
 from .streams import StreamHandlers
 from .terminals import TerminalHandlers
+from .updates import UpdateHandlers
 
 logger = structlog.get_logger(__name__)
+
+#: Seconds that running lifecycle commands get at the runner's end. With those for
+#: the requests and for letting go of the guests this is what ``main`` waits for.
+_LIFECYCLE_TIMEOUT = 45.0
 
 
 def _running(
@@ -44,6 +49,7 @@ class WebSocketInterface(
     HarnessHandlers,
     FileHandlers,
     GitHandlers,
+    UpdateHandlers,
 ):
     """python-socketio async client that bridges backend and service."""
 
@@ -126,8 +132,10 @@ class WebSocketInterface(
         """Retry durable results independently of runtime scans and health ticks."""
         while True:
             try:
+                await self._expire_requests()
                 if self._sio.connected:
                     await self._operations.replay(recover=False)
+                    await self._report_update()
             except asyncio.CancelledError:
                 break
             except Exception:
@@ -135,15 +143,23 @@ class WebSocketInterface(
             await asyncio.sleep(self._settings.heartbeat_interval)
 
     async def _observation_loop(self) -> None:
-        """Collect slow observations separately from transport health."""
+        """Collect slow observations separately from transport health.
+
+        A new connection is told at once: its backend process may just have
+        started and then knows nothing of the desktops here.
+        """
         while True:
+            reconnected = self._reconnected
             try:
                 await self._observe()
             except asyncio.CancelledError:
                 break
             except Exception:
                 logger.exception("observation_failed")
-            await asyncio.sleep(self._settings.heartbeat_interval)
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(
+                    reconnected.wait(), self._settings.heartbeat_interval
+                )
 
     async def _observe(self) -> None:
         """Sync the registry, desktops and credentials; report what was seen."""
@@ -154,7 +170,9 @@ class WebSocketInterface(
         self._cached_heartbeat_workspaces = workspaces
         if self._sio.connected:
             await self._report_observed_workspaces(workspaces)
-            await self._operations.replay()
+        await self._operations.recover_unfinished()
+        if self._sio.connected:
+            await self._operations.replay(recover=False)
         if (
             time.monotonic() - self._last_inventory_at
             >= self._settings.inventory_interval
@@ -264,13 +282,16 @@ class WebSocketInterface(
         @sio.event
         async def connect_error(data: object) -> None:
             logger.error("websocket_connect_error", data=data)
+            self._connection_refused(data)
 
+        self._register_request_handlers()
         self._register_terminal_handlers()
         self._register_desktop_handlers()
         self._register_stream_handlers()
         self._register_harness_handlers()
         self._register_file_handlers()
         self._register_git_handlers()
+        self._register_update_handlers()
 
     async def _dispatch(
         self, event: str, data: protocol.LifecycleCommand
@@ -283,27 +304,18 @@ class WebSocketInterface(
     async def _connected(self) -> None:
         """Register immediately on reconnect; cached state is not fresh evidence."""
         logger.info("websocket_connected", url=self._settings.backend_url)
-        await self._emit(
-            protocol.RUNNER_REGISTER,
-            {
-                "status": "ready",
-                "inventory_epoch": self._inventory_epoch,
-                "desktop_leases": {"epoch": self._desktop_epoch},
-            },
-        )
+        # New output must not get ahead of what is sent again.
+        self._service.terminal_manager.hold_output()
+        await self._emit(protocol.RUNNER_REGISTER, self._registration())
+        self._connection_ready()
         self._heartbeat_task = _running(self._heartbeat_task, self._heartbeat_loop)
         self._delivery_task = _running(self._delivery_task, self._delivery_loop)
         self._observation_task = _running(
             self._observation_task, self._observation_loop
         )
-        if getattr(self._service, "configure_desktop_leases", None) is not None:
-            self._desktop_lease_task = _running(
-                self._desktop_lease_task, self._desktop_lease_loop
-            )
-        self._terminal_sweep_task = _running(
-            self._terminal_sweep_task, self._terminal_sweep_loop
-        )
         self._metrics_task = _running(self._metrics_task, self._metrics_loop)
+        self._service.terminal_manager.repeat_output()
+        await self._send_kept_replies()
 
     async def _disconnected(self) -> None:
         """Stop the metrics loop and drop tunnels and uploads of the connection.
@@ -314,16 +326,49 @@ class WebSocketInterface(
         from transport disconnect. Reconnect reuses this scan loop.
         """
         logger.warning("websocket_disconnected")
+        self._connection_lost()
         if self._metrics_task and not self._metrics_task.done():
             self._metrics_task.cancel()
         self._metrics_task = None
+        self._service.terminal_manager.hold_output()
         await self._desktop_proxy.close_all()
-        # Backend waiters are gone after reconnect; partial uploads expire
-        # with this connection rather than being reused by new requests.
+        # The backend sends an unfinished upload again from its start on.
         self._uploads.clear()
 
+    async def _take_over(self) -> None:
+        """Go on with what the last process left, whether or not the backend is there.
+
+        A failure leaves the affected work recorded; its owners' leases end it.
+        """
+        for adopt in (
+            self._adopt_streams,
+            self._adopt_commands,
+            self._adopt_terminals,
+        ):
+            await self._attempt(adopt)
+        if getattr(self._service, "configure_state", None) is not None:
+            self._desktop_lease_task = _running(
+                self._desktop_lease_task, self._desktop_lease_loop
+            )
+        self._terminal_sweep_task = _running(
+            self._terminal_sweep_task, self._terminal_sweep_loop
+        )
+        # It also settles what a hard stop interrupted.
+        self._observation_task = _running(
+            self._observation_task, self._observation_loop
+        )
+
+    @staticmethod
+    async def _attempt(step: Callable[[], Coroutine[Any, Any, None]]) -> None:
+        """Run one step of the start or stop; its failure stops no other."""
+        try:
+            await step()
+        except Exception:
+            logger.exception("runner_step_failed", step=step.__name__)
+
     async def start(self) -> None:
-        """Keep connecting through startup outages and failed reconnect loops."""
+        """Stay connected through every outage of the backend until the stop."""
+        await self._take_over()
         headers = {"Authorization": f"Bearer {self._settings.api_token}"}
         url = self._settings.backend_url
         auth = {"token": self._settings.api_token} if self._settings.api_token else None
@@ -333,80 +378,76 @@ class WebSocketInterface(
             url=self._settings.backend_url,
         )
 
-        retry_delay = 2
+        outage = Outage()
         while not self._stopping.is_set():
             try:
-                if not self._sio.connected:
-                    await self._sio.connect(
-                        url,
-                        headers=headers,
-                        auth=auth,
-                        transports=["websocket"],
-                        socketio_path=self._settings.socketio_path,
-                    )
-                retry_delay = 2
-                await self._sio.wait()
-            except (
-                socketio.exceptions.ConnectionError,
-                asyncio.TimeoutError,
-                aiohttp.ClientError,
-                OSError,
-            ) as exc:
-                logger.warning(
-                    "websocket_retrying",
-                    error_type=type(exc).__name__,
-                    retry_delay=retry_delay,
+                await self._sio.connect(
+                    url,
+                    headers=headers,
+                    auth=auth,
+                    transports=["websocket"],
+                    socketio_path=self._settings.socketio_path,
                 )
-            if not self._stopping.is_set():
-                with contextlib.suppress(asyncio.TimeoutError):
-                    await asyncio.wait_for(self._stopping.wait(), retry_delay)
-                retry_delay = min(retry_delay * 2, 30)
+                outage.connected()
+                await self._sio.wait()
+                outage.lost()
+            except socketio.exceptions.ConnectionError as exc:
+                logger.warning("websocket_retrying", error=str(exc))
+                if self.reachability.error is None:
+                    self._connection_refused(str(exc))
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._stopping.wait(), outage.pause())
+
+    async def _cancel_running(self) -> None:
+        """Stop the tasks that relay, observe and maintain."""
+        loops = {
+            "desktop_leases": self._desktop_lease_task,
+            "heartbeat": self._heartbeat_task,
+            "delivery": self._delivery_task,
+            "observation": self._observation_task,
+            "metrics": self._metrics_task,
+            "terminal_sweep": self._terminal_sweep_task,
+        }
+        self._desktop_lease_task = None
+        tasks = {
+            **{name: task for name, task in loops.items() if task is not None},
+            **self._running_tasks,
+        }
+        self._running_tasks.clear()
+        tasks.update(self._requests.running())
+        for name, task in tasks.items():
+            task.cancel()
+            logger.info("task_cancelled", task_id=name)
+        await asyncio.gather(*tasks.values(), return_exceptions=True)
+
+    async def _detach(self) -> None:
+        """Leave what the guests hold to the runner's next process."""
+        await self._attempt(self._service.streams.detach_all)
+        await self._attempt(self._service.harness.detach)
+        await self._attempt(self._service.terminal_manager.detach)
+        await self._attempt(self._service.desktop.detach)
 
     async def stop(self) -> None:
-        """Cancel running tasks, stop heartbeat and metrics loop, and disconnect."""
+        """Finish lifecycle work, let go of the guests' processes and disconnect.
+
+        Nothing a guest holds is ended. Calls and requests that arrive once the
+        lifecycle work is over stay unanswered: the backend repeats them to the
+        next process.
+        """
         self._stopping.set()
         # Runtime effects in executor threads are not cancellable. Wait for
         # lifecycle completion/journal fsync instead of announcing interruption.
-        await self._operations.drain()
-
-        if self._desktop_lease_task is not None:
-            self._desktop_lease_task.cancel()
-            await asyncio.gather(self._desktop_lease_task, return_exceptions=True)
-            self._desktop_lease_task = None
+        await self._operations.drain(_LIFECYCLE_TIMEOUT)
+        self._leaving = True
+        await self._drain_requests()
+        self._service.stop_inspections()
+        await self._cancel_running()
         try:
             await asyncio.wait_for(
-                self._service.streams.close_all_streams(reason="runner_shutdown"),
-                self._settings.stream_shutdown_timeout,
+                self._detach(), self._settings.stream_shutdown_timeout
             )
-        except Exception:
-            # Durable closing ownership remains protective for the next retry.
-            # A timeout is not evidence of guest-side process termination.
-            logger.warning("stream_shutdown_unconfirmed", exc_info=True)
-        maintenance = [
-            task
-            for task in (
-                self._heartbeat_task,
-                self._delivery_task,
-                self._observation_task,
-                self._metrics_task,
-                self._terminal_sweep_task,
-            )
-            if task is not None
-        ]
-        for task in maintenance:
-            task.cancel()
-        await asyncio.gather(*maintenance, return_exceptions=True)
-
-        running_tasks = list(self._running_tasks.items())
-        for task_id, task in running_tasks:
-            task.cancel()
-            logger.info("task_cancelled", task_id=task_id)
-        self._running_tasks.clear()
-        await asyncio.gather(
-            *(task for _, task in running_tasks), return_exceptions=True
-        )
-
-        # shutdown also aborts an offline reconnect task; disconnect releases
-        # the HTTP session after an initial handshake that never connected.
-        await self._sio.shutdown()
+        except asyncio.TimeoutError:
+            # The guests keep their processes in any case.
+            logger.warning("runner_detach_timed_out")
+        # This also ends an attempt that is under way.
         await self._sio.disconnect()

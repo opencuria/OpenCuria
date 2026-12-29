@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
+
+from repo_rules.repository import run_program
 
 from src.generated import realtime_runner
 
@@ -13,7 +14,7 @@ GENERATOR = REPO / "scripts" / "contracts" / "realtime.py"
 
 
 def test_module_matches_the_schema() -> None:
-    result = subprocess.run(  # noqa: S603 -- fixed argv, no shell
+    result = run_program(
         [
             sys.executable,
             str(GENERATOR),
@@ -21,11 +22,8 @@ def test_module_matches_the_schema() -> None:
             "--output",
             "runner/src/generated/realtime_runner.py",
         ],
-        capture_output=True,
-        text=True,
-        check=False,
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 0, result.stderr.decode()
 
 
 def test_constants_are_the_shared_wire_limits() -> None:

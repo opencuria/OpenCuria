@@ -1,4 +1,5 @@
 import { ApiRequestError, type ApiClient } from "./api";
+import { isRepeatable } from "./repeat";
 import type {
   CredentialCreateInput,
   CredentialServiceCreateInput,
@@ -32,7 +33,12 @@ import type {
   RunnerCreateInput,
   RunnerUpdateInput,
 } from "./types/runners";
-import type { WorkspacePolicyInput } from "./types/account";
+import type { InstanceUpdateInput } from "./types/instance";
+import type {
+  PasswordChangeInput,
+  ProfileUpdateInput,
+  WorkspacePolicyInput,
+} from "./types/account";
 import type {
   ScheduledTaskInput,
   ScheduledTaskPatch,
@@ -288,6 +294,12 @@ export function createCredentialsApi(getApi: () => ApiClient) {
         path: { credential_id: credentialId },
         signal,
       }),
+    /** Newest uses of a website login, never its values. */
+    usage: (credentialId: string, signal?: AbortSignal) =>
+      getApi().get(`${credential}usage/`, {
+        path: { credential_id: credentialId },
+        signal,
+      }),
     /** Removes the OAuth grant; workspace attachments are kept. */
     disconnectOAuth: async (credentialId: string, signal?: AbortSignal) => {
       await getApi().delete(`${credential}oauth/disconnect/`, {
@@ -317,11 +329,80 @@ export function createCredentialServicesApi(getApi: () => ApiClient) {
   };
 }
 
-/** The plugin catalog; edits and activation are for organization admins. */
+/**
+ * The plugin catalog; edits and activation are for organization admins, and
+ * so are the core capabilities (`listCore`, `setCore`). Registry search,
+ * skill imports (GitHub, skills.sh, ZIP) and Claude Code plugin imports fill
+ * the editor of an own plugin; skill files are stored first and saved with
+ * the plugin by hash. Icons are public URLs relative to the API base. The
+ * `workspace*` calls are the owner's view of the plugins inside one
+ * workspace: their setup state and setting values.
+ */
 export function createPluginsApi(getApi: () => ApiClient) {
   const plugin = "/plugins/{plugin_id}/" as const;
+  const setups = "/workspaces/{workspace_id}/plugin-setups/" as const;
+  const settings = "/workspaces/{workspace_id}/plugin-settings/" as const;
   return {
     list: (signal?: AbortSignal) => getApi().get("/plugins/", { signal }),
+    listCore: (signal?: AbortSignal) =>
+      getApi().get("/plugins/core/", { signal }),
+    setCore: (pluginId: string, enabled: boolean, signal?: AbortSignal) =>
+      getApi().put("/plugins/core/{plugin_id}/", {
+        path: { plugin_id: pluginId },
+        body: { enabled },
+        signal,
+      }),
+    searchRegistry: (search: string, signal?: AbortSignal) =>
+      getApi().get("/plugins/registry/", { query: { search }, signal }),
+    importFromRegistry: (name: string, version: string, signal?: AbortSignal) =>
+      getApi().post("/plugins/registry/import/", {
+        body: { name, version },
+        signal,
+      }),
+    /** Store one skill file (base64); save it with the plugin by its hash. */
+    uploadSkillFile: (contentBase64: string, signal?: AbortSignal) =>
+      getApi().post("/plugins/skills/files/", {
+        body: { content_base64: contentBase64 },
+        signal,
+      }),
+    /** Skills from a GitHub link, `owner/repo` or `owner/repo/skill`. */
+    importSkills: (source: string, signal?: AbortSignal) =>
+      getApi().post("/plugins/skills/import/", { body: { source }, signal }),
+    importSkillsZip: (contentBase64: string, signal?: AbortSignal) =>
+      getApi().post("/plugins/skills/import/zip/", {
+        body: { content_base64: contentBase64 },
+        signal,
+      }),
+    /** Editor values from a Claude Code plugin on GitHub. */
+    importPlugin: (source: string, signal?: AbortSignal) =>
+      getApi().post("/plugins/import/", { body: { source }, signal }),
+    workspaceSetups: (workspaceId: string, signal?: AbortSignal) =>
+      getApi().get(setups, { path: { workspace_id: workspaceId }, signal }),
+    /** Run a plugin's setup in the workspace again (in the background). */
+    rerunWorkspaceSetup: (
+      workspaceId: string,
+      pluginId: string,
+      signal?: AbortSignal,
+    ) =>
+      getApi().post(`${setups}{plugin_id}/run/`, {
+        path: { workspace_id: workspaceId, plugin_id: pluginId },
+        signal,
+      }),
+    workspaceSettings: (workspaceId: string, signal?: AbortSignal) =>
+      getApi().get(settings, { path: { workspace_id: workspaceId }, signal }),
+    setWorkspaceSettings: (
+      workspaceId: string,
+      pluginId: string,
+      values: Record<string, string>,
+      signal?: AbortSignal,
+    ) =>
+      getApi().put(`${settings}{plugin_id}/`, {
+        path: { workspace_id: workspaceId, plugin_id: pluginId },
+        body: { values },
+        signal,
+      }),
+    /** The absolute URL of a plugin's public `icon_url` (relative to the API base). */
+    iconUrl: (path: string) => `${getApi().getContext().baseUrl}${path}`,
     create: (input: PluginCreateIn, signal?: AbortSignal) =>
       getApi().post("/plugins/", { body: input, signal }),
     update: (pluginId: string, input: PluginUpdateIn, signal?: AbortSignal) =>
@@ -339,6 +420,36 @@ export function createPluginsApi(getApi: () => ApiClient) {
         body: { active },
         signal,
       }),
+  };
+}
+
+/**
+ * The signed-in user's own account: name, password and signed-in devices
+ * (JWT sessions only). A password change signs out every device and answers
+ * with the tokens of a new session for this one; store them.
+ */
+export function createAccountApi(getApi: () => ApiClient) {
+  return {
+    updateProfile: (input: ProfileUpdateInput, signal?: AbortSignal) =>
+      getApi().patch("/auth/me/", { body: input, signal }),
+    changePassword: (input: PasswordChangeInput, signal?: AbortSignal) =>
+      getApi().post("/auth/password/", { body: input, signal }),
+    sessions: (signal?: AbortSignal) =>
+      getApi().get("/auth/sessions/", { signal }),
+    endSession: async (sessionId: string, signal?: AbortSignal) => {
+      await getApi().delete("/auth/sessions/{session_id}/", {
+        path: { session_id: sessionId },
+        signal,
+      });
+    },
+    /** Signs out every device, this one included. */
+    endAllSessions: async (signal?: AbortSignal) => {
+      await getApi().delete("/auth/sessions/", { signal });
+    },
+    /** Ends this device's session: its tokens, previews and desktop viewers. */
+    logout: async (signal?: AbortSignal) => {
+      await getApi().post("/auth/logout/", { signal });
+    },
   };
 }
 
@@ -365,6 +476,34 @@ export function createApiKeysApi(getApi: () => ApiClient) {
     },
     permissions: (signal?: AbortSignal) =>
       getApi().get("/auth/api-key-permissions/", { signal }),
+  };
+}
+
+/**
+ * Apps connected to the signed-in user's account through OAuth (JWT sessions
+ * only), the MCP endpoint they connect to, and the consent page's requests.
+ */
+export function createConnectedAppsApi(getApi: () => ApiClient) {
+  const request = "/oauth/requests/{request_id}/" as const;
+  return {
+    list: (signal?: AbortSignal) =>
+      getApi().get("/auth/connected-apps/", { signal }),
+    /** Ends the app's access at once: all of its tokens stop working. */
+    revoke: async (grantId: string, signal?: AbortSignal) => {
+      await getApi().delete("/auth/connected-apps/{grant_id}/", {
+        path: { grant_id: grantId },
+        signal,
+      });
+    },
+    consent: (requestId: string, signal?: AbortSignal) =>
+      getApi().get(request, { path: { request_id: requestId }, signal }),
+    /** Answers with the app's URL the browser continues at. */
+    decide: (requestId: string, approve: boolean, signal?: AbortSignal) =>
+      getApi().post(`${request}decision/`, {
+        path: { request_id: requestId },
+        body: { approve },
+        signal,
+      }),
   };
 }
 
@@ -495,6 +634,9 @@ export function createRunnersApi(getApi: () => ApiClient) {
       input: RunnerUpdateInput,
       signal?: AbortSignal,
     ) => getApi().patch(runner, { path: at(runnerId), body: input, signal }),
+    /** Brings an older runner to the server's version; it goes on by itself. */
+    startUpdate: (runnerId: string, signal?: AbortSignal) =>
+      getApi().post(`${runner}update/`, { path: at(runnerId), signal }),
     /** Revokes the current token and closes the runner's connection. */
     rotateToken: (runnerId: string, signal?: AbortSignal) =>
       getApi().post(`${runner}rotate-token/`, { path: at(runnerId), signal }),
@@ -532,6 +674,19 @@ export function createRunnersApi(getApi: () => ApiClient) {
         path: { operation_id: operationId, action },
         signal,
       }),
+  };
+}
+
+/** The installation itself: its version and the hint at a newer one. */
+export function createInstanceApi(getApi: () => ApiClient) {
+  const update = "/instance/update/" as const;
+  return {
+    /** What the server runs; answers without a login. */
+    version: (signal?: AbortSignal) => getApi().get("/version/", { signal }),
+    /** Instance admins only; asks the project once a day when that is on. */
+    getUpdate: (signal?: AbortSignal) => getApi().get(update, { signal }),
+    changeUpdate: (input: InstanceUpdateInput, signal?: AbortSignal) =>
+      getApi().patch(update, { body: input, signal }),
   };
 }
 
@@ -573,7 +728,11 @@ export function createScheduledTasksApi(getApi: () => ApiClient) {
     list: (signal?: AbortSignal) =>
       getApi().get("/scheduled-tasks/", { signal }),
     create: (input: ScheduledTaskInput, signal?: AbortSignal) =>
-      getApi().post("/scheduled-tasks/", { body: input, signal }),
+      getApi().post("/scheduled-tasks/", {
+        body: input,
+        repeat: isRepeatable(input),
+        signal,
+      }),
     update: (taskId: string, input: ScheduledTaskPatch, signal?: AbortSignal) =>
       getApi().patch(task, { path: at(taskId), body: input, signal }),
     delete: async (taskId: string, signal?: AbortSignal) => {

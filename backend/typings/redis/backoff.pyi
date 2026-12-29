@@ -1,0 +1,6 @@
+"""How long redis-py waits between the attempts of a :class:`redis.retry.Retry`."""
+
+class AbstractBackoff: ...
+
+class NoBackoff(AbstractBackoff):
+    def __init__(self) -> None: ...

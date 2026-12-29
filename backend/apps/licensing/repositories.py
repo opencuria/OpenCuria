@@ -15,8 +15,8 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import TypedDict, Unpack
 
-from django.db import connection, transaction
-from django.db.models import Count, F, Q
+from django.db import transaction
+from django.db.models import Count, Q
 
 from apps.accounts.models import User
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
@@ -99,15 +99,10 @@ class WindowsLicensePolicyRepository:
 
     @staticmethod
     def lock(organization_id: uuid.UUID) -> WindowsLicensePolicy:
-        """Create the policy if needed and row-lock it in the caller's transaction.
-
-        SQLite has no row locks; a no-op write takes its writer lock instead.
-        """
+        """Create the policy if needed and row-lock it in the caller's transaction."""
         policy, _ = WindowsLicensePolicy.objects.get_or_create(
             organization_id=organization_id
         )
-        if connection.vendor == "sqlite":
-            WindowsLicensePolicy.objects.filter(pk=policy.pk).update(mode=F("mode"))
         return WindowsLicensePolicy.objects.select_for_update().get(pk=policy.pk)
 
     @staticmethod
@@ -273,10 +268,7 @@ class WindowsWorkspaceLicenseRepository:
         """Return a workspace's license with its key, optionally row-locked."""
         query = WindowsWorkspaceLicense.objects.filter(workspace_id=workspace_id)
         if lock:
-            if connection.features.has_select_for_update_of:
-                query = query.select_for_update(of=("self",))
-            else:
-                query = query.select_for_update()
+            query = query.select_for_update(of=("self",))
         return query.select_related("product_key").first()
 
     @staticmethod
@@ -314,7 +306,7 @@ class WindowsWorkspaceLicenseRepository:
     ) -> int:
         """Count the organization's running Windows workspaces (see ``_RUNNING``)."""
         query = WindowsWorkspaceLicense.objects.filter(
-            _RUNNING, workspace__runner__organization_id=organization_id
+            _RUNNING, workspace__organization_id=organization_id
         )
         if exclude_workspace_id is not None:
             query = query.exclude(workspace_id=exclude_workspace_id)
@@ -324,7 +316,7 @@ class WindowsWorkspaceLicenseRepository:
     def usage(organization_id: uuid.UUID) -> dict[str, int]:
         """Count live Windows workspaces, running ones and each license kind."""
         rows = WindowsWorkspaceLicense.objects.filter(
-            workspace__runner__organization_id=organization_id
+            workspace__organization_id=organization_id
         ).exclude(workspace__status=WorkspaceStatus.DELETED)
         counts = rows.aggregate(
             windows_workspaces=Count("pk"),

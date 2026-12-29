@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { HarnessPart } from "../src/harness";
 import {
   buildMessageBlocks,
+  countWorkItems,
   type MessageRenderBlock,
   type RenderBlock,
 } from "../src/harnessBlocks";
@@ -54,6 +55,24 @@ describe("buildMessageBlocks previous reuse", () => {
     expect(buildMessageBlocks(parts, { previous })).toBe(previous);
   });
 
+  it("leaves the output of the streaming text unread, so tokens rebuild nothing", () => {
+    const live = makePart("live", "text", { state: "running" });
+    const output = vi.fn(() => "Answer");
+    Object.defineProperty(live, "output", { get: output });
+
+    const blocks = buildMessageBlocks([tool("ls"), live]);
+
+    expect(blocks.map((block) => block.kind)).toEqual(["single", "text"]);
+    expect(output).not.toHaveBeenCalled();
+  });
+
+  it("drops a completed text that stayed empty", () => {
+    const parts = [tool("ls"), makePart("empty", "text"), tool("cat")];
+    expect(buildMessageBlocks(parts)).toEqual([
+      { kind: "group", parts: [parts[0], parts[2]] },
+    ]);
+  });
+
   it("keeps untouched blocks and rebuilds the blocks a new part changes", () => {
     const parts = turn().slice(0, 3);
     const previous = buildMessageBlocks(parts);
@@ -98,5 +117,18 @@ describe("buildMessageBlocks previous reuse", () => {
     expect(after[0]).toBe(before[0]);
     expect(after[1]).toEqual({ kind: "group", parts: parts.slice(1, 4) });
     expect(after[2]).toBe(before[2]);
+  });
+});
+
+describe("countWorkItems", () => {
+  it("counts the running and successful tool calls only", () => {
+    expect(
+      countWorkItems([
+        ...turn(),
+        tool("running", { state: "running" }),
+        tool("failed", { state: "error" }),
+        tool("question", { tool: "question" }),
+      ]),
+    ).toBe(3);
   });
 });

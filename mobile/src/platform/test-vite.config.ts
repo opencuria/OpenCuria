@@ -3,11 +3,17 @@ import { fileURLToPath } from "node:url";
 export default {
   resolve: {
     alias: {
+      "react-native": fileURLToPath(
+        new URL("./test-mocks/react-native.ts", import.meta.url),
+      ),
       "@opencuria/chat-core": fileURLToPath(
         new URL("../../../packages/chat-core/src", import.meta.url),
       ),
       "@opencuria/client": fileURLToPath(
         new URL("../../../packages/client/src", import.meta.url),
+      ),
+      "expo-constants": fileURLToPath(
+        new URL("./test-mocks/expo-constants.ts", import.meta.url),
       ),
       "expo-file-system": fileURLToPath(
         new URL("./test-mocks/expo-file-system.ts", import.meta.url),

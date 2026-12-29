@@ -35,7 +35,6 @@ def _validate(
         harness_id=harness_id,
         model=model,
         reasoning_effort=effort,
-        skill_ids=["skill-1"],
     )
 
 
@@ -113,7 +112,6 @@ def test_native_settings_are_checked_as_the_owner_would_run_them() -> None:
     assert session.created_by_id == 7
     assert (session.mode, session.agent_name) == ("plan", "plan")
     assert (session.model, session.reasoning_effort) == ("openai/gpt-6", "high")
-    assert session.skill_ids == ["skill-1"]
 
 
 def test_native_settings_refuse_unknown_efforts_and_unready_providers() -> None:

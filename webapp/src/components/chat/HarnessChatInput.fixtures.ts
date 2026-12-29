@@ -98,11 +98,11 @@ function composerProps(options: ComposerTestOptions = {}) {
     restoreLastSelection,
   } = options
   const { model, effort, mode, harnessId } = options
-  const { disabled, sending, stoppable, stopping, busyMessage } = options
+  const { disabled, locked, sending, stoppable, stopping, busyMessage } = options
   return {
     session: { workspaceId, sessionId, sessionModel, engineLocked, restoreLastSelection },
     selection: { model, effort, mode, harnessId },
-    run: { disabled, sending, stoppable, stopping, busyMessage },
+    run: { disabled, locked, sending, stoppable, stopping, busyMessage },
     ...(options.skillOptions ? { skillOptions: options.skillOptions } : {}),
     ...(options.task ? { task: options.task } : {}),
   }

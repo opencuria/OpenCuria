@@ -16,10 +16,12 @@ import {
   useCapturedImages,
   useImageDefinitions,
   useLatestMetrics,
+  useLiveRunners,
   useRunner,
   useRunnerBuilds,
   useRunnerMetrics,
   useRunnerStorage,
+  useRunners,
 } from "./resources";
 
 const runners = [buildRunner({ id: "r1" }), buildRunner({ id: "r2" })];
@@ -83,6 +85,36 @@ describe("infrastructure resources", () => {
     expect(result.current.runners.data).toBe(runners);
   });
 
+  it("keep a page's runners current: every 10 seconds and with each update step", async () => {
+    jest.useFakeTimers();
+    const api = client();
+    let told: () => void = () => undefined;
+    const off = jest.fn();
+    api.realtime.on = jest.fn((event: string, listener: () => void) => {
+      if (event === "runner:update_changed") told = listener;
+      return off;
+    });
+    const page = renderSettingsHook(
+      () => {
+        const shown = useRunners();
+        useLiveRunners(shown);
+        return shown;
+      },
+      { client: api },
+    );
+    const settled = () => act(() => jest.advanceTimersByTimeAsync(0));
+    await settled();
+    expect(api.runners.list).toHaveBeenCalledTimes(1);
+    act(told);
+    await settled();
+    expect(api.runners.list).toHaveBeenCalledTimes(2);
+    await act(() => jest.advanceTimersByTimeAsync(10_000));
+    expect(api.runners.list).toHaveBeenCalledTimes(3);
+    page.unmount();
+    expect(off).toHaveBeenCalled();
+    jest.useRealTimers();
+  });
+
   it("reload a definition's builds and the definition list after a build changed", async () => {
     const api = client();
     const page = renderSettingsHook(
@@ -106,10 +138,14 @@ describe("infrastructure resources", () => {
     });
   });
 
-  it("reload every runner's storage after an operation", async () => {
+  it("reload every runner's storage after an operation, none it does not manage", async () => {
     const api = client();
     const page = renderSettingsHook(
-      () => ({ one: useRunnerStorage("r1"), two: useRunnerStorage("r2") }),
+      () => ({
+        one: useRunnerStorage("r1", true),
+        two: useRunnerStorage("r2", true),
+        other: useRunnerStorage("r3", false),
+      }),
       { client: api },
     );
     await waitFor(() => {
@@ -121,6 +157,7 @@ describe("infrastructure resources", () => {
     await waitFor(() => {
       expect(api.runners.storage).toHaveBeenCalledTimes(4);
     });
+    expect(api.runners.storage).not.toHaveBeenCalledWith("r3");
   });
 
   it("load one runner's metrics and each runner's latest sample, none where it fails", async () => {

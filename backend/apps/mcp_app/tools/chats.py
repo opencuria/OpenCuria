@@ -17,18 +17,28 @@ from asgiref.sync import sync_to_async
 
 from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.execution.service import get_harness_service
+from apps.harness.interactions.access import InteractionAccessService
 from apps.harness.models.sessions import HarnessSession
+from apps.harness.permissions.approvals import Approval
 from apps.harness.sessions.access import SessionAccessService
 from apps.harness.sessions.conversations import ConversationService
 from apps.harness.sessions.settings import SessionSettingsService
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
-from apps.mcp_app.registry import ToolContract, ToolSpec, registrar
+from apps.mcp_app.registry import (
+    Merge,
+    PublicVariant,
+    Tenancy,
+    ToolContract,
+    ToolSpec,
+    registrar,
+)
 from apps.mcp_app.results import compact, paginate, timestamp
 from apps.mcp_app.schema import (
     OFFSET,
     WAIT_SECONDS,
+    JsonSchema,
     array,
     boolean,
     enum,
@@ -41,6 +51,7 @@ from apps.mcp_app.schema import (
 from apps.runners.services.composition import get_runner_service
 from common.exceptions import AuthenticationError, ConflictError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess
 
 from .chat_transcripts import (
     TranscriptPage,
@@ -63,30 +74,37 @@ ENGINES = ["native", "claude", "codex"]
 
 CHAT_ID = string("Chat ID (UUID) from chat_list or chat_start.")
 
+#: Tools on one chat act in its workspace's organization.
+ON_CHAT = Tenancy(refs=("chat_id",))
+
 
 OwnedChat = tuple[HarnessSession, resolve.WorkspaceLabel]
 
 
-def _owned_chat(ctx: ToolContext, chat_id: str) -> OwnedChat:
-    """Return ``(session, workspace)`` for a chat in one of the caller's workspaces."""
-    session_id = resolve.parse_uuid(chat_id)
-    if session_id is None:
-        raise ToolError(
-            f"'{chat_id}' is not a chat ID. Chat IDs are UUIDs; find them with "
-            "chat_list."
-        )
-    not_found = ToolError(f"Chat {session_id} not found. Find chats with chat_list.")
+def _owned_chat(
+    ctx: ToolContext, chat_id: str, access: WorkspaceAccess = WorkspaceAccess.USE
+) -> OwnedChat:
+    """Return ``(session, workspace)`` for a chat in a workspace the caller uses.
+
+    These are the caller's workspaces and those shared with them for use;
+    *access* asks for more.
+    """
+    session_id = resolve.chat_id(chat_id)
+    not_found = resolve.chat_not_found(session_id)
     try:
         session = ConversationService().get_session(session_id)
         workspace = get_runner_service().workspace_access.get_workspace_for_user(
-            session.workspace_id, user=ctx.user, organization_id=ctx.organization_id
+            session.workspace_id,
+            user=ctx.user,
+            organization_id=ctx.organization_id,
+            access=access,
         )
     except NotFoundError:
         raise not_found from None
     return session, resolve.WorkspaceLabel(id=workspace.id, name=workspace.name)
 
 
-def _require_running_workspace(workspace: resolve.OwnedWorkspace) -> None:
+def _require_running_workspace(workspace: resolve.VisibleWorkspace) -> None:
     status = workspace.status
     if status == WorkspaceStatus.RUNNING.value:
         return
@@ -125,36 +143,55 @@ def _other_chat(ctx: ToolContext, chat_id: str) -> OwnedChat:
     return session, workspace
 
 
-def _start_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
+def _start_approval(ctx: ToolContext, args: dict[str, Any]) -> Approval | None:
     """Ask the user before starting an agent in another workspace."""
     try:
-        workspace = resolve.workspace(ctx, args["workspace"])
+        workspace = resolve.workspace(
+            ctx, args["workspace"], access=WorkspaceAccess.USE
+        )
     except ToolError:
-        return f"start an agent in workspace '{args['workspace']}'"
+        return Approval(f"start an agent in workspace '{args['workspace']}'")
     if workspace.id == ctx.workspace_id:
         return None
-    return f"start an agent in workspace '{workspace.name}'"
+    return Approval(
+        f"start an agent in workspace '{workspace.name}'", subject=str(workspace.id)
+    )
 
 
-def _send_approval(ctx: ToolContext, args: dict[str, Any]) -> str | None:
+def _send_approval(ctx: ToolContext, args: dict[str, Any]) -> Approval | None:
     """Ask the user before prompting an agent in another workspace."""
+    return _prompting(ctx, args, "send a message to")
+
+
+def _respond_approval(ctx: ToolContext, args: dict[str, Any]) -> Approval | None:
+    """Ask the user as well: an answer steers that agent like a message."""
+    return _prompting(ctx, args, "answer the agent in")
+
+
+def _prompting(ctx: ToolContext, args: dict[str, Any], what: str) -> Approval | None:
     try:
         session, workspace = _owned_chat(ctx, args["chat_id"])
     except ToolError:
         return None  # Not the user's chat: the call fails without effect.
     if workspace.id == ctx.workspace_id:
         return None
-    return (
-        f"send a message to chat '{session.title or session.id}' in workspace "
-        f"'{workspace.name}'"
+    return Approval(
+        f"{what} chat '{session.title or session.id}' in workspace '{workspace.name}'",
+        subject=str(session.id),
     )
 
 
 def _list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     if args.get("workspace"):
-        workspaces = [resolve.workspace(ctx, args["workspace"])]
+        workspaces = [
+            resolve.workspace(ctx, args["workspace"], access=WorkspaceAccess.USE)
+        ]
     else:
-        workspaces = resolve.list_workspaces(ctx)
+        workspaces = [
+            workspace
+            for workspace in resolve.list_workspaces(ctx)
+            if workspace.access.allows(WorkspaceAccess.USE)
+        ]
     rows = ConversationService().list_conversations(
         workspace_ids=[w.id for w in workspaces],
     )
@@ -225,6 +262,10 @@ def _list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             waiting_for_input (it asked a question or needs a permission; answer
             with chat_respond) or idle. Read a chat with chat_read.
         """,
+        tenancy=Tenancy(
+            refs=("workspace",),
+            merge=Merge("chats", sort_key="last_message_at", descending=True),
+        ),
     )
 )
 async def chat_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -274,6 +315,7 @@ async def chat_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             finish first. Page back with before; inspect one step's full output
             with part_id.
         """,
+        tenancy=ON_CHAT,
     )
 )
 async def chat_read(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -295,48 +337,49 @@ async def chat_read(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     return await sync_to_async(build)()
 
 
+def _start_schema(default_mode: str) -> JsonSchema:
+    """Return chat_start's arguments; *default_mode* names the mode default."""
+    return obj(
+        {
+            "workspace": string("Workspace ID or exact name the agent works in."),
+            "prompt": string(
+                "The task for the agent, written like a message to a colleague: "
+                "goal, context, constraints and the expected result.",
+                minLength=1,
+            ),
+            "title": string("Optional chat title (derived from the prompt otherwise)."),
+            "engine": enum(
+                ENGINES,
+                "Agent engine: 'native' (default, OpenCuria agent), 'claude' "
+                "(Claude Agent) or 'codex'. External engines must be connected "
+                "(see opencuria_context).",
+                default="native",
+            ),
+            "model": string("Model ID from model_list; omit for the engine default."),
+            "reasoning_effort": string(
+                "Reasoning effort from model_list.reasoning_efforts, e.g. 'high' "
+                "or 'ultra' when supported. Omit for the engine/agent default."
+            ),
+            "mode": enum(
+                ["build", "plan"],
+                "'build' lets the agent change files and run commands; 'plan' "
+                f"only investigates and proposes a plan. Default: {default_mode}.",
+            ),
+            "skills": string_list(
+                "Skill IDs or names (skills of the user's plugins, see "
+                "plugin_get) whose instructions the agent follows for this prompt."
+            ),
+            "wait_seconds": WAIT_SECONDS,
+        },
+        ("workspace", "prompt"),
+    )
+
+
 @tool(
     ToolContract(
         "chat_start",
         title="Start chat",
-        input_schema=obj(
-            {
-                "workspace": string("Workspace ID or exact name the agent works in."),
-                "prompt": string(
-                    "The task for the agent, written like a message to a colleague: "
-                    "goal, context, constraints and the expected result.",
-                    minLength=1,
-                ),
-                "title": string(
-                    "Optional chat title (derived from the prompt otherwise)."
-                ),
-                "engine": enum(
-                    ENGINES,
-                    "Agent engine: 'native' (default, OpenCuria agent), 'claude' "
-                    "(Claude Agent) or 'codex'. External engines must be connected "
-                    "(see opencuria_context).",
-                    default="native",
-                ),
-                "model": string(
-                    "Model ID from model_list; omit for the engine default."
-                ),
-                "reasoning_effort": string(
-                    "Reasoning effort from model_list.reasoning_efforts, e.g. 'high' "
-                    "or 'ultra' when supported. Omit for the engine/agent default."
-                ),
-                "mode": enum(
-                    ["build", "plan"],
-                    "'build' lets the agent change files and run commands; 'plan' "
-                    "only investigates and proposes a plan. Default: your own mode.",
-                ),
-                "skills": string_list(
-                    "Skill IDs or names (skills of the user's plugins, see "
-                    "plugin_get) whose instructions the agent should follow."
-                ),
-                "wait_seconds": WAIT_SECONDS,
-            },
-            ("workspace", "prompt"),
-        ),
+        input_schema=_start_schema("your own mode"),
         description="""
             Start a new chat: an agent begins working on the prompt inside the
             workspace (which must be running). The agent works asynchronously;
@@ -344,6 +387,8 @@ async def chat_read(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             with chat_read (wait_seconds) and chat_respond if it asks something.
         """,
         approval=_start_approval,
+        tenancy=Tenancy(refs=("workspace",)),
+        public=PublicVariant(input_schema=_start_schema("build")),
     )
 )
 async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -351,8 +396,10 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     service = get_harness_service()
     mode = ctx.mode_for(args.get("mode"))
 
-    def prepare() -> tuple[HarnessSession, resolve.OwnedWorkspace]:
-        workspace = resolve.workspace(ctx, args["workspace"])
+    def prepare() -> tuple[HarnessSession, resolve.VisibleWorkspace, list[str]]:
+        workspace = resolve.workspace(
+            ctx, args["workspace"], access=WorkspaceAccess.USE
+        )
         _require_running_workspace(workspace)
         skill_ids = resolve.skill_ids(ctx, args.get("skills"))
         session = service.create_session(
@@ -366,13 +413,12 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 model=args.get("model", ""),
                 reasoning_effort=args.get("reasoning_effort", ""),
                 title=(args.get("title") or "").strip(),
-                skill_ids=skill_ids,
                 user_id=ctx.user.id,
             ),
         )
-        return session, workspace
+        return session, workspace, skill_ids
 
-    session, workspace = await sync_to_async(prepare)()
+    session, workspace, skill_ids = await sync_to_async(prepare)()
     try:
         await service.start_run(
             session,
@@ -381,7 +427,7 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 organization_id=ctx.organization_id,
                 workspace_id=str(workspace.id),
                 user_id=ctx.user.id,
-                skill_ids=list(session.skill_ids or []),
+                skill_ids=skill_ids,
             ),
         )
     except Exception:
@@ -391,7 +437,7 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 
     def result() -> dict[str, Any]:
         fresh = ConversationService().get_session(session.id)
-        data: dict[str, Any] = {"chat": chat_header(ctx, fresh, workspace)}
+        data: dict[str, Any] = {"chat": chat_header(fresh, workspace)}
         if args.get("wait_seconds"):
             data.update(reply_since(session.id, 0))
         else:
@@ -423,8 +469,8 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
                 ),
                 "mode": enum(["build", "plan"], "Switch the mode (idle chats only)."),
                 "skills": string_list(
-                    "Replace the selected skills for this and later turns (idle chats "
-                    "only)."
+                    "Skill IDs or names whose instructions the agent follows for "
+                    "this message only."
                 ),
                 "wait_seconds": WAIT_SECONDS,
             },
@@ -438,6 +484,7 @@ async def chat_start(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             answer a question use chat_respond instead.
         """,
         approval=_send_approval,
+        tenancy=ON_CHAT,
     )
 )
 async def chat_send(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -446,7 +493,7 @@ async def chat_send(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     session = plan.session
     delivery = "new_turn"
     if await sync_to_async(get_harness_service().is_running)(session.id):
-        delivery = await _steer(ctx, args, session)
+        delivery = await _steer(ctx, args, plan)
     if delivery == "new_turn":
         current = await sync_to_async(_configure_turn)(ctx, args, plan)
         await get_harness_service().start_run(
@@ -477,21 +524,21 @@ async def chat_send(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 
 
 #: chat_send arguments that change the chat's settings (idle chats only).
-_SETTINGS = frozenset({"model", "reasoning_effort", "mode", "skills"})
+_SETTINGS = frozenset({"model", "reasoning_effort", "mode"})
 
 
 @dataclass(frozen=True)
 class _SendPlan:
-    """A checked chat_send: the chat, its messages so far and new skills."""
+    """A checked chat_send: the chat, its messages so far and the prompt's skills."""
 
     session: HarnessSession
     workspace: resolve.WorkspaceLabel
     message_count: int
-    skill_ids: list[str] | None
+    skill_ids: list[str]
 
 
 def _plan_send(ctx: ToolContext, args: dict[str, Any]) -> _SendPlan:
-    """Check that the caller may prompt the chat and resolve new skills."""
+    """Check that the caller may prompt the chat and resolve the prompt's skills."""
     session, workspace = _owned_chat(ctx, args["chat_id"])
     _require_other_tree(ctx, session)
     ctx.mode_for(args.get("mode") or session.mode)
@@ -513,31 +560,31 @@ def _plan_send(ctx: ToolContext, args: dict[str, Any]) -> _SendPlan:
             "Only the user who started this chat can use its external engine "
             "connection."
         ) from None
-    skill_ids = resolve.skill_ids(ctx, args["skills"]) if "skills" in args else None
     return _SendPlan(
         session=session,
         workspace=workspace,
-        message_count=len(ConversationService().list_timeline_messages(session.id)),
-        skill_ids=skill_ids,
+        message_count=ConversationService().count_messages(session.id),
+        skill_ids=resolve.skill_ids(ctx, args.get("skills")),
     )
 
 
-async def _steer(
-    ctx: ToolContext, args: dict[str, Any], session: HarnessSession
-) -> str:
+async def _steer(ctx: ToolContext, args: dict[str, Any], plan: _SendPlan) -> str:
     """Deliver the message into the running turn; return the delivery kind.
 
     Returns ``new_turn`` when the run ended meanwhile.
     """
     if _SETTINGS & set(args):
         raise ToolError(
-            "The agent is still working, so model, mode, effort and skills "
+            "The agent is still working, so model, mode and effort "
             "cannot change now. Send the message without them (it is "
             "delivered into the running turn) or call chat_stop first."
         )
     try:
         await get_harness_service().steer_run(
-            session, args["prompt"], user_id=ctx.user.id
+            plan.session,
+            args["prompt"],
+            user_id=ctx.user.id,
+            skill_ids=plan.skill_ids,
         )
     except ConflictError as exc:
         if exc.code != "no_active_run":
@@ -550,7 +597,9 @@ def _configure_turn(
     ctx: ToolContext, args: dict[str, Any], plan: _SendPlan
 ) -> HarnessSession:
     """Apply the requested settings before a new turn in a running workspace."""
-    _require_running_workspace(resolve.workspace(ctx, str(plan.workspace.id)))
+    _require_running_workspace(
+        resolve.workspace(ctx, str(plan.workspace.id), access=WorkspaceAccess.USE)
+    )
     settings = SessionSettingsService()
     current = plan.session
     if args.get("mode"):
@@ -593,6 +642,8 @@ def _configure_turn(
             are answered by the user in OpenCuria only. The agent resumes right
             away; pass wait_seconds to get its next reply.
         """,
+        approval=_respond_approval,
+        tenancy=ON_CHAT,
     )
 )
 async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -629,7 +680,7 @@ async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
             if request.get("subagent_chat_id")
             else session
         )
-        count = len(ConversationService().list_timeline_messages(session.id))
+        count = ConversationService().count_messages(session.id)
         return session, request, target, count
 
     session, request, target, before_count = await sync_to_async(locate)()
@@ -644,6 +695,9 @@ async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
         raise ToolError(
             "This is a question; pass answers (one per question) or decline=true."
         )
+    await sync_to_async(InteractionAccessService().require_question_answerer)(
+        request_uuid, ctx.user.id
+    )
     outcome = await service.interactions.resolve_question(
         session=target,
         question_id=request_uuid,
@@ -669,6 +723,7 @@ async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
     ToolContract(
         "chat_stop",
         title="Stop agent",
+        destructive=True,
         idempotent=True,
         input_schema=obj({"chat_id": CHAT_ID}, ("chat_id",)),
         description="""
@@ -677,6 +732,7 @@ async def chat_respond(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]
             and its history stay; continue later with chat_send. Stopping an idle
             chat is a no-op.
         """,
+        tenancy=ON_CHAT,
     )
 )
 async def chat_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
@@ -706,10 +762,33 @@ async def chat_stop(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             Permanently delete a chat and its history; a running agent is stopped
             first. Files the agent changed in the workspace are not reverted.
         """,
+        tenancy=ON_CHAT,
     )
 )
 async def chat_delete(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
-    """Delete chat (the ``chat_delete`` tool)."""
-    session, _workspace = await sync_to_async(_other_chat)(ctx, args["chat_id"])
+    """Delete chat (the ``chat_delete`` tool).
+
+    Its starter deletes it, and so do members who manage its workspace.
+    """
+
+    def removable() -> HarnessSession:
+        session, _workspace = _other_chat(ctx, args["chat_id"])
+
+        def manages_workspace() -> bool:
+            try:
+                _owned_chat(ctx, args["chat_id"], WorkspaceAccess.MANAGE)
+            except ToolError:
+                return False
+            return True
+
+        try:
+            SessionAccessService.require_removal(
+                session, user_id=ctx.user.id, manages_workspace=manages_workspace
+            )
+        except AuthenticationError as exc:
+            raise ToolError(f"{exc.message}.") from None
+        return session
+
+    session = await sync_to_async(removable)()
     await get_harness_service().delete_session(session.id)
     return {"chat_id": session.id, "title": session.title, "deleted": True}

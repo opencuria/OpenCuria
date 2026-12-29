@@ -15,8 +15,12 @@ export const SERVICE_TYPES: {
   { value: "mcp_oauth", label: "MCP OAuth" },
 ];
 
-/** "Environment variable", "Credential file", "SSH key pair" or "MCP OAuth". */
+/**
+ * "Environment variable", "Credential file", "SSH key pair", "MCP OAuth" or
+ * "Website login" (a built-in service; never created by users).
+ */
 export function serviceTypeLabel(type: string): string {
+  if (type === "website_login") return "Website login";
   return SERVICE_TYPES.find((entry) => entry.value === type)?.label ?? type;
 }
 

@@ -47,6 +47,7 @@ vi.mock('@/services/socket', () => ({
   findWorkspaceFiles: vi.fn(),
   onEvent: vi.fn(() => () => undefined),
   subscribeToWorkspace: vi.fn(() => () => undefined),
+  onReconnect: vi.fn(() => () => undefined),
 }))
 
 const task: ScheduledTask = buildScheduledTask({

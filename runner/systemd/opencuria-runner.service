@@ -2,18 +2,33 @@
 Description=opencuria runner
 After=network-online.target libvirtd.service
 Wants=network-online.target
+# Restarted again and again, however often it fails: nobody else starts it.
+StartLimitIntervalSec=0
 
 [Service]
-Type=simple
+# Ready once it owns its state, whether or not libvirt and the backend are there.
+Type=notify
+TimeoutStartSec=300
 StateDirectory=opencuria-runner
 # Workspace storage holds tenant data: everything the runner creates is private.
 UMask=0077
 Environment=RUNNER_STATE_DIR=/var/lib/opencuria-runner
+# Transfers run in threads whose own malloc arenas would keep what they freed.
+Environment=MALLOC_ARENA_MAX=2
 WorkingDirectory=__RUNNER_DIR__
 EnvironmentFile=__RUNNER_DIR__/.env
 ExecStart=__RUNNER_DIR__/.venv/bin/python -m src
 Restart=always
 RestartSec=5
+# The runner alone hears of a stop. It finishes short work, lets go of what runs in
+# the guests for its next process, and ends within 80 seconds; what is left of it
+# then is killed.
+KillMode=mixed
+TimeoutStopSec=90
+# A runner whose event loop hangs is killed (without a core dump, which would hold
+# secrets) and started again.
+WatchdogSec=180
+WatchdogSignal=SIGKILL
 # Guest output is bounded in the runner; this caps any leak, and under memory
 # pressure the kernel kills (and systemd restarts) the runner before a tenant VM.
 MemoryMax=4G

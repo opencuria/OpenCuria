@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from unittest.mock import AsyncMock
 
@@ -72,13 +73,11 @@ class Rig:
         self.desktop = AsyncMock()
         self.desktop.release_workspace = self.effect("desktop.release", False)
         self.desktop.workspace_ended = self.effect("desktop.ended")
-        self.harness = self.effect("harness", (0, "", ""))
         self.lifecycle = WorkspaceLifecycle(
             self.registry,
             self.runtime,
             LifecycleServices(
                 credentials=self.credentials,
-                exec_harness_command=self.harness,
                 background=self.background,
                 streams=self.streams,
                 desktop=self.desktop,
@@ -110,11 +109,9 @@ class Rig:
         return info
 
 
-def _creation(
-    *repos: str, image: str | None = "/images/base.qcow2"
-) -> WorkspaceCreation:
+def _creation(image: str | None = "/images/base.qcow2") -> WorkspaceCreation:
     return WorkspaceCreation(
-        image, list(repos), WorkspaceSetup(RESOURCES, CREDENTIALS, guest_os="linux")
+        image, WorkspaceSetup(RESOURCES, CREDENTIALS, guest_os="linux")
     )
 
 
@@ -127,7 +124,7 @@ async def test_creation_needs_a_base_image_before_any_reservation() -> None:
     assert rig.registry.find_cached(WORKSPACE) is None
 
 
-async def test_creation_reserves_injects_clones_and_checkpoints() -> None:
+async def test_creation_reserves_injects_and_checkpoints() -> None:
     rig = Rig()
     reserved: list[tuple[WorkspaceInfo | None, str, str]] = []
 
@@ -144,9 +141,10 @@ async def test_creation_reserves_injects_clones_and_checkpoints() -> None:
         return "guest"
 
     rig.runtime.create_workspace = create
-    assert await rig.lifecycle.create_workspace(
-        WORKSPACE, _creation("https://example.com/a.git")
-    ) == (WORKSPACE, True)
+    assert await rig.lifecycle.create_workspace(WORKSPACE, _creation()) == (
+        WORKSPACE,
+        True,
+    )
     [(reservation, status, instance_id)] = reserved
     assert (status, instance_id) == ("creating", "")
     info = rig.registry.get_cached(WORKSPACE)
@@ -160,23 +158,9 @@ async def test_creation_reserves_injects_clones_and_checkpoints() -> None:
         "runtime.create",
         "checkpoint:injecting",
         "inject",
-        "harness",
         "checkpoint:workspace:created",
     ]
     assert rig.checkpoints[-1] == ("workspace:created", True)
-    clone = rig.harness.await_args
-    assert clone is not None
-    assert clone.args[1] == [
-        "timeout",
-        "--kill-after=10s",
-        "1800s",
-        "env",
-        "GIT_TERMINAL_PROMPT=0",
-        "git",
-        "clone",
-        "--",
-        "https://example.com/a.git",
-    ]
 
 
 async def test_a_refused_creation_leaves_no_reservation() -> None:
@@ -201,22 +185,6 @@ async def test_a_failed_creation_keeps_its_entry_for_reconciliation() -> None:
         "",
         None,
     )
-
-
-async def test_a_failed_clone_does_not_fail_the_creation_but_a_hung_one_does() -> None:
-    rig = Rig()
-    rig.harness.side_effect = None
-    rig.harness.return_value = (128, "", "fatal: repository not found")
-    with structlog.testing.capture_logs() as logs:
-        await rig.lifecycle.create_workspace(WORKSPACE, _creation("https://e.com/r"))
-    assert [e["event"] for e in logs if e["log_level"] == "warning"] == [
-        "repo_clone_failed"
-    ]
-    hung = Rig()
-    hung.harness.side_effect = asyncio.TimeoutError
-    with pytest.raises(RuntimeError, match="did not return after its execution limit"):
-        await hung.lifecycle.create_workspace(WORKSPACE, _creation("https://e.com/r"))
-    assert "checkpoint:workspace:created" not in hung.calls
 
 
 async def test_stop_scrubs_ends_owners_then_confirms_the_end() -> None:
@@ -465,3 +433,40 @@ async def test_transitions_run_inside_the_lifecycle_and_respect_a_capture() -> N
             await rig.lifecycle.inject_credentials(WORKSPACE, CREDENTIALS)
     assert rig.registry.lifecycle_mark(WORKSPACE).epoch == epoch
     assert marks == [True]
+
+
+async def test_live_work_that_waits_for_a_credential_sync_goes_on_after_it() -> None:
+    """A stop makes the same work stale: its process ended with the guest."""
+    rig = Rig()
+    rig.cached()
+    fence = CaptureFence(rig.registry)
+    rig.lifecycle.capture_fence = fence
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def effect(*args: object, **kwargs: object) -> bool:
+        entered.set()
+        await release.wait()
+        return True
+
+    async def read_a_stream() -> str:
+        async with fence.interaction(WORKSPACE):
+            return "read"
+
+    async def read_during(operation: Awaitable[bool]) -> str:
+        entered.clear()
+        release.clear()
+        running = asyncio.ensure_future(operation)
+        await entered.wait()
+        reading = asyncio.create_task(read_a_stream())
+        await asyncio.sleep(0)
+        assert not reading.done()
+        release.set()
+        await running
+        return await asyncio.wait_for(reading, 1)
+
+    rig.credentials.inject_workspace_credentials = effect
+    synced = rig.lifecycle.inject_credentials(WORKSPACE, CREDENTIALS)
+    assert await read_during(synced) == "read"
+    rig.streams.close_workspace_streams = effect
+    with pytest.raises(RuntimeError, match="lifecycle changed while waiting"):
+        await read_during(rig.lifecycle.stop_workspace(WORKSPACE))

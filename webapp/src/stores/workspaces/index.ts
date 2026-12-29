@@ -42,6 +42,7 @@ export const useWorkspaceStore = defineStore('workspaces', () => {
     // Lifecycle fences
     isWorkspaceTransitioning: transitions.isWorkspaceTransitioning,
     canUseWorkspace: transitions.canUseWorkspace,
+    workspaceRuns: transitions.workspaceRuns,
     captureImage: transitions.captureImage,
     getWorkspaceTransitionLabel: transitions.getWorkspaceTransitionLabel,
     // Real-time

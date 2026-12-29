@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
+from django.utils import timezone
 
 from apps.accounts.models import (
     APIKey,
     APIKeyPermission,
+    LoginSession,
     SsoIdentity,
     User,
     UserManager,
@@ -120,3 +124,14 @@ def test_string_forms_identify_without_secrets() -> None:
     assert str(key) == "Deploy (kai_abcdefgh...)"
     assert key.key_hash not in str(key)
     assert str(identity) == "https://idp sub-1"
+
+
+def test_a_session_is_over_the_moment_it_expires() -> None:
+    user = User.objects.create_user(username="ada", email="ada@example.com")
+    end = timezone.now()
+    session = LoginSession(
+        user=user, auth_hash=user.get_session_auth_hash(), expires_at=end
+    )
+
+    assert session.is_live(end - timedelta(microseconds=1))
+    assert not session.is_live(end)

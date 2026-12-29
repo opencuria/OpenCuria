@@ -106,6 +106,26 @@ describe('HarnessMessageEditCard', () => {
     expect(wrapper.emitted('submit')).toBeUndefined()
   })
 
+  it('keeps the text and submits nothing while nothing can be sent', async () => {
+    const wrapper = mountCard({}, true)
+    await wrapper.get('[data-testid="message-edit-input"]').setValue('Fix all tests')
+    await wrapper.get('[data-testid="message-edit-save"]').trigger('click')
+    // The runner goes away while the question is open, then before the next try.
+    await wrapper.setProps({ disabled: true })
+    const confirm = '[data-testid="message-edit-confirm-rerun"]'
+    expect(wrapper.get(confirm).attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ busy: false })
+    expect(wrapper.get('[data-testid="message-edit-save"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="message-edit-input"]').trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('submit')).toBeUndefined()
+
+    await wrapper.setProps({ disabled: false })
+    await wrapper.get('[data-testid="message-edit-save"]').trigger('click')
+    expect(wrapper.emitted('submit')).toEqual([
+      ['Fix all tests', { model: 'acme/think', effort: 'low' }],
+    ])
+  })
+
   it('confirms before replacing a running turn', async () => {
     const wrapper = mountCard({}, true)
     await wrapper.get('[data-testid="message-edit-save"]').trigger('click')

@@ -31,10 +31,10 @@ async def test_managed_stream_accepts_mcp_and_agent_leases(tmp_path, kind):
     session = await manager.stream_start_process(
         workspace,
         "agent-stream",
-        ["/opt/opencuria/runtimes/claude-agent/2.1.321/claude", "--version"],
+        ["/opt/opencuria/runtimes/claude-agent/2.1.354/claude", "--version"],
         owner={"lease_id": "lease", "epoch": "epoch"},
     )
 
     assert session.owner == {"lease_id": "lease", "epoch": "epoch"}
     runtime.spawned.assert_awaited_once()
-    await manager.close_all_streams()
+    await manager.stream_close("agent-stream")

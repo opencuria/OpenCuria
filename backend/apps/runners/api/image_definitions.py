@@ -104,7 +104,13 @@ def create_image_definition(
 
 @image_definition_router.post(
     "/{definition_id}/duplicate/",
-    response={201: ImageDefinitionOut, 400: ErrorOut, 403: ErrorOut, 404: ErrorOut},
+    response={
+        201: ImageDefinitionOut,
+        400: ErrorOut,
+        403: ErrorOut,
+        404: ErrorOut,
+        409: ErrorOut,
+    },
     summary="Duplicate an image definition into this organization",
 )
 def duplicate_image_definition(

@@ -65,6 +65,8 @@ class PermissionRequest(models.Model):
     )
     created_at = creation_timestamp()
     resolved_at = optional_timestamp()
+    #: When the run that asked used the answer; an unused one survives a handover.
+    consumed_at = optional_timestamp()
 
     class Meta:
         db_table = "harness_permission_request"
@@ -73,6 +75,12 @@ class PermissionRequest(models.Model):
             models.Index(
                 fields=["session_id", "status", "created_at"],
                 name="harness_perm_session_state_idx",
+            ),
+            # Every chat list asks for the few open requests among all history.
+            models.Index(
+                fields=["session_id"],
+                name="harness_perm_pending_idx",
+                condition=models.Q(status="pending"),
             ),
         ]
 

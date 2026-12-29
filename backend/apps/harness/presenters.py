@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
+from apps.harness.browser.local_logins import TestLoginFile
 from apps.harness.engines.schemas import EngineModelOut
 from apps.harness.models.sessions import HarnessSessionMode, HarnessSessionStatus
 from apps.harness.part_display import (
@@ -24,6 +25,8 @@ from apps.harness.schemas import (
     HarnessPartOut,
     HarnessSessionOut,
     ProviderConfigOut,
+    TestLoginFileOut,
+    TestLoginOut,
 )
 from apps.harness.sessions.conversations import NO_ATTENTION, SessionAttention
 from common.generated import realtime_frontend as frontend_events
@@ -110,7 +113,6 @@ def session_to_out(
         status=HarnessSessionStatus(session.status),
         cost=float(session.cost or 0.0),
         tokens=dict(session.tokens or {}),
-        skill_ids=[str(skill_id) for skill_id in (session.skill_ids or [])],
         unread=unread,
         manual_unread=manual_unread,
         needs_attention=gate.needs_attention,
@@ -146,6 +148,7 @@ def _message_out(message: TimelineMessageRow) -> dict[str, Any]:
         finish=message.finish or "",
         error=message.error or "",
         skill_ids=[str(skill_id) for skill_id in (message.skill_ids or [])],
+        client_message_ids=list(message.client_message_ids),
         notice_dismissed_at=message.notice_dismissed_at,
         position=int(message.position or 0),
         message_position=int(message.position or 0),
@@ -170,17 +173,15 @@ def timeline_to_out(
     messages, parts, older_count = conversations.read_timeline(
         session.id, limit=window.limit, before=window.before, since=window.since
     )
-    message_positions = {str(message.id): message.position for message in messages}
-    parts_by_message: dict[str, list[dict[str, Any]]] = {}
+    parts_by_message: dict[uuid.UUID, list[dict[str, Any]]] = {}
     for part in parts:
-        part.message_position = message_positions.get(str(part.message_id), 0)
         payload = timeline_part_payload(
             part,
             text_output=part.timeline_output
             if part.type in TIMELINE_TEXT_PART_TYPES
             else None,
         )
-        parts_by_message.setdefault(str(part.message_id), []).append(payload)
+        parts_by_message.setdefault(part.message_id, []).append(payload)
     pending = sources.interactions.list_pending_interactions(
         session.id, include_descendants=True
     )
@@ -198,7 +199,7 @@ def timeline_to_out(
         "messages": [
             {
                 **_message_out(message),
-                "parts": parts_by_message.get(str(message.id), []),
+                "parts": parts_by_message.get(message.id, []),
             }
             for message in messages
         ],
@@ -214,11 +215,13 @@ def timeline_to_out(
 
 
 def part_to_out(part: HarnessPart) -> dict[str, Any]:
-    """Map expanded part detail, excluding private patch and reasoning fields."""
+    """Map expanded part detail, excluding private patch, skill and reasoning fields."""
     safe_meta = dict(part.meta or {})
     if part.type == "patch":
         safe_meta.pop("old_content", None)
         safe_meta.pop("new_content", None)
+    if part.type == "steer":
+        safe_meta.pop("skill_context", None)
     display = dict(part.display or {})
     display.pop("_reasoning_line", None)
     return {
@@ -252,3 +255,24 @@ def engine_model_to_out(model: ProviderModel) -> EngineModelOut:
         context_length=model.context_length,
         max_output_tokens=model.max_output_tokens,
     )
+
+
+def login_files_out(files: Sequence[TestLoginFile]) -> list[TestLoginFileOut]:
+    """Map test-login files (with their skipped entries) to their schemas."""
+    return [
+        TestLoginFileOut(
+            path=file.path,
+            logins=[
+                TestLoginOut(
+                    name=login.name,
+                    origin=login.origin,
+                    username=login.username,
+                    password=login.password,
+                    note=login.note,
+                )
+                for login in file.logins
+            ],
+            errors=list(file.errors),
+        )
+        for file in files
+    ]

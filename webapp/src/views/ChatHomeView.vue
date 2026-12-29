@@ -6,11 +6,12 @@
  * reused HarnessChatInput. Top right shows only the side-panel toggle
  * (no new chat / processes / overflow menu).
  * No polling: ChatSidebar handles live updates; a single
- * fetchWorkspaces()/fetchSkills() on mount is enough here.
+ * fetchWorkspaces() on mount is enough here.
  */
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import OpenCuriaLogo from '@/components/branding/OpenCuriaLogo.vue'
+import { lazyComponent } from '@/components/common/lazyComponent'
 import HarnessChatInput from '@/components/chat/HarnessChatInput.vue'
 import HarnessSheetStack from '@/components/chat/HarnessSheetStack.vue'
 import SidePanelToggle from '@/components/chat/SidePanelToggle.vue'
@@ -27,20 +28,22 @@ import { armPromptTransition } from '@/lib/promptTransition'
 import { STORED, readStored, removeStored, writeStored } from '@/lib/browserStorage'
 import { buildComposerSheets } from '@opencuria/chat-core/composerSheets'
 import { useChatDropZone, useMentionMirror } from '@/composables/composer/useComposerHost'
+import { useSelectableSkills } from '@/composables/useSelectableSkills'
 import { scheduleNewChat } from '@/stores/scheduledChat'
 import type { MentionCandidate } from '@opencuria/chat-core/harnessMentions'
+import { newChatOf } from '@opencuria/chat-core/unsentMessages'
 import type { HarnessId, HarnessSessionMode } from '@opencuria/chat-core/harness'
 import type { Workspace, WorkspaceStatus } from '@opencuria/client/types/workspaces'
 import { useAuthStore } from '@/stores/auth'
 import { useFileExplorerStore } from '@/stores/fileExplorer'
 import { useHarnessStore } from '@/stores/harness'
 import { useSidePanelStore } from '@/stores/sidePanel'
-import { useSkillStore } from '@/stores/skills'
+import { useUnsentMessageStore } from '@/stores/unsentMessages'
 import { useWorkspaceStore } from '@/stores/workspaces'
 import { subscribeToWorkspace } from '@/services/socket'
 import { newChatDraft, type ComposerDraft } from '@/components/chat/composerDraft'
 
-const WorkspaceToolsSplit = defineAsyncComponent(
+const WorkspaceToolsSplit = lazyComponent(
   () => import('@/components/workspaces/WorkspaceToolsSplit.vue'),
 )
 
@@ -49,20 +52,35 @@ const authStore = useAuthStore()
 const fileExplorer = useFileExplorerStore()
 const harnessStore = useHarnessStore()
 const sidePanelStore = useSidePanelStore()
-const skillStore = useSkillStore()
+const skillOptions = useSelectableSkills()
+const unsentMessages = useUnsentMessageStore()
 const workspaceStore = useWorkspaceStore()
 
 const selectedWorkspaceId = ref<string | null>(null)
-const sending = ref(false)
+/** The selected workspace's new chat, as a key of its unsent messages. */
+const chatKey = computed(() => newChatOf(selectedWorkspaceId.value ?? ''))
+const sending = computed(() => unsentMessages.isSending(chatKey.value))
+const sendingRows = computed(() => unsentMessages.sending[chatKey.value] ?? [])
 const composerMode = ref<HarnessSessionMode>('build')
 const composerHarnessId = ref<HarnessId>('native')
 const createOpen = ref(false)
-/** Drives the exit animation of the greeting block while sending. */
-const leaving = ref(false)
+/** Workspace whose new chat is about to open. */
+const leavingFor = ref<string | null>(null)
+/** The new chat is there: this page only finishes its exit. */
+const opening = ref(false)
+/**
+ * Drives the exit animation of the greeting block while sending. A server that
+ * takes long gets the block back, to choose another workspace meanwhile.
+ */
+const leaving = computed(
+  () =>
+    leavingFor.value !== null &&
+    leavingFor.value === selectedWorkspaceId.value &&
+    sendingRows.value.length === 0,
+)
 const composerWrapRef = ref<HTMLElement | null>(null)
 const homeChatInputRef = ref<{
   chooseMention: (candidate: MentionCandidate) => void
-  setPrompt: (text: string, options?: { append?: boolean; skillIds?: string[] }) => void
   uploadChatFiles: (files: File[] | FileList) => Promise<void>
 } | null>(null)
 const {
@@ -85,12 +103,14 @@ const composerSheets = computed(() =>
       mentionActive.value && mentionCandidates.value.length > 0
         ? { candidates: mentionCandidates.value, activeIndex: mentionActiveIndex.value }
         : null,
+    sending: sendingRows.value,
   }),
 )
 
+let isMounted = true
+
 /** Seed the explorer tree so `@` file search works like in the chat. */
 let releaseHomeWorkspace: (() => void) | null = null
-let disposed = false
 
 function cleanupHomeSocket(): void {
   releaseHomeWorkspace?.()
@@ -98,7 +118,7 @@ function cleanupHomeSocket(): void {
 }
 
 function setupHomeFileSearch(workspaceId: string | null): void {
-  if (disposed || !workspaceId) return
+  if (!workspaceId) return
   cleanupHomeSocket()
   releaseHomeWorkspace = subscribeToWorkspace(workspaceId)
   // The split side-panel (when open) and composer share the root listing.
@@ -130,10 +150,11 @@ function isWorkspaceAvailable(workspace: {
   return workspaceStore.canUseWorkspace(workspace.id) && !workspace.has_active_session
 }
 
+/** The user's first name, else the start of their email address. */
 const greetingName = computed(() => {
-  const email = authStore.user?.email ?? ''
-  const prefix = email.split('@')[0]?.trim() ?? ''
-  return prefix
+  const user = authStore.user
+  if (!user) return ''
+  return user.first_name.trim() || (user.email.split('@')[0]?.trim() ?? '')
 })
 
 const readyWorkspace = computed(() => {
@@ -148,10 +169,11 @@ const readyWorkspace = computed(() => {
 
 const hasWorkspaces = computed(() => workspaceStore.workspaces.length > 0)
 /** First-run guide, only once the list is known to be empty (no flash on reload). */
-const showSetup = computed(() => workspaceStore.loaded && !hasWorkspaces.value)
+const showSetup = computed(
+  () => workspaceStore.loaded && !workspaceStore.error && !hasWorkspaces.value,
+)
 
 const busyMessage = computed(() => {
-  if (!hasWorkspaces.value) return ''
   if (!selectedWorkspaceId.value) return 'Select a running workspace'
   const workspace = workspaceStore.workspaces.find(
     (entry) => entry.id === selectedWorkspaceId.value,
@@ -168,11 +190,14 @@ const busyMessage = computed(() => {
   return ''
 })
 
-const inputDisabled = computed(() => sending.value || !readyWorkspace.value)
+const inputDisabled = computed(() => opening.value || !readyWorkspace.value)
+/** Without a workspace a text would belong nowhere; while one is away it can be written. */
+const inputLocked = computed(() => opening.value || !selectedWorkspaceId.value)
 const canPrompt = computed(() => readyWorkspace.value !== null)
+const running = computed(() => workspaceStore.workspaceRuns(selectedWorkspaceId.value ?? ''))
 
 function handleToggleSidePanel(): void {
-  if (!canPrompt.value) return
+  if (!running.value) return
   sidePanelStore.toggle()
 }
 
@@ -247,8 +272,12 @@ async function handOffComposer(
   }
 }
 
-/** Open the new chat; an aborted navigation drops the composer handoff. */
+/** Open the new chat, unless the user left this page during its exit animation. */
 async function openChat(workspace: Workspace, sessionId: string): Promise<void> {
+  if (!isMounted) {
+    clearComposerTransition()
+    return
+  }
   // Seed the detail view so it renders immediately (no loading spinner);
   // the polling refresh merges fresh fields into it.
   workspaceStore.activeWorkspace = workspace
@@ -261,64 +290,46 @@ async function openChat(workspace: Workspace, sessionId: string): Promise<void> 
     // An aborted or cancelled navigation never mounts the chat: drop the
     // handoff so a later chat does not morph from this stale rect.
     clearComposerTransition()
-    leaving.value = false
   }
-}
-
-/** The composer already cleared itself; give the draft back. */
-function giveDraftBack(draft: ComposerDraft): void {
-  homeChatInputRef.value?.setPrompt(draft.prompt, { append: true, skillIds: draft.skillIds })
 }
 
 async function handleSend(draft: ComposerDraft): Promise<void> {
   const workspace = readyWorkspace.value
-  if (!workspace || sending.value) return
-  sending.value = true
+  if (!workspace) return
   const animate = !prefersReducedMotion()
   const sendStartedAt = performance.now()
   const promptRect = composerPromptRect()
-  if (animate) leaving.value = true
-  try {
-    const session = await harnessStore.createSession(newChatDraft(workspace.id, draft))
-    const sessionId = session?.id ?? harnessStore.activeSessionId
-    if (!sessionId) {
-      leaving.value = false
-      giveDraftBack(draft)
-      return
-    }
+  if (animate) leavingFor.value = workspace.id
+  const session = await harnessStore.createSession(newChatDraft(workspace.id, draft))
+  // The user may have gone elsewhere meanwhile; the chat is in the sidebar then.
+  if (session && isMounted && harnessStore.activeSessionId === session.id) {
+    opening.value = true
     if (animate) await handOffComposer(promptRect, sendStartedAt)
-    await openChat(workspace, sessionId)
-  } finally {
-    sending.value = false
+    await openChat(workspace, session.id)
+    opening.value = false
   }
+  if (leavingFor.value === workspace.id) leavingFor.value = null
 }
 
 /** "Send later" from home: a one-time scheduled task starts the chat. */
 async function handleSchedule(draft: ComposerDraft, at: Date): Promise<void> {
   const workspace = readyWorkspace.value
-  if (!workspace || sending.value) return
-  sending.value = true
-  try {
-    const scheduled = await scheduleNewChat(newChatDraft(workspace.id, draft), at)
-    if (!scheduled) giveDraftBack(draft)
-  } finally {
-    sending.value = false
-  }
+  if (workspace) await scheduleNewChat(newChatDraft(workspace.id, draft), at)
 }
 
-onMounted(async () => {
-  if (workspaceStore.workspaces.length === 0) {
-    await workspaceStore.fetchWorkspaces()
-  }
-  if (disposed) return
-  pickInitialWorkspace()
-  void skillStore.fetchSkills()
-  setupHomeFileSearch(selectedWorkspaceId.value)
+onMounted(() => {
+  if (hasWorkspaces.value) pickInitialWorkspace()
+  else void workspaceStore.fetchWorkspaces()
 })
 
 onUnmounted(() => {
-  disposed = true
+  isMounted = false
   cleanupHomeSocket()
+})
+
+// The list may arrive late, as while the server restarts.
+watch(hasWorkspaces, (known) => {
+  if (known && !selectedWorkspaceId.value) pickInitialWorkspace()
 })
 
 watch(
@@ -332,7 +343,7 @@ watch(
 </script>
 
 <template>
-  <WorkspaceToolsSplit :workspace-id="selectedWorkspaceId ?? ''" :can-prompt="canPrompt">
+  <WorkspaceToolsSplit :workspace-id="selectedWorkspaceId ?? ''">
     <template #header>
       <header
         class="flex shrink-0 items-center justify-end px-1.5 pb-1 pt-2 sm:px-2.5"
@@ -340,7 +351,7 @@ watch(
       >
         <SidePanelToggle
           :open="sidePanelStore.isOpen"
-          :disabled="!canPrompt"
+          :disabled="!running"
           @toggle="handleToggleSidePanel"
         />
       </header>
@@ -420,8 +431,13 @@ watch(
                 effort: harnessStore.effortInput,
               }"
               :files="fileExplorer.tree"
-              :skill-options="skillStore.skills"
-              :run="{ disabled: inputDisabled, sending, busyMessage }"
+              :skill-options="skillOptions"
+              :run="{
+                disabled: inputDisabled,
+                locked: inputLocked,
+                sending,
+                busyMessage: hasWorkspaces ? busyMessage : (workspaceStore.error ?? ''),
+              }"
               :upload-drag="homeUploadDragState"
               :attached="composerSheets.length > 0"
               :mention-control="{ activeIndex: mentionActiveIndex }"

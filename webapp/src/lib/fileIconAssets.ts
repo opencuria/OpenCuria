@@ -1,8 +1,10 @@
 import { resolveFileIconKey } from '@opencuria/chat-core/fileIcons'
 
+// The icons stay files: a chat shows a few of the 147; inlined into the
+// composer's code, every page load would fetch and hold all of them.
 const iconUrlModules = import.meta.glob<string>('../assets/file-icons/*.svg', {
   eager: true,
-  query: '?url',
+  query: '?url&no-inline',
   import: 'default',
 })
 

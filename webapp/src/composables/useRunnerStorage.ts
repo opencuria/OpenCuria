@@ -1,3 +1,4 @@
+import { errorMessage } from '@opencuria/client/failures'
 import { ref, watch, onMounted, onUnmounted, type Ref } from 'vue'
 import { usePolling } from './usePolling'
 import * as api from '@/services/runnerStorage.api'
@@ -48,7 +49,7 @@ export function useRunnerStorage(runnerId: Ref<string>) {
       ])
       if (current() && id === runnerId.value) apply(snapshot, requests, id)
     } catch (e) {
-      if (current()) error.value = e instanceof Error ? e.message : 'Storage inspection failed'
+      if (current()) error.value = errorMessage(e, 'Storage inspection failed')
     } finally {
       if (current()) loading.value = false
     }
@@ -62,8 +63,7 @@ export function useRunnerStorage(runnerId: Ref<string>) {
       refreshPending.value = true
       await load()
     } catch (e) {
-      if (active && id === runnerId.value)
-        error.value = e instanceof Error ? e.message : 'Scan request failed'
+      if (active && id === runnerId.value) error.value = errorMessage(e, 'Scan request failed')
     }
   }
   const polling = usePolling(load, 5000)

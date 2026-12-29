@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -14,14 +15,28 @@ import pytest
 from src.config import RunnerSettings
 from src.models import WorkspaceInfo
 from src.service import WorkspaceService
+from src.services.sessions.background import guest
+from src.services.sessions.background import manager as background_manager
 from src.services.sessions.background.guest import BackgroundLaunch, BackgroundProcess
+from tests.support.guest import is_running
 from tests.support.local_runtime import LocalShellRuntime
+
+#: The most processes a test looks at at once.
+_MOST = 205
 
 
 @pytest.fixture
-async def processes() -> AsyncIterator[tuple[int, int]]:
-    """Provide live and reaped PIDs; never leave a child running after a test."""
-    live = await asyncio.create_subprocess_exec("sleep", "600")
+async def processes(tmp_path: Path) -> AsyncIterator[tuple[int, int]]:
+    """Provide live and reaped PIDs; never leave a child running after a test.
+
+    The live one names every exit file, as the start shell of each process does.
+    """
+    live = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        "import time; time.sleep(600)",
+        *(str(tmp_path / f"{index}.exit") for index in range(_MOST)),
+    )
     dead = await asyncio.create_subprocess_exec("true")
     await dead.wait()
     try:
@@ -107,7 +122,7 @@ async def test_mixed_list_matches_single_status_and_preserves_metadata(
 
 
 @pytest.mark.parametrize(
-    ("count", "expected_calls"), [(0, 0), (1, 1), (100, 1), (101, 2), (205, 3)]
+    ("count", "expected_calls"), [(0, 0), (1, 1), (100, 1), (101, 2), (_MOST, 3)]
 )
 async def test_list_and_heartbeat_bound_runtime_calls(
     tmp_path: Path, processes: tuple[int, int], count: int, expected_calls: int
@@ -177,6 +192,26 @@ async def test_heartbeat_isolates_failed_batch_and_exit_read(
     assert calls == 3
 
 
+async def test_a_guest_that_never_answers_leaves_its_processes_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The heartbeat of every workspace waits for this one's answer."""
+    service, runtime, workspace_id, _entries = _fixture(tmp_path, [1, 2])
+    monkeypatch.setattr(background_manager, "OBSERVATION_TIMEOUT", 0.05)
+
+    async def never(*_arguments: object, **_options: object) -> tuple[int, str]:
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    runtime.exec_command_wait = never
+    heartbeat = await asyncio.wait_for(
+        service.registry.get_workspace_heartbeat_statuses(), 5
+    )
+
+    assert [row["status"] for row in heartbeat[0]["processes"]] == ["unknown"] * 2
+    assert len(service.background._background_processes[workspace_id]) == 2
+
+
 async def test_cancellation_releases_admission_and_preserves_tracking(
     tmp_path: Path, processes: tuple[int, int]
 ) -> None:
@@ -240,6 +275,79 @@ async def test_replacement_during_probe_keeps_snapshot_without_overwriting_winne
         service.background._background_processes[workspace_id][winner.process_id]
         is winner
     )
+
+
+@pytest.fixture
+async def stranger() -> AsyncIterator[int]:
+    """Provide the PID of a program that is none of the workspace's processes."""
+    program = await asyncio.create_subprocess_exec("sleep", "600")
+    try:
+        yield program.pid
+    finally:
+        program.terminate()
+        await program.wait()
+
+
+async def test_a_program_with_the_pid_of_an_ended_process_is_left_alone(
+    tmp_path: Path, stranger: int
+) -> None:
+    service, _runtime, workspace_id, entries = _fixture(tmp_path, [stranger] * 3)
+    await asyncio.to_thread(Path(entries[0].exit_path).write_text, "3")
+
+    listed = await service.background.list_background_processes(workspace_id)
+    single = await service.background.get_background_status(workspace_id, "process-0")
+    stopped = await service.background.stop_background_process(
+        workspace_id, "process-1"
+    )
+    await service.background.kill_all_background_processes(workspace_id, reason="test")
+
+    assert [(row["status"], row["exit_code"]) for row in listed] == [
+        ("exited", 3),
+        ("unknown", None),
+        ("unknown", None),
+    ]
+    assert single["status"] == "exited"
+    assert stopped["stopped"] is False
+    assert is_running(stranger)
+
+
+async def test_the_next_runner_finds_the_process_but_no_program_with_its_pid(
+    tmp_path: Path, stranger: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(guest, "BACKGROUND_PROCESS_DIR", str(tmp_path))
+    first, _runtime, workspace_id, _none = _fixture(tmp_path, [])
+    first.background._credential_env_file = str(tmp_path / "no-credentials")
+    started = await first.background.start_background_process(
+        workspace_id,
+        BackgroundLaunch(
+            "server",
+            "sleep 600",
+            log_path=str(tmp_path / "server.log"),
+            exit_path=str(tmp_path / "server.exit"),
+        ),
+    )
+    pid = started["pid"]
+    assert isinstance(pid, int)
+
+    second, _runtime, workspace_id, _none = _fixture(tmp_path, [])
+    found = await second.background.verify_and_reattach_background_processes(
+        workspace_id,
+        [
+            {
+                "process_id": name,
+                "pid": candidate,
+                "log_path": str(tmp_path / f"{name}.log"),
+                "exit_path": str(tmp_path / f"{name}.exit"),
+            }
+            for name, candidate in (("server", pid), ("ended", stranger))
+        ],
+    )
+    stopped = await second.background.stop_background_process(workspace_id, "server")
+
+    assert [row["status"] for row in found] == ["running", "unknown"]
+    assert stopped["stopped"] is True
+    assert not is_running(pid)
+    assert is_running(stranger)
 
 
 def test_a_launch_repr_never_shows_its_environment():

@@ -48,9 +48,9 @@ test_full_install_with_proxy() {
 
 test_wizard_server_with_proxy() {
   make_push_keys
-  # Choice, domain, admin email, password, push domain, APNs key, key ID, team ID,
-  # Firebase key, app IDs, confirmation.
-  run_tty "2\noc.example.com\nadmin@example.com\n\npush.example.com\n${APNS_KEY}\n\nTEAM123456\n${FCM_KEY}\n\n\n" --proxy
+  # Choice, domain, admin email, password, web previews (none), push domain,
+  # APNs key, key ID, team ID, Firebase key, app IDs, confirmation.
+  run_tty "2\noc.example.com\nadmin@example.com\n\n\npush.example.com\n${APNS_KEY}\n\nTEAM123456\n${FCM_KEY}\n\n\n" --proxy
   expect_status 0
   expect_out "Push proxy in /opt/opencuria/push-proxy: https://push.example.com, for iOS and Android apps com.opencuria.mobile,com.opencuria.mobile.dev"
   expect_out "The control plane serves the push proxy's domain and sends mobile push through it"
@@ -88,8 +88,8 @@ test_proxy_only_lifecycle() {
   expect_status 0
   expect_out "Push proxy     https://push.example.com (2 of 2 containers running)"
   expect_no_out "Control plane  "
-  expect_out "OpenCuria is up to date (latest)."
-  expect_called "compose[opencuria-push] pull"
+  expect_out "OpenCuria 1.43 is installed."
+  expect_called "compose[opencuria-push] up"
   expect_not_called "compose[opencuria] "
   [[ "$(cat "${HANDLE_KEYS}")" == "${key}" ]] || fail "update replaced the handle key"
   run uninstall -y
@@ -126,9 +126,8 @@ test_update_keeps_a_proxy_behind_the_admins_reverse_proxy() {
 test_proxy_next_to_a_control_plane_without_its_caddy() {
   run server --domain oc.example.com --admin-email admin@example.com \
     --admin-password correct-horse -y
-  # The admin runs their own reverse proxy: no bundled Caddy, no edge network.
+  # The admin runs their own reverse proxy: no public site, no ports 80 and 443.
   sed -i '/^COMPOSE_PROFILES=/d' /opt/opencuria/.env
-  rm -f "${FAKE}/docker/networks/opencuria_edge" "${FAKE}/docker/containers/opencuria_proxy"
   make_push_keys
   run update --proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}"
   expect_status 0
@@ -139,17 +138,37 @@ test_proxy_next_to_a_control_plane_without_its_caddy() {
     fail "the push proxy is not left to the admin's reverse proxy"
   expect_path "${FAKE}/docker/containers/opencuria_push_proxy"
   expect_no_path "${FAKE}/docker/containers/opencuria_push_caddy"
-  expect_no_path "${FAKE}/caddy_reloads"
+  ! grep -qE 'example.com|:443' /opt/opencuria/gateway/Caddyfile || fail "the gateway serves a public site"
+  ! grep -q '"443"' "${FAKE}/docker/containers/opencuria_gateway" || fail "the gateway holds port 443"
   [[ "$(env_of /opt/opencuria/.env PUSH_PROXY_URL)" == https://push.example.com ]] ||
     fail "the control plane does not send through its push proxy"
 }
 
 test_proxy_only_refuses_busy_ports() {
+  local port
   make_push_keys
-  touch "${FAKE}/port_busy"
-  run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+  for port in 80 443; do
+    echo "${port}" >"${FAKE}/port_busy"
+    run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+    expect_status 1
+    expect_out "Port ${port} is already in use. Free it, or run the push proxy behind your own reverse proxy"
+  done
+}
+
+test_proxy_brings_https_to_a_control_plane_without_it() {
+  run server --domain 203.0.113.7 --insecure-http --admin-email admin@example.com -y
+  expect_status 0
+  make_push_keys
+  echo 443 >"${FAKE}/port_busy"
+  run update --proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}"
   expect_status 1
-  expect_out "Port 80 is already in use. Free it, or run the push proxy behind your own reverse proxy"
+  expect_out "Something else on this host listens on port 443, which the control plane needs."
+  expect_no_path "${PUSH_ENV}"
+  rm "${FAKE}/port_busy"
+  run update --proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}"
+  expect_status 0
+  [[ "$(env_of /opt/opencuria/.env COMPOSE_FILE)" == compose.yml:compose.public.yml:compose.https.yml &&
+    "$(fake_docker container port opencuria_gateway)" == *443* ]] || fail "the gateway serves no HTTPS"
 }
 
 test_update_updates_an_installed_proxy() {
@@ -162,8 +181,7 @@ test_update_updates_an_installed_proxy() {
   expect_status 0
   [[ "$(stat -c '%a %u %g' "${secrets}/apns.p8")" == "600 10001 10001" ]] ||
     fail "update did not make the APNs key private to the proxy's user"
-  expect_out "Push proxy in /opt/opencuria/push-proxy: image dev, https://push.example.com"
-  expect_called "compose[opencuria-push] pull"
+  expect_out "Push proxy in /opt/opencuria/push-proxy: https://push.example.com"
   expect_called "compose[opencuria-push] up"
   [[ "$(env_of "${PUSH_ENV}" PUSH_PROXY_TAG)" == dev ]] || fail "push proxy not on dev"
   [[ "$(cat "${HANDLE_KEYS}")" == "${key}" ]] || fail "update replaced the handle key"
@@ -179,13 +197,9 @@ test_update_with_proxy_adds_it_to_the_control_plane() {
   install_full
   make_push_keys
   run_tty '9\n' --proxy
-  expect_out "1) Update to the latest version and add the push proxy, keeping configuration and data"
-  local inode
-  inode="$(stat -c %i /opt/opencuria/Caddyfile)"
-  run update --proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}"
+  expect_out "1) Update to version 1.43 again (applies a changed .env, repairs) and add the push proxy"
+  run_command update --proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}"
   expect_status 0
-  # The running Caddy bind-mounts the file: a new inode would hide the new site.
-  [[ "$(stat -c %i /opt/opencuria/Caddyfile)" == "${inode}" ]] || fail "Caddyfile replaced, not rewritten"
   expect_out "Push proxy in /opt/opencuria/push-proxy: https://push.example.com, for Android apps"
   expect_proxy_colocated
   expect_path "${FAKE}/caddy_reloads"
@@ -256,11 +270,125 @@ test_runner_refuses_the_proxy() {
 
 test_push_proxy_failure_shows_its_log() {
   make_push_keys
-  touch "${FAKE}/push_unhealthy"
+  breaks push
   run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
   expect_status 1
   expect_out "ConfigError: APNS_PRIVATE_KEY_FILE"
   expect_out "The push proxy did not become healthy (log above)."
+}
+
+push_image() { printf 'ghcr.io/opencuria/push-proxy@sha256:%s' "$(digest "push-proxy $1")"; }
+
+expect_push_proxy() { # expect_push_proxy VERSION: runs, and its files belong together
+  grep -rqsF "$(push_image "$1")" "${FAKE}/docker/containers/opencuria_push_proxy" ||
+    fail "the push proxy is not that of $1"
+  [[ "$(env_of "${PUSH_ENV}" PUSH_PROXY_IMAGE)" == "$(push_image "$1")" ]] || fail "its .env names another image"
+  expect_no_path /opt/opencuria/update/push
+}
+
+call_of() { grep -nF -m 1 -- "$1" "${FAKE}/calls" | cut -d: -f1; } # call_of TEXT: number of the first call
+
+test_new_push_proxy_that_does_not_work_is_taken_back() {
+  install_full_with_proxy
+  pointer main 1.44
+  breaks push "$(push_image 1.44)"
+  : >"${FAKE}/calls"
+  run update
+  expect_status 4
+  expect_out "OpenCuria 1.44 serves, but not everything worked: push:"
+  expect_out "the previous one runs again"
+  expect_serving 1.44
+  expect_push_proxy 1.43
+  expect_runner 1.44
+  # Downloaded while the previous one runs: only its restart is an interruption.
+  [[ "$(call_of "docker pull")" -gt 0 && "$(call_of "docker pull")" -lt "$(call_of "compose[opencuria-push] up")" ]] ||
+    fail "the push proxy had to stop before its image was there"
+  rm "${FAKE}/fail/push"
+  run update
+  expect_status 0
+  expect_push_proxy 1.44
+}
+
+# The control plane has the ports by then, so the previous proxy comes back behind it.
+test_standalone_proxy_comes_back_behind_the_control_plane() {
+  make_push_keys
+  run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+  pointer main 1.44
+  breaks push "$(push_image 1.44)"
+  run server --domain oc.example.com --admin-email admin@example.com -y
+  expect_status 4
+  expect_out "the previous one runs again"
+  expect_serving 1.44
+  expect_push_proxy 1.43
+  expect_proxy_colocated
+  rm "${FAKE}/fail/push"
+  run update
+  expect_status 0
+  expect_push_proxy 1.44
+  expect_proxy_colocated
+}
+
+# The first try has already written the layout that the second one finds.
+test_standalone_proxy_comes_back_after_a_crash() {
+  make_push_keys
+  run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+  pointer main 1.44
+  breaks push "$(push_image 1.44)"
+  echo "SIGKILL up -d --remove-orphans" >"${FAKE}/kill_at"
+  run server --domain oc.example.com --admin-email admin@example.com -y
+  wait_for_installers
+  expect_no_path "${FAKE}/kill_at"
+  expect_serving 1.44
+  expect_push_proxy 1.43
+  expect_proxy_colocated
+}
+
+# What cp writes is on disk only after a sync, a file that is renamed into place at once.
+test_push_proxy_comes_back_after_a_power_failure() {
+  local file
+  make_push_keys
+  run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+  pointer main 1.44
+  breaks push "$(push_image 1.44)"
+  replace_command cp <<EOF
+[[ "\${*: -1}" != */update/push.partial/ ]] || basename "\${*: -2:1}" >>"${FAKE}/unwritten"
+exec "${HOST_BIN}/cp" "\$@"
+EOF
+  replace_command sync <<EOF
+[[ \$# -gt 0 ]] || rm -f "${FAKE}/unwritten"
+exec "${STUBS}/sync" "\$@"
+EOF
+  echo "POWER up -d --remove-orphans" >"${FAKE}/kill_at"
+  run update
+  expect_no_path "${FAKE}/kill_at"
+  if [[ -f "${FAKE}/unwritten" ]]; then
+    while read -r file; do : >"/opt/opencuria/update/push/${file}"; done <"${FAKE}/unwritten"
+  fi
+  boot
+  wait_for_installers
+  expect_push_proxy 1.43
+  expect_container opencuria_push_proxy
+  [[ "$(env_of "${PUSH_ENV}" PUSH_PROXY_DOMAIN)" == push.example.com ]] || fail "its settings are gone"
+  rm "${FAKE}/fail/push"
+  run update
+  expect_status 0
+  expect_push_proxy 1.44
+}
+
+test_push_proxy_alone_is_taken_back() {
+  make_push_keys
+  run proxy --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
+  expect_status 0
+  pointer main 1.44
+  breaks push "$(push_image 1.44)"
+  run update
+  [[ "${STATUS}" -ne 0 ]] || fail "it says that all is well"
+  expect_out "the previous one runs again"
+  expect_push_proxy 1.43
+  rm "${FAKE}/fail/push"
+  run update
+  expect_status 0
+  expect_push_proxy 1.44
 }
 
 test_uninstall_removes_the_colocated_proxy() {
@@ -274,8 +402,8 @@ test_uninstall_removes_the_colocated_proxy() {
 }
 
 test_installer_of_target_version_gets_the_proxy_settings() {
-  touch "${FAKE}/alt_source"
+  pointer dev 1.60-dev.1
   run proxy --dev --proxy-domain push.example.com --fcm-key "${FCM_KEY}" -y
   expect_status 0
-  expect_out "archive installer: proxy --dir /opt/opencuria --version dev --proxy --proxy-domain push.example.com --fcm-key ${FCM_KEY} --yes"
+  expect_out "release installer: proxy --dev --proxy-domain push.example.com --fcm-key ${FCM_KEY} -y"
 }

@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { setActivePinia, createPinia } from 'pinia'
 import CreateWorkspaceFromImageInstanceDialog from './CreateWorkspaceFromImageInstanceDialog.vue'
 import WorkspaceDraftAccess from './WorkspaceDraftAccess.vue'
@@ -65,6 +65,10 @@ const stubs = {
   },
   ...dialogStubs,
 }
+
+// A successful clone closes the dialog, whose form resets after a timer; the
+// unmount stops it, so it never fires once the test environment is gone.
+enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   setActivePinia(createPinia())

@@ -24,6 +24,11 @@ export default defineConfig({
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,
       },
+      // OAuth discovery of the public MCP endpoint (/api/v1/mcp).
+      '/.well-known/oauth-': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
       '/ws/runner': {
         target: 'http://127.0.0.1:8000',
         changeOrigin: true,

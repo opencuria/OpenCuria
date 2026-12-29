@@ -1,4 +1,4 @@
-"""Invalid settings stop the runner with readable messages; CLI flags override."""
+"""Invalid settings stop the runner with readable messages."""
 
 from __future__ import annotations
 

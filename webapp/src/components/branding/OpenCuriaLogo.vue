@@ -3,7 +3,8 @@
  * OpenCuria mark (isometric hex) plus optional wordmark.
  *
  * `motion` is opt-in and never applied to chrome (sidebar/header):
- * - idle: slow breath on the home hero
+ * - idle: slow breath on the home hero; rests at its brightest after a minute
+ *   so a page left open stops drawing frames
  * - working: facet chase for in-flight work (use at ≥16px)
  * - enter: one-shot assemble on auth screens
  */
@@ -192,11 +193,11 @@ const rootClass = computed(() =>
 
 @media (prefers-reduced-motion: no-preference) {
   .oc-logo--idle .oc-face--primary {
-    animation: oc-idle-primary 4.8s ease-in-out infinite;
+    animation: oc-idle-primary 4.8s ease-in-out 12.5 forwards;
   }
 
   .oc-logo--idle .oc-face:not(.oc-face--primary) {
-    animation: oc-idle-muted 4.8s ease-in-out infinite;
+    animation: oc-idle-muted 4.8s ease-in-out 12.5 forwards;
   }
 
   .oc-logo--working .oc-edges {

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import structlog
 
 from src.models import WorkspaceInfo
-from src.runtime.base import PROBE_OUTPUT_LIMIT, RuntimeBackend
+from src.runtime.base import OBSERVATION_TIMEOUT, PROBE_OUTPUT_LIMIT, RuntimeBackend
 from src.runtime.fencing import live_interaction
 from src.runtime.stream_wrapper import validated_env
 from src.services.workspace_helpers import sanitize_exec_workdir
@@ -17,11 +18,20 @@ from .guest import (
     BackgroundLaunch,
     BackgroundProcess,
     ProcessStatus,
+    liveness_test,
     status_dict,
 )
 from .recovery import BackgroundRecovery
 
 logger = structlog.get_logger(__name__)
+
+
+#: Prints 1 or 0 for each pair of a PID and an exit file.
+_BATCH_LIVENESS = (
+    "while [ $# -gt 1 ]; do if "
+    + liveness_test('"$1"', '"$2"')
+    + "; then printf '1\\n'; else printf '0\\n'; fi; shift 2; done"
+)
 
 
 class BackgroundProcessManager(BackgroundRecovery):
@@ -35,7 +45,8 @@ class BackgroundProcessManager(BackgroundRecovery):
 
         ``launch.process_id`` is the backend-assigned unique id; the command
         must be non-empty; ``log_path``/``exit_path`` are backend-assigned
-        files inside the process directory.
+        files inside the process directory, new ones for every run. So a start
+        that is repeated after a restart of the runner finds what runs already.
 
         Returns:
             Dict with ``process_id``, ``pid``, ``log_path``, ``exit_path``.
@@ -64,9 +75,9 @@ class BackgroundProcessManager(BackgroundRecovery):
                 old_entry = self._background_processes.get(workspace_id, {}).get(
                     cleaned_process_id
                 )
-            if old_entry is not None:
+            if old_entry is not None and old_entry.exit_path != exit_path:
                 await self._stop_background_pid_graceful(
-                    runtime, info.instance_id, old_entry.pid
+                    runtime, info.instance_id, old_entry
                 )
             start_shell = self._build_background_start_shell(
                 command, log_path, exit_path, extra_env, self._credential_env_file
@@ -122,22 +133,17 @@ class BackgroundProcessManager(BackgroundRecovery):
     async def _batch_liveness(
         self, runtime: RuntimeBackend, instance_id: str, batch: list[BackgroundProcess]
     ) -> list[bool]:
-        """Probe the liveness of one batch of tracked PIDs in one guest exec."""
+        """Probe the liveness of one batch of processes in one guest exec."""
         if len(batch) == 1:
-            return [
-                await self._probe_background_pid(runtime, instance_id, batch[0].pid)
-            ]
+            return [await self._is_running(runtime, instance_id, batch[0])]
         code, output = await runtime.exec_command_wait(
             instance_id,
             command=[
                 "sh",
                 "-c",
-                (
-                    'for pid do if kill -0 "$pid" 2>/dev/null; then '
-                    "printf '1\\n'; else printf '0\\n'; fi; done"
-                ),
+                _BATCH_LIVENESS,
                 "background-status",
-                *(str(int(entry.pid)) for entry in batch),
+                *(word for each in batch for word in (str(each.pid), each.exit_path)),
             ],
             workdir="/workspace",
             max_output=PROBE_OUTPUT_LIMIT,
@@ -247,8 +253,11 @@ class BackgroundProcessManager(BackgroundRecovery):
             if not info.instance_id:
                 raise RuntimeError("runtime unavailable")
             runtime = self._targets.get_runtime(info.workspace_id)
-            return await self._background_statuses(
-                runtime, info.instance_id, tracked, tolerate_errors=True
+            return await asyncio.wait_for(
+                self._background_statuses(
+                    runtime, info.instance_id, tracked, tolerate_errors=True
+                ),
+                OBSERVATION_TIMEOUT,
             )
         except Exception:
             logger.exception(
@@ -331,15 +340,15 @@ class BackgroundProcessManager(BackgroundRecovery):
             entry = self._get_background_entry(workspace_id, process_id)
         instance_id = info.instance_id
         stopped = False
-        if await self._probe_background_pid(runtime, instance_id, entry.pid):
+        if await self._is_running(runtime, instance_id, entry):
             await self._kill_background_pid(runtime, instance_id, entry.pid, "TERM")
-            if not await self._await_background_exit(runtime, instance_id, entry.pid):
+            if not await self._await_background_exit(runtime, instance_id, entry):
                 await self._kill_background_pid(runtime, instance_id, entry.pid, "KILL")
                 # Same grace poll as after TERM: the wrapper's exit file is
                 # only written once the shell actually dies, so wait for the
                 # PID to disappear before reading it (avoids "unknown" with
                 # a lost exit code on fast kills).
-                await self._await_background_exit(runtime, instance_id, entry.pid)
+                await self._await_background_exit(runtime, instance_id, entry)
             stopped = True
         exit_code = await self._read_background_exit_code(
             runtime, instance_id, entry.exit_path

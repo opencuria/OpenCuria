@@ -10,7 +10,12 @@ import pytest
 from apps.harness.agents.definitions import canonical_subagent_type, get_agent
 from apps.harness.contracts.engine import RunOptions
 from apps.harness.engines.claude.permissionbridge import PermissionBridge, ToolPolicy
-from apps.harness.engines.claude.policy import Decision, ToolScope, decide_tool
+from apps.harness.engines.claude.policy import (
+    Decision,
+    ToolScope,
+    decide_tool,
+    tool_identity,
+)
 from apps.harness.permissions.evaluator import PermissionEvaluator
 from apps.harness.tools import default_tool_registry
 
@@ -141,6 +146,39 @@ def test_native_and_mcp_identity_routes_remain_explicit(wire_name: str) -> None:
         tool.name,
         tool.original_name,
     )
+
+
+#: Identity of the bridge fixture's MCP tool.
+_FIXTURE_TOOL = ("mcp_fixture_persist", "fixture.persist_note", "persist_note")
+
+
+@pytest.mark.parametrize(
+    ("source_name", "arguments", "identity"),
+    [
+        ("TodoWrite", {"todos": []}, ("todowrite", "todowrite", "")),
+        (
+            "WebFetch",
+            {"url": "https://a.test"},
+            ("webfetch",) * 2 + ("https://a.test",),
+        ),
+        ("WebSearch", {"query": "docs"}, ("websearch", "websearch", "docs")),
+        ("mcp__other__mcp_fixture_persist", {}, _FIXTURE_TOOL),
+        ("mcp_fixture_persist", {}, _FIXTURE_TOOL),
+        # Only OpenCuria's own servers may use a tool's source name.
+        ("mcp__opencuria__persist_note", {}, _FIXTURE_TOOL),
+        ("mcp__other__persist_note", {}, ("persist_note", "__unknown_mcp_tool__", "")),
+        ("mcp__other", {}, ("mcp__other", "__unknown_mcp_tool__", "")),
+        ("persist_note", {}, ("persist_note", "__unknown_tool__", "")),
+    ],
+)
+def test_every_call_has_one_permission_identity(
+    source_name: str, arguments: dict[str, Any], identity: tuple[str, str, str]
+) -> None:
+    from tests.apps.harness.engines.claude.bridge_fixtures import PersistNoteTool
+
+    registry = default_tool_registry()
+    registry.register(PersistNoteTool())
+    assert tool_identity(source_name, arguments, registry) == identity
 
 
 def test_unknown_server_mcp_identity_fails_closed() -> None:

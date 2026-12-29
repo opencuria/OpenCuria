@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import contextlib
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
 
 import aiohttp
 import structlog
@@ -17,7 +15,8 @@ from src.generated import realtime_runner as protocol
 from src.models import DesktopSession
 from src.realtime import conform, conform_ack, json_object
 
-from .connection import Connection
+from .request_ledger import Reply
+from .requests import Failure, RequestHandlers, envelope_of
 
 logger = structlog.get_logger(__name__)
 
@@ -96,7 +95,15 @@ def _clipboard_read_options(data: Mapping[str, object]) -> dict[str, bool]:
     return {"copy_selection": True}
 
 
-class DesktopHandlers(Connection):
+def _refuse_action(
+    data: object, failure: Failure
+) -> Reply[protocol.HarnessDesktopActionResult]:
+    """Answer a harness desktop action that failed."""
+    event = protocol.HARNESS_DESKTOP_ACTION_RESULT
+    return Reply(event, {**envelope_of(data), **failure})
+
+
+class DesktopHandlers(RequestHandlers):
     """Bridge desktop leases and the noVNC proxy to the desktop manager."""
 
     def _desktop_lifecycle_payload(
@@ -301,10 +308,10 @@ class DesktopHandlers(Connection):
         )
         self._on(protocol.DESKTOP_PROXY_WS_SEND, self._on_proxy_ws_send)
         self._on(protocol.DESKTOP_PROXY_WS_CLOSE, self._on_proxy_ws_close)
-        self._on(
+        self._on_request(
             protocol.HARNESS_DESKTOP_ACTION,
             self._on_harness_desktop_action,
-            self._refuse_harness_action,
+            _refuse_action,
         )
 
     async def _refuse_task(self, data: object, error: str) -> None:
@@ -314,19 +321,6 @@ class DesktopHandlers(Connection):
             await self._emit(
                 protocol.WORKSPACE_ERROR, {"task_id": task_id, "error": error}
             )
-
-    async def _refuse_harness_action(self, data: object, error: str) -> None:
-        """Answer an off-contract harness desktop action with its correlation."""
-        raw = json_object(data) or {}
-        workspace_id, request_id = raw.get("workspace_id"), raw.get("request_id")
-        await self._emit(
-            protocol.HARNESS_DESKTOP_ACTION_RESULT,
-            {
-                "workspace_id": workspace_id if isinstance(workspace_id, str) else "",
-                "request_id": request_id if isinstance(request_id, str) else "",
-                "error": error,
-            },
-        )
 
     async def _on_start_desktop(self, data: protocol.DesktopViewerTask) -> None:
         await self._run_viewer_task(_START_DESKTOP, data, self._report_desktop_started)
@@ -471,55 +465,18 @@ class DesktopHandlers(Connection):
 
     async def _on_harness_desktop_action(
         self, data: protocol.HarnessDesktopAction
-    ) -> None:
-        workspace_id = uuid.UUID(data["workspace_id"])
-        request_id = data["request_id"]
-        task = asyncio.create_task(
-            self._run_harness_desktop_action(
-                workspace_id, request_id, data["action"], dict(data.get("args", {}))
-            )
-        )
-        self._running_tasks[f"harness:{request_id}"] = task
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+    ) -> Reply[protocol.HarnessDesktopActionResult]:
+        """Run one harness desktop action.
 
-    async def _run_harness_desktop_action(
-        self,
-        workspace_id: uuid.UUID,
-        request_id: str,
-        action: str,
-        args: dict[str, Any],
-    ) -> None:
-        """Run one harness desktop action and send its result."""
-        try:
-            before = self._service.desktop.get_desktop_session(workspace_id)
-            result = await self._service.desktop.desktop_action(
-                workspace_id, action, args
-            )
-            if action in {"hold", "release"} and result.get("ok"):
-                await self._announce_desktop_change(workspace_id, before, result)
-            reply = {
-                "workspace_id": str(workspace_id),
-                "request_id": request_id,
-                **result,
-            }
-            await self._emit(
-                protocol.HARNESS_DESKTOP_ACTION_RESULT,
-                conform(protocol.HARNESS_DESKTOP_ACTION_RESULT, reply),
-            )
-        except asyncio.CancelledError:
-            # Cancelled via harness:cancel: no result is emitted;
-            # the backend waiter cleans up via its cancel path.
-            raise
-        except Exception as exc:
-            await self._emit(
-                protocol.HARNESS_DESKTOP_ACTION_RESULT,
-                {
-                    "workspace_id": str(workspace_id),
-                    "request_id": request_id,
-                    "error": str(exc),
-                },
-            )
-            logger.exception("harness_desktop_action_failed")
-        finally:
-            self._running_tasks.pop(f"harness:{request_id}", None)
+        Leases, input and recordings know their owners: a repeated action finds
+        what the first one did.
+        """
+        workspace_id, action = uuid.UUID(data["workspace_id"]), data["action"]
+        before = self._service.desktop.get_desktop_session(workspace_id)
+        result = await self._service.desktop.desktop_action(
+            workspace_id, action, dict(data.get("args", {}))
+        )
+        if action in {"hold", "release"} and result.get("ok"):
+            await self._announce_desktop_change(workspace_id, before, result)
+        event = protocol.HARNESS_DESKTOP_ACTION_RESULT
+        return Reply(event, conform(event, {**envelope_of(data), **result}))

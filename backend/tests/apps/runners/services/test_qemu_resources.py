@@ -169,14 +169,11 @@ def test_runner_settings_validate_before_persistence(
     service = RunnerService(repositories=replace(RunnerRepositories(), runners=runners))
     changed = {"qemu_default_vcpus": 4 if valid else 9}
     if valid:
-        assert (
-            service.runner_lifecycle.update_runner_qemu_settings(limits.id, **changed)
-            is limits
-        )
+        assert service.runner_lifecycle.update_runner(limits.id, changed) is limits
         runners.update_qemu_settings.assert_called_once_with(limits, **changed)
     else:
         with pytest.raises(ConflictError) as caught:
-            service.runner_lifecycle.update_runner_qemu_settings(limits.id, **changed)
+            service.runner_lifecycle.update_runner(limits.id, changed)
         assert (
             caught.value.message == "Runner default vCPU must be within min/max range"
         )

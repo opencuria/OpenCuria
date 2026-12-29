@@ -7,17 +7,24 @@ can supply only byte-identical copies of its files, never its own HTML,
 scripts, headers or redirects. WebSocket connections carry the VNC stream.
 
 The viewer opens ``/ws/desktop/{workspace_id}/?ticket=…`` with a single-use
-ticket (``desktop_tickets``). Redeeming it sets the path-scoped HttpOnly
-``desktop_auth`` cookie that authenticates every later request. Access
-tokens are never accepted in URLs, and query strings never reach the guest.
+ticket (``common.tickets.DESKTOP_TICKETS``). Redeeming it sets the path-scoped
+HttpOnly ``desktop_auth`` cookie that authenticates every later request while
+the login session that asked for the ticket lasts; signing out or losing the
+access to the workspace also closes the viewer's open VNC stream.
+Access tokens are never accepted in URLs, and query strings never reach the
+guest. The cookie is SameSite=Lax, so pages of the same site (web previews on
+the server's host or domain) would send it too: requests from any origin but
+the viewer's own or the web app's are refused (``common.origins``).
 """
 
 from __future__ import annotations
 
 import base64
 import re
+import secrets
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import partial
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlencode
 
@@ -28,12 +35,15 @@ from django.db import DatabaseError
 from socketio.exceptions import SocketIOError
 from socketio.exceptions import TimeoutError as SocketIOTimeoutError
 
+from apps.accounts.services.sessions import grant_lasts
 from apps.runners.domain.json_guards import is_object
 from apps.runners.realtime.desktop_stream import (
+    CLOSE_UNAVAILABLE,
     DesktopScope,
     DesktopTarget,
     Receive,
     Send,
+    ServerEvent,
     desktop_workspace_available,
     proxy_websocket,
     reject,
@@ -49,20 +59,22 @@ from apps.runners.realtime.kasmvnc_client import (
 )
 from apps.runners.realtime.voice_viewer_bridge import VOICE_VIEWER_BRIDGE
 from apps.runners.services.composition import get_runner_service
-from apps.runners.services.desktop_tickets import (
-    DESKTOP_COOKIE_MAX_AGE_SECONDS,
-    issue_desktop_cookie,
-    read_desktop_cookie,
-    redeem_desktop_ticket,
-)
 from apps.runners.services.domains.desktop_sessions import DesktopProxyTarget
 from common import realtime
+from common.exceptions import ServiceUnavailableError
 from common.generated import realtime_runner as runner_events
+from common.origins import host_origin, origin_allowed, web_app_origins
+from common.session_watch import SESSION_ENDED_CLOSE_CODE, closed_when_ended
+from common.tickets import DESKTOP_TICKETS, EntryGrant
+from common.workspace_sharing import WorkspaceAccess
 
 logger = structlog.get_logger(__name__)
 
 # Match /ws/desktop/<uuid>/<rest>
 _PATH_RE = re.compile(r"^/ws/desktop/(?P<workspace_id>[0-9a-f\-]{36})(?P<rest>/.*)$")
+
+#: Every script tag of a (pinned) viewer page.
+_SCRIPT_TAG_RE = re.compile(rb"<script(?=[\s>])", re.IGNORECASE)
 
 _COOKIE_NAME = "desktop_auth"
 
@@ -163,16 +175,41 @@ def inject_kasm_idle_guard(html: bytes) -> bytes:
     return _KASM_IDLE_GUARD_SCRIPT + html
 
 
+def _page_policy(nonce: str) -> bytes:
+    """Return the policy of a viewer page: only its own scripts run.
+
+    The page has the web app's origin, but shows what the workspace sends. The
+    clients write some of it as HTML, so markup must never run as script there.
+    """
+    framed_by = " ".join(["'self'", *sorted(web_app_origins())])
+    directives = (
+        # The clients load modules, a worker and WebAssembly from their scripts.
+        f"script-src 'nonce-{nonce}' 'strict-dynamic' 'wasm-unsafe-eval'",
+        "worker-src 'self'",
+        "object-src 'none'",
+        "frame-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        f"frame-ancestors {framed_by}",
+    )
+    return "; ".join(directives).encode()
+
+
 def client_file_response(
     file: ClientFile, body: bytes
 ) -> tuple[list[list[bytes]], bytes]:
     """Return headers and body for a verified client file, never upstream's.
 
-    Only vnc.html is patched (idle guard and voice bridge) and never cached,
-    so a reload always picks up the current bridge.
+    Only pages are patched (idle guard, voice bridge and script nonces) and never
+    cached, so a reload always picks up the current bridge.
     """
-    if file.path == "vnc.html":
-        body = inject_kasm_idle_guard(body)
+    policy: list[list[bytes]] = []
+    if file.path.endswith(".html"):
+        nonce = secrets.token_urlsafe(16)
+        body = _SCRIPT_TAG_RE.sub(
+            rb'<script nonce="%s"' % nonce.encode(), inject_kasm_idle_guard(body)
+        )
+        policy = [[b"content-security-policy", _page_policy(nonce)]]
         cache_control = b"no-store"
     else:
         cache_control = b"private, max-age=3600"
@@ -181,6 +218,7 @@ def client_file_response(
         [b"content-length", str(len(body)).encode()],
         [b"cache-control", cache_control],
         [b"x-content-type-options", b"nosniff"],
+        *policy,
     ]
     return headers, body
 
@@ -193,8 +231,13 @@ _FETCH_ERRORS = (SocketIOError, OSError, ValueError, TypeError)
 class _Viewer:
     """An authenticated desktop viewer; ``fresh`` when a ticket was redeemed."""
 
-    user_id: str
+    grant: EntryGrant
     fresh: bool
+
+    @property
+    def user_id(self) -> str:
+        """The viewer's user, as the workspace access checks take it."""
+        return str(self.grant.user_id)
 
 
 @dataclass(frozen=True)
@@ -212,41 +255,60 @@ class _ClientRequest:
 
 @sync_to_async
 def _user_can_access_workspace(user_id: str, workspace_id: str) -> bool:
-    """Return whether the user owns the workspace as an active member."""
+    """Return whether the user may use the workspace as an active member."""
     return get_runner_service().workspace_access.can_user_access_workspace(
-        user_id, workspace_id
+        user_id, workspace_id, access=WorkspaceAccess.USE
     )
+
+
+async def _viewer_lasts(grant: EntryGrant, workspace_id: str) -> bool:
+    """Whether an open VNC stream's session lasts and may still use the workspace."""
+    return await grant_lasts(
+        grant.session, grant.user_id
+    ) and await _user_can_access_workspace(str(grant.user_id), workspace_id)
 
 
 async def _authenticate(
     scope: DesktopScope, workspace_id: str, rest_path: str, query_string: str
 ) -> _Viewer | None:
-    """Return the viewer of a single-use ticket (entry page) or signed cookie."""
+    """Return the viewer of a single-use ticket (entry page) or signed cookie.
+
+    Both name the login session that asked for the ticket; once it ended,
+    neither admits the viewer.
+    """
     ticket = (parse_qs(query_string).get("ticket") or [None])[0]
     if ticket and scope["type"] == "http" and rest_path == "/":
-        user_id = await _redeem_ticket(ticket, workspace_id)
-        if user_id is not None:
-            return _Viewer(str(user_id), fresh=True)
+        grant = await _redeem_ticket(ticket, workspace_id)
+        if grant is not None and await grant_lasts(grant.session, grant.user_id):
+            return _Viewer(grant, fresh=True)
     # A reloaded entry page keeps working while its cookie is valid.
     cookie_value = _get_cookie_from_scope(scope, _COOKIE_NAME)
     if cookie_value:
-        cookie_user_id = read_desktop_cookie(cookie_value, workspace_id)
-        if cookie_user_id is not None:
-            return _Viewer(str(cookie_user_id), fresh=False)
+        grant = DESKTOP_TICKETS.read_cookie(cookie_value, workspace_id)
+        if grant is not None and await grant_lasts(grant.session, grant.user_id):
+            return _Viewer(grant, fresh=False)
     return None
 
 
-def _auth_cookie(workspace_id: str, user_id: str) -> str:
+def _auth_cookie(workspace_id: str, grant: EntryGrant) -> str:
     """Return the path-scoped HttpOnly cookie that authenticates later requests."""
-    cookie_value = issue_desktop_cookie(workspace_id, int(user_id))
+    cookie_value = DESKTOP_TICKETS.issue_cookie(workspace_id, grant)
     # The proxy in front decides the scheme, not this request's scope.
     secure = "; Secure" if settings.DESKTOP_COOKIE_SECURE else ""
     return (
         f"{_COOKIE_NAME}={cookie_value}; "
         f"Path=/ws/desktop/{workspace_id}/; "
-        f"Max-Age={DESKTOP_COOKIE_MAX_AGE_SECONDS}; "
+        f"Max-Age={DESKTOP_TICKETS.cookie_max_age}; "
         f"HttpOnly; SameSite=Lax{secure}"
     )
+
+
+def _trusted_origin(scope: DesktopScope) -> bool:
+    """Whether the viewer itself or the web app started the request."""
+    headers = list(scope.get("headers", []))
+    own = host_origin(dict(scope), headers)
+    allowed = web_app_origins() | ({own} if own else set[str]())
+    return origin_allowed(headers, allowed)
 
 
 async def _authorized_target(
@@ -264,13 +326,28 @@ async def _authorized_target(
     if not await desktop_workspace_available(workspace_id):
         await reject_unavailable_desktop(scope, send)
         return None
-    target = await _get_desktop_proxy_target(workspace_id)
+    try:
+        target = await _get_desktop_proxy_target(workspace_id)
+    except (ServiceUnavailableError, DatabaseError):
+        await reject(
+            scope,
+            send,
+            close_code=CLOSE_UNAVAILABLE,
+            status=503,
+            body=b"Desktop not reachable for a moment",
+        )
+        return None
     if target is None:
         logger.warning("desktop_proxy_no_session", workspace_id=workspace_id)
         await reject(
             scope, send, close_code=4004, status=404, body=b"No active desktop session"
         )
     return target
+
+
+def _session_ended() -> ServerEvent:
+    """Return the close message of a viewer whose session or access ended."""
+    return {"type": "websocket.close", "code": SESSION_ENDED_CLOSE_CODE}
 
 
 async def desktop_proxy_app(scope: DesktopScope, receive: Receive, send: Send) -> None:
@@ -281,6 +358,10 @@ async def desktop_proxy_app(scope: DesktopScope, receive: Receive, send: Send) -
         return
     workspace_id = match.group("workspace_id")
     rest_path = match.group("rest")
+    if not _trusted_origin(scope):
+        logger.warning("desktop_proxy_foreign_origin", workspace_id=workspace_id)
+        await reject(scope, send, close_code=4003, status=403, body=b"Forbidden")
+        return
     query_string = scope.get("query_string", b"").decode("utf-8", errors="replace")
     viewer = await _authenticate(scope, workspace_id, rest_path, query_string)
     if viewer is None:
@@ -290,18 +371,23 @@ async def desktop_proxy_app(scope: DesktopScope, receive: Receive, send: Send) -
     if target is None:
         return
     if scope["type"] == "websocket":
-        await proxy_websocket(
-            scope,
-            receive,
-            send,
-            DesktopTarget(
-                workspace_id=workspace_id,
-                runner_sid=target["runner_sid"],
-                runner_id=target["runner_id"],
-                query_string=query_string,
-                user_id=viewer.user_id,
-            ),
-        )
+        grant, close = viewer.grant, _session_ended()
+        lasts = partial(_viewer_lasts, grant, workspace_id)
+        async with closed_when_ended(
+            grant.user_id, lasts, send, close, workspace_id=workspace_id
+        ) as guarded:
+            await proxy_websocket(
+                scope,
+                receive,
+                guarded,
+                DesktopTarget(
+                    workspace_id=workspace_id,
+                    runner_sid=target["runner_sid"],
+                    runner_id=target["runner_id"],
+                    query_string=query_string,
+                    user_id=viewer.user_id,
+                ),
+            )
     elif scope["type"] == "http":
         await _proxy_http(
             _ClientRequest(
@@ -311,7 +397,7 @@ async def desktop_proxy_app(scope: DesktopScope, receive: Receive, send: Send) -
                 query_string=query_string,
                 runner_sid=target["runner_sid"],
                 cookie_header=(
-                    _auth_cookie(workspace_id, viewer.user_id) if viewer.fresh else None
+                    _auth_cookie(workspace_id, viewer.grant) if viewer.fresh else None
                 ),
                 viewer_client=client_for_guest(target.get("guest_os")),
             ),
@@ -450,20 +536,20 @@ def _get_cookie_from_scope(scope: DesktopScope, name: str) -> str | None:
 
 
 @sync_to_async
-def _redeem_ticket(ticket: str, workspace_id: str) -> int | None:
-    """Redeem a single-use desktop ticket and return its user ID."""
-    return redeem_desktop_ticket(ticket, workspace_id)
+def _redeem_ticket(ticket: str, workspace_id: str) -> EntryGrant | None:
+    """Redeem a single-use desktop ticket and return its grant."""
+    return DESKTOP_TICKETS.redeem_ticket(ticket, workspace_id)
 
 
 @sync_to_async
 def _get_desktop_proxy_target(workspace_id: str) -> DesktopProxyTarget | None:
     """Resolve the active desktop state and online runner socket for a workspace.
 
-    An invalid workspace id or a failed database read means no session.
+    An invalid workspace id means no session.
     """
     try:
         return get_runner_service().desktop_sessions.get_desktop_proxy_target(
             workspace_id
         )
-    except (ValueError, DatabaseError):
+    except ValueError:
         return None

@@ -1,7 +1,9 @@
-import { AppState, Linking } from "react-native";
+import { AppState } from "react-native";
 import * as Application from "expo-application";
 import * as Notifications from "expo-notifications";
+import { mockLinking } from "../platform/linking.fixtures";
 import { nativeNotifications, setViewedNotificationSession } from "./native";
+import { notification } from "./notification.fixtures";
 
 jest.mock("expo", () => {
   const pushKeys = {
@@ -16,6 +18,13 @@ jest.mock("expo", () => {
       name === "OpenCuriaPush" ? pushKeys : null,
   };
 });
+jest.mock("expo-linking", () =>
+  jest
+    .requireActual<
+      typeof import("../platform/linking.fixtures")
+    >("../platform/linking.fixtures")
+    .linkingModule(),
+);
 jest.mock("expo-device", () => ({ isDevice: true }));
 jest.mock("expo-application", () => ({
   applicationId: "com.opencuria.mobile.dev",
@@ -29,6 +38,8 @@ jest.mock("expo-notifications", () => ({
   getPermissionsAsync: jest.fn(),
   requestPermissionsAsync: jest.fn(),
   getDevicePushTokenAsync: jest.fn(),
+  getPresentedNotificationsAsync: jest.fn().mockResolvedValue([]),
+  dismissNotificationAsync: jest.fn().mockResolvedValue(undefined),
   dismissAllNotificationsAsync: jest.fn().mockResolvedValue(undefined),
   unregisterForNotificationsAsync: jest.fn().mockResolvedValue(undefined),
   addNotificationResponseReceivedListener: jest.fn(() => ({
@@ -41,6 +52,8 @@ jest.mock("expo-notifications", () => ({
   DEFAULT_ACTION_IDENTIFIER: "default",
   AndroidImportance: { HIGH: 4 },
   IosAuthorizationStatus: { PROVISIONAL: 3 },
+  IosAlertStyle: { NONE: 0 },
+  PermissionStatus: { GRANTED: "granted", UNDETERMINED: "undetermined" },
 }));
 
 function registeredHandler(): Notifications.NotificationHandler {
@@ -58,27 +71,7 @@ const target = {
   sessionId: "44444444-4444-4444-8444-444444444444",
 };
 
-/** A delivered OpenCuria notification carrying `data`. */
-function notification(
-  data: Record<string, unknown>,
-  identifier = "",
-): Notifications.Notification {
-  return {
-    date: 0,
-    request: {
-      identifier,
-      content: {
-        title: null,
-        subtitle: null,
-        body: null,
-        data,
-        categoryIdentifier: null,
-        sound: null,
-      },
-      trigger: { type: "unknown" },
-    },
-  };
-}
+const link = "opencuria:///?" + new URLSearchParams(target).toString();
 
 /** A default tap on that notification. */
 function tap(identifier = ""): Notifications.NotificationResponse {
@@ -114,7 +107,7 @@ beforeEach(() => {
   jest
     .mocked(Application.getIosApplicationReleaseTypeAsync)
     .mockResolvedValue(Application.ApplicationReleaseType.DEVELOPMENT);
-  jest.spyOn(Linking, "getInitialURL").mockResolvedValue(null);
+  mockLinking.url = null;
   jest.mocked(Notifications.getLastNotificationResponse).mockReturnValue(null);
   Object.defineProperty(AppState, "currentState", {
     value: "active",
@@ -123,6 +116,58 @@ beforeEach(() => {
   });
 });
 afterEach(() => jest.restoreAllMocks());
+
+/** What the system answers about notifications; provisional only on iPhones. */
+function permissions(
+  granted: boolean,
+  canAskAgain: boolean,
+  isProvisional = false,
+): Notifications.NotificationPermissionsStatus {
+  const { PermissionStatus } = Notifications;
+  const ios = {
+    status: Notifications.IosAuthorizationStatus.PROVISIONAL,
+    allowsDisplayInNotificationCenter: true,
+    allowsDisplayOnLockScreen: false,
+    allowsDisplayInCarPlay: false,
+    allowsAlert: false,
+    allowsBadge: false,
+    allowsSound: false,
+    allowsCriticalAlerts: null,
+    alertStyle: Notifications.IosAlertStyle.NONE,
+    allowsPreviews: null,
+    providesAppNotificationSettings: null,
+    allowsAnnouncements: null,
+  };
+  return {
+    granted,
+    canAskAgain,
+    status: granted ? PermissionStatus.GRANTED : PermissionStatus.UNDETERMINED,
+    expires: "never",
+    ...(isProvisional ? { ios } : {}),
+  };
+}
+
+it("asks for the notification permission only on request and only while it can", async () => {
+  const saved = jest.mocked(Notifications.getPermissionsAsync);
+  const asked = jest.mocked(Notifications.requestPermissionsAsync);
+  saved.mockResolvedValue(permissions(false, true));
+  expect(await nativeNotifications.permission(false)).toBe("askable");
+  expect(asked).not.toHaveBeenCalled();
+  asked.mockResolvedValue(permissions(true, true));
+  expect(await nativeNotifications.permission(true)).toBe("granted");
+
+  asked.mockClear();
+  saved.mockResolvedValue(permissions(false, false));
+  expect(await nativeNotifications.permission(true)).toBe("denied");
+  expect(asked).not.toHaveBeenCalled();
+});
+
+it("counts quiet delivery as permission", async () => {
+  jest
+    .mocked(Notifications.getPermissionsAsync)
+    .mockResolvedValue(permissions(false, true, true));
+  expect(await nativeNotifications.permission(false)).toBe("granted");
+});
 
 it("uses the native application identity and signing environment", async () => {
   expect(nativeNotifications.appId).toBe("com.opencuria.mobile.dev");
@@ -159,6 +204,40 @@ it("suppresses alerts only for the conversation visible in the foreground", asyn
   });
 });
 
+it("makes a sound only while nobody looks at the app", async () => {
+  const alert = notification(target);
+  expect(await handler.handleNotification(alert)).toMatchObject({
+    shouldShowBanner: true,
+    shouldPlaySound: false,
+  });
+  Object.assign(AppState, { currentState: "background" });
+  expect(await handler.handleNotification(alert)).toMatchObject({
+    shouldShowBanner: true,
+    shouldPlaySound: true,
+  });
+});
+
+it("takes the delivered notifications of an opened chat away", async () => {
+  const other = { ...target, sessionId: target.workspaceId };
+  jest
+    .mocked(Notifications.getPresentedNotificationsAsync)
+    .mockResolvedValue([
+      notification(target, "opened"),
+      notification(other, "other"),
+      notification({}, "foreign"),
+    ]);
+  Object.assign(AppState, { currentState: "background" });
+  setViewedNotificationSession(target.sessionId);
+  await settle();
+  expect(Notifications.dismissNotificationAsync).not.toHaveBeenCalled();
+  Object.assign(AppState, { currentState: "active" });
+  setViewedNotificationSession(target.sessionId);
+  await settle();
+  expect(
+    jest.mocked(Notifications.dismissNotificationAsync).mock.calls,
+  ).toEqual([["opened"]]);
+});
+
 it("consumes a cold-start response once and clears the native saved response", async () => {
   jest.mocked(Notifications.getLastNotificationResponse).mockReturnValue(tap());
   const listener = jest.fn();
@@ -184,11 +263,7 @@ it("ignores callbacks after the notification scope is disposed", async () => {
   jest
     .mocked(Notifications.getLastNotificationResponse)
     .mockReturnValue(tap("old"));
-  jest
-    .spyOn(Linking, "getInitialURL")
-    .mockResolvedValue(
-      "opencuria:///?" + new URLSearchParams(target).toString(),
-    );
+  mockLinking.url = link;
   const listener = jest.fn();
   const dispose = nativeNotifications.onResponse(listener);
   dispose();
@@ -197,16 +272,31 @@ it("ignores callbacks after the notification scope is disposed", async () => {
   expect(listener).not.toHaveBeenCalled();
 });
 
-it("routes a launch link when no notification launched the app", async () => {
-  jest
-    .spyOn(Linking, "getInitialURL")
-    .mockResolvedValue(
-      "opencuria:///?" + new URLSearchParams(target).toString(),
-    );
+it.each(["launched the app", "arrived while it ran"])(
+  "routes a link that %s once, also after a reconnect",
+  async (origin) => {
+    if (origin === "launched the app") mockLinking.url = link;
+    const listener = jest.fn();
+    const dispose = nativeNotifications.onResponse(listener);
+    if (!mockLinking.url) mockLinking.send(link);
+    await settle();
+    expect(listener.mock.calls).toEqual([[target]]);
+    dispose();
+    nativeNotifications.onResponse(listener)();
+    const again = nativeNotifications.onResponse(listener);
+    await settle();
+    expect(listener).toHaveBeenCalledTimes(1);
+    again();
+  },
+);
+
+it("leaves other links to their own listeners", async () => {
+  mockLinking.url = "opencuria:///?app=notes";
   const listener = jest.fn();
   const dispose = nativeNotifications.onResponse(listener);
   await settle();
-  expect(listener).toHaveBeenCalledWith(target);
+  expect(listener).not.toHaveBeenCalled();
+  expect(mockLinking.url).toBe("opencuria:///?app=notes");
   dispose();
 });
 

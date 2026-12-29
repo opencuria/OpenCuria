@@ -115,6 +115,22 @@ class KeyedLockMap(Generic[KeyT]):
             return lock
 
 
+class KeyedSlots(Generic[KeyT]):
+    """One semaphore of *size* per key, never evicted (see :class:`KeyedLockMap`).
+
+    Keyed by workspace or guest, a guest that holds its slots by answering slowly
+    keeps no other one waiting.
+    """
+
+    def __init__(self, size: int) -> None:
+        self._size = size
+        self._slots: dict[KeyT, asyncio.Semaphore] = {}
+
+    def of(self, key: KeyT) -> asyncio.Semaphore:
+        """Return the semaphore of *key*, creating it on first use."""
+        return self._slots.setdefault(key, asyncio.Semaphore(self._size))
+
+
 _TOKEN_RE = re.compile(
     r"(?i)(ghp_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|ghs_[A-Za-z0-9_]+|"
     r"github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9_-]+|x-access-token:[^@\s]+)"

@@ -61,6 +61,10 @@ const fake = vi.hoisted(() => {
 })
 
 vi.mock('./monacoFeatures', () => ({}))
+const languageDefaults = vi.hoisted(() => ({ typescriptDefaults: {}, javascriptDefaults: {} }))
+vi.mock('monaco-editor/languages/features/typescript/register.js', () => languageDefaults)
+const stopIdleTypeScriptWorkers = vi.hoisted(() => vi.fn())
+vi.mock('./monacoTypeScript', () => ({ stopIdleTypeScriptWorkers }))
 vi.mock('monaco-editor/editor.js', () => ({
   Uri: { from: (parts: Record<string, string>) => parts },
   editor: {
@@ -105,6 +109,10 @@ describe('monaco', () => {
     document.documentElement.style.setProperty('--background', '#101010')
     const monaco = await loadMonaco()
     expect(await loadMonaco()).toBe(monaco)
+    expect(stopIdleTypeScriptWorkers).toHaveBeenCalledExactlyOnceWith(
+      monaco.editor,
+      expect.objectContaining(languageDefaults),
+    )
     const light = fake.themes[fake.themes.length - 1]
     expect(light?.base).toBe('vs')
     expect(light?.colors['editor.background']).toBe('#101010')

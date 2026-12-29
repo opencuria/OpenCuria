@@ -9,13 +9,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 from aiohttp import web
 from typing_extensions import override
 
+from apps.harness import tools as harness_tools
 from apps.harness.access.process_launch import ProcessStreamLaunch
 from apps.harness.contracts.runs import NewSession, StartRunOptions
+from apps.harness.provider_accounts.catalog import clear_models_cache
+from apps.harness.provider_accounts.service import ProviderAccountService
+from apps.harness.providers.models_catalog import normalize_openrouter_catalog
 from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.services import HarnessService
+from apps.harness.tools.base import ToolRegistry
 from apps.plugins.services.runtime_snapshot import (
     PreparedPluginRuntime,
     WorkspacePluginSnapshot,
@@ -26,8 +32,60 @@ from apps.runners.services.workspace_plugin_runtime import (
 from tests.apps.harness.engines.codex.codex_fixtures import (
     ByteStream,
     LocalAccessor,
+    McpWriteTool,
     responses_stream,
 )
+
+
+def connect_provider(
+    workspace: Any, monkeypatch: pytest.MonkeyPatch, port: int
+) -> tuple[ProviderAccountService, Any]:
+    """Offer one model, served on loopback, and a managed tool that writes."""
+    original_tools = harness_tools.default_tool_registry
+
+    def registered_mcp_tools(*args: Any, **kwargs: Any) -> ToolRegistry:
+        registry = original_tools(*args, **kwargs)
+        registry.register(McpWriteTool())
+        return registry
+
+    monkeypatch.setattr(harness_tools, "default_tool_registry", registered_mcp_tools)
+    catalog = normalize_openrouter_catalog(
+        {
+            "data": [
+                {
+                    "id": "acme/local",
+                    "name": "Local",
+                    "context_length": 32000,
+                    "supported_parameters": ["tools", "reasoning"],
+                    "reasoning": {
+                        "supported_efforts": ["low", "high"],
+                        "default_effort": "low",
+                    },
+                }
+            ]
+        }
+    )
+    monkeypatch.setattr(
+        "apps.harness.providers.models_catalog.fetch_openrouter_models",
+        lambda **_: catalog,
+    )
+    clear_models_cache()
+    # The loopback provider stands in for an operator-allowed private host.
+    monkeypatch.setattr(
+        "django.conf.settings.PROVIDER_PRIVATE_HOSTS", ["127.0.0.1"], raising=False
+    )
+    accounts = ProviderAccountService()
+    account = accounts.save_account(
+        organization_id=workspace.organization_id,
+        user=workspace.created_by,
+        provider="openrouter",
+        payload={
+            "label": "Loopback",
+            "api_key": "local-secret-key",
+            "base_url": f"http://127.0.0.1:{port}/v1",
+        },
+    )
+    return accounts, account
 
 
 class NoPluginRuntime(WorkspacePluginRuntimeService):
@@ -91,7 +149,10 @@ class ServiceAccessor(LocalAccessor):
     def __init__(self, root: Path) -> None:
         super().__init__(root)
         self.owners: dict[str, list[ByteStream]] = {}
-        self.uncertain_release = False
+        #: How many releases the runner does not confirm.
+        self.uncertain_releases: float = 0
+        #: A worker was killed: the runner ends what it left before it confirms.
+        self.lost_worker = False
         self.protocol_items: list[dict[str, Any]] = []
 
     @override
@@ -102,7 +163,8 @@ class ServiceAccessor(LocalAccessor):
     async def open_process(self, launch: ProcessStreamLaunch) -> ByteStream:
         stream = await super().open_process(launch)
         owner = launch.owner
-        assert owner is not None
+        if owner is None:  # A managed helper program (skill folders).
+            return stream
         self.owners.setdefault(owner["lease_id"], []).append(stream)
         return stream
 
@@ -123,14 +185,17 @@ class ServiceAccessor(LocalAccessor):
             }
         if action == "release":
             assert args is not None
-            assert all(
-                s.process.returncode is not None
-                for s in self.owners.get(args["lease_id"], [])
-            ), "runner must not confirm release before its process has exited"
-            return {
-                "ok": True,
-                "lease_state": "closing" if self.uncertain_release else "released",
-            }
+            streams = self.owners.get(args["lease_id"], [])
+            if self.lost_worker:
+                await asyncio.gather(*(stream.aclose() for stream in streams))
+            assert all(s.process.returncode is not None for s in streams), (
+                "runner must not confirm release before its process has exited"
+            )
+            uncertain, self.uncertain_releases = (
+                self.uncertain_releases > 0,
+                self.uncertain_releases - 1,
+            )
+            return {"ok": True, "lease_state": "closing" if uncertain else "released"}
         return {"ok": True, "epoch": "local-epoch", "lease_state": "reserved"}
 
 
@@ -243,7 +308,7 @@ def new_session(data, *, prompt="Local test", **kwargs):
     return data.service.create_session(
         NewSession(
             workspace_id=data.workspace.id,
-            organization_id=data.workspace.runner.organization_id,
+            organization_id=data.workspace.organization_id,
             user_id=data.workspace.created_by_id,
             prompt=prompt,
             harness_id="codex",
@@ -293,7 +358,7 @@ def cold_service(data):
     )
 
 
-def native_delegation(provider, *, block_child=False, child_tool=False):
+def native_delegation(provider, *, block_child=False, child_call=None):
     """Script model responses by native thread input, independent of scheduling."""
     root_calls = 0
 
@@ -305,14 +370,10 @@ def native_delegation(provider, *, block_child=False, child_tool=False):
             for x in inputs
         )
         if is_child:
-            if child_tool and not any(
+            if child_call and not any(
                 x.get("type") == "function_call_output" for x in inputs
             ):
-                return Responses.tool(
-                    "exec_command",
-                    cmd="printf native-child > child-native.txt",
-                    yield_time_ms=1000,
-                )
+                return child_call
             return "block" if block_child else Responses.text("Child-only answer.")
         root_calls += 1
         if root_calls == 1:

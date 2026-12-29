@@ -17,6 +17,9 @@ if TYPE_CHECKING:
 
     from apps.harness.models.sessions import HarnessMessage, HarnessSession
 
+#: The reason of runs that ended because their process was gone.
+RESTART_REASON = "backend_restart"
+
 
 class ScheduledWorkspace(Protocol):
     """The columns of the ``runners.Workspace`` a schedule runs in it reads.
@@ -135,26 +138,6 @@ class ScheduledTask(models.Model):
         }
 
 
-class ScheduledTaskSchedulerLease(models.Model):
-    """Singleton database lease guarding the scheduler process."""
-
-    key: models.PositiveSmallIntegerField[int, int] = models.PositiveSmallIntegerField(
-        primary_key=True, default=1, editable=False
-    )
-    owner_token: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
-        models.UUIDField(null=True, blank=True)
-    )
-    expires_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        db_index=True
-    )
-
-    class Meta:
-        db_table = "scheduled_tasks_scheduler_lease"
-
-    def __str__(self) -> str:
-        return f"scheduler lease until {self.expires_at.isoformat()}"
-
-
 class ScheduledTaskRun(models.Model):
     """One durable dispatch ledger row for a scheduled occurrence."""
 
@@ -213,6 +196,11 @@ class ScheduledTaskRun(models.Model):
     error: models.TextField[str, str] = models.TextField(blank=True, default="")
     reason: models.CharField[str, str] = models.CharField(
         max_length=64, blank=True, default=""
+    )
+    #: The execution worker launching a claimed occurrence; unset when an API
+    #: process launches it.
+    worker_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = models.UUIDField(
+        null=True, blank=True
     )
     created_at = creation_timestamp()
 

@@ -137,6 +137,11 @@ export interface DesktopViewerCoordinator {
     viewerMounted: boolean,
     start?: () => Promise<void>,
   ): Promise<boolean>;
+  /**
+   * The server or runner was away: its events are gone, and a start may have
+   * failed for want of an answer.
+   */
+  resume(workspaceId: string): Promise<void>;
 }
 
 function isReady(session: ViewerSession): boolean {
@@ -299,6 +304,8 @@ class DesktopViewerRegistry {
   private readonly snapshots = new Map<string, DesktopViewerSnapshot>();
   private readonly listeners = new Map<string, Set<() => void>>();
   private readonly pendingNotifications = new Set<string>();
+  /** The newest status observation of each session. */
+  private readonly reports = new Map<string, Promise<DesktopStatus | null>>();
 
   constructor(options: DesktopViewerCoordinatorOptions) {
     this.transport = options.transport;
@@ -393,7 +400,7 @@ class DesktopViewerRegistry {
 
   refresh(workspaceId: string, renew = false): Promise<DesktopStatus | null> {
     const current = this.session(workspaceId);
-    return this.observe(
+    const report = this.observe(
       {
         workspaceId,
         current,
@@ -403,6 +410,19 @@ class DesktopViewerRegistry {
       },
       renew,
     );
+    this.reports.set(workspaceId, report);
+    return report;
+  }
+
+  /** What the newest observation reported once none is on its way. */
+  private async settledReport(
+    workspaceId: string,
+  ): Promise<DesktopStatus | null> {
+    const report = this.reports.get(workspaceId);
+    const status = (await report) ?? null;
+    return report === this.reports.get(workspaceId)
+      ? status
+      : this.settledReport(workspaceId);
   }
 
   private isLatest(observation: Observation): boolean {
@@ -619,14 +639,28 @@ class DesktopViewerRegistry {
     viewerMounted: boolean,
     start: () => Promise<void> = () => this.acquire(workspaceId),
   ): Promise<boolean> {
+    const current = this.session(workspaceId);
+    const { wanted } = current;
     if (!viewerMounted) {
       // Recovery restores only a still-wanted intent; never restart a
       // desktop this client stopped (or never asked for) once its route ends.
-      if (this.session(workspaceId).wanted) await start();
+      if (wanted) await start();
       return false;
     }
-    const status = await this.refresh(workspaceId, true);
-    return Boolean(status?.active && status.proxy_url);
+    // An event may ask for the status meanwhile and overtake this request; the
+    // desktop is back all the same, unless it was stopped here meanwhile.
+    void this.refresh(workspaceId, true);
+    const status = await this.settledReport(workspaceId);
+    return (
+      current.wanted === wanted && Boolean(status?.active && status.proxy_url)
+    );
+  }
+
+  async resume(workspaceId: string): Promise<void> {
+    const current = this.session(workspaceId);
+    if (current.wanted && hasStartupFailed(current))
+      await this.acquire(workspaceId);
+    else await this.refresh(workspaceId, true);
   }
 }
 
@@ -753,5 +787,6 @@ export function createDesktopViewerCoordinator(
     release: (workspaceId, owner) => registry.release(workspaceId, owner),
     reconnect: (workspaceId, viewerMounted, start) =>
       registry.reconnect(workspaceId, viewerMounted, start),
+    resume: (workspaceId) => registry.resume(workspaceId),
   };
 }

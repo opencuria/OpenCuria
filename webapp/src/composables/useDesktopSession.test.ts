@@ -6,6 +6,7 @@ import {
   refreshDesktopViewer,
 } from '../stores/desktopViewer'
 import { useDesktopStore } from '@/stores/desktop'
+import { serverSends } from '@/services/socketEvents.fixtures'
 import * as api from '@/services/workspaces.api'
 import {
   setupDesktopSessionTest,
@@ -13,6 +14,7 @@ import {
   surface,
   teardownDesktopSessionTest,
 } from './useDesktopSession.fixtures'
+import { desktopNotifications } from './desktopSessionModules.fixtures'
 
 /** How long a released viewer intent waits for a replacement (chat-core desktopViewer.ts). */
 const RELEASE_GRACE_MS = 1_500
@@ -26,17 +28,12 @@ vi.mock('@/services/workspaces.api', async () =>
 vi.mock('@/stores/notifications', async () =>
   (await import('./desktopSessionModules.fixtures')).notificationsStoreModule(),
 )
-const handlers = new Map<string, (data: { workspace_id: string }) => void>()
-vi.mock('@/services/socket', () => ({
-  onEvent: vi.fn((event: string, cb: (data: { workspace_id: string }) => void) => {
-    handlers.set(event, cb)
-    return () => handlers.delete(event)
-  }),
-}))
+vi.mock('@/services/socket', async () =>
+  (await import('@/services/socketEvents.fixtures')).socketModule(),
+)
 let count = 0
 beforeEach(() => {
   setupDesktopSessionTest()
-  handlers.clear()
 })
 afterEach(teardownDesktopSessionTest)
 
@@ -180,9 +177,9 @@ describe('per-tab desktop viewer intents', () => {
       revision: 0,
     })
     const { session } = surface(id, true)
-    session.setupSocketListeners()
+    session.setupSocketListeners(vi.fn())
     await session.startDesktop()
-    handlers.get('desktop:started')?.({ workspace_id: id })
+    serverSends('desktop:started', { workspace_id: id })
     await flushPromises()
     const store = useDesktopStore()
     expect(store.isConnected).toBe(true)
@@ -193,6 +190,35 @@ describe('per-tab desktop viewer intents', () => {
     expect(api.startDesktop).not.toHaveBeenCalled()
     expect(api.stopDesktop).not.toHaveBeenCalled()
     expect(api.renewDesktop).not.toHaveBeenCalled()
+  })
+
+  it('follows desktop control from status, events and its own take and give back', async () => {
+    const id = `viewer-${String(++count)}`
+    vi.mocked(api.getDesktopStatus).mockResolvedValue({
+      ...status(id),
+      computer_use_active: true,
+      user_control: true,
+      own_control: false,
+    })
+    const { session } = surface(id, true)
+    session.setupSocketListeners(vi.fn())
+    await session.startDesktop()
+    serverSends('desktop:control', { workspace_id: id })
+    await flushPromises()
+    const store = useDesktopStore()
+    expect([store.userControl, store.ownControl, store.agentDriving]).toEqual([true, false, true])
+
+    vi.mocked(api.takeDesktopControl).mockResolvedValue({ user_control: true, own_control: true })
+    expect(await session.takeControl()).toBe(true)
+    expect(api.takeDesktopControl).toHaveBeenCalledWith(id, desktopViewerClientId)
+    expect(store.agentDriving).toBe(false)
+
+    vi.mocked(api.releaseDesktopControl).mockRejectedValue(new Error('Viewer gone'))
+    expect(await session.releaseControl()).toBe(false)
+    expect(desktopNotifications.error).toHaveBeenCalledWith(
+      'Could not give control back',
+      'Viewer gone',
+    )
   })
 
   it('reacquires higher revision after expiry and epoch change rather than renewing ended lease', async () => {

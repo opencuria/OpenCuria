@@ -17,10 +17,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from apps.harness.contracts.message_skills import NO_MESSAGE_SKILLS, MessageSkills
 from common.exceptions import ConflictError
 
 #: Machine-readable ``ConflictError.code`` when no run can take a steer.
 NO_ACTIVE_RUN_CODE = "no_active_run"
+#: ``ConflictError.code`` when the run already has as many steers as it takes.
+STEER_QUEUE_FULL_CODE = "steer_queue_full"
 
 #: Upper bound for one steered message (characters).
 MAX_STEER_CHARS = 100_000
@@ -39,6 +42,10 @@ class SteerEntry:
     content: str
     created_at: datetime
     user_id: int | None = None
+    #: Skills the user selected for this message only.
+    skills: MessageSkills = NO_MESSAGE_SKILLS
+    #: The sending clients' own ids of the messages this entry holds.
+    client_message_ids: tuple[str, ...] = ()
 
     def to_payload(self) -> dict[str, Any]:
         """Return the secret-free wire shape shared by REST and Socket.IO."""
@@ -46,6 +53,8 @@ class SteerEntry:
             "id": self.id,
             "content": self.content,
             "created_at": self.created_at.isoformat(),
+            "skill_ids": list(self.skills.ids),
+            "client_message_ids": list(self.client_message_ids),
         }
 
 
@@ -56,9 +65,15 @@ class SteeringChannel:
     ``deliver`` persists and publishes entries the engine has taken; it runs
     before the engine hands the text to the model so the transcript order
     matches what the model saw.
+
+    A run acts with the rights of the user who started it, so only their messages
+    flow into it. What others of a shared chat write stays pending and becomes a
+    run of its own.
     """
 
     deliver: DeliverFn
+    #: Whose run this is; one without a user takes every message.
+    user_id: int | None = None
     _pending: list[SteerEntry] = field(default_factory=list[SteerEntry])
     _reserved: set[str] = field(default_factory=set[str])
     _closed: bool = False
@@ -74,7 +89,22 @@ class SteeringChannel:
         """Return a snapshot of entries not yet taken by the engine."""
         return list(self._pending)
 
-    def submit(self, content: str, *, user_id: int | None = None) -> SteerEntry:
+    def due(self) -> list[SteerEntry]:
+        """Return the pending entries this run may take."""
+        return [
+            entry
+            for entry in self._pending
+            if self.user_id is None or entry.user_id == self.user_id
+        ]
+
+    def submit(
+        self,
+        content: str,
+        *,
+        user_id: int | None = None,
+        skills: MessageSkills = NO_MESSAGE_SKILLS,
+        client_message_ids: tuple[str, ...] = (),
+    ) -> SteerEntry:
         """Queue *content*; raises :class:`ConflictError` when the run is over."""
         text = (content or "").strip()
         if not text:
@@ -86,17 +116,23 @@ class SteeringChannel:
         if len(self._pending) >= MAX_PENDING_STEERS:
             raise ConflictError(
                 "Too many queued messages; wait for the agent to pick them up",
-                code="steer_queue_full",
+                code=STEER_QUEUE_FULL_CODE,
             )
         entry = SteerEntry(
             id=str(uuid.uuid4()),
             content=text,
             created_at=datetime.now(UTC),
             user_id=user_id,
+            skills=skills,
+            client_message_ids=client_message_ids,
         )
         self._pending.append(entry)
         self._wakeup.set()
         return entry
+
+    def restore(self, entries: list[SteerEntry]) -> None:
+        """Queue messages again that another worker accepted for this run."""
+        self._pending.extend(entries)
 
     def withdraw(self, steer_id: str) -> SteerEntry | None:
         """Remove a still-pending entry; ``None`` when already taken."""
@@ -153,10 +189,11 @@ class SteeringChannel:
         self._wakeup.set()
 
     async def take(self) -> list[SteerEntry]:
-        """Pop and deliver all pending entries without waiting."""
-        if self._feed_ended or not self._pending:
+        """Pop and deliver all pending entries for the run without waiting."""
+        taken = self.due()
+        if self._feed_ended or not taken:
             return []
-        taken, self._pending = self._pending, []
+        self._pending = [row for row in self._pending if row not in taken]
         try:
             await self.deliver(taken)
         except BaseException:
@@ -173,8 +210,9 @@ class SteeringChannel:
         while True:
             if self._feed_ended:
                 return None
-            if self._pending:
-                entry = self._pending.pop(0)
+            entry = next(iter(self.due()), None)
+            if entry is not None:
+                self._pending.remove(entry)
                 try:
                     await self.deliver([entry])
                 except BaseException:

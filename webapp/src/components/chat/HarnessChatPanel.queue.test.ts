@@ -7,7 +7,7 @@ import HarnessChatPanel from './HarnessChatPanel.vue'
 import { useHarnessStore } from '@/stores/harness'
 import { useNotificationStore } from '@/stores/notifications'
 import { useScheduledTaskStore } from '@/stores/scheduledTasks'
-import { listHarnessSessions } from '@/services/harness.api'
+import { listHarnessSessions, steerHarnessSession } from '@/services/harness.api'
 import { onEvent } from '@/services/socket'
 import { clearComposerTransition } from '@/lib/composerTransition'
 import type { HarnessScheduledMessage, HarnessSession } from '@opencuria/chat-core/harness'
@@ -17,6 +17,15 @@ import { HarnessChatInputStub, makeSession, stubs } from './HarnessChatPanel.fix
 import { present } from '@/components/queries.fixtures'
 
 enableAutoUnmount(afterEach)
+
+const USE_PNPM = {
+  prompt: 'Use pnpm',
+  mode: 'build' as const,
+  model: 'm',
+  skillIds: [],
+  effort: '',
+  harnessId: 'native' as const,
+}
 
 type SocketHandlers = { [E in keyof ServerEvents]?: (data: ServerEvents[E]) => void }
 
@@ -32,9 +41,10 @@ function socketHandlers(): SocketHandlers {
 
 vi.mock('@/services/socket', async () => (await import('./chatPanelModules.fixtures')).socketModule)
 
-vi.mock('@/services/harness.api', async () =>
-  (await import('./chatPanelModules.fixtures')).harnessApiModule(),
-)
+vi.mock('@/services/harness.api', async () => ({
+  ...(await (await import('./chatPanelModules.fixtures')).harnessApiModule()),
+  steerHarnessSession: vi.fn(),
+}))
 
 vi.mock('@/stores/skills', async () => (await import('./chatPanelModules.fixtures')).skillsModule)
 
@@ -66,8 +76,11 @@ describe('HarnessChatPanel queues', () => {
       return { wrapper, store, input: wrapper.findComponent(HarnessChatInputStub) }
     }
 
-    function makeSteer(id: string, content = `Steer ${id}`) {
-      return { id, content, created_at: '2026-10-16T10:00:00Z' }
+    function makeSteer(id: string) {
+      return {
+        ...{ id, content: `Steer ${id}`, skill_ids: [], client_message_ids: [] },
+        created_at: '2026-10-16T10:00:00Z',
+      }
     }
 
     it('sends a busy-session message as a steer, never as a new turn', async () => {
@@ -92,70 +105,53 @@ describe('HarnessChatPanel queues', () => {
         reasoningEffort: 'high',
       })
       expect(send).not.toHaveBeenCalled()
-      expect(input.emitted('prefill')).toBeUndefined()
     })
 
-    it('puts the text back into the composer when the steer failed', async () => {
+    it('stops the open chat, also while a message is on its way', async () => {
       const { store, input } = await mountBusyRoot()
-      vi.spyOn(store, 'steerSession').mockResolvedValue(false)
+      vi.mocked(steerHarnessSession).mockReturnValueOnce(new Promise(() => undefined))
+      const abort = vi.spyOn(store, 'abortSession').mockResolvedValue(undefined)
 
-      input.vm.$emit('send', {
-        prompt: 'Use pnpm',
-        mode: 'build',
-        model: 'm',
-        skillIds: [],
-        effort: '',
-        harnessId: 'native',
-      })
+      input.vm.$emit('send', USE_PNPM)
       await flushPromises()
-
-      expect(input.emitted('prefill')).toEqual([['Use pnpm', { append: true, skillIds: [] }]])
-    })
-
-    it('does not restore into another session after the user switched away', async () => {
-      const { store, input } = await mountBusyRoot()
-      let resolveSteer: (accepted: boolean) => void = () => undefined
-      vi.spyOn(store, 'steerSession').mockReturnValue(
-        new Promise((resolve) => (resolveSteer = resolve)),
-      )
-      store.sessions = [...store.sessions, makeSession({ id: 'other', status: 'idle' })]
-
-      input.vm.$emit('send', {
-        prompt: 'Use pnpm',
-        mode: 'build',
-        model: 'm',
-        skillIds: [],
-        effort: '',
-        harnessId: 'native',
-      })
-      await flushPromises()
-      store.setActiveSession('other')
-      await flushPromises()
-      resolveSteer(false)
-      await flushPromises()
-
-      expect(input.emitted('prefill')).toBeUndefined()
-    })
-
-    it('restores queued messages into the composer after stopping', async () => {
-      const { store, input } = await mountBusyRoot()
-      const abort = vi.spyOn(store, 'abortSession').mockResolvedValue(['first', 'second'])
-
+      expect(input.props('run')).toMatchObject({ sending: true, stoppable: true })
       input.vm.$emit('stop')
       await flushPromises()
 
       expect(abort).toHaveBeenCalledWith('session-root')
-      expect(input.emitted('prefill')).toEqual([['first\n\nsecond', { append: true }]])
     })
 
-    it('does not touch the composer when the steer was already delivered', async () => {
-      const { wrapper, store, input } = await mountBusyRoot()
-      vi.spyOn(store, 'withdrawSteer').mockResolvedValue(null)
+    it('keeps other chats usable while one waits for its answer, and its row for the return', async () => {
+      vi.useFakeTimers()
+      try {
+        const { wrapper, store, input } = await mountBusyRoot()
+        vi.mocked(steerHarnessSession).mockReturnValueOnce(new Promise(() => undefined))
+        const sendingRows = () =>
+          wrapper
+            .findComponent({ name: 'HarnessSheetStack' })
+            .props('sheets')
+            .flatMap((sheet: { sending?: { content: string }[] }) => sheet.sending ?? [])
+            .map(({ content }: { content: string }) => content)
+        store.sessions = [...store.sessions, makeSession({ id: 'other' })]
+        input.vm.$emit('send', USE_PNPM)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(sendingRows()).toEqual(['Use pnpm'])
 
-      wrapper.findComponent({ name: 'HarnessSheetStack' }).vm.$emit('withdraw-steer', 'a')
-      await flushPromises()
+        store.setActiveSession('other')
+        await flushPromises()
+        expect(input.props('run')).toMatchObject({ sending: false })
+        expect(sendingRows()).toEqual([])
 
-      expect(input.emitted('prefill')).toBeUndefined()
+        // Leaving the workspace forgets its chats, not what is on its way.
+        store.reset()
+        store.sessions = [makeSession({ status: 'busy' })]
+        store.setActiveSession('session-root')
+        await flushPromises()
+        expect(input.props('run')).toMatchObject({ sending: true })
+        expect(sendingRows()).toEqual(['Use pnpm'])
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it('applies queue snapshots from the workspace socket and ignores other workspaces', async () => {
@@ -201,6 +197,7 @@ describe('HarnessChatPanel queues', () => {
         status: 'pending',
         error: '',
         skill_ids: [],
+        client_message_ids: [],
         created_at: '2026-11-16T10:00:00Z',
         ...overrides,
       }
@@ -248,30 +245,6 @@ describe('HarnessChatPanel queues', () => {
         reasoningEffort: 'high',
       })
       expect(send).not.toHaveBeenCalled()
-      expect(input.emitted('prefill')).toBeUndefined()
-    })
-
-    it('gives the draft back when scheduling failed', async () => {
-      const { store, input } = await mountPanel([makeSession()])
-      vi.spyOn(store, 'scheduleMessage').mockResolvedValue(false)
-
-      input.vm.$emit(
-        'schedule',
-        {
-          prompt: 'Check CI',
-          mode: 'build',
-          model: 'm',
-          skillIds: ['skill-1'],
-          effort: '',
-          harnessId: 'native',
-        },
-        at,
-      )
-      await flushPromises()
-
-      expect(input.emitted('prefill')).toEqual([
-        ['Check CI', { append: true, skillIds: ['skill-1'] }],
-      ])
     })
 
     it('turns a new chat into a one-time scheduled task', async () => {
@@ -311,10 +284,10 @@ describe('HarnessChatPanel queues', () => {
         local_time: '09:00',
         timezone_name: Intl.DateTimeFormat().resolvedOptions().timeZone,
         enabled: true,
+        client_message_id: expect.any(String) as string,
       })
       expect(success).toHaveBeenCalledWith('New chat scheduled', expect.stringContaining(', '))
       expect(createSession).not.toHaveBeenCalled()
-      expect(input.emitted('prefill')).toBeUndefined()
     })
 
     it('sends now, reschedules and withdraws scheduled messages from the queue sheet', async () => {
@@ -323,8 +296,8 @@ describe('HarnessChatPanel queues', () => {
       const reschedule = vi.spyOn(store, 'rescheduleMessage').mockResolvedValue(true)
       const withdraw = vi
         .spyOn(store, 'withdrawScheduledMessage')
-        .mockResolvedValueOnce({ content: 'Check CI', skillIds: ['skill-1'] })
-        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(false)
 
       stack().vm.$emit('send-scheduled', 'a')
       stack().vm.$emit('reschedule-scheduled', 'b', at)
@@ -336,10 +309,8 @@ describe('HarnessChatPanel queues', () => {
       expect(sendNow).toHaveBeenCalledWith('session-root', 'a')
       expect(reschedule).toHaveBeenCalledWith('session-root', 'b', at)
       expect(withdraw).toHaveBeenCalledWith('session-root', 'c')
-      // Only the withdrawn text comes back; a message sent meanwhile leaves the composer alone.
-      expect(input.emitted('prefill')).toEqual([
-        ['Check CI', { append: true, focus: true, skillIds: ['skill-1'] }],
-      ])
+      // The user goes on with the withdrawn text; a message sent meanwhile changes nothing.
+      expect(input.emitted('focused')).toHaveLength(1)
     })
 
     it('applies scheduled-message snapshots from the workspace socket only', async () => {

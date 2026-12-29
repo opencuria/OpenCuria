@@ -12,12 +12,19 @@ from apps.harness.sessions.conversations import ConversationService
 from apps.mcp_app import resolve
 from apps.mcp_app.context import ToolContext
 from apps.mcp_app.errors import ToolError
-from apps.mcp_app.registry import ToolContract, ToolSpec, registrar
+from apps.mcp_app.registry import (
+    PublicVariant,
+    Tenancy,
+    ToolContract,
+    ToolSpec,
+    registrar,
+)
 from apps.mcp_app.results import compact, paginate
 from apps.mcp_app.schema import OFFSET, enum, limit, obj, string
 from apps.scheduled_tasks.services.tasks import ScheduledTaskService
 from common.exceptions import AuthenticationError, NotFoundError
 from common.workspace_lifecycle import WorkspaceStatus
+from common.workspace_sharing import WorkspaceAccess
 
 TOOLS: list[ToolSpec] = []
 tool = registrar(TOOLS)
@@ -51,8 +58,9 @@ def _context(ctx: ToolContext) -> dict[str, Any]:
             "name": ctx.organization_name,
             "role": ctx.role,
         },
-        "current_workspace_id": ctx.workspace_id,
     }
+    if ctx.workspace_id is not None:
+        data["current_workspace_id"] = ctx.workspace_id
     counts: dict[str, Any] = {}
     workspaces = resolve.list_workspaces(ctx)
     counts["workspaces"] = len(workspaces)
@@ -60,7 +68,9 @@ def _context(ctx: ToolContext) -> dict[str, Any]:
         1 for w in workspaces if w.status == WorkspaceStatus.RUNNING.value
     )
     chats = ConversationService().list_conversations(
-        workspace_ids=[w.id for w in workspaces],
+        workspace_ids=[
+            w.id for w in workspaces if w.access.allows(WorkspaceAccess.USE)
+        ],
     )
     counts["chats"] = len(chats)
     counts["chats_running"] = sum(1 for c in chats if c["status"] == "busy")
@@ -89,6 +99,15 @@ def _context(ctx: ToolContext) -> dict[str, Any]:
             connection status, and current_workspace_id, the workspace the agent
             runs in.
         """,
+        tenancy=Tenancy(grouped=True, shared=("user",)),
+        public=PublicVariant(
+            description="""
+                Start here. Returns the signed-in user and each organization they
+                belong to: their role, counts of workspaces, chats (running /
+                waiting for input), scheduled tasks and skills, and the chat
+                engines with their connection status.
+            """
+        ),
     )
 )
 async def opencuria_context(ctx: ToolContext, _args: dict[str, Any]) -> dict[str, Any]:
@@ -165,6 +184,7 @@ def _models(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
             model on creation uses the engine's default.
             Native catalogs can be long: filter with query.
         """,
+        tenancy=Tenancy(grouped=True),
     )
 )
 async def model_list(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * WorkspaceStatusPanel — compact resource overview of one workspace, plus the
- * license state of Windows workspaces.
+ * license state of Windows workspaces, (for its owner) the setup of the
+ * enabled plugins and, while it runs, the test logins of its apps.
  *
  * Storage is the last observation reported by the runner (kept while the
  * workspace is stopped). Memory and CPU are live VM metrics, loaded only
@@ -14,6 +15,8 @@ import type { Workspace } from '@opencuria/client/types/workspaces'
 import { Button } from '@/components/ui/button'
 import UsageMeter from '@/components/common/UsageMeter.vue'
 import WorkspaceGuestBadge from './WorkspaceGuestBadge.vue'
+import WorkspacePluginSetups from './WorkspacePluginSetups.vue'
+import WorkspaceTestLogins from './WorkspaceTestLogins.vue'
 import { usePolling } from '@/composables/usePolling'
 import {
   formatStorageBytes,
@@ -188,6 +191,10 @@ onMounted(start)
       </div>
       <UsageMeter :percent="cpuPercent" label="CPU used" />
     </section>
+
+    <WorkspacePluginSetups v-if="workspace.access === 'owner'" :workspace-id="workspace.id" />
+
+    <WorkspaceTestLogins v-if="isRunning" :workspace-id="workspace.id" />
 
     <div
       class="flex flex-col gap-0.5 border-t border-border pt-3 text-[11px] text-muted-foreground"

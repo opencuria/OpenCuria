@@ -13,6 +13,7 @@ import {
 } from '@/services/workspaceFiles.fixtures'
 import { FileTransferError } from '@opencuria/client/files'
 import type { WorkspaceFileLink } from '@opencuria/chat-core/workspaceFiles'
+import type { FileEntry } from '@opencuria/client/types/workspaces'
 import { flushPromises } from '@vue/test-utils'
 import { toast } from 'vue-sonner'
 import { present } from '@/components/queries.fixtures'
@@ -50,6 +51,10 @@ function deferred<T>() {
     reject = no
   })
   return { promise, resolve, reject }
+}
+
+function listing(path: string, entries: FileEntry[]) {
+  return { workspace_id: WS_ID, request_id: 'list', path, entries }
 }
 
 beforeEach(() => {
@@ -103,7 +108,37 @@ describe('fileExplorer directory and search state', () => {
     await expect(store.fetchDirectoryEntries(WS_ID, '/workspace')).resolves.toBeNull()
     await store.fetchDirectory(WS_ID, '/workspace')
     expect(store.loadingPaths.size).toBe(0)
+    expect(store.loadFailed).toBe(true)
     await expect(store.findFiles(WS_ID, 'task')).resolves.toEqual([])
+    vi.mocked(listWorkspaceFiles).mockResolvedValue(listing('/workspace', []))
+    await store.fetchDirectory(WS_ID, '/workspace')
+    expect(store.loadFailed).toBe(false)
+  })
+
+  it('keeps open directories filled when the listings of a refresh arrive in any order', async () => {
+    const src = { name: 'src', path: '/workspace/src', type: 'directory' as const, size: 0 }
+    const old = { name: 'old.ts', path: '/workspace/src/old.ts', type: 'file' as const, size: 1 }
+    const fresh = { name: 'new.ts', path: '/workspace/src/new.ts', type: 'file' as const, size: 1 }
+    let inner = [old]
+    let root: Promise<void> = Promise.resolve()
+    vi.mocked(listWorkspaceFiles).mockImplementation(async (_id, path) => {
+      if (path === '/workspace') await root
+      return listing(path, path === '/workspace' ? [src] : inner)
+    })
+    const store = useFileExplorerStore()
+    await store.fetchDirectory(WS_ID, '/workspace')
+    store.toggleExpand('/workspace/src', WS_ID)
+    await flushPromises()
+    expect(store.tree).toMatchObject([{ path: src.path, children: [old] }])
+
+    const late = deferred<undefined>()
+    root = late.promise
+    inner = [fresh]
+    store.refreshAll(WS_ID)
+    await flushPromises()
+    late.resolve(undefined)
+    await flushPromises()
+    expect(store.tree).toMatchObject([{ path: src.path, children: [fresh] }])
   })
 
   it('forwards caller cancellation and discards responses arriving after reset', async () => {

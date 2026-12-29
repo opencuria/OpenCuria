@@ -25,14 +25,17 @@ const STATUS_LABELS = {
 /** The status line with the options menu. */
 export function TerminalStatusBar({
   status,
+  interrupted,
   menu,
 }: {
   status: TerminalStatus;
+  /** The shell runs, but the server cannot be reached. */
+  interrupted: boolean;
   menu: TerminalMenu;
 }): React.JSX.Element {
   const { theme } = useTheme();
   const statusColors: Partial<Record<TerminalStatus, string>> = {
-    running: theme.success,
+    running: interrupted ? theme.warning : theme.success,
     error: theme.danger,
   };
   return (
@@ -48,9 +51,9 @@ export function TerminalStatusBar({
         numberOfLines={1}
         testID="terminal-status"
       >
-        {STATUS_LABELS[status]}
+        {interrupted ? "Reconnecting…" : STATUS_LABELS[status]}
       </Text>
-      {status === "starting" ? (
+      {status === "starting" || interrupted ? (
         <ActivityIndicator size="small" color={theme.subtleText} />
       ) : null}
       <View style={styles.spacer} />
@@ -125,6 +128,7 @@ export function ShellEnded({
         variant="secondary"
         compact
         onPress={onStart}
+        style={{ alignSelf: "center" }}
         testID="terminal-start"
       />
     </View>

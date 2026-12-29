@@ -77,3 +77,14 @@ describe("push proxy configuration", () => {
     },
   );
 });
+
+describe("version configuration", () => {
+  it.each([
+    ["1.44-dev.17", "1.44-dev.17"],
+    [undefined, "0.0-local"],
+  ])("a build for the release %s calls itself %s", (release, version) => {
+    vi.stubEnv("OPENCURIA_VERSION", release);
+    const config = appConfig({ config: {} } as ConfigContext);
+    expect(config.extra?.["opencuriaVersion"]).toBe(version);
+  });
+});

@@ -17,6 +17,7 @@ import {
   baseConfigs,
   formattingOff,
   restrictedGlobals,
+  restrictedImports,
   restrictedSyntax,
   testRules,
 } from '../eslint.shared'
@@ -78,10 +79,10 @@ export default [
     },
 
     {
-      // The markdown renderer sanitizes with DOMPurify before it binds HTML.
-      name: 'app/markdown-renderer-owner',
-      files: ['src/components/chat/HarnessMarkdown.vue'],
-      rules: { 'vue/no-v-html': 'off' },
+      // The single owner of async components: a failed load shows instead of nothing.
+      name: 'app/lazy-component-owner',
+      files: ['src/components/common/lazyComponent.ts'],
+      rules: restrictedImports([APP_PACKAGES.mobile], { allowAsyncComponents: true }),
     },
 
     testRules,

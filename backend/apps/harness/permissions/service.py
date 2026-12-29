@@ -64,23 +64,19 @@ class PermissionService:
         request = self.requests.get_pending(request_id)
         if request is None:
             raise LookupError(f"Pending permission request '{request_id}' not found")
-        if normalized == "reject":
-            self.requests.mark_resolved(request, approved=False, remember="once")
-            log.info("permission_rejected", request_id=str(request_id))
-            return ResolveResult(request_id, DENY, "once")
+        approved, always = normalized != "reject", normalized == "always"
         remember = (
             perm_models.PermissionRemember.ALWAYS
-            if normalized == "always"
+            if always
             else perm_models.PermissionRemember.ONCE
         )
-        self.requests.mark_resolved(request, approved=True, remember=remember)
-        if normalized == "always":
-            self.allowlist.add(
-                organization_id=request.organization_id,
-                workspace_id=request.workspace_id,
-                tool=request.tool,
-                pattern=request.pattern,
-            )
+        if not self.requests.mark_resolved(
+            request, approved=approved, remember=remember, grant=always
+        ):
+            raise LookupError(f"Pending permission request '{request_id}' not found")
+        if not approved:
+            log.info("permission_rejected", request_id=str(request_id))
+            return ResolveResult(request_id, DENY, remember)
         log.info(
             "permission_approved",
             request_id=str(request_id),

@@ -138,6 +138,18 @@ describe('useWorkspaceDraftHandoff', () => {
     expect(resetFields).toHaveBeenCalledOnce()
   })
 
+  it('drops the pending form reset when the dialog unmounts during the animation', () => {
+    vi.useFakeTimers()
+    const { resetFields, handoff, wrapper } = setup()
+
+    handoff.close()
+    wrapper.unmount()
+    vi.advanceTimersByTime(300)
+
+    expect(resetFields).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('returns to the workspace list or page only', () => {
     expect(workspaceReturnPath('/workspaces')).toBe('/workspaces')
     expect(workspaceReturnPath('/workspaces/ws-1')).toBe('/workspaces/ws-1')

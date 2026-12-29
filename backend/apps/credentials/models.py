@@ -12,6 +12,8 @@ Provides two models:
   ``organization`` is set, but never both.  Personal credentials are
   visible across all of a user's organizations; org credentials are
   visible to all org members and only editable by admins.
+- ``CredentialUsage`` -- one row per server-side use of a website login,
+  never with its values.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from django.conf import settings
 from django.db import models
 from pydantic import JsonValue
 
-from apps.credentials.enums import CredentialType
+from apps.credentials.enums import CredentialType, CredentialUsageResult
 from apps.organizations.models import optional_organization
 from common.models import creation_timestamp, update_timestamp, uuid_primary_key
 
@@ -154,7 +156,10 @@ class Credential(models.Model):
     dispatching a workspace creation task to a runner.
 
     For SSH key credentials, ``encrypted_value`` holds the encrypted private
-    key and ``public_key`` stores the public key in OpenSSH format.
+    key and ``public_key`` stores the public key in OpenSSH format. Website
+    logins keep their user name and allowed origins in plain columns (shown
+    to the user, checked without decrypting) and password and TOTP seed in
+    ``encrypted_value`` as JSON.
     """
 
     id = uuid_primary_key()
@@ -211,6 +216,17 @@ class Credential(models.Model):
         blank=True,
         default="",
         help_text="Public key in OpenSSH format (only for ssh_key type).",
+    )
+    username: models.CharField[str, str] = models.CharField(
+        max_length=1024,
+        blank=True,
+        default="",
+        help_text="User name of a website login (shown to users, never to agents).",
+    )
+    allowed_origins: models.JSONField[list[str], list[str]] = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Exact https origins a website login may be filled on.",
     )
     created_by: models.ForeignKey[User | None] = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -393,3 +409,57 @@ class OrgCredentialServiceActivation(models.Model):
             f"OrgCredServiceActivation(org={self.organization_id}, "
             f"svc={self.credential_service_id})"
         )
+
+
+class CredentialUsage(models.Model):
+    """One server-side use of a website login; values are never stored.
+
+    Workspace and chat are plain ids with a name snapshot: the log outlives
+    them, and the runners and harness apps sit above this one.
+    """
+
+    id = uuid_primary_key()
+    credential: models.ForeignKey[Credential] = models.ForeignKey(
+        Credential, on_delete=models.CASCADE, related_name="usages"
+    )
+    credential_id: uuid.UUID
+    user: models.ForeignKey[User | None] = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="credential_usages",
+        help_text="Whose agent run used the credential.",
+    )
+    user_id: int | None
+    workspace_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
+        models.UUIDField(null=True, blank=True)
+    )
+    workspace_name: models.CharField[str, str] = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    chat_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = models.UUIDField(
+        null=True, blank=True
+    )
+    origin: models.CharField[str, str] = models.CharField(
+        max_length=2048, blank=True, default=""
+    )
+    result: models.CharField[str, str] = models.CharField(
+        max_length=32, choices=CredentialUsageResult.choices
+    )
+    created_at = creation_timestamp()
+
+    class Meta:
+        db_table = "credentials_usage"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["credential", "-created_at"], name="credentials_usage_cred_idx"
+            ),
+            models.Index(
+                fields=["workspace_id", "result"], name="credentials_usage_ws_idx"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.credential_id} {self.result} on {self.origin}"

@@ -49,7 +49,7 @@ def credential_sync(service: RunnerService) -> CredentialSyncService:
 
 def _credential(workspace, env_var="TOKEN", value="secret"):
     return create_env_credential(
-        workspace.runner.organization,
+        workspace.organization,
         workspace.created_by,
         env_var=env_var,
         value=value,
@@ -65,10 +65,10 @@ def _typed_credential(workspace, credential_type, value):
         target_path="~/.codex/auth.json" if credential_type == "file" else "",
     )
     OrgCredentialServiceActivation.objects.create(
-        organization=workspace.runner.organization, credential_service=service
+        organization=workspace.organization, credential_service=service
     )
     return CredentialSvc().create_org_credential(
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         service_id=service.id,
         name=credential_type,
         value=value,
@@ -82,7 +82,7 @@ def _oauth_grant(workspace) -> Credential:
     from apps.plugins.models import Plugin, PluginCredentialRequirement, PluginMcpServer
     from common.utils import encrypt_value
 
-    organization = workspace.runner.organization
+    organization = workspace.organization
     url = "https://mcp.example/mcp"
     plugin = Plugin.objects.create(
         name="OAuth", slug="oauth", organization=organization
@@ -147,7 +147,7 @@ async def _select(
         workspace.id,
         WorkspaceEdit(name=name, credential_ids=credential_ids),
         user=workspace.created_by,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
     )
 
 
@@ -349,7 +349,7 @@ def test_failed_removal_is_stripped_after_the_next_heartbeat(
 
 
 def test_only_env_file_and_ssh_credentials_count_as_delivered_material(workspace):
-    organization = workspace.runner.organization
+    organization = workspace.organization
     attached = {
         kind: Credential.objects.create(
             organization=organization,

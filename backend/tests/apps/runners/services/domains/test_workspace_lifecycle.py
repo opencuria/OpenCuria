@@ -4,18 +4,27 @@ from __future__ import annotations
 
 import os
 import uuid
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from django.core.exceptions import SynchronousOnlyOperation
+from django.db import OperationalError
 
 from apps.runners.enums import ProcessStatus, RunnerStatus, TaskStatus, TaskType
-from apps.runners.exceptions import RunnerOfflineError
+from apps.runners.exceptions import RunnerOfflineError, WorkspaceOwnerRequiredError
 from apps.runners.models.workspaces import Task, Workspace
 from apps.runners.repositories.processes import NewProcess
 from apps.runners.services.domains.workspace_lifecycle import WorkspaceEdit
+from apps.runners.services.recovery import RecoveryService
 from common.exceptions import ConflictError
 from common.workspace_lifecycle import WorkspaceOperation, WorkspaceStatus
-from tests.apps.runners.factories import create_env_credential, create_workspace
+from common.workspace_sharing import WorkspaceSharing
+from tests.apps.runners.factories import (
+    create_env_credential,
+    create_member,
+    create_workspace,
+    take_away,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -129,21 +138,83 @@ async def test_resume_delivers_the_selected_credentials(
     assert payload["env_vars"] == {"GITHUB_TOKEN": "resume-token"}
 
 
-async def test_terminal_and_file_events_touch_workspace_activity(service, workspace):
-    before = workspace.last_activity_at
+@pytest.mark.parametrize("command", ["stop", "resume", "restart"])
+async def test_commands_during_a_restart_of_the_runner_reach_it_afterwards(
+    service, sio_mock, runner, workspace, command
+):
+    """An update of OpenCuria restarts the runners while people work with them."""
+    lifecycle = service.workspace_lifecycle
+    if command == "resume":
+        workspace.status = WorkspaceStatus.STOPPED
+        workspace.save(update_fields=["status"])
+    take_away(runner)
 
-    await service.terminal_sessions.forward_terminal_input(
-        workspace_id=str(workspace.id), terminal_id="term-1", data="ls\n"
+    if command == "stop":
+        await lifecycle.stop_workspace(workspace.id)
+    elif command == "resume":
+        await lifecycle.resume_workspace(workspace.id)
+    else:
+        edit = WorkspaceEdit(resources=(3, None, None))
+        await lifecycle.update_workspace(workspace.id, edit)
+    sio_mock.emit.assert_not_awaited()
+
+    service.runner_lifecycle.connect_runner(runner, sid="after-the-restart")
+    transport = AsyncMock()
+    await RecoveryService().tick(transport)
+
+    ((event, payload), kwargs) = transport.emit.await_args
+    assert (
+        event
+        == {
+            "stop": "task:stop_workspace",
+            "resume": "task:resume_workspace",
+            "restart": "task:update_workspace",
+        }[command]
     )
-    workspace.refresh_from_db()
-    after_terminal = workspace.last_activity_at
+    assert payload["workspace_id"] == str(workspace.id)
+    assert kwargs == {"room": "after-the-restart"}
+
+
+async def test_a_command_for_a_runner_that_is_gone_is_refused(
+    service, runner, stopped_workspace, settings
+):
+    settings.RUNNER_RECONNECT_GRACE_SECONDS = 300
+    take_away(runner, seconds=301)
+    with pytest.raises(RunnerOfflineError):
+        await service.workspace_lifecycle.resume_workspace(stopped_workspace.id)
+
+
+async def test_file_events_touch_workspace_activity(service, workspace):
+    before = workspace.last_activity_at
     await service.file_transfer.forward_files_list(
         str(workspace.id),
         {"workspace_id": str(workspace.id), "request_id": "r", "path": "/"},
     )
     workspace.refresh_from_db()
 
-    assert before <= after_terminal <= workspace.last_activity_at
+    assert before < workspace.last_activity_at
+
+
+async def test_finished_work_does_not_fail_for_its_activity_record(
+    service, workspace, monkeypatch
+):
+    """The database may be away right after a commit or an editor save."""
+    lifecycle = service.workspace_lifecycle
+    before = workspace.last_activity_at
+    with monkeypatch.context() as away:
+        for query in ("get_by_id", "touch_activity"):
+            away.setattr(
+                lifecycle.workspaces, query, Mock(side_effect=OperationalError("away"))
+            )
+            await lifecycle.touch_workspace_activity(workspace.id)
+            away.undo()
+    await lifecycle.touch_workspace_activity(uuid.uuid4())
+    workspace.refresh_from_db()
+    assert workspace.last_activity_at == before
+
+    await lifecycle.touch_workspace_activity(workspace.id)
+    workspace.refresh_from_db()
+    assert workspace.last_activity_at > before
 
 
 def test_launch_state_reports_committed_lifecycle_facts(service, workspace, runner):
@@ -158,8 +229,82 @@ def test_launch_state_reports_committed_lifecycle_facts(service, workspace, runn
     assert launch_state(workspace.id) == (
         WorkspaceStatus.RUNNING,
         None,
-        RunnerStatus.ONLINE,
+        True,
         True,
         task.id,
     )
-    assert launch_state(uuid.uuid4()) == (None, None, None, False, None)
+    assert launch_state(uuid.uuid4()) == (None, None, False, False, None)
+
+
+def test_a_launch_waits_for_a_runner_that_is_away_for_a_moment(
+    service, workspace, runner, settings
+):
+    settings.RUNNER_RECONNECT_GRACE_SECONDS = 300
+    launch_state = service.workspace_lifecycle.get_workspace_launch_state
+    take_away(runner, seconds=299)
+    assert launch_state(workspace.id).runner_available
+    take_away(runner, seconds=301)
+    assert not launch_state(workspace.id).runner_available
+
+
+@pytest.fixture
+def announce(service, monkeypatch) -> AsyncMock:
+    """Applying a committed sharing change to live clients."""
+    announce = AsyncMock()
+    monkeypatch.setattr(
+        service.workspace_lifecycle.frontend_bus, "announce_sharing", announce
+    )
+    return announce
+
+
+async def test_a_sharing_change_is_stored_then_announced(
+    service, workspace, user, announce
+):
+    update = await service.workspace_lifecycle.update_workspace(
+        workspace.id, WorkspaceEdit(sharing=WorkspaceSharing.MANAGE), user=user
+    )
+
+    assert update.workspace.sharing == WorkspaceSharing.MANAGE
+    [(announced, previous)] = [call.args for call in announce.await_args_list]
+    assert (announced.id, announced.sharing, previous) == (
+        workspace.id,
+        WorkspaceSharing.MANAGE,
+        WorkspaceSharing.PRIVATE,
+    )
+
+
+async def test_an_unchanged_sharing_is_not_announced(
+    service, workspace, user, announce
+):
+    await service.workspace_lifecycle.update_workspace(
+        workspace.id, WorkspaceEdit(sharing=WorkspaceSharing.PRIVATE), user=user
+    )
+    await service.workspace_lifecycle.update_workspace(
+        workspace.id, WorkspaceEdit(name="Renamed"), user=user
+    )
+
+    announce.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        WorkspaceEdit(sharing=WorkspaceSharing.PRIVATE),
+        WorkspaceEdit(credential_ids=[]),
+        WorkspaceEdit(plugin_ids=[]),
+    ],
+    ids=["sharing", "credentials", "plugins"],
+)
+async def test_members_never_make_owner_only_edits(service, workspace, announce, edit):
+    workspace.sharing = WorkspaceSharing.MANAGE
+    await workspace.asave(update_fields=["sharing"])
+    manager = create_member(workspace.organization)
+
+    with pytest.raises(WorkspaceOwnerRequiredError):
+        await service.workspace_lifecycle.update_workspace(
+            workspace.id, edit, user=manager
+        )
+
+    await workspace.arefresh_from_db()
+    assert workspace.sharing == WorkspaceSharing.MANAGE
+    announce.assert_not_awaited()

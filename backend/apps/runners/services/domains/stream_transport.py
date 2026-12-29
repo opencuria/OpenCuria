@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-import re
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 
 import structlog
+from asgiref.sync import sync_to_async
 
 from apps.runners.domain.json_guards import is_object
 from common.generated import realtime_runner as runner_events
+from common.runner_reply_relay import ReplyDelivery
+from common.shared_reads import SharedReads
 
 if TYPE_CHECKING:
     from apps.runners.models.runners import Runner
@@ -22,10 +24,6 @@ logger = structlog.get_logger(__name__)
 
 P = TypeVar("P")
 
-#: Base64 alphabet (whitespace tolerated); strict decoding happens once, in
-#: the consuming byte stream.
-_BASE64 = re.compile(r"[A-Za-z0-9+/\s]+={0,2}\s*")
-
 
 class _StreamReply(NamedTuple):
     """A well-formed stream reply and the ids it names."""
@@ -33,7 +31,6 @@ class _StreamReply(NamedTuple):
     payload: dict[str, object]
     workspace_id: str
     workspace_uuid: uuid.UUID
-    connection_id: str
 
 
 class StreamTransportService:
@@ -52,6 +49,9 @@ class StreamTransportService:
         self.harness = harness
         self.ownership = ownership
         self.runner_transport = runner_transport
+        # Streams of a workspace answer at the same time: equal ownership
+        # checks share their reads.
+        self._sender_accepted = SharedReads(self._read_sender_accepted)
 
     # ------------------------------------------------------------------
     # Generic byte streams (workspace:stream_* transport, no plugin/MCP
@@ -60,10 +60,6 @@ class StreamTransportService:
 
     #: ACK timeout for stream control events (start/input/close).
     _STREAM_CALL_TIMEOUT_SECONDS = 15.0
-
-    #: Max raw bytes per stream chunk in either direction (mirrors
-    #: ``WorkspaceByteStream.MAX_CHUNK_SIZE`` and the runner's limit).
-    _STREAM_CHUNK_SIZE = 1024 * 1024
 
     _STREAM_RESULT_EVENTS = frozenset(
         {
@@ -109,101 +105,51 @@ class StreamTransportService:
                 workspace_id=workspace_id,
             )
             return None
-        return _StreamReply(payload, workspace_id, workspace_uuid, connection_id)
+        return _StreamReply(payload, workspace_id, workspace_uuid)
 
-    def _validate_stream_chunk_payload(self, data: Mapping[str, object]) -> bool:
-        """Bound one ``workspace:stream_output`` chunk before routing it.
-
-        Only the size is checked here; the consuming byte stream decodes the
-        base64 strictly once (decoding every MiB twice halves throughput).
-        """
-        stream = data.get("stream", "")
-        if stream not in ("stdout", "stderr"):
-            return False
-        content = data.get("data", "")
-        if not isinstance(content, str) or not content:
-            return False
-        if _BASE64.fullmatch(content) is None:
-            return False
-        encoded_limit = (self._STREAM_CHUNK_SIZE + 2) // 3 * 4
-        if len(content) <= encoded_limit:
-            return True
-        return 0 < len("".join(content.split())) <= encoded_limit
-
-    def _stream_workspace_accepted(
-        self, event: str, reply: _StreamReply, runner_id: str | None
-    ) -> bool:
+    async def _read_sender_accepted(self, key: tuple[uuid.UUID, str | None]) -> bool:
         """Tell whether the sending runner owns the workspace (or it exists)."""
+        workspace_id, runner_id = key
         if runner_id:
-            if self.ownership.validate_harness_workspace_runner(
-                reply.workspace_uuid, runner_id
-            ):
-                return True
-            logger.warning(
-                "stream_event_rejected",
-                event_name=event,
-                reason="workspace of another runner",
-                workspace_id=reply.workspace_id,
-                runner_id=runner_id,
-            )
-            return False
-        if self.workspaces.get_runner_id(reply.workspace_uuid) is not None:
-            return True
-        logger.warning(
-            "stream_event_rejected",
-            event_name=event,
-            reason="workspace not found",
-            workspace_id=reply.workspace_id,
-        )
-        return False
+            return await sync_to_async(
+                self.ownership.validate_harness_workspace_runner
+            )(workspace_id, runner_id)
+        owner = await sync_to_async(self.workspaces.get_runner_id)(workspace_id)
+        return owner is not None
 
-    def handle_stream_reply(
+    async def handle_stream_reply(
         self,
         event: str,
         data: object,
         runner_id: str | None = None,
-    ) -> bool:
-        """Route a workspace:stream_* reply to its byte stream (sync).
+    ) -> ReplyDelivery:
+        """Route a workspace:stream_* reply of this process to its byte stream.
 
-        Called from Socket.IO handlers via ``sync_to_async``.  Validates
-        workspace ownership like harness replies, then correlates by
+        Validates workspace ownership like harness replies, then correlates by
         ``connection_id``.  Stream events never reach the frontend bus.
 
-        Returns ``True`` (accepted) when the payload reached a live byte
-        stream; ``False`` for unknown events, malformed/foreign payloads,
-        or unknown/mismatched/invalid/closed streams.  The runner treats
-        a negative result as a signal to close its side.
+        Returns when the runner may send the next chunk. ``CLOSED`` (unknown
+        events, malformed or foreign payloads, closed streams) makes the runner
+        close its side.
         """
         if event not in self._STREAM_RESULT_EVENTS:
-            return False
+            return ReplyDelivery.CLOSED
         reply = self._validate_stream_payload(event, data)
-        if reply is None or not self._stream_workspace_accepted(
-            event, reply, runner_id
-        ):
-            return False
-        output = event == runner_events.WORKSPACE_STREAM_OUTPUT
-        if output and not self._validate_stream_chunk_payload(reply.payload):
+        if reply is None:
+            return ReplyDelivery.CLOSED
+        if not await self._sender_accepted((reply.workspace_uuid, runner_id)):
             logger.warning(
                 "stream_event_rejected",
                 event_name=event,
-                reason="invalid chunk payload",
-                connection_id=reply.connection_id,
+                reason="workspace unknown or of another runner",
+                workspace_id=reply.workspace_id,
+                runner_id=runner_id,
             )
-            return False
+            return ReplyDelivery.CLOSED
         harness = self.harness()
-        if output:
-            return harness.route_stream_output(reply.payload)
-        return harness.route_stream_closed(reply.payload)
-
-    async def pace_stream_reply(self, event: str, data: dict[str, object]) -> None:
-        """Delay the ACK of accepted output until its consumer catches up.
-
-        The runner sends one chunk per ACK, so holding the ACK applies
-        backpressure up to the workspace process instead of overflowing
-        the byte stream's bounded queue.
-        """
         if event == runner_events.WORKSPACE_STREAM_OUTPUT:
-            await self.harness().wait_stream_capacity(data)
+            return await harness.route_stream_output(reply.payload)
+        return await harness.route_stream_closed(reply.payload)
 
     async def call_stream_event(
         self,
@@ -217,24 +163,5 @@ class StreamTransportService:
             runner,
             event,
             payload,
-            ack_timeout=int(ack_timeout or self._STREAM_CALL_TIMEOUT_SECONDS),
+            ack_timeout=ack_timeout or self._STREAM_CALL_TIMEOUT_SECONDS,
         )
-
-    def fail_streams_for_runner(self, runner_id: str) -> None:
-        """Fail all byte streams owned by a disconnecting runner (sync)."""
-        try:
-            claimed = uuid.UUID(str(runner_id))
-        except (ValueError, TypeError, AttributeError):
-            logger.warning(
-                "stream_fail_rejected", reason="invalid runner_id", runner_id=runner_id
-            )
-            return
-
-        def owned_by_runner(workspace_id: str) -> bool:
-            try:
-                owner_id = self.workspaces.get_runner_id(uuid.UUID(workspace_id))
-            except (ValueError, TypeError, AttributeError):
-                return False
-            return owner_id == claimed
-
-        self.harness().fail_streams(owned_by_runner, f"runner {runner_id} disconnected")

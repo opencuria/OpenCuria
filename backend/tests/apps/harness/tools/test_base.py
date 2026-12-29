@@ -157,3 +157,106 @@ async def test_registry_no_spill_when_not_truncated(fake_accessor) -> None:
     result = await registry.execute("dummy", {"text": "hi"}, _ctx(fake_accessor))
     assert result.truncated is False
     assert fake_accessor.files == before
+
+
+class _Leaky(Tool[_Args]):
+    """Shows a secret in every part of its result, or fails with it."""
+
+    name = "leaky"
+    description = "Leaks."
+    args_schema = _Args
+
+    def __init__(self, *, fail: Exception | None = None) -> None:
+        self.fail = fail
+
+    async def execute(
+        self, args: BaseModel | dict[str, Any], ctx: ToolContext
+    ) -> ToolResult:
+        if self.fail is not None:
+            raise self.fail
+        import base64
+
+        text = base64.b64encode(b"hunter2-pass in a file").decode()
+        return ToolResult(
+            output='textbox "Password": hunter2-pass' + "\n" * 2 + "x" * 60_000,
+            metadata={"snapshot": ["hunter2-pass"], "count": 1},
+            attachments=[
+                {
+                    "type": "file",
+                    "mime": "text/plain",
+                    "url": f"data:text/plain;base64,{text}",
+                },
+                {
+                    "type": "file",
+                    "mime": "image/png",
+                    "url": "data:image/png;base64,aHVudGVyMi1wYXNz",
+                },
+            ],
+            content=[
+                {"type": "text", "text": "hunter2-pass"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,AAAA"},
+                },
+            ],
+        )
+
+
+async def test_registry_strips_run_secrets_from_results_before_spilling(
+    fake_accessor,
+) -> None:
+    import base64
+
+    registry = ToolRegistry()
+    registry.register(_Leaky())
+
+    async def secrets() -> list[str]:
+        return ["hunter2-pass"]
+
+    registry.secrets = secrets
+    ctx = ToolContext(session_id="s", workspace_id="w", accessor=fake_accessor)
+
+    result = await registry.execute("leaky", {}, ctx)
+
+    assert "hunter2-pass" not in result.output
+    assert result.output.startswith('textbox "Password": [redacted]')
+    assert result.metadata["snapshot"] == ["[redacted]"]
+    assert result.metadata["count"] == 1
+    assert result.content is not None
+    assert result.content[0] == {"type": "text", "text": "[redacted]"}
+    assert result.content[1]["type"] == "image_url"
+    text = result.attachments[0]["url"].split(",", 1)[1]
+    assert base64.b64decode(text) == b"[redacted] in a file"
+    # Images cannot be redacted and stay as they are.
+    assert result.attachments[1]["url"].endswith("aHVudGVyMi1wYXNz")
+    spilled = b"".join(fake_accessor.written.values())
+    assert b"hunter2-pass" not in spilled
+    assert b"[redacted]" in spilled
+
+
+async def test_registry_strips_run_secrets_from_errors(fake_accessor) -> None:
+    from apps.harness.tools.base import ToolError
+
+    async def secrets() -> list[str]:
+        return ["hunter2-pass"]
+
+    ctx = ToolContext(session_id="s", workspace_id="w", accessor=fake_accessor)
+    for failure in (
+        ToolError(
+            "bad hunter2-pass",
+            tool="leaky",
+            content=[{"type": "text", "text": "hunter2-pass"}],
+        ),
+        RuntimeError("bad hunter2-pass"),
+    ):
+        registry = ToolRegistry()
+        registry.register(_Leaky(fail=failure))
+        registry.secrets = secrets
+        with pytest.raises(ToolError) as raised:
+            await registry.execute("leaky", {}, ctx)
+        assert str(raised.value) == "bad [redacted]"
+    clean = ToolRegistry()
+    clean.register(_Leaky(fail=RuntimeError("nothing secret")))
+    clean.secrets = secrets
+    with pytest.raises(RuntimeError, match="nothing secret"):
+        await clean.execute("leaky", {}, ctx)

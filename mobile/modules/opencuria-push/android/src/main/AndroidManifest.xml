@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Live Updates (Android 16) for running agents; granted at install. -->
+  <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
   <application>
     <!-- Replaces expo-notifications' service (priority -1) to decrypt first. -->
     <service
@@ -8,5 +10,15 @@
         <action android:name="com.google.firebase.MESSAGING_EVENT" />
       </intent-filter>
     </service>
+    <activity
+      android:name=".AgentLinkActivity"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:noHistory="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.NoDisplay" />
+    <receiver
+      android:name=".AgentNotificationDismissal"
+      android:exported="false" />
   </application>
 </manifest>

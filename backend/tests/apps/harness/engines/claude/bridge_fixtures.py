@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Any
 
 import anyio
@@ -25,11 +26,14 @@ from pydantic import BaseModel
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import PermissionCallback, RunOptions
+from apps.harness.engines.claude.carry import ClaudeState, pack_turn
+from apps.harness.engines.claude.deferred_calls import DeferredCall
 from apps.harness.engines.claude.engine import ClaudeEngine, ClaudeSession
 from apps.harness.engines.claude.hooks import ClaudeToolHooks
 from apps.harness.engines.claude.permissionbridge import PermissionBridge, ToolPolicy
 from apps.harness.engines.shared.observers import EngineObservers
 from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.providers.base import Usage
 from apps.harness.tools import default_tool_registry
 from apps.harness.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 
@@ -114,7 +118,30 @@ def bridge_case(
     engine._bridge = bridge
     engine._mode = mode
     engine.managed_skill_names = {"selected-skill"}
+    engine._bound.set()
     return engine, bridge, options, events
+
+
+def continued(engine: ClaudeEngine, **facts: Any) -> ClaudeState:
+    """Let *engine* go on with a Bash call that another worker put off."""
+    pending = DeferredCall("a", "a", "Bash", "identity", "bash", 2, queued=True)
+    state = ClaudeState(
+        transcript="",
+        pending=facts.pop("pending", pending),
+        step=2,
+        message_id="m-1",
+        message_usage=Usage(1, 2, 3),
+        finished_usage=Usage(4, 5, 9),
+        usage=facts.pop("usage", Usage(10, 20, 30, 0.5)),
+        cli_cost=facts.pop("cli_cost", 0.75),
+        **facts,
+    )
+    assert engine._options is not None
+    engine._options = replace(engine._options, resume=pack_turn(state))
+    engine._reset_run_state()
+    engine._continue_turn()
+    engine._bound.set()
+    return state
 
 
 def permission_decision(result: SyncHookJSONOutput) -> object:

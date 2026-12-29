@@ -5,13 +5,19 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from asgiref.sync import sync_to_async
 
+from apps.accounts.models import User
 from apps.harness.engines.service import EngineCatalogService
+from apps.harness.models.sessions import HarnessSession
 from apps.harness.providers.base import ProviderError
 from apps.harness.providers.models_catalog import ProviderModel
 from apps.mcp_app.tools import context as context_tools
+from apps.runners.models.workspaces import Workspace
 from common.exceptions import AuthenticationError, NotFoundError
+from common.workspace_sharing import WorkspaceSharing
 from tests.apps.mcp_app.conftest import fails, ok, tools_of
+from tests.apps.runners.factories import create_member
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -38,6 +44,32 @@ async def test_context_reports_workspace_scope_and_counts(world):
         "claude",
         "codex",
     }
+
+
+def _shared_chat(world, sharing: WorkspaceSharing) -> User:
+    """Share the world's workspace that has one busy chat; return a member."""
+    HarnessSession.objects.create(
+        workspace=world.workspace,
+        organization_id=world.org.id,
+        created_by=world.user,
+        status="busy",
+    )
+    Workspace.objects.filter(id=world.workspace.id).update(sharing=sharing)
+    return create_member(world.org)
+
+
+@pytest.mark.parametrize(
+    ("sharing", "chats"), [(WorkspaceSharing.PREVIEWS, 0), (WorkspaceSharing.USE, 1)]
+)
+async def test_context_counts_shared_workspaces_and_chats_members_may_use(
+    world, sharing, chats
+):
+    member = await sync_to_async(_shared_chat)(world, sharing)
+
+    counts = (await ok(world.ctx(user=member), "opencuria_context"))["counts"]
+
+    assert (counts["workspaces"], counts["workspaces_running"]) == (1, 1)
+    assert (counts["chats"], counts["chats_running"]) == (chats, chats)
 
 
 async def test_context_shows_a_connected_engine_with_its_default_model(

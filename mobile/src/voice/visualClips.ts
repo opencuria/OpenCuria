@@ -1,4 +1,4 @@
-import { File, UploadType } from "expo-file-system";
+import { File } from "expo-file-system";
 import { isRecord } from "@opencuria/chat-core/records";
 import {
   recordingFramesDirectory,
@@ -8,6 +8,7 @@ import {
 } from "@opencuria/chat-core/visualRecording";
 import type { VoiceTranscriptText } from "@opencuria/chat-core/voiceTranscriptions";
 import type { OpenCuriaClient } from "@opencuria/client/client";
+import { uploadFile, type UploadClient } from "../platform/fileUpload";
 import type { ChatVoiceClip, VoiceClipFiles } from "./voiceClipStore";
 
 /** A timeline this app saved: its pointers and frames are lists. */
@@ -59,26 +60,8 @@ function recordingTranscript(
   };
 }
 
-function uploadError(status: number, body: string): Error {
-  let detail = "";
-  try {
-    const payload = JSON.parse(body) as { detail?: unknown };
-    if (typeof payload.detail === "string") detail = payload.detail;
-  } catch {
-    // Not JSON.
-  }
-  return Object.assign(
-    new Error(
-      detail ||
-        `A frame of the app recording could not be uploaded (${String(status)}).`,
-    ),
-    { status },
-  );
-}
-
 /** The calls of the client a clip with visuals needs. */
-export interface VisualClipClient {
-  files: Pick<OpenCuriaClient["files"], "createUpload">;
+export interface VisualClipClient extends UploadClient {
   voice: Pick<OpenCuriaClient["voice"], "saveRecording">;
 }
 
@@ -101,23 +84,12 @@ async function uploadFrames(
     if (signal.aborted) throw signal.reason ?? new Error("Cancelled.");
     const file = new File(stored.frameUri(frame.path));
     if (!file.exists) continue;
-    const target = await client.files.createUpload(
-      clip.workspaceId,
-      {
-        directory,
-        filename: frame.path.slice(frame.path.lastIndexOf("/") + 1),
-        size: file.size,
-        conflict: "replace",
-      },
+    await uploadFile(client, clip.workspaceId, file, {
+      directory,
+      filename: frame.path.slice(frame.path.lastIndexOf("/") + 1),
+      conflict: "replace",
       signal,
-    );
-    const response = await file.upload(target.uploadUrl, {
-      httpMethod: "PUT",
-      uploadType: UploadType.BINARY_CONTENT,
-      headers: { "Content-Type": "image/jpeg" },
     });
-    if (response.status !== 201)
-      throw uploadError(response.status, response.body);
     frames.push(frame);
   }
   return frames;

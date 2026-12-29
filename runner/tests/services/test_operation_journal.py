@@ -22,12 +22,6 @@ def _quiescent_observer() -> SimpleNamespace:
     )
 
 
-@pytest.fixture(autouse=True)
-def isolated_helper_observation(monkeypatch):
-    """Keep synthetic inventories independent of unrelated host disk helpers."""
-    monkeypatch.setattr("src.operations.executor.disk_helpers_active", lambda: False)
-
-
 def command():
     return {
         "task_id": "task",
@@ -131,6 +125,17 @@ def test_a_refused_journal_keeps_no_file_open(tmp_path):
     files = [Path(file.path) for file in psutil.Process().open_files()]
     assert files.count(tmp_path.resolve() / "operations.lock") == 1
     assert files.count(tmp_path.resolve() / "operations.sqlite3") == 1
+    journal.close()
+
+
+def test_kept_evidence_is_known_without_an_incarnation(tmp_path):
+    journal = Journal(str(tmp_path))
+    assert not journal.has_checkpoint("workspace")
+    journal.checkpoint("workspace", {"id": "a"}, {"credentials_present": False})
+    assert journal.has_checkpoint("workspace")
+    assert not journal.has_checkpoint("other")
+    journal.invalidate_checkpoint("workspace")
+    assert not journal.has_checkpoint("workspace")
     journal.close()
 
 

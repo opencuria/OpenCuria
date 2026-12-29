@@ -4,6 +4,7 @@
  * Manages long-lived API keys for external integrations.
  */
 
+import { errorMessage } from '@opencuria/client/failures'
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
@@ -31,7 +32,7 @@ export const useApiKeyStore = defineStore('apiKeys', () => {
     try {
       keys.value = await authApi.listApiKeys()
     } catch (e: unknown) {
-      error.value = e instanceof Error ? e.message : 'Failed to load API keys'
+      error.value = errorMessage(e, 'Failed to load API keys')
     } finally {
       loading.value = false
     }
@@ -52,7 +53,7 @@ export const useApiKeyStore = defineStore('apiKeys', () => {
       await fetchKeys()
       return result
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to create API key'
+      const msg = errorMessage(e, 'Failed to create API key')
       notifications.error('Creation failed', msg)
       return null
     }
@@ -72,7 +73,7 @@ export const useApiKeyStore = defineStore('apiKeys', () => {
         notifications.success('Permissions updated', 'API key permissions saved.')
       return true
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to update permissions'
+      const msg = errorMessage(e, 'Failed to update permissions')
       if (!options.silent) notifications.error('Update failed', msg)
       return false
     }
@@ -86,7 +87,7 @@ export const useApiKeyStore = defineStore('apiKeys', () => {
       await fetchKeys()
       return true
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Failed to revoke API key'
+      const msg = errorMessage(e, 'Failed to revoke API key')
       notifications.error('Revocation failed', msg)
       return false
     }

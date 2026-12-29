@@ -9,7 +9,7 @@ import uuid
 import pytest
 
 from apps.harness.contracts.runs import EditOptions, StartRunOptions
-from apps.harness.engines.claude.errors import ClaudeTranscriptError
+from apps.harness.engines.shared.session import SessionBinding, SessionRefusedError
 from apps.harness.models.sessions import (
     HarnessMessage,
     HarnessPart,
@@ -28,7 +28,6 @@ from tests.apps.harness.engines.claude.service_fixtures import (
     claude_service,
     finished_run,
     new_claude_session,
-    personal_skill,
     run_task,
 )
 from tests.apps.harness.support.fakes import FakeAccessor
@@ -193,51 +192,6 @@ async def test_claude_run_still_requests_nonmatching_allowlist_action(
     assert PermissionRequest.objects.filter(session_id=session.id).count() == 1
 
 
-async def test_claude_edit_preflights_inherited_skill_before_deleting_suffix(
-    harness_workspace,
-):
-    """An invalid inherited selection preserves Claude history and transcript ID."""
-    service, _registry, _connections, _events = claude_service(
-        connection_id=uuid.uuid4()
-    )
-    session = await new_claude_session(service, harness_workspace)
-    for prompt in ("first turn", "second turn"):
-        await service.start_run(
-            session,
-            prompt,
-            StartRunOptions(
-                organization_id=session.organization_id,
-                user_id=harness_workspace.created_by_id,
-            ),
-        )
-        await finished_run(service, session)
-
-    messages_before = HarnessMessageRepository.list_for_session(session.id)
-    transcript_id_before = session.external_session_id
-    assert transcript_id_before
-    skill = personal_skill(
-        harness_workspace, "Oversized inherited skill", "x" * (64 * 1024 + 1)
-    )
-    session.skill_ids = [str(skill.id)]
-    session.save(update_fields=["skill_ids"])
-    target = next(message for message in messages_before if message.role == "user")
-
-    with pytest.raises(ValueError, match="skill body exceeds the managed size limit"):
-        await service.edit_user_message(
-            session.id,
-            message_id=target.id,
-            prompt="must not delete history",
-            options=EditOptions(
-                organization_id=session.organization_id,
-                user_id=harness_workspace.created_by_id,
-            ),
-        )
-
-    assert HarnessMessageRepository.list_for_session(session.id) == messages_before
-    session.refresh_from_db()
-    assert session.external_session_id == transcript_id_before
-
-
 async def test_claude_run_persists_engine_binding_and_secret_free_result(
     harness_workspace,
 ):
@@ -268,7 +222,8 @@ async def test_claude_run_persists_engine_binding_and_secret_free_result(
     assert assistant.harness_id == "claude"
     assert assistant.engine_meta["harness_id"] == "claude"
     assert "do-not-persist-this-token" not in str(assistant.engine_meta)
-    assert session.external_session_id == assistant.engine_meta["external_session_id"]
+    bound = session.engine_state["session"]["id"]
+    assert bound == assistant.engine_meta["external_session_id"]
     assert session.status == "idle"
     attempt = HarnessRunRepository.get_open_for_session(session.id)
     assert attempt is None
@@ -298,14 +253,13 @@ async def test_claude_fork_and_edit_never_resume_stale_cli_suffix(
     await finished_run(service, session)
     first_assistant.refresh_from_db()
     user_message = HarnessMessageRepository.list_for_session(session.id)[0]
-    original_external_id = session.external_session_id
-    assert original_external_id
+    original = session.engine_state["session"]["id"]
+    assert original
 
     forked = await ConversationService().fork_session(session.id)
     forked.refresh_from_db()
     assert forked.harness_id == "claude"
     assert forked.created_by_id == session.created_by_id
-    assert forked.external_session_id == ""
     assert forked.engine_state == {}
     copied = HarnessMessageRepository.list_for_session(forked.id)
     assert copied[-1].engine_meta == first_assistant.engine_meta
@@ -323,8 +277,8 @@ async def test_claude_fork_and_edit_never_resume_stale_cli_suffix(
     )
     await finished_run(service, session)
     session.refresh_from_db()
-    assert session.external_session_id != original_external_id
-    assert registry.created[-1][1]["external_session_id"] == ""
+    assert session.engine_state["session"]["id"] != original
+    assert registry.created[-1][1]["binding"] == SessionBinding()
     assert (
         HarnessMessageRepository.list_for_session(session.id)[0].content
         == "edited prompt"
@@ -369,7 +323,7 @@ async def test_claude_closing_callbacks_still_finalize_success_and_error(
         api_token_hash=hash_token(uuid.uuid4().hex),
         status=RunnerStatus.ONLINE,
         sid=f"closing-{uuid.uuid4().hex[:8]}",
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
     second_workspace = create_workspace(
         runner=runner,
@@ -444,19 +398,10 @@ async def test_claude_session_auth_is_owner_bound(harness_workspace):
     assert HarnessMessageRepository.list_for_session(session.id) == []
 
 
-@pytest.mark.parametrize(
-    ("behavior", "reason"),
-    [
-        ("transcript_missing", "is missing"),
-        ("transcript_oversized", "exceeds the restore limit"),
-    ],
-)
-async def test_claude_transcript_error_surfaces_safe_recovery_action(
-    harness_workspace, behavior, reason
-):
-    """Only typed transcript errors expose their safe actionable message."""
+async def test_a_refused_session_tells_the_user_how_to_go_on(harness_workspace):
+    """Only errors that are safe to show reach the chat as they are."""
     service, _registry, _connections, _events = claude_service(
-        connection_id=uuid.uuid4(), behavior=behavior
+        connection_id=uuid.uuid4(), behavior="refused"
     )
     session = await new_claude_session(service, harness_workspace)
     assistant = await service.start_run(
@@ -471,8 +416,8 @@ async def test_claude_transcript_error_surfaces_safe_recovery_action(
 
     assistant.refresh_from_db()
     assert assistant.finish == "error"
-    assert assistant.error == str(ClaudeTranscriptError(reason))
-    assert "Fork this conversation or start a new session" in assistant.error
+    assert assistant.error == str(SessionRefusedError("Claude Code"))
+    assert "Send your message again" in assistant.error
     attempt = HarnessRunRepository.model.objects.get(assistant_message=assistant)
     assert attempt.status == "error"
 
@@ -648,7 +593,7 @@ async def test_claude_followup_resolves_new_active_account_without_losing_resume
     )
     await finished_run(service, session)
     session.refresh_from_db()
-    resume = session.external_session_id
+    resume = session.engine_state["session"]["id"]
     assert resume
     accounts.select_account(
         session.organization_id,
@@ -664,7 +609,7 @@ async def test_claude_followup_resolves_new_active_account_without_losing_resume
         "ANTHROPIC_API_KEY": "test-claude-token"
     }
     assert registry.created[1][1]["auth_env"] == {"ANTHROPIC_API_KEY": "second-token"}
-    assert registry.created[1][1]["external_session_id"] == resume
+    assert registry.created[1][1]["binding"].id == resume
 
 
 @pytest.mark.parametrize("behavior", ["success", "error"])
@@ -744,6 +689,6 @@ async def test_late_claude_steer_uses_a_new_provider_turn_after_settlement(
     }
     assert registry.created[1][1]["auth_env"] == {"ANTHROPIC_API_KEY": "second-token"}
     session.refresh_from_db()
-    assert registry.created[1][1]["external_session_id"] == session.external_session_id
+    assert registry.created[1][1]["binding"].id == session.engine_state["session"]["id"]
     assert service.list_pending_steers(session.id) == []
     assert service.provider_turn_roots == {}

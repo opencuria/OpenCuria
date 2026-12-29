@@ -13,7 +13,7 @@ import { AppState } from "react-native";
 import type { DesktopViewerSnapshot } from "@opencuria/chat-core/desktopViewer";
 import type { WorkspaceToolProps } from "../types";
 import type { DesktopScreenHandle } from "./DesktopScreen";
-import type { DesktopViewerState } from "./desktopSession";
+import { resumeDesktop, type DesktopViewerState } from "./desktopSession";
 import type { Size } from "./pointerMath";
 import type { PointerMirror } from "./pointerMirror";
 import { ViewerConnection, type DesktopCursorImage } from "./viewerConnection";
@@ -44,7 +44,7 @@ function useViewerRoute(snapshot: DesktopViewerSnapshot): string | null {
 }
 
 /** The connection of one viewer identity and workspace (a store). */
-function useConnection({ viewer, workspaceId }: ViewerPageInput) {
+function useConnection({ client, viewer, workspaceId }: ViewerPageInput) {
   const { coordinator } = viewer;
   const connection = useMemo(
     () =>
@@ -64,6 +64,21 @@ function useConnection({ viewer, workspaceId }: ViewerPageInput) {
       connection.stop();
     };
   }, [connection]);
+  // Back again, a lost viewer does not wait for its next try.
+  useEffect(() => {
+    const recover = () => {
+      if (!connection.recover()) resumeDesktop(coordinator, workspaceId);
+    };
+    const cleanups = [
+      client.realtime.onReconnect(recover),
+      client.realtime.on("runner:online", (event) => {
+        if (event.workspace_id === workspaceId) recover();
+      }),
+    ];
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [client, connection, coordinator, workspaceId]);
   return connection;
 }
 

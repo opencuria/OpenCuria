@@ -44,6 +44,11 @@ class HarnessWorkspace(Protocol):
         """Id of the workspace owner."""
         ...
 
+    @property
+    def sharing(self) -> str:
+        """How far the owner shares the workspace (``WorkspaceSharing``)."""
+        ...
+
 
 class HarnessSessionStatus(models.TextChoices):
     """Lifecycle states of a harness session."""
@@ -74,6 +79,7 @@ class HarnessSession(models.Model):
     messages: RelatedManager[HarnessMessage]
     # Set only by the repository reads that annotate them.
     workspace_name: str
+    latest_assistant_created_at: datetime | None
     latest_assistant_completed_at: datetime | None
     latest_assistant_finish: str | None
     latest_assistant_error: str | None
@@ -115,7 +121,6 @@ class HarnessSession(models.Model):
     )
     cost: models.FloatField[float, float] = models.FloatField(default=0.0)
     tokens = token_usage("Aggregated token usage {prompt, completion, total}.")
-    skill_ids = skill_selection("Selected skill UUIDs persisted for subsequent runs.")
     harness_id: models.CharField[str, str] = models.CharField(
         max_length=16,
         default="native",
@@ -129,6 +134,8 @@ class HarnessSession(models.Model):
         related_name="harness_sessions",
         help_text="User who owns this session and its engine authorization.",
     )
+    #: LEGACY(engine-session-copies): releases before 1.0 name the engine's session
+    #: here, later ones in ``engine_state``.
     external_session_id = blank_text(64)
     engine_state: models.JSONField[dict[str, Any], dict[str, Any]] = models.JSONField(
         default=dict,
@@ -213,7 +220,18 @@ class HarnessMessage(models.Model):
     tokens = token_usage("Usage for this message {prompt, completion, total}.")
     finish = blank_text(32)
     error: models.TextField[str, str] = models.TextField(blank=True, default="")
-    skill_ids = skill_selection("Skill UUIDs active for this user turn.")
+    skill_ids = skill_selection("Skill UUIDs the user selected for this message.")
+    skill_context: models.TextField[str, str] = models.TextField(
+        blank=True,
+        default="",
+        help_text="Instructions of those skills as sent ahead of the message.",
+    )
+    #: Ids under which the messages this one stands for were sent: each the client's
+    #: own, or for one without that of its queue entry. A client that got no answer
+    #: sees by them that its message arrived; a copied chat has none.
+    client_message_ids: models.JSONField[list[str], list[str]] = models.JSONField(
+        default=list, db_default=[], blank=True
+    )
     harness_id: models.CharField[str, str] = models.CharField(
         max_length=16,
         default="native",

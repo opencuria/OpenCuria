@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { isModelProviderConnected } from "@opencuria/chat-core/workspaceSetup";
@@ -32,6 +32,7 @@ import {
   type WorkspaceChat,
 } from "../workspaceChat/useWorkspaceChat";
 import { definedProps } from "../ui/definedProps";
+import { useStableHandlers } from "../ui/useStableHandlers";
 import {
   chatMenuActions,
   conversationRowAction,
@@ -49,8 +50,11 @@ import {
   useWidgetAppsRequest,
 } from "./mainScreenState";
 
-/** Sheets that stay open offline; every other sheet needs the server. */
-const OFFLINE_SHEETS = new Set(["drawer", "apps"]);
+/**
+ * Sheets that stay open offline; every other sheet needs the server. The
+ * tools show what they had, e.g. a terminal's output, and reconnect themselves.
+ */
+const OFFLINE_SHEETS = new Set(["drawer", "apps", "tools"]);
 
 type Apps = ReturnType<typeof useApps>;
 type Schedules = ReturnType<typeof useScheduledTasks>;
@@ -131,13 +135,33 @@ function useMainChat(
   return chat;
 }
 
+/**
+ * The desktop an agent asked the user to take over: opening it from the
+ * chat starts the tools sheet there and offers Take control. The request
+ * ends when the sheet closes; other ways of opening it start on Git.
+ */
+function useDesktopRequest(chat: WorkspaceChat) {
+  const [requested, setRequested] = useState(false);
+  if (requested && chat.sheet !== "tools") setRequested(false);
+  return {
+    requested,
+    open: () => {
+      setRequested(true);
+      chat.openSheet("tools");
+    },
+  };
+}
+
 /** What the sidebar and the other parts of the screen share. */
 interface MainView {
   chat: WorkspaceChat;
   apps: Apps;
   schedules: Schedules;
   scopeKey: string;
+  desktop: ReturnType<typeof useDesktopRequest>;
 }
+
+const currentMinute = () => Math.floor(Date.now() / 60_000);
 
 /** Workspaces, scheduled tasks, apps and chats; online-only rows go offline. */
 function MainSidebar({
@@ -154,6 +178,36 @@ function MainSidebar({
   const { chat, apps, schedules } = view;
   const { offline, setSheet, user } = chat;
   const online = (run: () => void) => (offline ? undefined : run);
+  const { tasks } = schedules;
+  const scheduledTasks = useMemo(
+    () => ({
+      count: activeTaskCount(tasks),
+      running: tasks.some((task) => task.is_running),
+    }),
+    [tasks],
+  );
+  const handlers = useStableHandlers({
+    onCreate: chat.newChat,
+    onWorkspace: chat.chooseWorkspace,
+    onConversation: actions.openConversation,
+    onMarkAllRead: online(() => void actions.markAllRead()),
+    onAllWorkspaces: online(() => {
+      setSheet("workspaces");
+    }),
+    onScheduledTasks: online(() => {
+      setSheet("schedules");
+    }),
+    onApps: () => {
+      setSheet("apps");
+    },
+    onConversationAction: conversationRowAction(chat),
+    onProfile: () => {
+      setSheet("profile");
+    },
+    onDismissError: () => {
+      setDrawerError(null);
+    },
+  });
   return (
     <WorkspaceSidebar
       workspaces={chat.workspaces}
@@ -163,34 +217,13 @@ function MainSidebar({
       scopeKey={view.scopeKey}
       canCreate={chat.ready}
       offline={offline}
-      onCreate={chat.newChat}
-      onWorkspace={chat.chooseWorkspace}
-      onConversation={actions.openConversation}
-      onMarkAllRead={online(() => void actions.markAllRead())}
-      onAllWorkspaces={online(() => {
-        setSheet("workspaces");
-      })}
-      scheduledTasks={{
-        count: activeTaskCount(schedules.tasks),
-        running: schedules.tasks.some((task) => task.is_running),
-      }}
-      onScheduledTasks={online(() => {
-        setSheet("schedules");
-      })}
+      scheduledTasks={scheduledTasks}
       pendingApps={pendingAppCount(apps.rows)}
-      onApps={() => {
-        setSheet("apps");
-      }}
-      onConversationAction={conversationRowAction(chat)}
       profileTitle={user ? profileName(user) : "Account"}
       profileInitials={user ? profileInitials(user) : "?"}
-      onProfile={() => {
-        setSheet("profile");
-      }}
       error={drawerError}
-      onDismissError={() => {
-        setDrawerError(null);
-      }}
+      minute={currentMinute()}
+      {...handlers}
     />
   );
 }
@@ -251,6 +284,7 @@ function MainChatView({
             onPullUpAtEnd: () => {
               chat.openSheet("tools");
             },
+            onOpenDesktop: view.desktop.open,
           }
         : {})}
       pullUpLabel="Git, Desktop, Terminal & Files"
@@ -360,7 +394,7 @@ function MainSheets({
   client: OpenCuriaClient;
   openRunChat: (workspaceId: string, sessionId: string) => void;
 }): React.JSX.Element {
-  const { chat, apps, schedules } = view;
+  const { chat, apps, schedules, desktop } = view;
   const { workspace, sheet, workspaceId } = chat;
   const catalog = useAgentCatalog(chat);
   return (
@@ -375,6 +409,8 @@ function MainSheets({
           workspaceId={workspace.id}
           workspaceName={workspace.name}
           media={chat.media}
+          initialTool={desktop.requested ? "desktop" : "git"}
+          desktopControlRequested={desktop.requested}
           {...definedProps({ onInsertIntoChat: chat.insertIntoChat })}
         />
       ) : null}
@@ -437,6 +473,7 @@ function MainSettings({
 }): React.JSX.Element {
   const { organizations, selectOrganization, createOrganization, signOut } =
     useSession();
+  const { updateProfile, changePassword, signOutEverywhere } = useSession();
   const { session, setSheet } = chat;
   return (
     <SettingsScreen
@@ -464,10 +501,14 @@ function MainSettings({
         await createOrganization(name);
         setSheet(null);
       }}
+      updateProfile={updateProfile}
+      changePassword={changePassword}
       signOut={() => {
         setSheet(null);
         void signOut();
       }}
+      // Signed out, the main screen and with it Settings go away.
+      signOutEverywhere={signOutEverywhere}
     />
   );
 }
@@ -494,6 +535,7 @@ export function MainScreen(): React.JSX.Element {
   useViewedNotification(chat.chat.activeSessionId);
   useWidgetAppsRequest(chat.setSheet);
   const actions = useMainActions(chat, setDrawerError);
+  const desktop = useDesktopRequest(chat);
 
   if (!client || !user)
     return (
@@ -507,6 +549,7 @@ export function MainScreen(): React.JSX.Element {
     apps,
     schedules,
     scopeKey: `${client.api.baseUrl}:${chat.session?.organizationId ?? ""}`,
+    desktop,
   };
   return (
     <View style={styles.root}>

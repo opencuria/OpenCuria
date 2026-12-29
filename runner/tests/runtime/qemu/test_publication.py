@@ -585,11 +585,11 @@ async def test_commit_certifies_only_bytes_read_back_from_storage(
     real_digest = host.sha256_digest
     evicted.clear()
 
-    def storage_lost(stream):
+    def storage_lost(stream, stopped):
         if stream.fileno() in evicted:
             evicted.discard(stream.fileno())
             return "0" * 64
-        return real_digest(stream)
+        return real_digest(stream, stopped)
 
     monkeypatch.setattr(host, "sha256_digest", storage_lost)
     lost = r._snapshot_dir / "lost.qcow2"

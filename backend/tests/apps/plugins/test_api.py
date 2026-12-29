@@ -15,8 +15,8 @@ from django.test import Client
 from apps.accounts.models import APIKeyPermission
 from apps.organizations.models import MembershipRole
 from apps.plugins import api as plugins_api
+from apps.plugins.bundled import control
 from apps.plugins.models import Plugin
-from apps.plugins.services.catalog import OPENCURIA_PLUGIN_ID
 from tests.apps.accounts.factories import create_user
 from tests.apps.plugins.api_fixtures import (
     api_context,
@@ -133,7 +133,7 @@ def test_builtin_transport_is_reserved(client: Client):
 
 
 @pytest.mark.django_db
-def test_admin_cannot_delete_builtin_opencuria_plugin(rf):
+def test_admin_cannot_delete_the_opencuria_control_plugin(rf):
     from django.contrib.admin.sites import site
 
     from apps.plugins.models import PluginMcpServer
@@ -145,7 +145,7 @@ def test_admin_cannot_delete_builtin_opencuria_plugin(rf):
         is_staff=True,
         is_superuser=True,
     )
-    plugin = Plugin.objects.get(id=OPENCURIA_PLUGIN_ID)
+    plugin = Plugin.objects.get(id=control.PLUGIN_ID)
     server = plugin.mcp_servers.get()
     plugin_admin = site._registry[Plugin]
     server_admin = site._registry[PluginMcpServer]
@@ -163,8 +163,8 @@ def test_admin_cannot_delete_builtin_opencuria_plugin(rf):
     server_admin.delete_queryset(request, PluginMcpServer.objects.filter(id=server.id))
     assert Plugin.objects.filter(id=plugin.id).exists()
     assert PluginMcpServer.objects.filter(id=server.id).exists()
-    playwright = Plugin.objects.get(slug="playwright", organization__isnull=True)
-    assert plugin_admin.has_delete_permission(request, playwright) is True
+    own = Plugin.objects.create(name="Own", slug="own-global")
+    assert plugin_admin.has_delete_permission(request, own) is True
 
 
 @pytest.mark.django_db

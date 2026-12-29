@@ -12,7 +12,7 @@ import type {
   WorkspaceOperationChanged,
   WorkspaceStatusChanged,
 } from '@opencuria/chat-core/generated/realtimeFrontend'
-import { errorMessage } from '@/lib/utils'
+import { loadFailure } from '@opencuria/client/failures'
 import { useNotificationStore } from '../notifications'
 import { requestContext, type WorkspaceState } from './state'
 import type { WorkspaceTransitions } from './transitions'
@@ -142,7 +142,10 @@ function createListSync(state: WorkspaceState, transitions: WorkspaceTransitions
       // Cleared only on success so a failing background refresh does not blink.
       if (current()) error.value = null
     } catch (e: unknown) {
-      if (current()) error.value = errorMessage(e, 'Failed to load workspaces')
+      if (current()) {
+        const shown = loaded.value && error.value === null
+        error.value = loadFailure(e, 'Failed to load workspaces', shown)
+      }
     } finally {
       if (current() && loads.activeKey === key) {
         loading.value = false
@@ -232,7 +235,10 @@ function createDetailSync(state: WorkspaceState, transitions: WorkspaceTransitio
     try {
       await flight
     } catch (e: unknown) {
-      if (current()) error.value = errorMessage(e, 'Failed to load workspace')
+      if (current()) {
+        const shown = activeWorkspace.value?.id === id
+        error.value = loadFailure(e, 'Failed to load workspace', shown)
+      }
     } finally {
       if (current() && loads.activeKey === key) {
         loading.value = false

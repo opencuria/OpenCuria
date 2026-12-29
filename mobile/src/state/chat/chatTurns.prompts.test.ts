@@ -1,6 +1,8 @@
 import { assert, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@opencuria/client/api";
+import { ConnectionError } from "@opencuria/client/connection";
 import type { HarnessSession } from "@opencuria/chat-core/harness";
+import { ChatDraftStore } from "../chatDrafts";
 import { ChatController } from "./chatController";
 import type { ChatTurns } from "./chatTurns";
 import {
@@ -183,9 +185,65 @@ describe("ChatTurns", () => {
         .getSnapshot()
         .messages.some((row) => row.content === "possibly persisted"),
     ).toBe(false);
-    expect(controller.getSnapshot().error).toBe("network timeout");
-    controller.dismissError();
+    // The composer, which gets the text back, says why.
     expect(controller.getSnapshot().error).toBeNull();
+    controller.dispose();
+  });
+
+  it("counts a message as sent whose answer got lost once the server's copy shows", async () => {
+    const root = session("root");
+    const { client } = makeClient([root]);
+    const { outbox } = new ChatDraftStore(null);
+    const controller: ChatTurns = new ChatController(client, {
+      outbox: () => outbox,
+    });
+    await openRoot(controller);
+    vi.mocked(client.harness.timeline).mockResolvedValue(
+      timeline(root, [{ ...message("u1", "user", "go on"), position: 0 }]),
+    );
+    vi.mocked(client.harness.send).mockImplementationOnce(async () => {
+      // The app is back and reloads the chat before the request gives up.
+      await controller.refresh();
+      throw new ConnectionError();
+    });
+
+    await expect(controller.send("go on")).resolves.toMatchObject({
+      id: "root",
+    });
+    expect(outbox.takeBack("root").text).toBe("");
+    controller.dispose();
+  });
+
+  it("shows a message once that is sent again after no answer", async () => {
+    const root = session("root");
+    const { client } = makeClient([root]);
+    const { outbox } = new ChatDraftStore(null);
+    const controller: ChatTurns = new ChatController(client, {
+      outbox: () => outbox,
+    });
+    await openRoot(controller);
+    vi.mocked(client.harness.send).mockRejectedValueOnce(new ConnectionError());
+    await expect(controller.send("go on")).rejects.toThrow(ConnectionError);
+    expect(controller.getSnapshot().messages).toEqual([]);
+    expect(outbox.takeBack("root").text).toBe("go on");
+
+    // It had arrived after all; meanwhile the transcript shows it.
+    vi.mocked(client.harness.timeline).mockResolvedValue(
+      timeline(root, [{ ...message("u1", "user", "go on"), position: 0 }]),
+    );
+    await controller.refresh();
+    const answered = deferred<HarnessSession>();
+    vi.mocked(client.harness.send).mockReturnValueOnce(answered.promise);
+    const again = controller.send("go on");
+    expect(controller.getSnapshot().messages.map((row) => row.id)).toEqual([
+      "u1",
+    ]);
+    answered.resolve(root);
+    await again;
+    const ids = vi
+      .mocked(client.harness.send)
+      .mock.calls.map(([, input]) => input.client_message_id);
+    expect(ids[0]).toBe(ids[1]);
     controller.dispose();
   });
 
@@ -275,7 +333,7 @@ describe("ChatTurns", () => {
     await expect(controller.edit("u1", "edited")).rejects.toThrow("active run");
     expect(controller.getSnapshot()).toMatchObject({
       busy: false,
-      error: "Harness session already has an active run",
+      error: null,
       messages: [{ id: "u1" }, { id: "a1" }],
     });
     controller.dispose();

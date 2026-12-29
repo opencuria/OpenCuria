@@ -29,8 +29,8 @@ describe("workspaceFileRefs", () => {
     ["cat.png", "/workspace/cat.png"],
     ["./cat.png", "/workspace/cat.png"],
     [
-      "sb-laden-konzept/sb-laden-konzept.pdf",
-      "/workspace/sb-laden-konzept/sb-laden-konzept.pdf",
+      "store-concept/store-concept.pdf",
+      "/workspace/store-concept/store-concept.pdf",
     ],
     ["./docs/../README.md", "/workspace/README.md"],
     ["/workspace/docs/plan.pdf", "/workspace/docs/plan.pdf"],

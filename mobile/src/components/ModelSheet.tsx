@@ -13,6 +13,7 @@ import type {
   HarnessId,
   HarnessSessionMode,
 } from "@opencuria/chat-core/harness";
+import { MAX_RECENT_MODELS } from "@opencuria/chat-core/recentModels";
 import { NativeList } from "../ui/NativeList";
 import type { NativeListSection } from "../ui/NativeList.types";
 import { NativeSheet } from "../ui/NativeSheet";
@@ -21,8 +22,6 @@ import { PickerPill } from "../ui/PickerPill";
 import { NativeSegmentedPicker } from "../ui/selection";
 import { useTheme } from "../ui/theme";
 
-/** Matches the webapp model picker: recents first, full catalog on demand. */
-const QUICK_MODEL_COUNT = 6;
 const MODE_LABELS: Record<HarnessSessionMode, string> = {
   build: "Build",
   plan: "Plan",
@@ -403,7 +402,7 @@ function quickModels(
   const byId = new Map(models.map((item) => [item.id, item]));
   const ids: string[] = [];
   for (const id of [...recentIds, ...models.map((item) => item.id)]) {
-    if (ids.length >= QUICK_MODEL_COUNT) break;
+    if (ids.length >= MAX_RECENT_MODELS) break;
     if (byId.has(id) && !ids.includes(id)) ids.push(id);
   }
   if (byId.has(selectedId) && !ids.includes(selectedId))

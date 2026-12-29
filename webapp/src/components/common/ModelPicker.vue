@@ -20,7 +20,7 @@ import {
   snapEffort,
   type ProviderModel,
 } from '@opencuria/chat-core/harnessModels'
-import { MAX_RECENT_MODELS, type RecentModelEntry } from '@/services/recentModels'
+import { MAX_RECENT_MODELS, type RecentModelEntry } from '@opencuria/chat-core/recentModels'
 
 interface EffortOption {
   value: string

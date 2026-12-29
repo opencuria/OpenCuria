@@ -20,6 +20,7 @@ from apps.runners.exceptions import RunnerOfflineError, WorkspaceNotFoundError
 from apps.runners.services.composition import RunnerService, get_runner_service
 from apps.workspace_files.media_types import MediaType
 from apps.workspace_files.services import guest_scripts
+from common.database_outages import AWAY_DETAIL, AWAY_RETRY_AFTER, DATABASE_AWAY
 from common.exceptions import ConflictError
 
 log = structlog.get_logger(__name__)
@@ -253,6 +254,11 @@ def map_access_errors(exc: BaseException) -> FileAccessError:
         return FileAccessError(409, exc.code or "conflict", exc.message, retry_after=5)
     if isinstance(exc, WorkspaceNotFoundError):
         return FileAccessError(404, "workspace_not_found", "Workspace not found.")
+    if isinstance(exc, DATABASE_AWAY):
+        # Installed apps repeat an upload only after codes they know.
+        return FileAccessError(
+            503, "workspace_unavailable", AWAY_DETAIL, retry_after=AWAY_RETRY_AFTER
+        )
     return FileAccessError(
         503,
         "workspace_unavailable",

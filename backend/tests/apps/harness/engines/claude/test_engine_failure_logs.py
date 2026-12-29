@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
+from apps.harness.computer_use.desktop_leases import DesktopLease
+from apps.harness.contracts.engine import EventNotStoredError
 from apps.harness.engines.claude import engine as claude_engine
 from apps.harness.engines.claude.engine import ClaudeEngine
 from apps.harness.engines.shared.observers import EngineObservers
@@ -20,20 +24,39 @@ async def _failing_child(parent_tool_use_id: str, event: dict[str, Any]) -> None
     raise RuntimeError(f"child observer quoted {SECRET}")
 
 
-async def test_observer_failures_never_abort_the_run_or_log_their_text() -> None:
-    engine = ClaudeEngine(
+def _unobserved_engine() -> ClaudeEngine:
+    """An engine none of whose events is taken."""
+    return ClaudeEngine(
         tools=default_tool_registry(),
         accessor=FakeAccessor(),
         observers=EngineObservers(emit=_failing_emit, on_child_event=_failing_child),
     )
+
+
+async def test_text_that_nobody_took_never_ends_the_run_or_reaches_the_log() -> None:
+    engine = _unobserved_engine()
 
     with rendered_logs() as logs:
         await engine.publish({"type": "text_delta", "text": "hi"})
         await engine.publish({"type": "text_delta"}, parent_tool_use_id="task-1")
 
     logs.assert_secret_safe("claude_engine_emit_failed")
-    assert logs.event("claude_engine_emit_failed")["event_type"] == "text_delta"
-    logs.assert_secret_safe("claude_child_event_failed")
+    kinds = [entry["event_type"] for entry in logs.events("claude_engine_emit_failed")]
+    assert kinds == ["text_delta", "text_delta"]
+    assert engine._failure is None
+
+
+@pytest.mark.parametrize("parent", [None, "task-1"])
+async def test_a_lost_record_of_what_happened_ends_the_run_once(parent) -> None:
+    engine = _unobserved_engine()
+    started = {"type": "tool_started", "call_id": "c1"}
+
+    with pytest.raises(EventNotStoredError, match="tool_started") as failure:
+        await engine.publish(started, parent_tool_use_id=parent)
+    assert engine._failure is failure.value
+
+    # Its cleanup goes on although nobody takes those events either.
+    await engine.publish({"type": "tool_error"}, parent_tool_use_id=parent)
 
 
 async def test_an_unconfirmed_cleanup_after_a_run_error_is_logged_without_text(
@@ -51,7 +74,8 @@ async def test_an_unconfirmed_cleanup_after_a_run_error_is_logged_without_text(
 
     with rendered_logs() as logs:
         await engine._release_process(
-            claude_engine._RunProcess(), RuntimeError("run failed")
+            claude_engine._RunProcess(DesktopLease(engine.accessor, kind="agent")),
+            RuntimeError("run failed"),
         )
 
     logs.assert_secret_safe("claude_process_cleanup_unconfirmed")

@@ -14,6 +14,9 @@ export type CredentialUpdateInput = Schemas["CredentialUpdateIn"];
 
 export type CredentialServiceCreateInput = Schemas["CredentialServiceCreateIn"];
 
+/** One use of a website login by an agent; never its values. */
+export type CredentialUsage = Schemas["CredentialUsageOut"];
+
 export type ApiKeyPermission = Schemas["APIKeyPermissionOut"];
 
 /** An API key's metadata; the secret is only returned once on creation. */

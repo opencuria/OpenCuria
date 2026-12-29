@@ -1,10 +1,12 @@
-/** Authentication and API-key REST API service. */
+/** Authentication, account and API-key REST API service. */
 
-import { createApiKeysApi } from '@opencuria/client/settings'
+import { createAccountApi, createApiKeysApi } from '@opencuria/client/settings'
 import type {
   AuthProviders,
   AuthUser,
   LoginInput,
+  PasswordResetAccount,
+  PasswordResetInput,
   RefreshInput,
   SsoCallbackInput,
   TokenPair,
@@ -32,9 +34,33 @@ export function getMe(): Promise<AuthUser> {
 }
 
 export const {
+  updateProfile,
+  changePassword,
+  sessions: listSessions,
+  endSession,
+  endAllSessions,
+  logout,
+} = createAccountApi(getApiClient)
+
+export const {
   list: listApiKeys,
   create: createApiKey,
   updatePermissions: updateApiKey,
   revoke: deleteApiKey,
   permissions: listApiKeyPermissions,
 } = createApiKeysApi(getApiClient)
+
+/** Email a reset link if the address has an account; the answer never tells. */
+export async function forgotPassword(email: string): Promise<void> {
+  await post('/auth/password/forgot/', { body: { email } })
+}
+
+/** The account a reset link still works for. */
+export function checkPasswordReset(token: string): Promise<PasswordResetAccount> {
+  return post('/auth/password/reset/check/', { body: { token } })
+}
+
+/** Set a new password through a reset link; every device is signed out. */
+export function resetPassword(input: PasswordResetInput): Promise<PasswordResetAccount> {
+  return post('/auth/password/reset/', { body: input })
+}

@@ -9,12 +9,14 @@ from typing import TypedDict
 
 @dataclass(frozen=True)
 class DeletionTarget:
-    """The organization-scoped object a deletion request is about.
+    """The owner-scoped object a deletion request is about.
 
     ``kind`` is ``image``, ``assignment``, ``definition`` or ``captured_image``.
+    Owner ``None`` scopes the instance's targets: a global recipe's builds on
+    instance runners and their versions.
     """
 
-    organization_id: uuid.UUID
+    organization_id: uuid.UUID | None
     kind: str
     target_id: uuid.UUID
 

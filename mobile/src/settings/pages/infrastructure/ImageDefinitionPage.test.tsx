@@ -58,6 +58,23 @@ describe("image definitions", () => {
     );
   });
 
+  it("leaves a global recipe's build on an instance runner to instance admins", async () => {
+    // The fixture's definition is a global recipe (no organization).
+    const { unmount } = renderSettingsPage(
+      <ImageDefinitionPage definitionId="d1" />,
+      { client: definitionClient() },
+    );
+    expect(await screen.findByTestId("r2-build")).toBeTruthy();
+    expect(screen.getByText("Shared")).toBeTruthy();
+    expect(screen.queryByTestId("r3-build")).toBeNull();
+    unmount();
+    renderSettingsPage(<ImageDefinitionPage definitionId="d1" />, {
+      client: definitionClient(),
+      environment: { isInstanceAdmin: true },
+    });
+    expect(await screen.findByTestId("r3-build")).toBeTruthy();
+  });
+
   it("hides definition mutations from members", async () => {
     renderSettingsPage(<ImageDefinitionPage definitionId="d1" />, {
       admin: false,

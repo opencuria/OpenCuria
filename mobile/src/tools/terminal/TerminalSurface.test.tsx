@@ -3,8 +3,8 @@ import { TextInput } from "react-native";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { getTheme } from "../../ui/theme";
 import { actAsync, field } from "../../ui/testing.fixtures";
-import { getTerminalSession, releaseTerminalSessions } from "./terminalSession";
-import { base64, fakeClient, started, type Fake } from "./terminal.fixtures";
+import { getTerminalSession } from "./terminalSession";
+import { base64, fakeClient, releaseFakes, started } from "./terminal.fixtures";
 import { terminalThemeFor } from "./terminalTheme";
 import { TerminalSurface, type TerminalSurfaceHandle } from "./TerminalSurface";
 
@@ -13,16 +13,14 @@ jest.mock("./nativeTerminalModule", () => ({
   resolveNativeTerminalSurfaceView: () => null,
 }));
 
-const clients: Fake["client"][] = [];
 const theme = terminalThemeFor(getTheme("light"));
 
 async function surface(isRunning = true) {
   const fake = fakeClient();
-  clients.push(fake.client);
   const session = getTerminalSession(fake.client, "ws");
   session.start();
   await actAsync(() => undefined);
-  started(fake);
+  await started(fake);
   const onInput = jest.fn();
   const onResize = jest.fn();
   const ref = createRef<TerminalSurfaceHandle>();
@@ -60,7 +58,7 @@ const nextFrame = () =>
 const input = () => screen.getByPlaceholderText("Type and press return");
 
 afterEach(() => {
-  for (const client of clients.splice(0)) releaseTerminalSessions(client);
+  releaseFakes();
 });
 
 describe("TerminalSurface: text fallback", () => {

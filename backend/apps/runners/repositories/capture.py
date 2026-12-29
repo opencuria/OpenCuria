@@ -73,7 +73,7 @@ class CaptureRepository:
     def create_line(ws: Workspace, name: str) -> CapturedImage:
         """Persist a new captured-image line for the workspace owner."""
         return CapturedImage.objects.create(
-            organization_id=ws.runner.organization_id,
+            organization_id=ws.organization_id,
             runner=ws.runner,
             created_by=ws.created_by,
             name=name,
@@ -205,12 +205,6 @@ class CaptureRepository:
     def image(image_id: uuid.UUID) -> ImageInstance:
         """Reload a capture version for the replacement reservation."""
         return ImageInstance.objects.get(pk=image_id)
-
-    @staticmethod
-    def clear_repos(ws: Workspace) -> None:
-        """Persist that cloned repositories now belong to the captured image."""
-        ws.repos = []
-        ws.save(update_fields=["repos", "updated_at"])
 
     @staticmethod
     def refresh_workspace(ws: Workspace) -> None:

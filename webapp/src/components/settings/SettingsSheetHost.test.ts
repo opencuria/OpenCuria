@@ -84,9 +84,8 @@ describe('SettingsSheetHost', () => {
     const ctx = await mountHost()
     try {
       expect(ctx.events).toHaveLength(1)
-      // Dieselbe Query (gleicher Wert, neues Query-Objekt) erneut zugestellt,
-      // ohne dass die Query zwischendurch gestrippt wurde: kein zweites
-      // Event/Replace — exakt-1x-Guard für dieselbe Navigation.
+      // The same value in a new query object, without the query having been removed
+      // in between: it is still the same navigation, so nothing happens again.
       setQuery({ settings: 'provider' })
       await flush()
       await flush()

@@ -26,7 +26,14 @@ vi.mock('@/services/harness.api', async () =>
 const listPartsMock = vi.mocked(listHarnessParts)
 const resolveQuestionMock = vi.mocked(resolveHarnessQuestion)
 const draft = { answers: ['blue'], custom: ['manual'] }
-const user = { id: 17, email: 'user@example.com', first_name: 'Test', last_name: 'User' }
+const user = {
+  id: 17,
+  email: 'user@example.com',
+  first_name: 'Test',
+  last_name: 'User',
+  is_instance_admin: false,
+  has_password: true,
+}
 
 function questionKey(overrides: Partial<HarnessQuestionRequest> = {}): string {
   return questionInputCacheKey(
@@ -122,6 +129,58 @@ describe('harness store pending gate hydration', () => {
     expect(store.pendingPermissions['perm-1']?.title).toBe('$ reboot')
     expect(store.pendingQuestions['q-1']?.questions[0]?.question).toBe('Which color?')
     expect(store.pendingPermissions['other-perm']?.session_id).toBe('session-2')
+  })
+
+  it('leaves gates settled that the server listed before their answer', async () => {
+    const store = useHarnessStore()
+    store.sessions = [makeSession()]
+    store.setActiveSession('session-1')
+    store.handlePermissionRequired(makePermission({ title: 'Before' }))
+    store.handleQuestionRequired(makeQuestion())
+    store.handlePermissionRequired(makePermission({ request_id: 'open-perm', title: 'Before' }))
+    listPartsMock.mockImplementationOnce(() => {
+      const listed = {
+        ...{ ...emptyTimeline, session: makeSession(), messages: [] },
+        permissions: [makePermission(), makePermission({ request_id: 'open-perm' })],
+        questions: [makeQuestion(), makeQuestion({ request_id: 'new-q' })],
+      }
+      store.handlePermissionResolved('perm-1', 'once')
+      store.handleQuestionResolved('q-1', 'answered')
+      return Promise.resolve(listed)
+    })
+
+    await store.fetchParts('session-1', false)
+
+    expect(store.activePermissionRequests).toMatchObject([
+      { request_id: 'open-perm', title: '$ reboot', status: 'pending' },
+    ])
+    expect(store.activeQuestionRequests.map((row) => row.request_id)).toEqual(['new-q'])
+  })
+
+  it('leaves gates settled that came and went while a load was on its way', async () => {
+    const store = useHarnessStore()
+    store.sessions = [makeSession()]
+    store.setActiveSession('session-1')
+    listPartsMock.mockImplementationOnce(async () => {
+      const listed = {
+        ...{ ...emptyTimeline, session: makeSession(), messages: [] },
+        permissions: [makePermission(), makePermission({ request_id: 'perm-unseen' })],
+        questions: [makeQuestion(), makeQuestion({ request_id: 'q-answered' })],
+      }
+      store.handlePermissionRequired(makePermission())
+      store.handleQuestionRequired(makeQuestion())
+      store.handleQuestionRequired(makeQuestion({ request_id: 'q-answered' }))
+      store.handlePermissionResolved('perm-1', 'once')
+      store.handlePermissionResolved('perm-unseen', 'once')
+      store.handleQuestionResolved('q-1', 'answered')
+      await store.resolveQuestion('session-1', 'q-answered', ['blue'])
+      return listed
+    })
+
+    await store.fetchParts('session-1', false)
+
+    expect(store.activePermissionRequests).toEqual([])
+    expect(store.activeQuestionRequests).toEqual([])
   })
 
   it('settles descendant gates the parent timeline no longer lists', async () => {

@@ -18,19 +18,16 @@ from asgiref.sync import sync_to_async
 from django.utils import timezone
 
 from apps.harness.models.scheduled_messages import HarnessScheduledMessage
+from apps.harness.runs.final_writes import commit_durably
 from apps.harness.scheduled_messages.service import (
     INTERRUPTED_ERROR,
     HarnessDelivery,
+    ScheduledMessageService,
 )
-from apps.harness.services import HarnessService
-from apps.scheduled_tasks.services.launcher import ScheduledRunLauncher
+from apps.scheduled_tasks.services.launcher import MISSED_AFTER, ScheduledRunLauncher
 from common.exceptions import ConflictError, ServiceError
 
 log = structlog.get_logger(__name__)
-
-#: A message found later than this after its time was missed (e.g. the
-#: execution worker was down); sending stale instructions could do harm.
-MISSED_AFTER = timedelta(minutes=15)
 
 MISSED_ERROR = "Not sent at the scheduled time because the server was unavailable."
 
@@ -38,7 +35,7 @@ ClaimFn = Callable[[HarnessScheduledMessage], None]
 
 
 class ScheduledMessages(Protocol):
-    """The harness's scheduled-message service, as reached via its facade."""
+    """The harness's scheduled-message service."""
 
     def claim_due(self, now: datetime | None = None) -> list[HarnessScheduledMessage]:
         """Fence the messages whose send time has come."""
@@ -56,6 +53,10 @@ class ScheduledMessages(Protocol):
 
     async def fail(self, message: HarnessScheduledMessage, error: str) -> None:
         """Keep an undelivered message with its reason."""
+        ...
+
+    async def give_back(self, message: HarnessScheduledMessage) -> None:
+        """Let a message wait again whose delivery did not begin."""
         ...
 
     async def recover_stale(self, now: datetime | None = None) -> int:
@@ -83,18 +84,8 @@ class ScheduledMessageDispatcher:
         missed_after: timedelta = MISSED_AFTER,
     ) -> None:
         self.launcher = launcher
-        self._messages = messages
+        self.messages: ScheduledMessages = messages or ScheduledMessageService()
         self.missed_after = missed_after
-
-    @property
-    def messages(self) -> ScheduledMessages:
-        """Return the harness's message service, resolved lazily like the harness."""
-        if self._messages is not None:
-            return self._messages
-        harness = self.launcher.harness_service()
-        if not isinstance(harness, HarnessService):
-            raise TypeError("Scheduled messages are sent by the execution service")
-        return harness.scheduled_messages
 
     async def dispatch_due(
         self, *, now: datetime | None = None, on_claim: ClaimFn | None = None
@@ -102,12 +93,18 @@ class ScheduledMessageDispatcher:
         """Fence due messages and deliver them (or hand them to *on_claim*)."""
         current = now or timezone.now()
         await self.messages.recover_stale(now=current)
-        due = await sync_to_async(self.messages.claim_due)(current)
-        for message in due:
-            await self.messages.publish(message.session_id)
+
+        def hand_over(due: list[HarnessScheduledMessage]) -> None:
             if on_claim is not None:
-                on_claim(message)
-            else:
+                for message in due:
+                    on_claim(message)
+
+        # Nobody else delivers what is fenced: a stop meanwhile must not lose it.
+        due = await commit_durably(
+            sync_to_async(self.messages.claim_due)(current), hand_over
+        )
+        if on_claim is None:
+            for message in due:
                 await self.deliver(message, now=current)
 
     async def deliver(
@@ -115,7 +112,9 @@ class ScheduledMessageDispatcher:
     ) -> None:
         """Deliver one fenced message; a failure stays visible with its reason."""
         current = now or timezone.now()
+        begun = False
         try:
+            await self.messages.publish(message.session_id)
             if current - message.send_at > self.missed_after:
                 await self.messages.fail(message, MISSED_ERROR)
                 return
@@ -133,11 +132,16 @@ class ScheduledMessageDispatcher:
             if skip is not None:
                 await self.messages.fail(message, skip.error)
                 return
+            begun = True
             await self.messages.deliver(
                 message, harness=self.launcher.harness_service()
             )
         except asyncio.CancelledError:
-            await asyncio.shield(self.messages.fail(message, INTERRUPTED_ERROR))
+            await asyncio.shield(
+                self.messages.fail(message, INTERRUPTED_ERROR)
+                if begun
+                else self.messages.give_back(message)
+            )
             raise
         except Exception as exc:
             # Refusals (no provider, workspace busy, …) are recorded on the

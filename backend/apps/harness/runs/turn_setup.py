@@ -13,7 +13,6 @@ from functools import partial
 from typing import Any, TypedDict
 
 import structlog
-from asgiref.sync import sync_to_async
 
 from apps.harness import tools as harness_tools
 from apps.harness.access.base import WorkspaceAccessor
@@ -22,6 +21,8 @@ from apps.harness.agent_settings.service import (
     ComputerUseConfigService,
     ComputerUseSettings,
 )
+from apps.harness.browser.secrets import WorkspaceLoginSecrets
+from apps.harness.contracts.handover import PauseGate
 from apps.harness.interactions.service import InteractionService
 from apps.harness.mcp_client.reload import PluginReloader, PluginSource
 from apps.harness.mcp_client.runtime import McpRuntime, RunScope
@@ -33,6 +34,7 @@ from apps.harness.tools.base import ToolRegistry
 from apps.harness.tools.skill import SkillCatalog
 from apps.plugins.services.runtime_snapshot import PreparedPluginRuntime
 from apps.runners.services.workspace_plugin_runtime import WorkspacePluginRuntimeService
+from common.database_outages import outlast_outage_sync
 
 log = structlog.get_logger(__name__)
 
@@ -49,14 +51,22 @@ def gate_callbacks(
     interactions: InteractionService,
     session: HarnessSession,
     assistant: HarnessMessage,
+    pause: PauseGate,
 ) -> GateCallbacks:
-    """Bind the user gates of *assistant*'s turn to the interaction service."""
+    """Bind the user gates of *assistant*'s turn to the interaction service.
 
-    async def on_permission(**request: object) -> str:
-        return await interactions.request_permission(session, assistant, **request)
+    While the user is asked, the turn may leave this worker through *pause*.
+    """
 
-    async def on_question(**request: object) -> list[Any]:
-        return await interactions.ask_question(session, assistant, **request)
+    async def on_permission(*, repeated: bool = False, **request: object) -> str:
+        return await interactions.request_permission(
+            session, assistant, pause=pause, repeated=repeated, **request
+        )
+
+    async def on_question(*, repeated: bool = False, **request: object) -> list[Any]:
+        return await interactions.ask_question(
+            session, assistant, pause=pause, repeated=repeated, **request
+        )
 
     return GateCallbacks(on_permission=on_permission, on_question=on_question)
 
@@ -81,6 +91,8 @@ class TurnSetup:
     agent_name: str
     computer_options: ComputerUseSettings
     plugin_runtime: WorkspacePluginRuntimeService
+    #: The member who started the run; OpenCuria's own tools act for them.
+    user_id: int | None = None
 
     @property
     def session_id(self) -> str:
@@ -117,13 +129,20 @@ def turn_scope(
 
 
 async def base_tools(
-    accessor: WorkspaceAccessor | None, organization_id: uuid.UUID
+    accessor: WorkspaceAccessor | None,
+    organization_id: uuid.UUID,
+    workspace_id: uuid.UUID,
 ) -> tuple[ToolRegistry, ComputerUseSettings]:
-    """Return the built-in tools for the guest and the computer-use settings."""
+    """Return the built-in tools for the guest and the computer-use settings.
+
+    Their results never show values website logins filled into the
+    workspace browser.
+    """
     # Resolved at call time: tests extend the module's default registry.
     tools = harness_tools.default_tool_registry(guest_of(accessor))
-    computer_options = await sync_to_async(ComputerUseConfigService().get_or_default)(
-        organization_id
+    tools.secrets = WorkspaceLoginSecrets(workspace_id)
+    computer_options = await outlast_outage_sync(
+        ComputerUseConfigService().get_or_default, organization_id
     )
     return tools, computer_options
 
@@ -140,6 +159,9 @@ async def connect_mcp(
     The snapshot was prepared in the sync ORM context exactly once, so setup
     runs no second ORM/decrypt round.
     """
+    browser_logins = await outlast_outage_sync(
+        setup.plugin_runtime.browser_logins, setup.workspace_id
+    )
     await runtime.setup(
         prepared,
         accessor,
@@ -149,6 +171,8 @@ async def connect_mcp(
             runtime_options=dict(setup.computer_options),
             mode=setup.turn["session"].mode,
             owner_id=setup.turn_id,
+            user_id="" if setup.user_id is None else str(setup.user_id),
+            browser_logins=browser_logins,
         ),
         core_tool_names=tools.names(),
     )
@@ -187,7 +211,7 @@ def plugin_reloader(
 
 
 async def close_mcp(
-    runtime: McpRuntime,
+    runtime: McpRuntime | None,
     reloader: PluginReloader | None,
     finish_recordings: Callable[[], Awaitable[object]],
     session_id: str,
@@ -203,7 +227,8 @@ async def close_mcp(
         finally:
             if reloader is not None:
                 await reloader.aclose()
-            await runtime.aclose()
+            if runtime is not None:
+                await runtime.aclose()
     except asyncio.CancelledError:
         current = asyncio.current_task()
         if current is not None and current.cancelling():

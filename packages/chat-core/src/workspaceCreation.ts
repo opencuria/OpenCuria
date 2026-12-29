@@ -3,6 +3,11 @@
  * which images can start a workspace, on which runners, with which resources.
  */
 import { nonEmpty } from "./text";
+import {
+  isOwnWorkspace,
+  type WorkspaceAccessInput,
+  type WorkspaceSharing,
+} from "./workspaceAccess";
 
 export interface RunnerResourceInput {
   id: string;
@@ -440,9 +445,10 @@ export interface WorkspaceSettingsForm extends QemuResources {
   pluginIds: string[];
   desktopWidth: number;
   desktopHeight: number;
+  sharing: WorkspaceSharing;
 }
 
-export interface WorkspaceSettingsInput {
+export interface WorkspaceSettingsInput extends WorkspaceAccessInput {
   name: string;
   credential_ids: string[];
   plugin_ids: string[];
@@ -451,17 +457,19 @@ export interface WorkspaceSettingsInput {
   qemu_disk_size_gb: number;
   desktop_width: number;
   desktop_height: number;
+  sharing?: WorkspaceSharing;
 }
 
 export interface WorkspaceUpdatePayload {
   name: string;
-  credential_ids: string[];
-  plugin_ids: string[];
+  credential_ids?: string[];
+  plugin_ids?: string[];
   qemu_vcpus?: number;
   qemu_memory_mb?: number;
   qemu_disk_size_gb?: number;
   desktop_width?: number;
   desktop_height?: number;
+  sharing?: WorkspaceSharing;
 }
 
 /** Current settings of a workspace as an editable form. */
@@ -477,24 +485,28 @@ export function workspaceSettingsForm(
     diskSizeGb: workspace.qemu_disk_size_gb,
     desktopWidth: workspace.desktop_width,
     desktopHeight: workspace.desktop_height,
+    sharing: workspace.sharing ?? "private",
   };
 }
 
 /**
- * PATCH body for a settings form: name, credentials and plugins always, and
- * only those resources that differ from the workspace's current values
- * (resource changes restart a running workspace).
+ * PATCH body for a settings form: the name always, the owner's credentials
+ * and plugins too, and only those resources and the sharing that differ from
+ * the workspace's current values (resource changes restart a running
+ * workspace). Members who manage a shared workspace never send what only
+ * its owner may change.
  */
 export function workspaceUpdatePayload(
   workspace: WorkspaceSettingsInput,
   form: WorkspaceSettingsForm,
 ): WorkspaceUpdatePayload {
   const current = workspaceSettingsForm(workspace);
-  const payload: WorkspaceUpdatePayload = {
-    name: form.name.trim(),
-    credential_ids: [...form.credentialIds],
-    plugin_ids: [...form.pluginIds],
-  };
+  const payload: WorkspaceUpdatePayload = { name: form.name.trim() };
+  if (isOwnWorkspace(workspace)) {
+    payload.credential_ids = [...form.credentialIds];
+    payload.plugin_ids = [...form.pluginIds];
+    if (form.sharing !== current.sharing) payload.sharing = form.sharing;
+  }
   if (form.vcpus !== current.vcpus) payload.qemu_vcpus = form.vcpus;
   if (form.memoryMb !== current.memoryMb)
     payload.qemu_memory_mb = form.memoryMb;
@@ -523,6 +535,7 @@ export function isWorkspaceSettingsChanged(
     form.memoryMb !== current.memoryMb ||
     form.diskSizeGb !== current.diskSizeGb ||
     form.desktopWidth !== current.desktopWidth ||
-    form.desktopHeight !== current.desktopHeight
+    form.desktopHeight !== current.desktopHeight ||
+    form.sharing !== current.sharing
   );
 }

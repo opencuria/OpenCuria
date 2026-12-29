@@ -54,10 +54,21 @@ class QuestionRequest(models.Model):
     )
     created_at = creation_timestamp()
     resolved_at = optional_timestamp()
+    #: When the run that asked used the answer; an unused one survives a handover.
+    consumed_at = optional_timestamp()
 
     class Meta:
         db_table = "harness_question_request"
         ordering = ["-created_at"]
+        indexes = [
+            # Every timeline and chat list asks for the few open questions among
+            # all history.
+            models.Index(
+                fields=["session_id"],
+                name="harness_question_pending_idx",
+                condition=models.Q(status="pending"),
+            ),
+        ]
 
     def __str__(self) -> str:
         """Return a short representation of the question request."""

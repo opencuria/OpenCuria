@@ -137,7 +137,7 @@ def test_style_subjects_are_trimmed_and_limited_to_ten() -> None:
     [
         ("Subject: add retry", "add retry"),
         ("COMMIT SUBJECT : add retry", "add retry"),
-        ("„Fehler beheben“", "Fehler beheben"),
+        ("„Fix it“", "Fix it"),
         ("„a„ b“", "„a„ b“"),
         ("“Fix it”", "Fix it"),
         ("'fix: it'", "fix: it"),

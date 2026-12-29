@@ -14,6 +14,7 @@ import structlog.testing
 from src.models import DesktopSession, WorkspaceInfo
 from src.runtime.base import RuntimeWorkspaceInfo
 from src.runtime.diagnostics import WORKSPACE_EXISTS, OperationRejectedError
+from src.services import workspace_registry
 from src.services.workspace_registry import LifecycleMark, WorkspaceRegistry
 from tests.support.runtime import FakeRuntime, runtime_with
 
@@ -172,10 +173,10 @@ async def test_a_lifecycle_advances_the_fence_even_when_it_fails() -> None:
     with pytest.raises(RuntimeError, match="boom"):
         await failing_operation()
     [during] = seen
-    assert during == LifecycleMark(1, True)
+    assert during == LifecycleMark(1, True, 1)
     after = registry.lifecycle_mark(WORKSPACE)
-    assert after == LifecycleMark(2, False)
-    assert registry.lifecycle_changed(WORKSPACE, before)
+    assert after == LifecycleMark(2, False, 2)
+    assert registry.guest_changed(WORKSPACE, before)
     assert not registry.observation_current(WORKSPACE, during)
     assert registry.observation_current(WORKSPACE, after)
     assert registry.observation_current(OTHER, LifecycleMark())
@@ -199,7 +200,7 @@ async def test_lifecycles_serialize_one_workspace_only() -> None:
     assert registry.lifecycle_mark(WORKSPACE).epoch == 1
     release.set()
     await asyncio.gather(holder, second)
-    assert registry.lifecycle_mark(WORKSPACE) == LifecycleMark(4, False)
+    assert registry.lifecycle_mark(WORKSPACE) == LifecycleMark(4, False, 4)
 
 
 async def test_live_work_waiting_out_a_lifecycle_is_rejected() -> None:
@@ -244,6 +245,27 @@ async def test_live_work_waiting_out_a_lifecycle_is_rejected() -> None:
         assert not admitted
 
 
+async def test_live_work_goes_on_after_an_operation_that_keeps_the_guest() -> None:
+    """It waits for the end; an inventory of the time before is stale all the same."""
+    registry = WorkspaceRegistry()
+    registry.register_new_workspace(WorkspaceInfo(WORKSPACE, "guest", "running"))
+    before = registry.lifecycle_mark(WORKSPACE)
+    admitted: list[str] = []
+
+    async def admit() -> None:
+        async with registry.live_boundary(WORKSPACE):
+            admitted.append("live work")
+
+    async with registry.lifecycle(WORKSPACE, keeps_guest=True):
+        waiter = asyncio.create_task(admit())
+        await asyncio.sleep(0)
+        assert not admitted
+    await waiter
+    assert admitted == ["live work"]
+    assert not registry.guest_changed(WORKSPACE, before)
+    assert not registry.observation_current(WORKSPACE, before)
+
+
 async def test_inventory_needs_a_runtime_and_a_complete_listing() -> None:
     with pytest.raises(RuntimeError, match="runtime is unavailable"):
         await WorkspaceRegistry().sync_from_runtime()
@@ -278,6 +300,23 @@ async def test_inventory_merges_status_and_replaces_other_incarnations() -> None
     assert registry.get_cached(third).instance_id == "guest-3"
     assert not registry.workspace_exists(vanished.workspace_id)
     assert registry.get_cached(creating).status == "creating"
+
+
+async def test_only_a_changed_workspace_count_is_logged_as_information() -> None:
+    """The sync runs with every heartbeat and must not fill the log."""
+    listing = _listed((WORKSPACE, "guest", "running"))
+    registry = WorkspaceRegistry(runtime=runtime_with(list_workspaces=listing))
+    with structlog.testing.capture_logs() as logs:
+        for _ in range(3):
+            await registry.sync_from_runtime()
+        listing.return_value = []
+        await registry.sync_from_runtime()
+    assert [(entry["log_level"], entry["workspace_count"]) for entry in logs] == [
+        ("info", 1),
+        ("debug", 1),
+        ("debug", 1),
+        ("info", 0),
+    ]
 
 
 async def test_inventory_never_touches_workspaces_in_a_lifecycle() -> None:
@@ -324,6 +363,9 @@ class Desktop:
     def get_desktop_session(self, workspace_id: uuid.UUID) -> DesktopSession | None:
         return self.session if workspace_id == WORKSPACE else None
 
+    def get_desktop_generation(self, workspace_id: uuid.UUID) -> int:
+        return 7 if workspace_id == WORKSPACE else 0
+
     async def reconcile_heartbeat_session(
         self, workspace_id, expected_session, *, workspace_running, liveness_probe=None
     ):
@@ -347,6 +389,35 @@ async def test_heartbeats_without_hooks_report_no_desktop_or_processes() -> None
             "processes": [],
         }
     ]
+
+
+async def test_a_guest_that_never_answers_keeps_no_other_one_from_reporting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One workspace's desktop hangs; its state is unknown, the others' is not."""
+    monkeypatch.setattr(workspace_registry, "OBSERVATION_TIMEOUT", 0.05)
+    registry = WorkspaceRegistry()
+    registry.register_new_workspace(WorkspaceInfo(WORKSPACE, "guest", "running"))
+    registry.register_new_workspace(WorkspaceInfo(OTHER, "guest-2", "running"))
+    desktop = Desktop()
+
+    async def reconcile(workspace_id, _session, **_options):
+        if workspace_id == WORKSPACE:
+            await asyncio.Event().wait()
+        return {"port": 6901}, True, 3
+
+    desktop.reconcile.side_effect = reconcile
+    registry.desktop_manager = desktop
+
+    silent, healthy = await asyncio.wait_for(
+        registry.get_workspace_heartbeat_statuses(), 5
+    )
+
+    # As after a failed probe: still tracked, so the backend keeps what it has.
+    assert (silent["desktop"], silent["desktop_session_tracked"]) == (None, True)
+    assert silent["desktop_generation"] == 7
+    assert healthy["desktop"] == {"port": 6901}
+    assert healthy["desktop_generation"] == 3
 
 
 async def test_heartbeats_ask_the_hooks_of_running_workspaces_only() -> None:

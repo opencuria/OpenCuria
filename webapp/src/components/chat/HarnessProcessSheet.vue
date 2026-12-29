@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue'
-import { Play, RefreshCw, RotateCcw, Square, Trash2, X } from '@lucide/vue'
+import { AppWindow, Play, RefreshCw, RotateCcw, Square, Trash2, X } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import { harnessWorkspaceIdKey } from '@/lib/harnessWorkspaceContext'
+import { usePreviewsStore } from '@/stores/previews'
 import { useProcessesStore } from '@/stores/processes'
+import { useSidePanelStore } from '@/stores/sidePanel'
 import type { WorkspaceProcess } from '@opencuria/client/types/workspaces'
 
 const emit = defineEmits<{
@@ -15,6 +17,8 @@ const emit = defineEmits<{
 
 const workspaceIdRef = inject(harnessWorkspaceIdKey, ref(''))
 const processesStore = useProcessesStore()
+const previews = usePreviewsStore()
+const sidePanel = useSidePanelStore()
 
 const workspaceId = computed(() => workspaceIdRef.value)
 const processes = computed((): WorkspaceProcess[] => processesStore.processesFor(workspaceId.value))
@@ -84,6 +88,13 @@ async function handleRestart(process: WorkspaceProcess): Promise<void> {
 async function handleStart(process: WorkspaceProcess): Promise<void> {
   // Restart the stored config of a stopped process.
   await processesStore.restartProcess(workspaceId.value, process.id)
+}
+
+/** Show the process's web app in the side panel's Preview tab. */
+function handlePreview(process: WorkspaceProcess): void {
+  previews.select(workspaceId.value, process.name)
+  sidePanel.open('preview')
+  emit('close')
 }
 
 /** Process waiting for the delete confirmation. */
@@ -183,6 +194,18 @@ async function confirmDelete(): Promise<void> {
           >
             run {{ process.run_count }}
           </span>
+          <Button
+            v-if="process.preview_url && !isTemp(process)"
+            type="button"
+            variant="ghost"
+            size="xs"
+            title="Show the web app next to the chat"
+            data-testid="composer-process-preview"
+            @click="handlePreview(process)"
+          >
+            <AppWindow :size="13" />
+            Preview
+          </Button>
           <Button
             v-if="!isRunning(process) && !isTemp(process)"
             type="button"

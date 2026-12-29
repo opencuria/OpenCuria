@@ -2,6 +2,7 @@ import {
   mockNotificationState,
   mockConsumeTarget,
   mockTranscript,
+  mockComposer,
   mockController,
   mockUseSession,
   runningWorkspace,
@@ -22,6 +23,7 @@ import type {
   HarnessConversation,
   HarnessMessage,
 } from "@opencuria/chat-core/harness";
+import { buildHarnessSession } from "@opencuria/chat-core/harness.fixtures";
 import { actAsync, prop } from "../ui/testing.fixtures";
 import { ThemeProvider } from "../ui/theme";
 import { MainScreen } from "./MainScreen";
@@ -42,6 +44,14 @@ beforeEach(resetMainScreenMocks);
 it("selects the initial ready workspace, creates a new chat and accepts the first send without loading Claude", async () => {
   const client = mockClient();
   mockUseSession.mockReturnValue(sessionValue(client));
+  mockController.send.mockResolvedValue(
+    buildHarnessSession({
+      harness_id: "claude",
+      mode: "plan",
+      model: "claude-model",
+      reasoning_effort: "high",
+    }),
+  );
   const tree = render(
     <ThemeProvider>
       <MainScreen />
@@ -75,6 +85,15 @@ it("selects the initial ready workspace, creates a new chat and accepts the firs
         skillIds: [],
       }),
     );
+  });
+  // The next new chat, here or in the webapp, starts with what it ran with.
+  await waitFor(() => {
+    expect(client.harness.saveRecentModel).toHaveBeenCalledWith({
+      model: "claude-model",
+      effort: "high",
+      harness_id: "claude",
+      mode: "plan",
+    });
   });
   tree.unmount();
 });
@@ -305,6 +324,33 @@ it("opens Git, Desktop, Terminal and Files by pulling up at the end or from the 
   reopened.unmount();
 });
 
+it("opens the desktop an agent asked the user to take over, and Git again afterwards", async () => {
+  const client = mockClient();
+  mockUseSession.mockReturnValue(sessionValue(client));
+  const tree = render(
+    <ThemeProvider>
+      <MainScreen />
+    </ThemeProvider>,
+  );
+  await waitFor(() => {
+    expect(mockController.newChat).toHaveBeenCalled();
+  });
+  act(() => {
+    mockTranscript.props?.onOpenDesktop?.();
+  });
+  expect(screen.getByTestId("workspace-tools-sheet")).toHaveTextContent(
+    `${runningWorkspace.name}:desktop:requested`,
+  );
+  // Closing ends the request; the next presentation starts on Git.
+  fireEvent.press(screen.getByTestId("workspace-tools-sheet"));
+  expect(screen.queryByTestId("workspace-tools-sheet")).toBeNull();
+  fireEvent.press(screen.getByTestId("test-pull-up"));
+  expect(screen.getByTestId("workspace-tools-sheet")).toHaveTextContent(
+    `${runningWorkspace.name}:git`,
+  );
+  tree.unmount();
+});
+
 it("hides the previous chat during navigation and preserves the new transcript while it loads", async () => {
   const client = mockClient();
   client.conversations.list.mockResolvedValue([
@@ -371,6 +417,28 @@ it("hides the previous chat during navigation and preserves the new transcript w
   expect(screen.getByTestId("transcript-state")).toBe(transcript);
   expect(transcript).toHaveTextContent("Next reply");
   tree.unmount();
+});
+
+it("renders only the transcript for the tokens of a streaming reply", async () => {
+  mockUseSession.mockReturnValue(sessionValue(mockClient()));
+  render(
+    <ThemeProvider>
+      <MainScreen />
+    </ThemeProvider>,
+  );
+  await waitFor(() => {
+    expect(mockController.newChat).toHaveBeenCalled();
+  });
+  await actAsync(() => {
+    publishSnapshot({ busy: true, messages: [reply("Hel")] });
+  });
+  const composerProps = mockComposer.onDraftChange;
+  act(() => {
+    publishSnapshot({ messages: [reply("Hello")] });
+  });
+  expect(screen.getByTestId("transcript-state")).toHaveTextContent("Hello");
+  // The composer's handlers are new for every render of the screen.
+  expect(mockComposer.onDraftChange).toBe(composerProps);
 });
 
 it("opens chat file links in the explorer viewer and closes back to chat", async () => {

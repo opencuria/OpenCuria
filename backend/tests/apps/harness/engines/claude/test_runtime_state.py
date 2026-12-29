@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import runpy
 import stat
 from dataclasses import replace
 from pathlib import Path
@@ -13,6 +14,7 @@ from typing_extensions import override
 
 from apps.harness.access.base import WorkspaceByteStream
 from apps.harness.access.process_launch import ProcessStreamLaunch
+from apps.harness.engines.catalog import CLAUDE_AGENT_SDK_VERSION
 from apps.harness.engines.claude.runtime_state import (
     _SAFE_WRITE_SCRIPT,
     MAX_MANAGED_FILE_BYTES,
@@ -21,8 +23,14 @@ from apps.harness.engines.claude.runtime_state import (
     ClaudeRuntimeState,
     validate_claude_skills,
 )
+from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.engines.claude.claude_fixtures import LocalProcessStream
 from tests.apps.harness.support.fakes import FakeAccessor
+
+#: The runner's check of the CLI's environment in the guest.
+_RUNNER_LAUNCHER = (
+    Path(__file__).resolve().parents[6] / "runner/src/runtime/guest_agent_env.py"
+)
 
 
 class _LocalAccessor(FakeAccessor):
@@ -231,7 +239,7 @@ async def test_managed_root_ancestor_symlink_is_rejected(tmp_path: Path) -> None
     assert list((outside / "managed").iterdir()) == []
 
 
-async def test_skill_plugin_rejects_symlink_before_removing_plugin(
+async def test_skill_plugin_never_follows_a_planted_symlink(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "managed" / "session"
@@ -243,11 +251,19 @@ async def test_skill_plugin_rejects_symlink_before_removing_plugin(
     await state.write_skills_plugin(str(root), ["Existing skill"])
     plugin = root / "opencuria-skills"
     (plugin / "outside").symlink_to(outside, target_is_directory=True)
+    (plugin / "skills" / "opencuria-skill-002").symlink_to(
+        outside, target_is_directory=True
+    )
 
-    with pytest.raises(RuntimeError, match="managed workspace operation failed"):
-        await state.write_skills_plugin(str(root), ["Replacement skill"])
+    names = await state.write_skills_plugin(
+        str(root), ["Replacement skill", "Second skill"]
+    )
 
-    assert (plugin / "skills" / "opencuria-skill-001" / "SKILL.md").exists()
+    assert sorted(names.values()) == ["opencuria-skill-001", "opencuria-skill-002"]
+    second = plugin / "skills" / "opencuria-skill-002"
+    assert not second.is_symlink()
+    assert (second / "SKILL.md").read_text(encoding="utf-8").endswith("Second skill")
+    assert sorted(path.name for path in outside.iterdir()) == ["keep.txt"]
     assert (outside / "keep.txt").read_text(encoding="utf-8") == "leave"
 
 
@@ -303,7 +319,10 @@ async def test_invalid_skill_batch_does_not_remove_existing_plugin(
 
 
 def test_skill_validation_is_shared_and_rejects_entire_batch_before_writes() -> None:
-    assert validate_claude_skills(["ok", " "]) == ["ok", " "]
+    assert validate_claude_skills(["ok", " "]) == [
+        SkillPackage(markdown="ok"),
+        SkillPackage(markdown=" "),
+    ]
     with pytest.raises(ValueError, match="count"):
         validate_claude_skills(["x"] * (MAX_SKILL_COUNT + 1))
     with pytest.raises(ValueError, match="size"):
@@ -321,9 +340,26 @@ def test_cli_environment_limits_credentials_and_disables_unscoped_forks(
     state = _runtime(tmp_path / "managed")
     environment = state.cli_environment(str(tmp_path / "managed/session/config"))
     assert environment["CLAUDE_CODE_FORK_SUBAGENT"] == "0"
+    # TodoWrite instead of the CLI's Task tools.
+    assert environment["CLAUDE_CODE_ENABLE_TASKS"] == "0"
+    # The engine follows the CLI's idle/running states (BackgroundTaskGate).
+    assert environment["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] == "1"
     assert environment["ANTHROPIC_API_KEY"] == "not-a-real-secret"
     assert "HOME" not in environment
     assert "PATH" not in environment
     state.auth_env = {"HOME": "/home/agent"}
     with pytest.raises(ValueError, match="blocked"):
         state.cli_environment(str(tmp_path / "managed/session/config"))
+
+
+def test_cli_environment_is_what_the_runner_accepts(tmp_path: Path) -> None:
+    """The runner refuses any other CLI environment, so both must agree."""
+    state = _runtime(tmp_path / "managed")
+    state.sdk_version = CLAUDE_AGENT_SDK_VERSION
+    environment = state.cli_environment(str(tmp_path / "managed/session/config"))
+    runner = runpy.run_path(str(_RUNNER_LAUNCHER))
+    fixed = runner["AGENT_FIXED_ENV"]
+    assert set(environment) <= runner["AGENT_ENV_ALLOWLIST"]
+    assert {key: environment.get(key) for key in fixed} == fixed
+    version = environment["CLAUDE_AGENT_SDK_VERSION"]
+    assert runner["AGENT_SDK_VERSION"].fullmatch(version)

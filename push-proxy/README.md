@@ -12,9 +12,10 @@ and relays ciphertext only.
   fixed size); only the app decrypts. The proxy builds every APNs and FCM payload
   from a fixed template, so neither it nor a server can push plaintext through it.
 - The proxy never sees content. It learns which servers (IP address and key)
-  send to which device, when and which message type; at registration the
-  device's IP, app, environment and native token, so also which servers one
-  device uses.
+  send to which device, when and which message type, which alerts belong to
+  the same (opaque) chat and when a Live Activity's state expires; at
+  registration the device's IP, app, environment and native token, so also
+  which servers one device uses.
 - Apps trade their native token for a handle (`POST /v1/registrations`): the
   token sealed with AES-SIV and bound to one server key. Servers sign
   `POST /v1/push` with VAPID (RFC 8292, ES256, `aud` = the proxy's origin), and
@@ -36,9 +37,10 @@ updates it with the rest of the installation:
 curl -fsSL https://opencuria.dev/install.sh | sudo bash -s -- --proxy
 ```
 
-It asks for the domain and the APNs key and/or the Firebase service account
-(`--help` lists the flags). Next to a control plane, that one's Caddy serves the
-proxy's domain too (`compose.colocated.yml`) and the server sends through it.
+On a host that already runs OpenCuria it is `sudo opencuria --proxy`. The installer asks
+for the domain and the APNs key and/or the Firebase service account (`--help` lists the
+flags). Next to a control plane, that one's Caddy serves the proxy's domain too
+(`compose.colocated.yml`) and the server sends through it.
 
 By hand:
 

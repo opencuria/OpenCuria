@@ -13,7 +13,7 @@ from apps.harness.models.provider_accounts import ProviderOAuthFlow
 from apps.harness.providers import chatgpt_oauth
 from apps.harness.providers.base import ProviderError
 from apps.harness.repositories.provider_oauth import ProviderOAuthRepository
-from apps.organizations.services import OrganizationService
+from apps.organizations.services.organizations import OrganizationService
 from common.exceptions import AuthenticationError, NotFoundError
 
 from .catalog import clear_models_cache

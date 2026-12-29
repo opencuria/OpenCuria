@@ -15,23 +15,23 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.runtime.agent_env import isolated_agent_env_preamble
 from src.runtime.artifacts import codex_artifact as codex
 from src.runtime.artifacts import spec as artifacts
 from src.runtime.artifacts.manager import RuntimeArtifactManager
 from src.runtime.artifacts.spec import ArtifactProvisionError
-from src.runtime.guest_paths import guest_temp_path
-from src.runtime.managed_process import ProcessLaunch, managed_argv, managed_close_argv
+from src.runtime.guest_paths import guest_control_path, guest_temp_path
+from src.runtime.managed_process import ProcessLaunch
 from tests.runtime.artifacts.codex_fixtures import (
     LINUX_FILES,
     TARGET,
     WINDOWS_TARGET,
     LocalPackageRuntime,
     package_bytes,
+    set_aside,
 )
-from tests.support.local_runtime import pipes
+from tests.support.guest import attach_client, start_process
 from tests.support.runtime import no_runtime, no_workspace, running, runtime_of
-from tests.support.streams import current_token
+from tests.support.streams import read_line
 
 REAL_PACKAGE = Path(
     os.environ.get(
@@ -43,25 +43,27 @@ REAL_PACKAGE = Path(
 
 
 @pytest.mark.asyncio
-async def test_codex_package_install_cache_verify_and_poison_rejection(setup_codex):
+async def test_codex_package_install_cache_verify_and_poison_replacement(setup_codex):
     manager, runtime, _ = setup_codex
     workspace = uuid.uuid4()
-    result = await manager.ensure_runtime_artifact(workspace, "codex-agent", "0.166.0")
+    result = await manager.ensure_runtime_artifact(workspace, "codex-agent", "0.179.0")
     assert result == {
         "ok": True,
         "path": (
-            f"{manager._guest_runtime_root}/codex-agent/0.166.0/bin/codex-app-server"
+            f"{manager._guest_runtime_root}/codex-agent/0.179.0/bin/codex-app-server"
         ),
-        "version": "0.166.0",
+        "version": "0.179.0",
         "platform": "linux-x64",
     }
     installed = Path(result["path"]).parent.parent
     assert all(not source.exists() for source in runtime.uploads)
     assert (
-        await manager.ensure_runtime_artifact(workspace, "codex-agent", "0.166.0")
+        await manager.ensure_runtime_artifact(workspace, "codex-agent", "0.179.0")
         == result
     )
     manager._download.assert_awaited_once()
+    # The second start found the package intact: nothing was uploaded again.
+    assert len(runtime.uploads) == 1
     assert len(list(installed.rglob("*"))) == len(LINUX_FILES | codex.DIRECTORIES)
     hashes = codex.inspect_package(
         next((manager._state_dir / "artifacts").rglob("package.tar.gz")), TARGET
@@ -71,25 +73,44 @@ async def test_codex_package_install_cache_verify_and_poison_rejection(setup_cod
     helper.chmod(0o755)
     helper.write_text("poisoned executable")
     helper.chmod(0o555)
-    with pytest.raises(ArtifactProvisionError):
-        await manager.ensure_runtime_artifact(workspace, "codex-agent", "0.166.0")
-    assert helper.read_text() == "poisoned executable"  # Never silently replace.
+    with helper.open("rb") as poisoned:
+        assert (
+            await manager.ensure_runtime_artifact(workspace, "codex-agent", "0.179.0")
+            == result
+        )
+        # The poisoned package was renamed aside, never overwritten or followed,
+        # and deleted after the fresh copy verified.
+        assert os.fstat(poisoned.fileno()).st_nlink == 0
+        assert poisoned.read() == b"poisoned executable"
+    codex.verify_tree(installed, hashes)
+    assert not set_aside(installed)
+    manager._download.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_codex_corrupt_cache_redownloaded_and_symlink_not_followed(
     setup_codex, tmp_path
 ):
-    manager, _, _ = setup_codex
-    await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+    manager, runtime, _ = setup_codex
+
+    async def ensure_in_a_new_guest() -> None:
+        guest = Path(manager._guest_runtime_root)
+        if await asyncio.to_thread(guest.exists):
+            await asyncio.to_thread(guest.rename, tmp_path / uuid.uuid4().hex)
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
+
+    await ensure_in_a_new_guest()
     cached = next((manager._state_dir / "artifacts").rglob("package.tar.gz"))
     cached.write_bytes(b"corrupt")
-    await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+    # A guest that holds the verified package needs no cache at all.
+    await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
+    assert (manager._download.await_count, len(runtime.uploads)) == (1, 1)
+    await ensure_in_a_new_guest()
     target = tmp_path / "untouched"
     target.write_bytes(b"keep")
     cached.unlink()
     cached.symlink_to(target)
-    await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+    await ensure_in_a_new_guest()
     assert not cached.is_symlink()
     assert target.read_bytes() == b"keep"
     assert manager._download.await_count == 3
@@ -106,18 +127,23 @@ async def test_codex_guest_config_path_and_artifact_symlinks_rejected(
     elsewhere.mkdir()
     await asyncio.to_thread(guest.symlink_to, elsewhere, target_is_directory=True)
     with pytest.raises(ArtifactProvisionError):
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
     assert not list(elsewhere.iterdir())
     await asyncio.to_thread(guest.unlink)
     result = await manager.ensure_runtime_artifact(
-        uuid.uuid4(), "codex-agent", "0.166.0"
+        uuid.uuid4(), "codex-agent", "0.179.0"
     )
     helper = Path(result["path"]).parent.parent / "codex-path/rg"
     helper.parent.chmod(0o755)
     helper.unlink()
-    helper.symlink_to("/bin/sh")
-    with pytest.raises(ArtifactProvisionError):
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+    linked = tmp_path / "linked"
+    linked.write_text("keep")
+    helper.symlink_to(linked)
+    # A linked package file is replaced; the link itself is never followed.
+    await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
+    assert not helper.is_symlink()
+    assert linked.read_text() == "keep"
+    assert not set_aside(helper.parent.parent)
 
 
 @pytest.mark.asyncio
@@ -126,7 +152,7 @@ async def test_codex_cache_directory_symlink_rejected(setup_codex, tmp_path):
     manager._state_dir.mkdir()
     (manager._state_dir / "artifacts").symlink_to(tmp_path, target_is_directory=True)
     with pytest.raises(ArtifactProvisionError, match="unsafe"):
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
     manager._download.assert_not_awaited()
 
 
@@ -142,7 +168,7 @@ async def test_codex_rejects_mutable_version_and_recreated_guest(setup_codex):
 
     runtime.after_command = change_guest
     with pytest.raises(ArtifactProvisionError, match="Workspace changed"):
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
 
 
 @pytest.mark.asyncio
@@ -150,7 +176,7 @@ async def test_codex_cancelled_upload_settles_and_cleans(setup_codex):
     manager, runtime, _ = setup_codex
     runtime.upload_gate = asyncio.Event()
     task = asyncio.create_task(
-        manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+        manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
     )
     await asyncio.wait_for(runtime.upload_entered.wait(), 2)
     task.cancel()
@@ -193,7 +219,7 @@ def test_codex_official_platform_pins(platform, target):
     spec = codex.TARGETS[target]
     assert codex.target_for_platform(platform) == target
     assert entry["url"].endswith(
-        f"rust-v0.166.0/codex-app-server-package-{target}.tar.gz"
+        f"rust-v0.179.0/codex-app-server-package-{target}.tar.gz"
     )
     assert (entry["sha256"], entry["size"]) == (spec.sha256, spec.size)
     assert entry["size"] <= spec.max_archive_size
@@ -273,7 +299,7 @@ async def _install_real_package(
 
     manager._download = AsyncMock(side_effect=download)
     result = await manager.ensure_runtime_artifact(
-        uuid.uuid4(), "codex-agent", "0.166.0"
+        uuid.uuid4(), "codex-agent", "0.179.0"
     )
     return manager, runtime, result
 
@@ -284,53 +310,34 @@ async def _initialize_app_server(entrypoint: str, tmp_path: Path) -> Path:
     config_dir = Path(config_root) / str(uuid.uuid4()) / "config"
     config_dir.mkdir(parents=True)
     home = Path(guest_temp_path("opencuria-agent-home-" + uuid.uuid4().hex))
-    env = {"CODEX_HOME": str(config_dir)}
-    control = str(tmp_path / "managed-control")
-    argv = managed_argv(
-        ProcessLaunch(
-            command=[entrypoint],
-            workdir=str(tmp_path),
-            env=env,
-            control_path=control,
-            expected_token=current_token(),
-            process_profile="agent",
-            isolated_home=str(home),
-        ),
-        config_root=config_root,
+    control = guest_control_path("app-server")
+    launch = ProcessLaunch(
+        command=[entrypoint],
+        workdir=str(tmp_path),
+        env={"CODEX_HOME": str(config_dir)},
+        control_path=control,
+        process_profile="agent",
+        isolated_home=str(home),
     )
-    process = await asyncio.create_subprocess_exec(
-        *argv,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    assert await start_process(launch, config_root=config_root) == {"ok": True}
+    client = await attach_client(control)
     initialize = {
         "id": 1,
         "method": "initialize",
         "params": {"clientInfo": {"name": "runner_contract_test", "version": "1.0"}},
     }
-    process_pipes = pipes(process)
-    try:
-        process_pipes.stdin.write(
-            isolated_agent_env_preamble(env, config_root=config_root)
-        )
-        process_pipes.stdin.write((json.dumps(initialize) + "\n").encode())
-        await process_pipes.stdin.drain()
-        while True:
-            line = await asyncio.wait_for(process_pipes.stdout.readline(), 10)
-            assert line, "official app-server exited before initialization"
-            message = json.loads(line)
-            if message.get("id") == 1:
-                assert "result" in message
-                assert "error" not in message
-                break
-        process_pipes.stdin.close()
-        assert await asyncio.wait_for(process.wait(), 10) == 0
-    finally:
-        if process.returncode is None:
-            close = await asyncio.create_subprocess_exec(*managed_close_argv(control))
-            await close.wait()
-            await process.wait()
+    await client.write((json.dumps(initialize) + "\n").encode())
+    while True:
+        line = await read_line(client)
+        assert line, "official app-server exited before initialization"
+        message = json.loads(line)
+        if message.get("id") == 1:
+            assert "result" in message
+            assert "error" not in message
+            break
+    await client.write_eof()
+    assert await asyncio.wait_for(client.wait(), 10) == 0
+    await client.release()
     return home
 
 
@@ -360,8 +367,14 @@ async def test_real_codex_package_local_installer_contract(tmp_path):
         output.seek(-1, os.SEEK_END)
         output.write(b"\x01")
     helper.chmod(0o555)
-    with pytest.raises(ArtifactProvisionError):
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+    assert (
+        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
+        == result
+    )
+    codex.verify_tree(
+        installed, await asyncio.to_thread(codex.inspect_package, REAL_PACKAGE, TARGET)
+    )
+    assert not set_aside(installed)
     assert all(not source.exists() for source in runtime.uploads)
 
 
@@ -373,7 +386,7 @@ async def test_cancelled_guest_operation_is_settled_without_orphan_task(setup_co
     async def operation():
         entered.set()
         await finish.wait()
-        return 0, "0.166.0"
+        return 0, "0.179.0"
 
     task = asyncio.create_task(manager._complete_guest_operation(operation(), 2))
     await entered.wait()
@@ -428,23 +441,24 @@ def test_adding_codex_does_not_relax_claude_manifest_trust(tmp_path, field, valu
 
 
 @pytest.mark.asyncio
-async def test_codex_rejects_extra_installed_entries_and_hardlinks(
+async def test_codex_replaces_extra_installed_entries_and_hardlinks(
     setup_codex, tmp_path
 ):
     manager, _, _ = setup_codex
     result = await manager.ensure_runtime_artifact(
-        uuid.uuid4(), "codex-agent", "0.166.0"
+        uuid.uuid4(), "codex-agent", "0.179.0"
     )
     installed = Path(result["path"]).parent.parent
     installed.chmod(0o755)
     extra = installed / "extra"
     extra.write_text("unexpected")
     installed.chmod(0o555)
-    with pytest.raises(ArtifactProvisionError):
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
-    installed.chmod(0o755)
-    extra.unlink()
-    installed.chmod(0o555)
+    await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
+    assert not extra.exists()
+    assert not set_aside(installed)
     os.link(installed / "codex-path/rg", tmp_path / "unexpected-hardlink")
-    with pytest.raises(ArtifactProvisionError):
-        await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.166.0")
+    await manager.ensure_runtime_artifact(uuid.uuid4(), "codex-agent", "0.179.0")
+    assert (installed / "codex-path/rg").stat().st_nlink == 1
+    # Deleting the set-aside tree drops only its own link of the shared file.
+    assert not set_aside(installed)
+    assert (tmp_path / "unexpected-hardlink").stat().st_nlink == 1

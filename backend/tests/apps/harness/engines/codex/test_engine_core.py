@@ -9,24 +9,32 @@ from typing import Any
 
 import pytest
 
+from apps.harness.contracts.message_skills import MessageSkills
 from apps.harness.engines.codex.protocol import CodexProtocol, CodexProtocolError
 from apps.harness.permissions.evaluator import PermissionEvaluator
+from apps.harness.tools import default_tool_registry
+from apps.plugins.services.skill_documents import SkillPackage
+from tests.apps.harness.contracts.steering_fixtures import recording_channel
 from tests.apps.harness.engines.codex.codex_fixtures import (
+    RESUME_PROMPT,
     QueueStream,
+    extension_registry,
     fixture_cancelled_run,
     fixture_run,
     no_server_requests,
 )
+from tests.apps.harness.engines.codex.handover_fixtures import MovingTurn, ScriptedModel
+from tests.apps.harness.support.helpers import poll_until
 
 
-async def test_real_codex_managed_tool_checkpoint_cold_resume(tmp_path):
+async def test_real_codex_goes_on_in_its_thread(tmp_path):
     result, events, accessor, requests, permissions, state = await fixture_run(
         tmp_path, resume=True
     )
     assert result.output == "Local done."
     assert result.usage.total_tokens > 0
     assert not permissions
-    assert not state["codex_dirty"]
+    assert not state["session"]["open"]
     assert sum(e["type"] == "tool_completed" for e in events) == 2, events
     deltas = [e["delta"] for e in events if e["type"] == "part_updated"]
     assert sum("text" in delta for delta in deltas) == 2
@@ -34,6 +42,48 @@ async def test_real_codex_managed_tool_checkpoint_cold_resume(tmp_path):
     assert accessor.path("/workspace/note.txt").read_text() == "codex local test"
     assert all(s.process.returncode is not None for s in accessor.streams)
     assert any("function_call_output" in json.dumps(r) for r in requests)
+
+
+def _user_texts(request: dict[str, Any]) -> list[str]:
+    """Return the texts of a model request's user messages, one per message."""
+    return [
+        "".join(part.get("text", "") for part in item["content"])
+        for item in request["input"]
+        if item.get("role") == "user"
+    ]
+
+
+async def test_real_codex_gets_skills_only_with_the_message_that_selected_them(
+    tmp_path,
+):
+    """A prompt and a steer carry their own skill; the next turn adds none."""
+    review = MessageSkills(("s1",), (SkillPackage("REVIEW_SKILL: read every file."),))
+    brief = MessageSkills(("s2",), (SkillPackage("BRIEF_SKILL: one sentence."),))
+    channel, delivered = recording_channel()
+
+    async def steer_first_step(body: dict[str, Any]) -> None:
+        if body.get("model") == "~test/model" and not channel.pending():
+            if not delivered:
+                channel.submit("STEERED_TEXT", skills=brief)
+            await poll_until(lambda: bool(delivered))
+
+    _, _, _, requests, _, _ = await fixture_run(
+        tmp_path,
+        prompt="FIRST_PROMPT",
+        message_skills=review,
+        steering=channel,
+        request_hook=steer_first_step,
+        resume=True,
+    )
+
+    turns = [request for request in requests if request.get("model") == "~test/model"]
+    assert f"{review.context}FIRST_PROMPT" in _user_texts(turns[0])
+    last = _user_texts(turns[-1])
+    assert last.count(f"{review.context}FIRST_PROMPT") == 1
+    assert last.count(f"{brief.context}STEERED_TEXT") == 1
+    assert last.count(RESUME_PROMPT) == 1
+    assert sum("_SKILL" in text for text in last) == 2
+    assert all("_SKILL" not in str(turn.get("instructions")) for turn in turns)
 
 
 async def test_real_codex_plan_managed_write_denied(tmp_path):
@@ -76,9 +126,11 @@ async def test_rpc_server_request_does_not_block_response_pump():
         ).encode()
     )
     assert await asyncio.wait_for(request, 1) == {"ok": True}
+    following = asyncio.create_task(rpc.event())
     gate.set()
     assert (await stream.output.get())["id"] == 0
     await rpc.close()
+    await asyncio.gather(following, return_exceptions=True)
 
 
 @pytest.mark.parametrize(
@@ -189,26 +241,35 @@ async def test_real_codex_code_mode_script_failure_is_returned(tmp_path: Path) -
     assert "local script failure" in json.dumps(requests[-1]["input"])
     assert not any(e["type"] == "tool_started" for e in events)
     assert not accessor.path("/workspace/note.txt").exists()
-    assert not state["codex_dirty"]
+    assert not state["session"]["open"]
 
 
-@pytest.mark.parametrize("fail_checkpoint", [False, True])
-async def test_real_codex_cancel_interrupts_then_releases_process(
-    tmp_path, fail_checkpoint
-):
+async def test_real_codex_cancel_interrupts_then_releases_process(tmp_path):
     _events, accessor, state = await fixture_cancelled_run(
         tmp_path,
         tool="exec_command",
         args={"cmd": "sleep 30", "yield_time_ms": 1000},
-        fail_checkpoint=fail_checkpoint,
     )
     assert "release" in accessor.actions
     assert all(stream.process.returncode is not None for stream in accessor.streams)
-    assert state["codex_dirty"] is fail_checkpoint
+    assert not state["session"]["open"], "Codex told how the turn ended"
+
+
+async def test_real_codex_keeps_the_tools_its_thread_began_with(tmp_path):
+    """Plugins that changed since then never break its next turn."""
+    async with MovingTurn(tmp_path, ScriptedModel([])) as turn:
+        first = await turn.work(prompt="Hello.", registry=default_tool_registry())
+        began_with = turn.state["codex_dynamic_tools"]
+        assert "question" in began_with
+        later = await turn.work(prompt="Go on.", registry=extension_registry())
+        assert later.result.output == "Done."
+        assert turn.state["codex_dynamic_tools"] == began_with
+    assert "mcp_test_write" not in first.engine.allowed | later.engine.allowed
+    assert later.engine.allowed == first.engine.allowed
 
 
 async def test_real_codex_plan_build_plan_same_thread(tmp_path):
-    """Cold resumes retain primary tool signatures while edit policy changes."""
+    """Resumes retain primary tool signatures while edit policy changes."""
     result, events, accessor, _requests, permissions, state = await fixture_run(
         tmp_path,
         agent="plan",
@@ -220,7 +281,7 @@ async def test_real_codex_plan_build_plan_same_thread(tmp_path):
     assert sum(e["type"] == "tool_completed" for e in events) == 1
     assert sum(e["type"] == "tool_error" for e in events) == 2
     assert accessor.path("/workspace/note.txt").read_text() == "codex local test"
-    assert not state["codex_dirty"]
+    assert not state["session"]["open"]
 
 
 async def test_real_codex_general_native_shell_under_plan_parent(tmp_path):

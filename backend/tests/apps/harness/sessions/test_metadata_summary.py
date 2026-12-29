@@ -38,7 +38,7 @@ from apps.harness.todos.repositories import TodoRepository
 from tests.apps.harness.support.helpers import finish_run, stored_session
 from tests.support.rendered_logs import SECRET, rendered_logs
 
-SENTENCE = "Login-Fehler und zugehörige Tests korrigieren."
+SENTENCE = "Fix the login error and its tests."
 
 
 class RoleProvider(ProviderAdapter):
@@ -116,13 +116,14 @@ def _metadata_service(
     return SessionMetadataService(
         emit=emit_metadata,
         conversations_changed=conversations_changed,
+        renamed=Mock(),
         provider_factory=(lambda _org: provider) if provider is not None else None,
     )
 
 
 def _configure_small_model(workspace) -> None:
     ProviderConfigService().save_config(
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         small_model="openrouter/small-model",
     )
 
@@ -131,7 +132,7 @@ def _session_with_answer(workspace, *, harness_id: str = "native", **message):
     """Idle root session with one finished user/assistant exchange."""
     session = HarnessSessionRepository.create(
         workspace_id=workspace.id,
-        organization_id=workspace.runner.organization_id,
+        organization_id=workspace.organization_id,
         title="Fix login",
         agent_name="build",
         mode="build",
@@ -333,7 +334,7 @@ async def test_generate_summary_stores_sentence_for_every_engine(
         session_id=session.id,
         assistant_id=assistant.id,
         workspace_id=harness_workspace.id,
-        organization_id=harness_workspace.runner.organization_id,
+        organization_id=harness_workspace.organization_id,
     )
 
     assert HarnessSession.objects.get(id=session.id).summary == SENTENCE
@@ -491,7 +492,7 @@ async def test_run_writes_summary_and_next_run_clears_it(harness_workspace) -> N
     _configure_small_model(harness_workspace)
     provider = RoleProvider()
     service = _service(provider)
-    org_id = harness_workspace.runner.organization_id
+    org_id = harness_workspace.organization_id
     session = HarnessSessionRepository.create(
         workspace_id=harness_workspace.id,
         organization_id=org_id,

@@ -52,6 +52,10 @@ class HarnessScheduledMessage(models.Model):
     model = blank_text(255)
     reasoning_effort = blank_text(50)
     skill_ids = skill_selection()
+    #: The client's own id of the message; it may repeat the request under it.
+    client_message_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
+        models.UUIDField(null=True, blank=True)
+    )
     send_at: models.DateTimeField[datetime, datetime] = models.DateTimeField()
     status: models.CharField[str, str] = models.CharField(
         max_length=16, choices=Status.choices, default=Status.PENDING
@@ -69,6 +73,13 @@ class HarnessScheduledMessage(models.Model):
         indexes = [
             models.Index(
                 fields=["status", "send_at"], name="harness_sched_msg_due_idx"
+            ),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session", "client_message_id"],
+                condition=models.Q(client_message_id__isnull=False),
+                name="harness_sched_msg_client",
             ),
         ]
 

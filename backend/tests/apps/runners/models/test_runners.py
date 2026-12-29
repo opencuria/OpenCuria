@@ -1,4 +1,4 @@
-"""Runner rows: secret-free labels, presence, defaults and metric ownership."""
+"""Runner rows: secret-free labels, presence, defaults, tenancy and metric ownership."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from django.utils import timezone
 from apps.runners.enums import RunnerStatus
 from apps.runners.models.runners import Runner, RunnerSystemMetrics
 from common.utils import hash_token
-from tests.apps.runners.factories import create_runner
+from tests.apps.runners.factories import create_org, create_runner
 
 pytestmark = pytest.mark.django_db
 
@@ -64,3 +64,15 @@ def test_metrics_belong_to_their_runner_and_go_with_it(runner):
 def test_runners_go_with_their_organization(organization, runner):
     organization.delete()
     assert not Runner.objects.filter(id=runner.id).exists()
+
+
+def test_instance_runners_serve_every_organization(organization):
+    own = create_runner(organization)
+    shared = create_runner(instance=True)
+    other = create_org()
+
+    assert (own.is_instance_runner, shared.is_instance_runner) == (False, True)
+    assert own.serves(organization.id)
+    assert not own.serves(other.id)
+    assert shared.serves(organization.id)
+    assert shared.serves(other.id)

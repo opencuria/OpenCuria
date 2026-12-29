@@ -1,8 +1,9 @@
 <!--
-  WorkspacePolicyTab — General settings: automatic workspace stop and image version retention.
-  Admin-only: SettingsSheet never shows it to members.
+  WorkspacePolicyTab — General settings: automatic workspace stop, image version retention
+  and core capabilities. Admin-only: SettingsSheet never shows it to members.
 -->
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import SettingsLoadState from './SettingsLoadState.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { getOrganization, updateOrganizationWorkspacePolicy } from '@/services/organizations.api'
@@ -12,6 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import SettingsSection from './SettingsSection.vue'
+import CoreCapabilitiesSection from './CoreCapabilitiesSection.vue'
 import { useAutosave } from '@/composables/useAutosave'
 import AutosaveStatus from './AutosaveStatus.vue'
 import type { OrganizationDetail } from '@opencuria/client/types/account'
@@ -105,7 +107,7 @@ async function loadData(): Promise<void> {
     imageVersionsToKeep.value = organizationSettings.value.image_versions_to_keep
   } catch (e: unknown) {
     if (organizationId !== activeOrganizationId.value) return
-    error.value = e instanceof Error && e.message ? e.message : 'Failed to load settings'
+    error.value = errorMessage(e, 'Failed to load settings')
   } finally {
     if (organizationId === activeOrganizationId.value) loading.value = false
   }
@@ -197,5 +199,6 @@ watch(activeOrganizationId, () => {
         <AutosaveStatus :state="autosave" data-testid="workspace-policy-status" />
       </SettingsSection>
     </SettingsLoadState>
+    <CoreCapabilitiesSection />
   </div>
 </template>

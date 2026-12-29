@@ -13,7 +13,7 @@ import type {
 } from "@opencuria/chat-core/harness";
 
 /** An empty list shared by every snapshot; it is frozen, so it stays empty. */
-function frozenEmpty<T>(): T[] {
+export function frozenEmpty<T>(): T[] {
   const empty: T[] = [];
   Object.freeze(empty);
   return empty;
@@ -31,6 +31,10 @@ export interface ChatRunOptions {
   model?: string;
   reasoningEffort?: string;
   skillIds?: string[];
+  /** Called once the message is kept on this device until the server has it. */
+  onNoted?: () => void;
+  /** False once the user went elsewhere: the new chat then waits in the list. */
+  mayOpen?: () => boolean;
 }
 
 /** Immutable-by-convention view consumed by React's `useSyncExternalStore`. */
@@ -58,6 +62,15 @@ export interface ChatControllerSnapshot {
   connected: boolean;
   /** The active session is running, or its send/create request is in flight. */
   busy: boolean;
+}
+
+/** The open chat without its transcript: all a screen around it shows. */
+export type ChatShell = Omit<ChatControllerSnapshot, "messages">;
+
+/** Where a chat comes from: the live controller or a copy saved here. */
+export interface ChatSource {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => ChatControllerSnapshot;
 }
 
 /** No chat open: what a screen shows before (or without) a controller. */

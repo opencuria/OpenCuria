@@ -209,6 +209,46 @@ export interface paths {
         patch: operations["apps_accounts_api_update_api_key"];
         trace?: never;
     };
+    "/api/v1/auth/connected-apps/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connected apps
+         * @description Return the MCP endpoint's URL and the apps connected to the account.
+         */
+        get: operations["apps_oauth_server_api_list_connected_apps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/connected-apps/{grant_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect an app
+         * @description End an app's access to the account at once.
+         */
+        delete: operations["apps_oauth_server_api_revoke_connected_app"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login/": {
         parameters: {
             query?: never;
@@ -220,9 +260,31 @@ export interface paths {
         put?: never;
         /**
          * Login with email and password
-         * @description Authenticate user and return JWT tokens.
+         * @description Authenticate user, open a login session and return its JWT tokens.
          */
         post: operations["apps_accounts_api_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign out this device
+         * @description End the session of this request: its tokens, previews and desktop viewers.
+         *
+         *     The user's other devices stay signed in.
+         */
+        post: operations["apps_accounts_api_logout"];
         delete?: never;
         options?: never;
         head?: never;
@@ -243,6 +305,100 @@ export interface paths {
         get: operations["apps_accounts_api_me"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update own profile
+         * @description Rename the signed-in user; the email address stays fixed.
+         */
+        patch: operations["apps_organizations_api_member_profile_update_me"];
+        trace?: never;
+    };
+    "/api/v1/auth/password/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change password
+         * @description Set a new password and sign out every device.
+         *
+         *     This device stays signed in: it gets the tokens of a new session. Wrong
+         *     current passwords count as failed logins of the account.
+         */
+        post: operations["apps_accounts_api_change_password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/forgot/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Email a password reset link
+         * @description Email a reset link if the address has an account with a password.
+         *
+         *     The answer never tells whether it has: unknown addresses get 204 as well.
+         *     409 when this instance sends no email.
+         */
+        post: operations["apps_accounts_api_forgot_password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/reset/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set a new password through a reset link
+         * @description Set a new password, end the link and all access from before.
+         *
+         *     Every device is signed out; API keys and connected apps stop working.
+         *
+         *     The account's failed logins are forgotten, so it can sign in right away.
+         */
+        post: operations["apps_accounts_api_reset_password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/reset/check/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a password reset link
+         * @description Return the account of a link that still works, before a password is chosen.
+         */
+        post: operations["apps_accounts_api_check_password_reset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -289,6 +445,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/sessions/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List signed-in devices
+         * @description Return the user's live sessions, most recently used first.
+         */
+        get: operations["apps_accounts_api_list_sessions"];
+        put?: never;
+        post?: never;
+        /**
+         * Sign out everywhere
+         * @description End every session of the user, this one included, on every device.
+         */
+        delete: operations["apps_accounts_api_end_all_sessions"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sessions/{session_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Sign out one device
+         * @description End one session of the user: its tokens, previews and desktop viewers.
+         */
+        delete: operations["apps_accounts_api_end_session"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/sso/callback/": {
         parameters: {
             query?: never;
@@ -300,7 +500,7 @@ export interface paths {
         put?: never;
         /**
          * Exchange SSO authorization code for opencuria tokens
-         * @description Validate external SSO login and issue local JWT tokens.
+         * @description Validate external SSO login, open a login session and return its tokens.
          */
         post: operations["apps_accounts_api_sso_callback"];
         delete?: never;
@@ -554,6 +754,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/credentials/{credential_id}/usage/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the uses of a website login
+         * @description Return the newest uses of a credential, never its values.
+         *
+         *     Owners of personal credentials and admins of organization credentials see
+         *     every use; other members see their own.
+         */
+        get: operations["apps_credentials_api_credentials_list_credential_usage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/harness/conversations/": {
         parameters: {
             query?: never;
@@ -562,8 +785,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List harness conversations across owned workspaces
-         * @description Return root sessions across the caller's workspaces in the org.
+         * List harness conversations across the workspaces the caller uses
+         * @description Return root sessions across the workspaces the caller may use in the org.
+         *
+         *     These are the caller's workspaces and those shared with them for use.
          */
         get: operations["apps_harness_api_conversations_list_harness_conversations"];
         put?: never;
@@ -626,7 +851,9 @@ export interface paths {
         post?: never;
         /**
          * Delete a harness session
-         * @description Delete a session, aborting any active run first (owner-scoped).
+         * @description Delete a session, aborting any active run first.
+         *
+         *     Its starter deletes it, and so do members who manage its workspace.
          */
         delete: operations["apps_harness_api_sessions_delete_harness_session"];
         options?: never;
@@ -650,6 +877,9 @@ export interface paths {
         /**
          * Abort the active run of a harness session
          * @description Cancel the active run task and mark message/parts aborted.
+         *
+         *     A repeat with the same ``client_request_id`` is answered like the first one: it
+         *     does not stop a run that started since.
          */
         post: operations["apps_harness_api_sessions_abort_harness_session"];
         delete?: never;
@@ -790,6 +1020,8 @@ export interface paths {
         /**
          * Resolve a harness permission request
          * @description Resolve a pending permission request (once|always|reject).
+         *
+         *     A repeat with the same ``client_request_id`` is answered like the first one.
          */
         post: operations["apps_harness_api_conversations_resolve_harness_permission"];
         delete?: never;
@@ -810,6 +1042,8 @@ export interface paths {
         /**
          * Answer a harness question request
          * @description Submit answers for a pending question request (resumes the tool).
+         *
+         *     A repeat with the same ``client_request_id`` is answered like the first one.
          */
         post: operations["apps_harness_api_conversations_resolve_harness_question"];
         delete?: never;
@@ -852,7 +1086,11 @@ export interface paths {
          * @description Store a message the server sends at ``send_at``.
          *
          *     At that time it starts a turn like ``/message``, or steers the running turn
-         *     like ``/steer`` while the agent is working.
+         *     like ``/steer`` while the agent is working. A repeat with the same
+         *     ``client_message_id`` moves the message to its ``send_at``; 409
+         *     ``message_already_sent`` once it was sent or withdrawn, 409
+         *     ``execution_interrupted`` when sending it before was cut off, and 503 while that
+         *     still goes on.
          */
         post: operations["apps_harness_api_scheduled_messages_schedule_harness_message"];
         delete?: never;
@@ -873,7 +1111,7 @@ export interface paths {
         post?: never;
         /**
          * Withdraw a scheduled message before it is sent
-         * @description Delete the message and return it, e.g. to edit it in the composer.
+         * @description Take the message back and return it, e.g. to edit it in the composer.
          */
         delete: operations["apps_harness_api_scheduled_messages_withdraw_harness_scheduled_message"];
         options?: never;
@@ -922,8 +1160,9 @@ export interface paths {
          * @description Queue a message the active run picks up at its next step boundary.
          *
          *     Answers 409 ``no_active_run`` when the run already ended; clients then
-         *     send the message as a regular prompt. A message still queued when the
-         *     run settles automatically starts a follow-up run.
+         *     send the message as a regular prompt, with the same ``client_message_id``. A
+         *     message still queued when the run settles automatically starts a follow-up run.
+         *     409 ``message_already_sent``: a regular prompt already took this message.
          */
         post: operations["apps_harness_api_sessions_steer_harness_session"];
         delete?: never;
@@ -945,6 +1184,8 @@ export interface paths {
         /**
          * Withdraw a queued message before the running turn picked it up
          * @description Remove a queued message; 404 ``not_found`` once the run consumed it.
+         *
+         *     A repeat with the same ``client_request_id`` is answered like the first one.
          */
         delete: operations["apps_harness_api_sessions_withdraw_harness_steer"];
         options?: never;
@@ -1248,6 +1489,96 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instance/update/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Instance Update
+         * @description Return the installed version and whether a newer release is out.
+         *
+         *     Once a day this asks the project's GitHub, for up to three seconds.
+         */
+        get: operations["apps_instance_api_get_instance_update"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change Instance Update
+         * @description Switch the daily check for a newer release on or off.
+         */
+        patch: operations["apps_instance_api_change_instance_update"];
+        trace?: never;
+    };
+    "/api/v1/invitations/accept/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Join through an invitation link
+         * @description Make the signed-in user a member; 403 when the link is for another address.
+         */
+        post: operations["apps_organizations_api_invitations_accept_invitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/preview/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check an invitation link
+         * @description Return the organization, address and role a link offers.
+         *
+         *     404 ``link_invalid`` for unknown, used, revoked and expired links alike.
+         */
+        post: operations["apps_organizations_api_invitations_preview_invitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/register/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create the invited account and join
+         * @description Create the account of the link's address, join and sign in.
+         *
+         *     409 ``account_exists`` when the address has an account: sign in instead.
+         */
+        post: operations["apps_organizations_api_invitations_register_invitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/licensing/organizations/{org_id}/windows/": {
         parameters: {
             query?: never;
@@ -1398,10 +1729,50 @@ export interface paths {
         get: operations["apps_notifications_api_activity_snapshot"];
         /**
          * Register Activity
-         * @description Register a Live Activity handle and immediately reconcile its state.
+         * @description Report the Live Activity the device shows (its token handle), or none.
          */
         put: operations["apps_notifications_api_register_activity"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/requests/{request_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show an authorization request
+         * @description Return what an app asks the signed-in user to approve.
+         */
+        get: operations["apps_oauth_server_api_get_consent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/oauth/requests/{request_id}/decision/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve or deny an authorization request
+         * @description Record the user's decision and return the app's URL to continue at.
+         */
+        post: operations["apps_oauth_server_api_decide_consent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1494,6 +1865,140 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{org_id}/invitations/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List invitations
+         * @description Return the open invitations, expired ones included, newest first.
+         */
+        get: operations["apps_organizations_api_members_list_invitations"];
+        put?: never;
+        /**
+         * Invite someone by email
+         * @description Invite an address; its link is returned once and mailed if email is on.
+         *
+         *     An open invitation of the address gets the new role and a new link.
+         */
+        post: operations["apps_organizations_api_members_create_invitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{org_id}/invitations/{invitation_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an invitation
+         * @description Delete the invitation; its link stops working.
+         */
+        delete: operations["apps_organizations_api_members_revoke_invitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{org_id}/invitations/{invitation_id}/resend/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Renew an invitation's link
+         * @description Give the invitation a new link for 7 days and mail it again if email is on.
+         *
+         *     The previous link stops working.
+         */
+        post: operations["apps_organizations_api_members_resend_invitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{org_id}/members/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List members
+         * @description Return every member of the organization with their role.
+         */
+        get: operations["apps_organizations_api_members_list_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{org_id}/members/{user_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a member
+         * @description Remove another member; their live access ends, their workspaces stay.
+         */
+        delete: operations["apps_organizations_api_members_remove_member"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a member's role
+         * @description Make another member an admin or a member; 409 for one's own membership.
+         */
+        patch: operations["apps_organizations_api_members_change_member_role"];
+        trace?: never;
+    };
+    "/api/v1/organizations/{org_id}/members/{user_id}/password-reset-link/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a password reset link for a member
+         * @description Return a link, valid for a day, that lets the member set a new password.
+         *
+         *     Only for members whose every organization the admin administers.
+         */
+        post: operations["apps_organizations_api_members_create_password_reset_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{org_id}/workspace-policy/": {
         parameters: {
             query?: never;
@@ -1523,10 +2028,11 @@ export interface paths {
         };
         /**
          * List plugins
-         * @description Return built-in, organization and the caller's personal plugins.
+         * @description Return catalog, organization and the caller's personal plugins.
          *
-         *     Members get only built-in and organization plugins released for the
-         *     organization, without their MCP server configuration.
+         *     Members get only catalog and organization plugins released for the
+         *     organization, without their MCP server configuration. Core capabilities
+         *     are not plugins to choose; admins manage them under ``core/``.
          */
         get: operations["apps_plugins_api_list_plugins"];
         put?: never;
@@ -1535,6 +2041,196 @@ export interface paths {
          * @description Create a personal plugin, or (admins only) an organization plugin.
          */
         post: operations["apps_plugins_api_create_plugin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/core/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the organization's core capabilities
+         * @description Return Computer Use, Apps & co. and whether they are on (admin only).
+         *
+         *     Core capabilities are on in every workspace unless switched off here.
+         */
+        get: operations["apps_plugins_api_list_core_plugins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/core/{plugin_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switch a core capability on or off
+         * @description Switch a core capability on or off for every workspace (admin only).
+         */
+        put: operations["apps_plugins_api_set_core_plugin"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/icons/{sha256}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a plugin icon
+         * @description Serve a sanitized plugin icon by its content hash (public, cacheable).
+         */
+        get: operations["apps_plugins_api_plugin_icon"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/import/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fill the plugin editor from a Claude Code plugin
+         * @description Convert a Claude Code plugin on GitHub into editor values.
+         *
+         *     Skills, commands (as skills), MCP servers, user config (as settings) and
+         *     ``bin/`` (as setup) are taken over; ``notices`` name what was left out.
+         */
+        post: operations["apps_plugins_api_import_plugin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/registry/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the MCP Registry
+         * @description Search the official MCP Registry (third-party entries, not reviewed).
+         */
+        get: operations["apps_plugins_api_search_registry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/registry/import/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fill the plugin editor from an MCP Registry entry
+         * @description Return editor values for a registry entry and store its icon.
+         *
+         *     Nothing else is saved: a person reviews the plugin before creating it.
+         */
+        post: operations["apps_plugins_api_import_registry_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/skills/files/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Store a skill file
+         * @description Store the bytes of a skill file; save it with a plugin by its hash.
+         */
+        post: operations["apps_plugins_api_upload_skill_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/skills/import/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import skills from GitHub or skills.sh
+         * @description Read skill folders from a public GitHub repository (pinned commit).
+         *
+         *     Nothing is saved but the files: the editor shows the skills, marked as
+         *     not reviewed by OpenCuria, and saves them with the plugin.
+         */
+        post: operations["apps_plugins_api_import_skills"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/skills/import/zip/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import skills from a ZIP archive
+         * @description Read the skill folders of an uploaded ZIP archive.
+         */
+        post: operations["apps_plugins_api_import_skills_zip"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1579,12 +2275,124 @@ export interface paths {
         put?: never;
         /**
          * Release a plugin for the organization
-         * @description Release or withdraw a built-in/organization plugin (admin only).
+         * @description Release or withdraw a catalog or organization plugin (admin only).
          *
          *     Enabling requires an enabled+published definition (409
          *     ``plugin_not_available`` otherwise); disabling always succeeds.
          */
         post: operations["apps_plugins_api_toggle_plugin_activation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/plugins/{plugin_id}/skills/{skill_id}/file/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a file of a skill
+         * @description Return one supporting file of a skill as an attachment.
+         */
+        get: operations["apps_plugins_api_skill_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/previews/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open the web preview of a process
+         * @description Return the preview of a persistent process, assigning it on first use.
+         */
+        post: operations["apps_previews_api_open_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/previews/tls/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether a preview host may get a TLS certificate
+         * @description Answer the proxy's on-demand TLS question (Caddy's ``ask``).
+         *
+         *     204 for the host of an existing preview, which then gets a certificate on
+         *     its first visit; 404 for every other name.
+         */
+        get: operations["apps_previews_api_preview_certificate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/previews/{key}/entry/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue a single-use entry URL of a preview
+         * @description Return the URL that logs this browser into the preview at ``path``.
+         *
+         *     Its ticket works once and for a minute; the preview then keeps the
+         *     browser logged in with a cookie of its own host until the session that
+         *     asked ends.
+         */
+        post: operations["apps_previews_api_preview_entry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/previews/{key}/test-logins/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the test logins of a preview page's app
+         * @description Return the test logins of ``http://localhost:<port>``, which the page shows.
+         *
+         *     *key* names the preview (or one of its port views); *port* is the
+         *     workspace port of the page, as the preview's bridge reports it. The
+         *     web app fills and copies them; secret website logins are never offered
+         *     in previews.
+         */
+        get: operations["apps_previews_api_preview_test_logins"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1794,16 +2602,18 @@ export interface paths {
         };
         /**
          * List runners
-         * @description Return all runners for the user's active organization.
+         * @description Return the active organization's runners and the instance runners.
          */
         get: operations["apps_runners_api_runners_list_runners"];
         put?: never;
         /**
          * Register a new runner
-         * @description Register a new runner. Requires admin role in the active organization.
+         * @description Register a new runner of the active organization (admin role required).
          *
-         *     The token is shown only once — store it securely. The response also names
-         *     the OpenCuria version the runner must install to match this control plane.
+         *     With ``instance`` it is an instance runner serving every organization,
+         *     which only instance admins register. The token is shown only once — store
+         *     it securely. The response also names the OpenCuria version the runner must
+         *     install to match this control plane.
          */
         post: operations["apps_runners_api_runners_create_runner"];
         delete?: never;
@@ -1873,8 +2683,12 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Update runner QEMU settings
+         * Update runner settings
          * @description Update per-runner QEMU resource defaults and limits (admin only).
+         *
+         *     ``auto_update`` lets the runner update by itself. ``instance`` hands the
+         *     runner to the instance or to the active organization; only instance admins
+         *     do that.
          */
         patch: operations["apps_runners_api_runners_update_runner"];
         trace?: never;
@@ -1982,6 +2796,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runners/{runner_id}/update/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update a runner to the version of this backend
+         * @description Let the runner update itself, always to exactly the backend's version.
+         *
+         *     Whoever manages the runner may do that. The runner fetches and verifies the
+         *     release by itself; workspaces and agents go on. ``update.state`` tells how
+         *     it goes. Repeating the call while an update is under way changes nothing.
+         */
+        post: operations["apps_runners_api_runners_start_runner_update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scheduled-tasks/": {
         parameters: {
             query?: never;
@@ -1998,6 +2836,9 @@ export interface paths {
         /**
          * Create Scheduled Task
          * @description Schedule a prompt in one of the caller's workspaces.
+         *
+         *     A repeat with the same ``client_message_id`` creates nothing twice; 409
+         *     ``message_already_sent`` when the task ran or was deleted since.
          */
         post: operations["apps_scheduled_tasks_api_create_scheduled_task"];
         delete?: never;
@@ -2120,6 +2961,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/version/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Version
+         * @description Tell clients and installers which version answers them.
+         */
+        get: operations["config_urls_version"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/voice/config/": {
         parameters: {
             query?: never;
@@ -2149,7 +3010,7 @@ export interface paths {
         };
         /**
          * List workspaces
-         * @description Return workspaces for the user in the active organization.
+         * @description Return the caller's workspaces and those shared with them in the org.
          */
         get: operations["apps_runners_api_workspaces_list_workspaces"];
         put?: never;
@@ -2188,6 +3049,9 @@ export interface paths {
         /**
          * Update a workspace
          * @description Update mutable workspace metadata.
+         *
+         *     Members who manage a shared workspace change its name, resources and
+         *     desktop; only the owner changes sharing, credentials and plugins (403).
          */
         patch: operations["apps_runners_api_workspaces_update_workspace"];
         trace?: never;
@@ -2246,6 +3110,72 @@ export interface paths {
          * @description Write plain text from the browser into the VM desktop clipboard.
          */
         post: operations["apps_runners_api_interactive_sessions_desktop_clipboard_write"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/desktop/logins/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the logins that fit the desktop browser's active tab
+         * @description Return the test and website logins for the active tab's origin.
+         *
+         *     Website logins are named with their user name only: the menu fills them
+         *     and never shows or copies their secrets.
+         */
+        get: operations["apps_harness_api_logins_desktop_logins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/desktop/logins/fill/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fill a login into the desktop browser's active tab
+         * @description Fill a test or website login while the viewer holds the desktop input.
+         *
+         *     Agents wait meanwhile and observe nothing of the fill. Nothing is
+         *     submitted; the user does that.
+         */
+        post: operations["apps_harness_api_logins_fill_desktop_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/desktop/release-control/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give desktop control back
+         * @description Give the desktop input back to agents (closing the viewer does too).
+         */
+        post: operations["apps_runners_api_interactive_sessions_release_desktop_control"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2322,8 +3252,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Take desktop control from computer-use
-         * @description Abort busy computer-use sessions so the viewer can drive the desktop.
+         * Take control of the desktop
+         * @description Give the viewer's user the desktop input; running agents wait, never stop.
          */
         post: operations["apps_runners_api_interactive_sessions_take_desktop_control"];
         delete?: never;
@@ -2632,6 +3562,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/plugin-settings/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the plugin settings of a workspace
+         * @description Return the settings of every enabled plugin that has some, with values.
+         */
+        get: operations["apps_runners_api_workspace_plugins_list_plugin_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/plugin-settings/{plugin_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the plugin settings of a workspace
+         * @description Store the setting values of a plugin enabled in the workspace.
+         */
+        put: operations["apps_runners_api_workspace_plugins_update_plugin_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/plugin-setups/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List plugin setups of a workspace
+         * @description Return the setup state of every enabled plugin that installs software.
+         */
+        get: operations["apps_runners_api_workspace_plugins_list_plugin_setups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/plugin-setups/{plugin_id}/run/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set up a plugin in a workspace again
+         * @description Run a plugin's setup script again (it runs in the background).
+         */
+        post: operations["apps_runners_api_workspace_plugins_rerun_plugin_setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/processes/": {
         parameters: {
             query?: never;
@@ -2647,7 +3657,9 @@ export interface paths {
          *     listing may reflect state up to one heartbeat interval ago. Pass
          *     ``?live=true`` to force a runner reconciliation (for explicit refreshes).
          *     Users see all persistent processes plus running temp processes; finished
-         *     temps stay in the DB but are hidden here.
+         *     temps stay in the DB but are hidden here. Members a workspace is shared
+         *     with for previews only see the processes with a preview, without their
+         *     commands, pids and logs.
          */
         get: operations["apps_runners_api_processes_list_processes"];
         put?: never;
@@ -2807,8 +3819,35 @@ export interface paths {
         /**
          * Start interactive terminal
          * @description Start an interactive PTY terminal in a workspace VM.
+         *
+         *     It belongs to the user: ``terminal:started`` names it, and any connection of
+         *     the user goes on with it after ``frontend:terminal_attach``. Without a
+         *     connection it ends after 15 minutes.
          */
         post: operations["apps_runners_api_interactive_sessions_start_terminal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/test-logins/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the test logins of a workspace's apps
+         * @description Return each repository's ``.opencuria/test-logins.json`` with its errors.
+         *
+         *     Test logins are test data of the user's own app, so their passwords are
+         *     part of the answer (to show and copy).
+         */
+        get: operations["apps_harness_api_logins_workspace_test_logins"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2988,11 +4027,21 @@ export interface components {
         };
         /**
          * ActivityRegistrationIn
-         * @description The proxy handle of the current Live Activity's push token.
+         * @description The shown Live Activity's token handle; empty when none is shown.
          */
         ActivityRegistrationIn: {
-            /** Push Handle */
-            push_handle: string;
+            /**
+             * Dismissed
+             * @default false
+             */
+            dismissed?: boolean;
+            /**
+             * Push Handle
+             * @default
+             */
+            push_handle?: string;
+            /** Started At */
+            started_at?: string | null;
         };
         /**
          * ActivityRowOut
@@ -3008,6 +4057,12 @@ export interface components {
             phase: "running" | "waiting_for_approval" | "waiting_for_input" | "completed" | "error" | "interrupted";
             /** Sessionid */
             sessionId: string;
+            /** Startedat */
+            startedAt: string | null;
+            /** Stepsdone */
+            stepsDone: number | null;
+            /** Stepstotal */
+            stepsTotal: number | null;
             /** Title */
             title: string;
             /** Workspaceid */
@@ -3026,10 +4081,14 @@ export interface components {
             activities: components["schemas"]["ActivityRowOut"][];
             /** Deviceid */
             deviceId: string;
+            /** Dismissedat */
+            dismissedAt: string | null;
             /** Finishedcount */
             finishedCount: number;
             /** Organizationid */
             organizationId: string;
+            /** Staleat */
+            staleAt: string | null;
             /** Updatedat */
             updatedAt: string;
         };
@@ -3307,6 +4366,12 @@ export interface components {
          */
         AuthProvidersOut: {
             /**
+             * Email Enabled
+             * @description Whether this instance sends email: password reset links and invitations by mail
+             * @default false
+             */
+            email_enabled: boolean;
+            /**
              * Password Enabled
              * @default true
              */
@@ -3487,6 +4552,123 @@ export interface components {
             screenshot_max_dimension: number;
         };
         /**
+         * ConnectedAppOut
+         * @description An app with access to the user's account through OAuth.
+         */
+        ConnectedAppOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Host
+             * @description Host vouching for the app's name, if any
+             */
+            host: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Name */
+            name: string;
+        };
+        /**
+         * ConnectedAppsOut
+         * @description The MCP endpoint apps connect to, and the apps connected to it.
+         */
+        ConnectedAppsOut: {
+            /** Apps */
+            apps: components["schemas"]["ConnectedAppOut"][];
+            /**
+             * Mcp Url
+             * @description The URL to add in Claude and similar apps
+             */
+            mcp_url: string;
+        };
+        /**
+         * ConsentDecisionIn
+         * @description The user's decision on an authorization request.
+         */
+        ConsentDecisionIn: {
+            /** Approve */
+            approve: boolean;
+        };
+        /**
+         * ConsentDecisionOut
+         * @description Where the browser goes next: back to the app.
+         */
+        ConsentDecisionOut: {
+            /** Redirect Url */
+            redirect_url: string;
+        };
+        /**
+         * ConsentOut
+         * @description An authorization request waiting for the user's decision.
+         */
+        ConsentOut: {
+            /**
+             * Client Host
+             * @description Host of the app's metadata document URL, which vouches for the name; None for apps that registered themselves
+             */
+            client_host: string | null;
+            /**
+             * Client Name
+             * @description The name the app gives itself
+             */
+            client_name: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Loopback Only
+             * @description The app only returns to addresses on the user's device
+             */
+            loopback_only: boolean;
+            /**
+             * Redirect Host
+             * @description Where the app is sent back to
+             */
+            redirect_host: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+            /** Scopes */
+            scopes: string[];
+        };
+        /**
+         * CorePluginIn
+         * @description Switch a core capability on or off for the organization.
+         */
+        CorePluginIn: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /**
+         * CorePluginOut
+         * @description A core capability and whether the organization keeps it on.
+         */
+        CorePluginOut: {
+            /** Description */
+            description: string;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /**
          * CredentialCreateIn
          * @description Payload for creating a new credential.
          */
@@ -3508,6 +4690,7 @@ export interface components {
             service_id: string;
             /** Value */
             value?: string | null;
+            website_login?: components["schemas"]["WebsiteLoginIn"] | null;
         };
         /**
          * CredentialGapOut
@@ -3532,6 +4715,11 @@ export interface components {
          * @description Credential metadata - value is never exposed.
          */
         CredentialOut: {
+            /**
+             * Allowed Origins
+             * @default []
+             */
+            allowed_origins: string[];
             /**
              * Created At
              * Format: date-time
@@ -3590,6 +4778,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Username
+             * @default
+             */
+            username: string;
         };
         /**
          * CredentialServiceActivationToggleIn
@@ -3679,7 +4872,7 @@ export interface components {
          * @description Where a credential is stored and how it may be used.
          * @enum {string}
          */
-        CredentialType: "env" | "file" | "ssh_key" | "mcp_oauth" | "provider_secret";
+        CredentialType: "env" | "file" | "ssh_key" | "mcp_oauth" | "provider_secret" | "website_login";
         /**
          * CredentialUpdateIn
          * @description Payload for updating an existing credential.
@@ -3689,7 +4882,37 @@ export interface components {
             name?: string | null;
             /** Value */
             value?: string | null;
+            website_login?: components["schemas"]["WebsiteLoginIn"] | null;
         };
+        /**
+         * CredentialUsageOut
+         * @description One use of a website login; never its values.
+         */
+        CredentialUsageOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Origin */
+            origin: string;
+            result: components["schemas"]["CredentialUsageResult"];
+            /** User Label */
+            user_label: string;
+            /** Workspace Name */
+            workspace_name: string;
+        };
+        /**
+         * CredentialUsageResult
+         * @description What a use of a website login did (never its values).
+         * @enum {string}
+         */
+        CredentialUsageResult: "filled" | "submitted" | "origin_not_allowed" | "no_login_form";
         /**
          * DeletionApprovalOut
          * @description The approved graph of a request; retries add their bookkeeping keys.
@@ -3905,6 +5128,63 @@ export interface components {
             text: string;
         };
         /**
+         * DesktopControlOut
+         * @description Who controls the desktop input after taking it or giving it back.
+         */
+        DesktopControlOut: {
+            /** Own Control */
+            own_control: boolean;
+            /** User Control */
+            user_control: boolean;
+        };
+        /**
+         * DesktopLoginFillIn
+         * @description A login to fill into the active tab: one test or one website login.
+         */
+        DesktopLoginFillIn: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Origin */
+            origin: string;
+            /**
+             * Test Login
+             * @default
+             */
+            test_login?: string;
+            /**
+             * Viewer Client Id
+             * Format: uuid
+             */
+            viewer_client_id: string;
+        };
+        /**
+         * DesktopLoginFillOut
+         * @description What filling did; never a value.
+         */
+        DesktopLoginFillOut: {
+            /** Filled */
+            filled: string[];
+            /** Origin */
+            origin: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "filled" | "origin_not_allowed" | "no_login_form" | "origin_changed" | "login_not_found" | "browser_unavailable" | "failed";
+        };
+        /**
+         * DesktopLoginsOut
+         * @description The logins that fit the active tab of the shared workspace browser.
+         */
+        DesktopLoginsOut: {
+            /** Origin */
+            origin: string | null;
+            /** Test Logins */
+            test_logins: components["schemas"]["TestLoginFileOut"][];
+            /** Website Logins */
+            website_logins: components["schemas"]["DesktopWebsiteLoginOut"][];
+        };
+        /**
          * DesktopRenewOut
          * @description Own renewable viewer intent only.
          */
@@ -3974,10 +5254,20 @@ export interface components {
              * @default false
              */
             mcp_active: boolean;
+            /**
+             * Own Control
+             * @default false
+             */
+            own_control: boolean;
             /** Proxy Url */
             proxy_url: string | null;
             /** Revision */
             revision: number | null;
+            /**
+             * User Control
+             * @default false
+             */
+            user_control: boolean;
             /**
              * Viewer Held
              * @default false
@@ -4001,14 +5291,6 @@ export interface components {
             task_id: string;
         };
         /**
-         * DesktopTakeControlOut
-         * @description Response schema after taking control of the desktop from computer-use.
-         */
-        DesktopTakeControlOut: {
-            /** Aborted Session Ids */
-            aborted_session_ids: string[];
-        };
-        /**
          * DesktopTicketOut
          * @description Single-use ticket for opening the desktop viewer (``?ticket=``).
          */
@@ -4017,6 +5299,17 @@ export interface components {
             expires_in: number;
             /** Ticket */
             ticket: string;
+        };
+        /**
+         * DesktopViewerIn
+         * @description The authenticated user's viewer tab.
+         */
+        DesktopViewerIn: {
+            /**
+             * Viewer Client Id
+             * Format: uuid
+             */
+            viewer_client_id: string;
         };
         /**
          * DesktopViewerIntentIn
@@ -4030,6 +5323,21 @@ export interface components {
              * Format: uuid
              */
             viewer_client_id: string;
+        };
+        /**
+         * DesktopWebsiteLoginOut
+         * @description A website login the desktop menu fills; its password is never shown.
+         */
+        DesktopWebsiteLoginOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Username */
+            username: string;
         };
         /**
          * DeviceOut
@@ -4051,6 +5359,21 @@ export interface components {
          * @description Opt-ins plus this installation's push proxy handle and encryption key.
          */
         DeviceRegistrationIn: {
+            /**
+             * Activity Auth Secret
+             * @default
+             */
+            activity_auth_secret?: string;
+            /**
+             * Activity Encryption Key
+             * @default
+             */
+            activity_encryption_key?: string;
+            /**
+             * Activity Key
+             * @default
+             */
+            activity_key?: string;
             /**
              * Auth Secret
              * @default
@@ -4081,6 +5404,11 @@ export interface components {
              * @default
              */
             push_handle?: string;
+            /**
+             * Remote Start Handle
+             * @default
+             */
+            remote_start_handle?: string;
         };
         /**
          * EditorFileWriteIn
@@ -4461,8 +5789,15 @@ export interface components {
         /**
          * HarnessMessageEditIn
          * @description Request schema for editing a user message and rerunning.
+         *
+         *     Without ``skill_ids`` the message keeps the skills it was sent with.
          */
         HarnessMessageEditIn: {
+            /**
+             * Client Message Id
+             * @description The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.
+             */
+            client_message_id?: string | null;
             /**
              * Mode
              * @default
@@ -4491,6 +5826,11 @@ export interface components {
          * @description Request schema for a follow-up prompt on a session.
          */
         HarnessMessageIn: {
+            /**
+             * Client Message Id
+             * @description The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.
+             */
+            client_message_id?: string | null;
             /**
              * Mode
              * @default
@@ -4588,6 +5928,11 @@ export interface components {
          */
         HarnessScheduledMessageIn: {
             /**
+             * Client Message Id
+             * @description The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.
+             */
+            client_message_id?: string | null;
+            /**
              * Mode
              * @default
              */
@@ -4620,6 +5965,12 @@ export interface components {
          * @description A message waiting to be sent into its conversation.
          */
         HarnessScheduledMessageOut: {
+            /**
+             * Client Message Ids
+             * @description Ids under which the messages this one stands for were sent: each the client's own, or for one without that of its queue entry.
+             * @default []
+             */
+            client_message_ids: string[];
             /** Content */
             content: string;
             /**
@@ -4679,6 +6030,11 @@ export interface components {
              * @default build
              */
             agent_name?: string;
+            /**
+             * Client Message Id
+             * @description The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.
+             */
+            client_message_id?: string | null;
             /** Connection Id */
             connection_id?: string | null;
             /**
@@ -4824,14 +6180,30 @@ export interface components {
          * @description Request schema for a message sent into a running turn.
          */
         HarnessSteerIn: {
+            /**
+             * Client Message Id
+             * @description The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.
+             */
+            client_message_id?: string | null;
             /** Prompt */
             prompt: string;
+            /**
+             * Skill Ids
+             * @default []
+             */
+            skill_ids?: string[];
         };
         /**
          * HarnessSteerOut
          * @description A queued (or withdrawn) message addressed to a running turn.
          */
         HarnessSteerOut: {
+            /**
+             * Client Message Ids
+             * @description Ids under which the messages this one stands for were sent: each the client's own, or for one without that of its queue entry.
+             * @default []
+             */
+            client_message_ids: string[];
             /** Content */
             content: string;
             /**
@@ -4844,6 +6216,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Skill Ids
+             * @default []
+             */
+            skill_ids: string[];
         };
         /**
          * HarnessTodoOut
@@ -5458,6 +6835,188 @@ export interface components {
             version: number | null;
         };
         /**
+         * InstanceUpdateIn
+         * @description What an instance admin may change.
+         */
+        InstanceUpdateIn: {
+            /** Check Enabled */
+            check_enabled: boolean;
+        };
+        /**
+         * InstanceUpdateOut
+         * @description The version of the installation and the hint at a newer one.
+         */
+        InstanceUpdateOut: {
+            /** Available */
+            available: string | null;
+            /** Changes Url */
+            changes_url: string | null;
+            /** Check Enabled */
+            check_enabled: boolean;
+            /** Checked At */
+            checked_at: string | null;
+            /** Command */
+            command: string | null;
+            /** Finishing Runs */
+            finishing_runs: number;
+            /** Version */
+            version: string;
+        };
+        /**
+         * InvitationAcceptedOut
+         * @description The organization the signed-in user joined.
+         */
+        InvitationAcceptedOut: {
+            organization: components["schemas"]["UserOrgOut"];
+        };
+        /**
+         * InvitationCreateIn
+         * @description Request schema for inviting an email address.
+         */
+        InvitationCreateIn: {
+            /** Email */
+            email: string;
+            /**
+             * Role
+             * @default member
+             * @enum {string}
+             */
+            role?: "admin" | "member";
+        };
+        /**
+         * InvitationLinkIn
+         * @description The token of an invitation link.
+         */
+        InvitationLinkIn: {
+            /** Token */
+            token: string;
+        };
+        /**
+         * InvitationOut
+         * @description An open invitation; expired ones stay until renewed or revoked.
+         */
+        InvitationOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Email */
+            email: string;
+            /** Expired */
+            expired: boolean;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Invited By
+             * @description Name or email of the inviter
+             */
+            invited_by: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "member";
+        };
+        /**
+         * InvitationPreviewOut
+         * @description What an invitation link offers, shown before joining.
+         */
+        InvitationPreviewOut: {
+            /**
+             * Account Exists
+             * @description Whether the invited address has an account to sign in with
+             */
+            account_exists: boolean;
+            /** Email */
+            email: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Invited By */
+            invited_by: string;
+            /** Organization Name */
+            organization_name: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "member";
+        };
+        /**
+         * InvitationRegisterIn
+         * @description Request schema for creating the invited account and joining.
+         */
+        InvitationRegisterIn: {
+            /**
+             * First Name
+             * @default
+             */
+            first_name?: string;
+            /**
+             * Last Name
+             * @default
+             */
+            last_name?: string;
+            /** Password */
+            password: string;
+            /** Token */
+            token: string;
+        };
+        /**
+         * IssuedInvitationOut
+         * @description An invitation with its new link: shown once, the old link stops working.
+         */
+        IssuedInvitationOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Email */
+            email: string;
+            /**
+             * Email Sent
+             * @description Whether the link went out by email
+             */
+            email_sent: boolean;
+            /** Expired */
+            expired: boolean;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Invited By
+             * @description Name or email of the inviter
+             */
+            invited_by: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "member";
+            /** Url */
+            url: string;
+        };
+        JsonValue: unknown;
+        /**
          * LoginIn
          * @description Request schema for login.
          */
@@ -5468,8 +7027,42 @@ export interface components {
             password: string;
         };
         /**
+         * LoginSessionOut
+         * @description A signed-in device of the user.
+         */
+        LoginSessionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Current
+             * @description The session of this request
+             */
+            current: boolean;
+            /**
+             * Device
+             * @description Browser or app and operating system
+             */
+            device: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Last Used At
+             * Format: date-time
+             */
+            last_used_at: string;
+        };
+        /**
          * McpToolPolicy
          * @description Explicit model exposure and managed lifecycle for one MCP server.
+         *
+         *     ``exposed_tools`` (None: all) limits what the model sees;
+         *     ``hidden_tools`` are never shown to it.
          */
         McpToolPolicy: {
             /**
@@ -5489,6 +7082,8 @@ export interface components {
             execution_tools?: string[];
             /** Exposed Tools */
             exposed_tools?: string[] | null;
+            /** Hidden Tools */
+            hidden_tools?: string[];
             /** Internal Tools */
             internal_tools?: string[];
             /** Omit Tools From */
@@ -5498,6 +7093,11 @@ export interface components {
              * @default
              */
             on_run_end?: string;
+            /**
+             * Shared Browser
+             * @default false
+             */
+            shared_browser?: boolean;
         };
         /**
          * McpToolPolicyOut
@@ -5521,6 +7121,8 @@ export interface components {
             execution_tools: string[];
             /** Exposed Tools */
             exposed_tools: string[] | null;
+            /** Hidden Tools */
+            hidden_tools: string[];
             /** Internal Tools */
             internal_tools: string[];
             /** Omit Tools From */
@@ -5530,6 +7132,56 @@ export interface components {
              * @default
              */
             on_run_end: string;
+            /**
+             * Shared Browser
+             * @default false
+             */
+            shared_browser: boolean;
+        };
+        /**
+         * MemberOut
+         * @description A member of an organization, as its admins see them.
+         */
+        MemberOut: {
+            /** Email */
+            email: string;
+            /** First Name */
+            first_name: string;
+            /**
+             * Has Password
+             * @description Whether the account signs in with a password (not SSO only)
+             */
+            has_password: boolean;
+            /**
+             * Is Active
+             * @description False: the account is deactivated
+             */
+            is_active: boolean;
+            /**
+             * Joined At
+             * Format: date-time
+             */
+            joined_at: string;
+            /** Last Name */
+            last_name: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "member";
+            /** User Id */
+            user_id: number;
+        };
+        /**
+         * MemberRoleIn
+         * @description Request schema for changing another member's role.
+         */
+        MemberRoleIn: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "admin" | "member";
         };
         /**
          * NewCredentialServiceIn
@@ -5705,6 +7357,63 @@ export interface components {
             workspace_auto_stop_timeout_minutes?: number | null;
         };
         /**
+         * PasswordChangeIn
+         * @description Request schema for changing one's own password.
+         */
+        PasswordChangeIn: {
+            /** Current Password */
+            current_password: string;
+            /** New Password */
+            new_password: string;
+        };
+        /**
+         * PasswordForgotIn
+         * @description Request schema for asking for a password reset link by email.
+         */
+        PasswordForgotIn: {
+            /** Email */
+            email: string;
+        };
+        /**
+         * PasswordResetIn
+         * @description Request schema for setting a new password through a reset link.
+         */
+        PasswordResetIn: {
+            /** New Password */
+            new_password: string;
+            /** Token */
+            token: string;
+        };
+        /**
+         * PasswordResetLinkIn
+         * @description A password reset link's token, to check before choosing a password.
+         */
+        PasswordResetLinkIn: {
+            /** Token */
+            token: string;
+        };
+        /**
+         * PasswordResetLinkOut
+         * @description A link that lets a member set a new password, shown to the admin once.
+         */
+        PasswordResetLinkOut: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Url */
+            url: string;
+        };
+        /**
+         * PasswordResetOut
+         * @description The account a password reset link is for.
+         */
+        PasswordResetOut: {
+            /** Email */
+            email: string;
+        };
+        /**
          * PluginActivationIn
          * @description Toggle org-wide activation of a plugin.
          */
@@ -5715,8 +7424,17 @@ export interface components {
         /**
          * PluginCreateIn
          * @description Payload for creating a personal or organization plugin.
+         *
+         *     ``icon`` names an icon the registry import stored; ``registry_*`` and the
+         *     links record which MCP Registry entry the plugin was made from.
          */
         PluginCreateIn: {
+            /**
+             * Category
+             * @default
+             * @enum {string}
+             */
+            category?: "" | "development" | "productivity" | "documents" | "design" | "data" | "monitoring" | "security" | "testing" | "communication" | "other";
             /**
              * Credential Requirements
              * @default []
@@ -5732,6 +7450,8 @@ export interface components {
              * @default true
              */
             enabled?: boolean;
+            /** Icon */
+            icon?: string | null;
             /**
              * Mcp Servers
              * @default []
@@ -5745,11 +7465,46 @@ export interface components {
              */
             published?: boolean;
             /**
+             * Registry Name
+             * @default
+             */
+            registry_name?: string;
+            /**
+             * Registry Version
+             * @default
+             */
+            registry_version?: string;
+            /**
+             * Repository Url
+             * @default
+             */
+            repository_url?: string;
+            /**
              * Scope
              * @default personal
              * @enum {string}
              */
             scope?: "personal" | "organization";
+            /**
+             * Settings
+             * @default []
+             */
+            settings?: components["schemas"]["PluginSettingIn"][];
+            /**
+             * Setup Script Linux
+             * @default
+             */
+            setup_script_linux?: string;
+            /**
+             * Setup Script Windows
+             * @default
+             */
+            setup_script_windows?: string;
+            /**
+             * Setup Timeout Seconds
+             * @default 900
+             */
+            setup_timeout_seconds?: number;
             /**
              * Skills
              * @default []
@@ -5760,6 +7515,11 @@ export interface components {
              * @default
              */
             slug?: string;
+            /**
+             * Website Url
+             * @default
+             */
+            website_url?: string;
         };
         /**
          * PluginCredentialRequirementIn
@@ -5831,6 +7591,74 @@ export interface components {
             service_name: string;
             /** Service Slug */
             service_slug: string;
+        };
+        /**
+         * PluginImportIn
+         * @description A Claude Code plugin on GitHub: its folder link or ``owner/repo/name``.
+         */
+        PluginImportIn: {
+            /** Source */
+            source: string;
+        };
+        /**
+         * PluginImportOut
+         * @description Editor values from a Claude Code plugin; nothing is saved yet.
+         *
+         *     ``mcp_config`` is an ``mcpServers`` JSON (secrets the user gives are
+         *     ``${NAME}``, settings ``{{setting.KEY}}``). ``notices`` name what was
+         *     converted or left out.
+         */
+        PluginImportOut: {
+            /**
+             * Category
+             * @default
+             * @enum {string}
+             */
+            category: "" | "development" | "productivity" | "documents" | "design" | "data" | "monitoring" | "security" | "testing" | "communication" | "other";
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Mcp Config
+             * @default {}
+             */
+            mcp_config: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Name */
+            name: string;
+            /**
+             * Notices
+             * @default []
+             */
+            notices: string[];
+            /**
+             * Repository Url
+             * @default
+             */
+            repository_url: string;
+            /**
+             * Settings
+             * @default []
+             */
+            settings: components["schemas"]["PluginSettingOut"][];
+            /**
+             * Setup Script Linux
+             * @default
+             */
+            setup_script_linux: string;
+            /**
+             * Skills
+             * @default []
+             */
+            skills: components["schemas"]["SkillDraftOut"][];
+            /**
+             * Website Url
+             * @default
+             */
+            website_url: string;
         };
         /**
          * PluginMcpServerIn
@@ -5953,9 +7781,14 @@ export interface components {
          * PluginOut
          * @description A plugin with nested components and availability.
          *
+         *     ``origin``: ``catalog`` (integrations OpenCuria curates),
+         *     ``organization`` or ``personal``; core plugins are not listed.
+         *     ``scope`` says who manages it (``builtin``: OpenCuria).
          *     ``available``: can be enabled in the caller's workspaces (personal
          *     plugins always; others once released for the organization).
-         *     ``editable``: the caller may change or delete it.
+         *     ``editable``: the caller may change or delete it. ``icon_url`` is
+         *     relative to the API base URL and public. ``has_setup``: the plugin
+         *     installs software into workspaces (members do not get the scripts).
          */
         PluginOut: {
             /**
@@ -5963,6 +7796,12 @@ export interface components {
              * @default false
              */
             available: boolean;
+            /**
+             * Category
+             * @default
+             * @enum {string}
+             */
+            category: "" | "development" | "productivity" | "documents" | "design" | "data" | "monitoring" | "security" | "testing" | "communication" | "other";
             /**
              * Created At
              * Format: date-time
@@ -5982,6 +7821,13 @@ export interface components {
             editable: boolean;
             /** Enabled */
             enabled: boolean;
+            /**
+             * Has Setup
+             * @default false
+             */
+            has_setup: boolean;
+            /** Icon Url */
+            icon_url: string | null;
             /**
              * Id
              * Format: uuid
@@ -6006,14 +7852,55 @@ export interface components {
             org_enabled: boolean;
             /** Organization Id */
             organization_id: string | null;
+            /**
+             * Origin
+             * @default catalog
+             * @enum {string}
+             */
+            origin: "core" | "catalog" | "organization" | "personal";
             /** Published */
             published: boolean;
+            /**
+             * Registry Name
+             * @default
+             */
+            registry_name: string;
+            /**
+             * Registry Version
+             * @default
+             */
+            registry_version: string;
+            /**
+             * Repository Url
+             * @default
+             */
+            repository_url: string;
             /**
              * Scope
              * @default builtin
              * @enum {string}
              */
             scope: "personal" | "organization" | "builtin";
+            /**
+             * Settings
+             * @default []
+             */
+            settings: components["schemas"]["PluginSettingOut"][];
+            /**
+             * Setup Script Linux
+             * @default
+             */
+            setup_script_linux: string;
+            /**
+             * Setup Script Windows
+             * @default
+             */
+            setup_script_windows: string;
+            /**
+             * Setup Timeout Seconds
+             * @default 900
+             */
+            setup_timeout_seconds: number;
             /**
              * Skills
              * @default []
@@ -6026,6 +7913,11 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /**
+             * Website Url
+             * @default
+             */
+            website_url: string;
         };
         /**
          * PluginResources
@@ -6043,23 +7935,150 @@ export interface components {
         };
         PluginResourcesOut: components["schemas"]["PluginResourcesDict"];
         /**
-         * PluginSkillIn
-         * @description Nested skill definition for plugin create/replace.
+         * PluginSettingIn
+         * @description A typed, non-secret setting of a plugin (never a secret).
          *
-         *     ``id`` keeps an existing skill (and chat selections of it) across
-         *     renames. A body starting with SKILL.md frontmatter may fill an empty
-         *     name or description.
+         *     MCP servers reference it as ``{{setting.KEY}}``; setup scripts get
+         *     ``OPENCURIA_SETTING_<KEY>``. ``options`` lists the choices of a select.
          */
-        PluginSkillIn: {
-            /** Body */
-            body: string;
+        PluginSettingIn: {
+            /**
+             * Default
+             * @default
+             */
+            default?: string;
             /**
              * Description
              * @default
              */
             description?: string;
+            /** Key */
+            key: string;
+            /**
+             * Label
+             * @default
+             */
+            label?: string;
+            /**
+             * Options
+             * @default []
+             */
+            options?: string[];
+            /**
+             * Required
+             * @default false
+             */
+            required?: boolean;
+            /**
+             * Type
+             * @default text
+             * @enum {string}
+             */
+            type?: "text" | "url" | "number" | "boolean" | "select";
+        };
+        /**
+         * PluginSettingOut
+         * @description A setting of a plugin.
+         */
+        PluginSettingOut: {
+            /**
+             * Default
+             * @default
+             */
+            default: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /**
+             * Options
+             * @default []
+             */
+            options: string[];
+            /**
+             * Required
+             * @default false
+             */
+            required: boolean;
+            /**
+             * Type
+             * @default text
+             * @enum {string}
+             */
+            type: "text" | "url" | "number" | "boolean" | "select";
+        };
+        /**
+         * PluginSkillFileIn
+         * @description A supporting file of a skill folder: its path and stored content hash.
+         *
+         *     Upload the bytes first (``POST /plugins/skills/files/``) or keep the
+         *     hash of a stored file; ``executable`` marks scripts.
+         */
+        PluginSkillFileIn: {
+            /**
+             * Executable
+             * @default false
+             */
+            executable?: boolean;
+            /** Path */
+            path: string;
+            /** Sha256 */
+            sha256: string;
+        };
+        /**
+         * PluginSkillFileOut
+         * @description A supporting file of a skill folder (without its bytes).
+         */
+        PluginSkillFileOut: {
+            /**
+             * Executable
+             * @default false
+             */
+            executable: boolean;
+            /** Path */
+            path: string;
+            /** Sha256 */
+            sha256: string;
+            /** Size */
+            size: number;
+        };
+        /**
+         * PluginSkillIn
+         * @description Nested skill definition for plugin create/replace.
+         *
+         *     ``id`` keeps an existing skill (and chat selections of it) across
+         *     renames. A body starting with SKILL.md frontmatter may fill an empty
+         *     name, description and the other frontmatter fields. Omitted (null)
+         *     ``files`` and frontmatter fields keep what an existing skill has;
+         *     ``files: []`` removes its files.
+         */
+        PluginSkillIn: {
+            /** Allowed Tools */
+            allowed_tools?: string | null;
+            /** Body */
+            body: string;
+            /** Compatibility */
+            compatibility?: string | null;
+            /**
+             * Description
+             * @default
+             */
+            description?: string;
+            /** Files */
+            files?: components["schemas"]["PluginSkillFileIn"][] | null;
             /** Id */
             id?: string | null;
+            /** License */
+            license?: string | null;
+            /** Metadata */
+            metadata?: {
+                [key: string]: string;
+            } | null;
             /**
              * Name
              * @default
@@ -6075,61 +8094,185 @@ export interface components {
              * @default
              */
             slug?: string;
+            /** Source Url */
+            source_url?: string | null;
         };
         /**
          * PluginSkillOut
-         * @description A skill of a plugin.
+         * @description A skill of a plugin: SKILL.md fields and its supporting files.
+         *
+         *     ``allowed_tools`` is informational: OpenCuria's permission gates decide
+         *     what the agent may run. ``source_url`` names where it was imported from.
          */
         PluginSkillOut: {
+            /**
+             * Allowed Tools
+             * @default
+             */
+            allowed_tools: string;
             /** Body */
             body: string;
+            /**
+             * Compatibility
+             * @default
+             */
+            compatibility: string;
             /**
              * Description
              * @default
              */
             description: string;
             /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["PluginSkillFileOut"][];
+            /**
              * Id
              * Format: uuid
              */
             id: string;
+            /**
+             * License
+             * @default
+             */
+            license: string;
+            /**
+             * Metadata
+             * @default {}
+             */
+            metadata: {
+                [key: string]: string;
+            };
             /** Name */
             name: string;
             /** Position */
             position: number;
             /** Slug */
             slug: string;
+            /**
+             * Source Url
+             * @default
+             */
+            source_url: string;
         };
         /**
          * PluginTransport
          * @description Supported MCP transports for a plugin MCP server.
          *
-         *     ``builtin`` is reserved for the seeded OpenCuria plugin: OpenCuria's own
-         *     management MCP server, served in-process to the workspace agent.
+         *     ``builtin`` is reserved for plugins OpenCuria ships (OpenCuria Control,
+         *     Apps): OpenCuria's own MCP server, served in-process to the workspace
+         *     agent.
          * @enum {string}
          */
         PluginTransport: "stdio" | "streamable_http" | "sse" | "builtin";
         /**
          * PluginUpdateIn
          * @description Payload for replacing plugin metadata + full component lists.
+         *
+         *     Omitted fields stay; an empty ``icon`` removes the icon.
          */
         PluginUpdateIn: {
+            /** Category */
+            category?: ("" | "development" | "productivity" | "documents" | "design" | "data" | "monitoring" | "security" | "testing" | "communication" | "other") | null;
             /** Credential Requirements */
             credential_requirements?: components["schemas"]["PluginCredentialRequirementIn"][] | null;
             /** Description */
             description?: string | null;
             /** Enabled */
             enabled?: boolean | null;
+            /** Icon */
+            icon?: string | null;
             /** Mcp Servers */
             mcp_servers?: components["schemas"]["PluginMcpServerIn"][] | null;
             /** Name */
             name?: string | null;
             /** Published */
             published?: boolean | null;
+            /** Registry Name */
+            registry_name?: string | null;
+            /** Registry Version */
+            registry_version?: string | null;
+            /** Repository Url */
+            repository_url?: string | null;
+            /** Settings */
+            settings?: components["schemas"]["PluginSettingIn"][] | null;
+            /** Setup Script Linux */
+            setup_script_linux?: string | null;
+            /** Setup Script Windows */
+            setup_script_windows?: string | null;
+            /** Setup Timeout Seconds */
+            setup_timeout_seconds?: number | null;
             /** Skills */
             skills?: components["schemas"]["PluginSkillIn"][] | null;
             /** Slug */
             slug?: string | null;
+            /** Website Url */
+            website_url?: string | null;
+        };
+        /**
+         * PreviewEntryIn
+         * @description The page of the preview to land on.
+         */
+        PreviewEntryIn: {
+            /**
+             * Path
+             * @default /
+             */
+            path?: string;
+        };
+        /**
+         * PreviewEntryOut
+         * @description A single-use URL that logs the browser into the preview.
+         */
+        PreviewEntryOut: {
+            /** Expires In */
+            expires_in: number;
+            /** Url */
+            url: string;
+        };
+        /**
+         * PreviewOpenIn
+         * @description The persistent process whose preview to open.
+         */
+        PreviewOpenIn: {
+            /** Process */
+            process: string;
+            /**
+             * Workspace Id
+             * Format: uuid
+             */
+            workspace_id: string;
+        };
+        /**
+         * PreviewOut
+         * @description A process's preview; its URL needs the owner's login.
+         */
+        PreviewOut: {
+            /** Key */
+            key: string;
+            /**
+             * Process Id
+             * Format: uuid
+             */
+            process_id: string;
+            /** Process Name */
+            process_name: string;
+            /** Url */
+            url: string;
+            /**
+             * Workspace Id
+             * Format: uuid
+             */
+            workspace_id: string;
+        };
+        /**
+         * PreviewTestLoginsQuery
+         * @description The workspace port of the preview page whose test logins to list.
+         */
+        PreviewTestLoginsQuery: {
+            /** Port */
+            port: number;
         };
         /**
          * ProcessKind
@@ -6164,6 +8307,8 @@ export interface components {
             name: string;
             /** Pid */
             pid: number | null;
+            /** Preview Url */
+            preview_url: string | null;
             /**
              * Run Count
              * @default 0
@@ -6194,6 +8339,16 @@ export interface components {
          * @enum {string}
          */
         ProcessStatus: "running" | "exited" | "killed" | "failed";
+        /**
+         * ProfileUpdateIn
+         * @description Request schema for renaming oneself; omitted names stay.
+         */
+        ProfileUpdateIn: {
+            /** First Name */
+            first_name?: string | null;
+            /** Last Name */
+            last_name?: string | null;
+        };
         /**
          * ProviderAccountIn
          * @description Create/update payload for a named provider account.
@@ -6462,6 +8617,101 @@ export interface components {
             refresh_token: string;
         };
         /**
+         * RegistryImportIn
+         * @description The registry entry to fill the plugin editor with.
+         */
+        RegistryImportIn: {
+            /** Name */
+            name: string;
+            /**
+             * Version
+             * @default latest
+             */
+            version?: string;
+        };
+        /**
+         * RegistryImportOut
+         * @description Editor values from a registry entry; nothing is saved yet.
+         *
+         *     ``mcp_config`` is an ``mcpServers`` JSON (secrets the user must give are
+         *     ``${NAME}``, other values ``{{setting.KEY}}`` of ``settings``); ``auth`` says whether the remote signs in with OAuth and
+         *     ``oauth_service_id`` names a matching MCP OAuth service, if one exists.
+         */
+        RegistryImportOut: {
+            /**
+             * Auth
+             * @default none
+             * @enum {string}
+             */
+            auth: "none" | "oauth";
+            /** Description */
+            description: string;
+            /** Icon */
+            icon: string | null;
+            /** Icon Url */
+            icon_url: string | null;
+            /** Mcp Config */
+            mcp_config: {
+                [key: string]: components["schemas"]["JsonValue"];
+            };
+            /** Name */
+            name: string;
+            /** Oauth Service Id */
+            oauth_service_id: string | null;
+            /** Registry Name */
+            registry_name: string;
+            /** Registry Version */
+            registry_version: string;
+            /**
+             * Repository Url
+             * @default
+             */
+            repository_url: string;
+            /**
+             * Settings
+             * @default []
+             */
+            settings: components["schemas"]["PluginSettingOut"][];
+            /**
+             * Website Url
+             * @default
+             */
+            website_url: string;
+        };
+        /**
+         * RegistryServerOut
+         * @description An MCP Registry search result (third-party metadata, not reviewed).
+         *
+         *     ``integration_id`` names the catalog integration of the same entry.
+         */
+        RegistryServerOut: {
+            /** Description */
+            description: string;
+            /** Integration Id */
+            integration_id: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Remote
+             * @default false
+             */
+            remote: boolean;
+            /**
+             * Repository Url
+             * @default
+             */
+            repository_url: string;
+            /** Title */
+            title: string;
+            /** Version */
+            version: string;
+            /**
+             * Website Url
+             * @default
+             */
+            website_url: string;
+        };
+        /**
          * RunnerActivityOut
          * @description One user-visible workflow, with execution children grouped beneath it.
          */
@@ -6510,6 +8760,11 @@ export interface components {
          */
         RunnerCreateIn: {
             /**
+             * Instance
+             * @default false
+             */
+            instance?: boolean;
+            /**
              * Name
              * @default
              */
@@ -6553,11 +8808,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
-            /**
-             * Organization Id
-             * Format: uuid
-             */
-            organization_id: string;
+            /** Organization Id */
+            organization_id: string | null;
             /** Qemu Default Disk Size Gb */
             qemu_default_disk_size_gb: number;
             /** Qemu Default Memory Mb */
@@ -6583,11 +8835,37 @@ export interface components {
             /** Qemu Min Vcpus */
             qemu_min_vcpus: number;
             status: components["schemas"]["RunnerStatus"];
+            update: components["schemas"]["RunnerSelfUpdateOut"] | null;
             /**
              * Updated At
              * Format: date-time
              */
             updated_at: string;
+            /** Version */
+            version: string | null;
+        };
+        /**
+         * RunnerSelfUpdateOut
+         * @description The update of a runner to the version of this backend.
+         */
+        RunnerSelfUpdateOut: {
+            /** Auto Update */
+            auto_update: boolean;
+            /** Available */
+            available: string | null;
+            /** Can Update */
+            can_update: boolean;
+            /** Reason */
+            reason: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "" | "waiting" | "preparing" | "switching" | "done" | "failed";
+            /** Target */
+            target: string | null;
+            /** Too Old */
+            too_old: boolean;
         };
         /**
          * RunnerStatus
@@ -6657,6 +8935,10 @@ export interface components {
          * @description Request schema for updating runner QEMU resource limits/defaults.
          */
         RunnerUpdateIn: {
+            /** Auto Update */
+            auto_update?: boolean | null;
+            /** Instance */
+            instance?: boolean | null;
             /** Qemu Default Disk Size Gb */
             qemu_default_disk_size_gb?: number | null;
             /** Qemu Default Memory Mb */
@@ -6697,6 +8979,11 @@ export interface components {
          * @description A new scheduled task in one of the caller's workspaces.
          */
         ScheduledTaskIn: {
+            /**
+             * Client Message Id
+             * @description The client's own id of the message, unique in the chat. A repeat with the same id gets the answer of the first request and sends nothing twice.
+             */
+            client_message_id?: string | null;
             /**
              * Cron Expression
              * @default
@@ -6933,6 +9220,94 @@ export interface components {
             trigger: "scheduled" | "manual";
         };
         /**
+         * SkillBlobIn
+         * @description One skill file to store, base64 encoded (at most 8 MiB).
+         */
+        SkillBlobIn: {
+            /** Content Base64 */
+            content_base64: string;
+        };
+        /**
+         * SkillBlobOut
+         * @description A stored skill file: the hash to save it with and its size.
+         */
+        SkillBlobOut: {
+            /** Sha256 */
+            sha256: string;
+            /** Size */
+            size: number;
+        };
+        /**
+         * SkillDraftOut
+         * @description An imported skill to fill the plugin editor with (not saved yet).
+         *
+         *     Its files are stored already; save them with the plugin by hash.
+         */
+        SkillDraftOut: {
+            /**
+             * Allowed Tools
+             * @default
+             */
+            allowed_tools: string;
+            /** Body */
+            body: string;
+            /**
+             * Compatibility
+             * @default
+             */
+            compatibility: string;
+            /** Description */
+            description: string;
+            /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["PluginSkillFileOut"][];
+            /**
+             * License
+             * @default
+             */
+            license: string;
+            /**
+             * Metadata
+             * @default {}
+             */
+            metadata: {
+                [key: string]: string;
+            };
+            /** Name */
+            name: string;
+            /**
+             * Source Url
+             * @default
+             */
+            source_url: string;
+        };
+        /**
+         * SkillImportIn
+         * @description Where to import skills from.
+         *
+         *     A GitHub URL (repository, folder or SKILL.md), ``owner/repo`` or
+         *     ``owner/repo/skill`` (the skills.sh form).
+         */
+        SkillImportIn: {
+            /** Source */
+            source: string;
+        };
+        /**
+         * SkillImportOut
+         * @description Skills found at an import source, not reviewed by OpenCuria.
+         */
+        SkillImportOut: {
+            /**
+             * Notices
+             * @default []
+             */
+            notices: string[];
+            /** Skills */
+            skills: components["schemas"]["SkillDraftOut"][];
+        };
+        /**
          * SkillOut
          * @description A skill the user can select for a chat or scheduled task.
          */
@@ -6958,6 +9333,14 @@ export interface components {
              * @enum {string}
              */
             scope: "personal" | "organization" | "builtin";
+        };
+        /**
+         * SkillZipImportIn
+         * @description A ZIP archive of skill folders, base64 encoded (at most 8 MiB).
+         */
+        SkillZipImportIn: {
+            /** Content Base64 */
+            content_base64: string;
         };
         /**
          * SsoCallbackIn
@@ -7335,7 +9718,7 @@ export interface components {
         TerminalStartIn: {
             /**
              * Client Id
-             * @description Socket.IO connection id of the client that uses the terminal. The terminal closes when that connection ends.
+             * @description Socket.IO connection id of the client that receives the terminal at once. Without it every connection of the user that watches the workspace does.
              */
             client_id?: string | null;
             /**
@@ -7359,6 +9742,47 @@ export interface components {
              * Format: uuid
              */
             task_id: string;
+        };
+        /**
+         * TestLoginFileOut
+         * @description One repository's ``.opencuria/test-logins.json``.
+         */
+        TestLoginFileOut: {
+            /** Errors */
+            errors: string[];
+            /** Logins */
+            logins: components["schemas"]["TestLoginOut"][];
+            /** Path */
+            path: string;
+        };
+        /**
+         * TestLoginOut
+         * @description A test account of the user's app: test data the user sees and copies.
+         */
+        TestLoginOut: {
+            /** Name */
+            name: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /** Origin */
+            origin: string;
+            /** Password */
+            password: string;
+            /** Username */
+            username: string;
+        };
+        /**
+         * TestLoginsOut
+         * @description Test-login files of a workspace, or those for one local origin.
+         */
+        TestLoginsOut: {
+            /** Files */
+            files: components["schemas"]["TestLoginFileOut"][];
+            /** Origin */
+            origin: string | null;
         };
         /**
          * TimelineWindowIn
@@ -7419,8 +9843,18 @@ export interface components {
             email: string;
             /** First Name */
             first_name: string;
+            /**
+             * Has Password
+             * @default true
+             */
+            has_password: boolean;
             /** Id */
             id: number;
+            /**
+             * Is Instance Admin
+             * @default false
+             */
+            is_instance_admin: boolean;
             /** Last Name */
             last_name: string;
             /**
@@ -7428,6 +9862,16 @@ export interface components {
              * @default []
              */
             organizations: components["schemas"]["UserOrgOut"][];
+        };
+        /**
+         * VersionOut
+         * @description The version of the backend, for open tabs, apps and installers.
+         */
+        VersionOut: {
+            /** Major */
+            major: number;
+            /** Version */
+            version: string;
         };
         /**
          * VmMetricsOut
@@ -7473,7 +9917,10 @@ export interface components {
         };
         /**
          * VoiceAppEvent
-         * @description A log line, error or backend request an open app reported.
+         * @description A log line, error, backend request or (web preview) page an app reported.
+         *
+         *     A page event names the page's ``url`` path, its title as ``message`` and
+         *     the texts it shows.
          */
         VoiceAppEvent: {
             /** Duration Ms */
@@ -7482,7 +9929,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "log" | "error" | "network";
+            kind: "log" | "error" | "network" | "page";
             /** Level */
             level?: ("debug" | "info" | "warn" | "error") | null;
             /**
@@ -7499,6 +9946,8 @@ export interface components {
             status?: number | null;
             /** T Ms */
             t_ms: number;
+            /** Texts */
+            texts?: string[];
             /**
              * Url
              * @default
@@ -7542,7 +9991,7 @@ export interface components {
         };
         /**
          * VoiceElement
-         * @description The app control under a finger, or a file's line (role ``line``).
+         * @description The control under a finger or pointer, or a file's line (role ``line``).
          */
         VoiceElement: {
             /** Bounds */
@@ -7564,6 +10013,11 @@ export interface components {
              * @default
              */
             role?: string;
+            /**
+             * Selector
+             * @default
+             */
+            selector?: string;
             /**
              * Test Id
              * @default
@@ -7624,6 +10078,16 @@ export interface components {
             y?: number | null;
         };
         /**
+         * VoicePreviewContext
+         * @description The web preview a preview recording shows.
+         */
+        VoicePreviewContext: {
+            /** Name */
+            name: string;
+            /** Url */
+            url: string;
+        };
+        /**
          * VoiceRecordingIn
          * @description Manifest for opt-in pointing; screenshots arrive through file upload.
          */
@@ -7647,6 +10111,7 @@ export interface components {
             frames: components["schemas"]["VoiceFrame"][];
             /** Pointers */
             pointers: components["schemas"]["VoicePointer"][];
+            preview?: components["schemas"]["VoicePreviewContext"] | null;
             /**
              * Raw Text
              * @default
@@ -7718,11 +10183,12 @@ export interface components {
         };
         /**
          * VoiceTarget
-         * @description Original image pixels, a recorded desktop or app frame, or a text file.
+         * @description Original image pixels, a recorded frame, a text file or a web page.
          *
          *     A file is a grid of characters: ``width`` is its longest line's length,
          *     ``height`` its number of lines; pointer ``x``/``y`` are a zero-based column
-         *     and line.
+         *     and line. A page of a web preview is its visible area in CSS pixels;
+         *     ``path`` is the page's path on the preview.
          */
         VoiceTarget: {
             /** Height */
@@ -7731,7 +10197,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "image" | "desktop" | "app" | "file";
+            kind: "image" | "desktop" | "app" | "file" | "page";
             /** Path */
             path: string;
             /** Width */
@@ -7810,6 +10276,23 @@ export interface components {
             /** T Ms */
             t_ms: number;
             target?: components["schemas"]["VoiceTarget"] | null;
+        };
+        /**
+         * WebsiteLoginIn
+         * @description User name, secrets and origins of a website login.
+         *
+         *     On update, null keeps a field and an empty ``totp_seed`` removes it.
+         *     Password and TOTP seed are write-only.
+         */
+        WebsiteLoginIn: {
+            /** Allowed Origins */
+            allowed_origins?: string[] | null;
+            /** Password */
+            password?: string | null;
+            /** Totp Seed */
+            totp_seed?: string | null;
+            /** Username */
+            username?: string | null;
         };
         /**
          * WindowsActivationStatus
@@ -7957,6 +10440,15 @@ export interface components {
             seats?: number | null;
         };
         /**
+         * WorkspaceAccess
+         * @description What one user may do in a workspace; each level includes the ones before.
+         *
+         *     The owner alone shares the workspace, chooses its credentials and plugins
+         *     (their own secrets) and captures images from it (images they own).
+         * @enum {string}
+         */
+        WorkspaceAccess: "previews" | "use" | "manage" | "owner";
+        /**
          * WorkspaceCreateIn
          * @description Request schema for creating a workspace.
          */
@@ -7994,11 +10486,6 @@ export interface components {
             qemu_memory_mb?: number | null;
             /** Qemu Vcpus */
             qemu_vcpus?: number | null;
-            /**
-             * Repos
-             * @default []
-             */
-            repos?: string[];
             /** Runner Id */
             runner_id?: string | null;
         };
@@ -8097,6 +10584,8 @@ export interface components {
          * @description Response schema for a workspace.
          */
         WorkspaceOut: {
+            /** @default owner */
+            access: components["schemas"]["WorkspaceAccess"];
             active_operation: components["schemas"]["WorkspaceOperation"] | null;
             /** Auto Stop At */
             auto_stop_at: string | null;
@@ -8182,6 +10671,11 @@ export interface components {
             lifecycle_diagnostic: string;
             /** Name */
             name: string;
+            /**
+             * Owner Label
+             * @default
+             */
+            owner_label: string;
             pending_base_image: components["schemas"]["ImageVersionRefOut"] | null;
             /**
              * Plugin Ids
@@ -8195,11 +10689,6 @@ export interface components {
             /** Qemu Vcpus */
             qemu_vcpus: number;
             /**
-             * Repos
-             * @default []
-             */
-            repos: string[];
-            /**
              * Runner Id
              * Format: uuid
              */
@@ -8209,6 +10698,8 @@ export interface components {
              * @default false
              */
             runner_online: boolean;
+            /** @default private */
+            sharing: components["schemas"]["WorkspaceSharing"];
             status: components["schemas"]["WorkspaceStatus"];
             /**
              * Updated At
@@ -8216,6 +10707,83 @@ export interface components {
              */
             updated_at: string;
             windows_license: components["schemas"]["WorkspaceWindowsLicenseOut"] | null;
+        };
+        /**
+         * WorkspacePluginSettingsIn
+         * @description The values of an enabled plugin's settings, by key (never secrets).
+         */
+        WorkspacePluginSettingsIn: {
+            /** Values */
+            values: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * WorkspacePluginSettingsOut
+         * @description An enabled plugin's settings and their values in a workspace.
+         *
+         *     ``values`` holds every setting (defaults where none was given);
+         *     ``missing`` names required settings without a value -- the plugin
+         *     waits for them.
+         */
+        WorkspacePluginSettingsOut: {
+            /**
+             * Missing
+             * @default []
+             */
+            missing: string[];
+            /**
+             * Plugin Id
+             * Format: uuid
+             */
+            plugin_id: string;
+            /** Plugin Name */
+            plugin_name: string;
+            /** Settings */
+            settings: components["schemas"]["PluginSettingOut"][];
+            /** Values */
+            values: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * WorkspacePluginSetupOut
+         * @description A plugin's setup in a workspace.
+         *
+         *     ``current``: the state belongs to the plugin's current script, settings
+         *     and image (otherwise it runs again). ``log`` is the tail of the output.
+         */
+        WorkspacePluginSetupOut: {
+            /**
+             * Current
+             * @default true
+             */
+            current: boolean;
+            /** Exit Code */
+            exit_code: number | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Icon Url */
+            icon_url: string | null;
+            /**
+             * Log
+             * @default
+             */
+            log: string;
+            /**
+             * Plugin Id
+             * Format: uuid
+             */
+            plugin_id: string;
+            /** Plugin Name */
+            plugin_name: string;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "running" | "ready" | "failed";
         };
         /**
          * WorkspaceRecreateIn
@@ -8246,6 +10814,12 @@ export interface components {
             workspace_id: string;
         };
         /**
+         * WorkspaceSharing
+         * @description How far the owner shares a workspace with its organization's members.
+         * @enum {string}
+         */
+        WorkspaceSharing: "private" | "previews" | "use" | "manage";
+        /**
          * WorkspaceStatus
          * @description Control-plane workspace state; separate from observed guest power state.
          * @enum {string}
@@ -8272,6 +10846,7 @@ export interface components {
             qemu_memory_mb?: number | null;
             /** Qemu Vcpus */
             qemu_vcpus?: number | null;
+            sharing?: components["schemas"]["WorkspaceSharing"] | null;
         };
         /**
          * WorkspaceUpdateOut
@@ -8335,6 +10910,8 @@ export interface components {
             qemu_memory_mb: number;
             /** Qemu Vcpus */
             qemu_vcpus: number;
+            /** @default private */
+            sharing: components["schemas"]["WorkspaceSharing"];
             /**
              * Updated At
              * Format: date-time
@@ -8888,6 +11465,57 @@ export interface operations {
             };
         };
     };
+    apps_oauth_server_api_list_connected_apps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedAppsOut"];
+                };
+            };
+        };
+    };
+    apps_oauth_server_api_revoke_connected_app: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     apps_accounts_api_login: {
         parameters: {
             query?: never;
@@ -8934,6 +11562,24 @@ export interface operations {
             };
         };
     };
+    apps_accounts_api_logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     apps_accounts_api_me: {
         parameters: {
             query?: never;
@@ -8950,6 +11596,243 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserWithOrgsOut"];
+                };
+            };
+        };
+    };
+    apps_organizations_api_member_profile_update_me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserWithOrgsOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_accounts_api_change_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChangeIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_accounts_api_forgot_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordForgotIn"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_accounts_api_reset_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_accounts_api_check_password_reset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetLinkIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -8998,6 +11881,75 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_accounts_api_list_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginSessionOut"][];
+                };
+            };
+        };
+    };
+    apps_accounts_api_end_all_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    apps_accounts_api_end_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -9731,6 +12683,46 @@ export interface operations {
             };
         };
     };
+    apps_credentials_api_credentials_list_credential_usage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialUsageOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     apps_harness_api_conversations_list_harness_conversations: {
         parameters: {
             query?: never;
@@ -10006,7 +12998,9 @@ export interface operations {
     };
     apps_harness_api_sessions_abort_harness_session: {
         parameters: {
-            query?: never;
+            query?: {
+                client_request_id?: string | null;
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -10443,7 +13437,9 @@ export interface operations {
     };
     apps_harness_api_conversations_resolve_harness_permission: {
         parameters: {
-            query?: never;
+            query?: {
+                client_request_id?: string | null;
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -10514,7 +13510,9 @@ export interface operations {
     };
     apps_harness_api_conversations_resolve_harness_question: {
         parameters: {
-            query?: never;
+            query?: {
+                client_request_id?: string | null;
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -10961,7 +13959,9 @@ export interface operations {
     };
     apps_harness_api_sessions_withdraw_harness_steer: {
         parameters: {
-            query?: never;
+            query?: {
+                client_request_id?: string | null;
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -11402,6 +14402,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorOut"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
         };
     };
     apps_runners_api_image_definitions_list_image_definition_runner_builds: {
@@ -11786,6 +14795,239 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_instance_api_get_instance_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceUpdateOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_instance_api_change_instance_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstanceUpdateIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceUpdateOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_organizations_api_invitations_accept_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationLinkIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationAcceptedOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_organizations_api_invitations_preview_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationLinkIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationPreviewOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_organizations_api_invitations_register_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationRegisterIn"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -12457,6 +15699,76 @@ export interface operations {
             };
         };
     };
+    apps_oauth_server_api_get_consent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_oauth_server_api_decide_consent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsentDecisionIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsentDecisionOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     apps_credentials_api_credentials_list_org_credential_services: {
         parameters: {
             query?: never;
@@ -12671,6 +15983,433 @@ export interface operations {
             };
         };
     };
+    apps_organizations_api_members_list_invitations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_organizations_api_members_create_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationCreateIn"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedInvitationOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_organizations_api_members_revoke_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_id: string;
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_organizations_api_members_resend_invitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_id: string;
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedInvitationOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_organizations_api_members_list_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_organizations_api_members_remove_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_id: string;
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_organizations_api_members_change_member_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_id: string;
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberRoleIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apps_organizations_api_members_create_password_reset_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_id: string;
+                user_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetLinkOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
     apps_organizations_api_organizations_update_workspace_policy: {
         parameters: {
             query?: never;
@@ -12801,6 +16540,360 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_list_core_plugins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorePluginOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_set_core_plugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorePluginIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CorePluginOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_plugin_icon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_import_plugin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginImportIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginImportOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_search_registry: {
+        parameters: {
+            query?: {
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryServerOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_import_registry_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegistryImportIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryImportOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Bad Gateway */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_upload_skill_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillBlobIn"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillBlobOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_import_skills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillImportIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillImportOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_import_skills_zip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillZipImportIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillImportOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12941,6 +17034,215 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PluginOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_plugins_api_skill_file: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                plugin_id: string;
+                skill_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_previews_api_open_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewOpenIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_previews_api_preview_certificate: {
+        parameters: {
+            query?: {
+                domain?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_previews_api_preview_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewEntryIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewEntryOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_previews_api_preview_test_logins: {
+        parameters: {
+            query: {
+                port: number;
+            };
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestLoginsOut"];
                 };
             };
             /** @description Forbidden */
@@ -14246,6 +18548,55 @@ export interface operations {
             };
         };
     };
+    apps_runners_api_runners_start_runner_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runner_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunnerOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     apps_scheduled_tasks_api_list_scheduled_tasks: {
         parameters: {
             query?: never;
@@ -14345,6 +18696,17 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -14779,6 +19141,26 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    config_urls_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionOut"];
                 };
             };
         };
@@ -15267,6 +19649,170 @@ export interface operations {
             };
         };
     };
+    apps_harness_api_logins_desktop_logins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopLoginsOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_harness_api_logins_fill_desktop_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesktopLoginFillIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopLoginFillOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_runners_api_interactive_sessions_release_desktop_control: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesktopViewerIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesktopControlOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     apps_runners_api_interactive_sessions_renew_desktop: {
         parameters: {
             query?: never;
@@ -15433,7 +19979,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesktopViewerIn"];
+            };
+        };
         responses: {
             /** @description OK */
             200: {
@@ -15441,7 +19991,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DesktopTakeControlOut"];
+                    "application/json": components["schemas"]["DesktopControlOut"];
                 };
             };
             /** @description Forbidden */
@@ -16784,6 +21334,181 @@ export interface operations {
             };
         };
     };
+    apps_runners_api_workspace_plugins_list_plugin_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacePluginSettingsOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_runners_api_workspace_plugins_update_plugin_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspacePluginSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacePluginSettingsOut"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_runners_api_workspace_plugins_list_plugin_setups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacePluginSetupOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_runners_api_workspace_plugins_rerun_plugin_setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                plugin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacePluginSetupOut"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
     apps_runners_api_processes_list_processes: {
         parameters: {
             query?: {
@@ -17156,6 +21881,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TerminalStartOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    apps_harness_api_logins_workspace_test_logins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestLoginsOut"];
                 };
             };
             /** @description Forbidden */

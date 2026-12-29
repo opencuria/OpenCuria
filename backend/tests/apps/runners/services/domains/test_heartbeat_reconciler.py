@@ -246,7 +246,7 @@ def test_credential_failures_do_not_skip_process_and_desktop_reconciliation(
 
 
 def _idle(workspace, timeout=1, idle=timedelta(hours=1)) -> None:
-    organization = workspace.runner.organization
+    organization = workspace.organization
     organization.workspace_auto_stop_timeout_minutes = timeout
     organization.save(update_fields=["workspace_auto_stop_timeout_minutes"])
     workspace.last_activity_at = timezone.now() - idle

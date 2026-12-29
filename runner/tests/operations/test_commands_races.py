@@ -177,7 +177,7 @@ async def test_sync_during_real_handler_and_immediate_next_stop(tmp_path, operat
         service.registry._cache.clear()
     data = command(ws_id, operation)
     if operation == "create":
-        data.update(base_image_path="/managed/base.qcow2", repos=[])
+        data.update(base_image_path="/managed/base.qcow2")
     task = asyncio.create_task(
         interface._sio.handlers["/"][f"task:{operation}_workspace"](data)
     )
@@ -595,3 +595,35 @@ async def test_credential_presence_adopts_proofs_only_for_unchanged_entries(
         release.set()
         await asyncio.gather(refresh, return_exceptions=True)
         interface._operations.journal.close()
+
+
+@pytest.mark.parametrize("evidence", ["none", "adopted"])
+async def test_refresh_inspects_only_workspaces_that_can_adopt_a_proof(
+    tmp_path, evidence
+):
+    """Inspecting spawns qemu-img per disk; a heartbeat must not repeat it."""
+    ws_id, runtime, service, interface = setup(tmp_path)
+    journal = interface._operations.journal
+    inspect = runtime.workspace_incarnation
+    if evidence == "adopted":
+        incarnation, _state = await inspect(str(ws_id))
+        journal.checkpoint(
+            str(ws_id),
+            incarnation,
+            {"state": "stopped", "event": "scrubbed", "credentials_present": False},
+        )
+    runtime.workspace_incarnation = AsyncMock(side_effect=inspect)
+    try:
+        for _ in range(3):
+            await service.refresh_credential_presence()
+        known = service.registry.get_cached(ws_id).credentials_present
+        assert known is (False if evidence == "adopted" else None)
+        assert runtime.workspace_incarnation.await_count == (evidence == "adopted")
+
+        # A boot outside the runner still revokes the stopped scrub evidence.
+        service.registry.get_cached(ws_id).status = "running"
+        await service.refresh_credential_presence()
+        assert not journal.has_checkpoint(str(ws_id))
+        assert runtime.workspace_incarnation.await_count == (evidence == "adopted")
+    finally:
+        journal.close()

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { sameFields } from "../state/same";
 import { useContentStable } from "../ui/useContentStable";
 import { useLatest } from "../ui/useLatest";
 import {
@@ -266,14 +267,6 @@ class MediaLeases {
   }
 }
 
-function sameMedia(previous: MediaMap, next: MediaMap): boolean {
-  const keys = Object.keys(next);
-  return (
-    keys.length === Object.keys(previous).length &&
-    keys.every((key) => previous[key] === next[key])
-  );
-}
-
 /** The leases of a view and the media states they last published. */
 function useMediaLeases(scope: string, resolve: ChatMediaResolver | undefined) {
   const latestResolve = useLatest(resolve);
@@ -283,7 +276,7 @@ function useMediaLeases(scope: string, resolve: ChatMediaResolver | undefined) {
     () =>
       new MediaLeases(scope, latestResolve, (nextScope, media) => {
         setPublished((previous) =>
-          previous.scope === nextScope && sameMedia(previous.media, media)
+          previous.scope === nextScope && sameFields(previous.media, media)
             ? previous
             : {
                 scope: nextScope,

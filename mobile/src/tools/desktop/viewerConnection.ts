@@ -19,7 +19,7 @@ export interface DesktopCursorImage {
 
 export interface ViewerConnectionState {
   status: ViewerStatus;
-  /** Reconnecting gave up; the user may try again. */
+  /** The desktop stays away: tries go on slowly, the user may try now. */
   recoveryError: boolean;
   /** Bumped when recovery needs a fresh viewer page. */
   generation: number;
@@ -133,6 +133,13 @@ export class ViewerConnection extends ExternalStore<ViewerConnectionState> {
     this.set({ status: "connecting", recoveryError: false });
     this.backoff.retryNow();
     this.startTimeout();
+  }
+
+  /** The server or the runner is back: a lost page tries now; true if so. */
+  recover(): boolean {
+    if (!this.route || this.status === "connected") return false;
+    this.retry();
+    return true;
   }
 
   /** The page loaded: it must connect before the load timeout. */

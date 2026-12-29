@@ -57,6 +57,8 @@ from apps.workspace_files.services.transfers import (
     too_large,
     upload_url,
 )
+from common.database_outages import DATABASE_AWAY
+from common.workspace_sharing import WorkspaceAccess
 
 log = structlog.get_logger(__name__)
 
@@ -99,26 +101,38 @@ class WorkspaceFileService:
     async def _authorize_user(
         self, workspace_id: uuid.UUID, *, user: User, organization_id: uuid.UUID
     ) -> None:
-        """Require that *user* owns the workspace in the active organization."""
+        """Require that *user* may use the workspace in the active organization."""
         access = self._runner_service().workspace_access
         try:
             await sync_to_async(access.get_workspace_for_user)(
-                workspace_id, user=user, organization_id=organization_id
+                workspace_id,
+                user=user,
+                organization_id=organization_id,
+                access=WorkspaceAccess.USE,
             )
         except Exception as exc:
             raise map_access_errors(exc) from exc
 
     async def authorize(self, claims: tokens.FileLinkClaims) -> None:
-        """Re-check a link's owner on every request (revocation is immediate)."""
+        """Re-check a link's user on every request (revocation is immediate)."""
         try:
             workspace_id = uuid.UUID(claims.workspace_id)
             organization_id = uuid.UUID(claims.organization_id)
         except ValueError as exc:
             raise FileAccessError(404, "link_invalid", "This link is invalid.") from exc
         access = self._runner_service().workspace_access
-        allowed = await sync_to_async(access.is_active_workspace_owner)(
-            claims.user_id, workspace_id, organization_id=organization_id
-        )
+        try:
+            allowed = await sync_to_async(access.has_active_access)(
+                claims.user_id,
+                workspace_id,
+                organization_id=organization_id,
+                access=WorkspaceAccess.USE,
+            )
+        except DATABASE_AWAY as exc:
+            log.warning(
+                "workspace_files_database_away", exc_info=True, secret_safe=True
+            )
+            raise map_access_errors(exc) from exc
         if not allowed:
             raise FileAccessError(404, "file_not_found", "The file does not exist.")
 
@@ -338,13 +352,14 @@ class WorkspaceFileService:
         *,
         byte_range: tuple[int | None, int | None, int | None] | None,
         if_none_match: str = "",
+        if_range: str = "",
         head: bool = False,
     ) -> FileTransfer:
         """Open the linked file (or one range of it) as a streaming response.
 
-        Directories stream as a ``.tar.gz`` archive, blob links the Git object
-        they name. The caller must call :attr:`FileTransfer.close` after the
-        body, also on errors.
+        Directories stream as a ``.tar.gz`` archive, always the whole one; blob
+        links the Git object they name. The caller must call
+        :attr:`FileTransfer.close` after the body, also on errors.
         """
         await self.authorize(claims)
         name = posixpath.basename(claims.path) or "workspace"
@@ -352,6 +367,7 @@ class WorkspaceFileService:
             *(byte_range or (None, None, None)),
             maximum=transfers.FILE_TRANSFER_MAX_BYTES,
             etag=if_none_match,
+            if_range=if_range,
         )
         if claims.operation == "blob":
             command = guest_scripts.git_read_command(
@@ -363,11 +379,7 @@ class WorkspaceFileService:
         await slot.__aenter__()
         try:
             answer = await self.streams.open_with_header(claims.workspace_id, command)
-            if (
-                answer.words[:2] == ["ERR", "directory"]
-                and byte_range is None
-                and claims.operation == "read"
-            ):
+            if answer.words[:2] == ["ERR", "directory"] and claims.operation == "read":
                 await answer.stream.aclose()
                 answer = await self.streams.open_with_header(
                     claims.workspace_id,

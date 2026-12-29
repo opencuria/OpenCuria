@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, replace
-from typing import Protocol
+from typing import NotRequired, Protocol, TypedDict, Unpack
 
 import structlog
 
@@ -18,6 +18,7 @@ from apps.harness.compaction import (
     select,
 )
 from apps.harness.contracts import engine as engine_contracts
+from apps.harness.contracts.handover import HANDOVER_FINISH, PauseGate, RunPausing
 from apps.harness.media.context import limit_image_messages
 from apps.harness.prompts.max_steps import MAX_STEPS_PROMPT
 from apps.harness.provider_accounts.resolver import ResolvedModel
@@ -58,6 +59,21 @@ class ModelBinding:
     chat_options: ChatOptions | None = None
 
 
+class ProviderCall(TypedDict):
+    """One step to ask a provider for."""
+
+    #: Model reference (required).
+    model: str
+    #: The conversation as the model sees it (required).
+    messages: list[LLMMessage]
+    #: Tools the model may call (required).
+    schemas: list[ToolSchema]
+    #: Number of the step in its turn (required).
+    step: int
+    #: Settings of the request; absent: the runner's own.
+    chat_options: NotRequired[ChatOptions]
+
+
 class CompactionRunner(Protocol):
     """A fresh native runner that runs the hidden compaction agent."""
 
@@ -71,6 +87,22 @@ class CompactionRunner(Protocol):
     ) -> engine_contracts.RunResult:
         """Run one agent turn and return the aggregated result."""
         ...
+
+
+def _aside(pause: PauseGate) -> PauseGate:
+    """Return a gate for work the turn can do without; only that work leaves by it.
+
+    It hears what is asked of *pause*, whose runs stay where they are.
+    """
+    gate = PauseGate()
+    gate.begin()
+
+    def follow() -> None:
+        gate.request(pause.pressing(lambda: False))
+
+    pause.watch(follow)
+    follow()
+    return gate
 
 
 class NativeProviderSteps(AuthorizedToolDispatcher):
@@ -100,10 +132,11 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
         )
 
     async def _send_request(
-        self, model: str, request: StepRequest, step: int
+        self, turn: NativeTurn, request: StepRequest, step: int
     ) -> StepOutcome:
         return await self._provider_step_with_transient_retry(
-            model=model,
+            turn.opts.pause,
+            model=turn.model,
             messages=request.messages,
             schemas=request.schemas,
             step=step,
@@ -119,7 +152,7 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
         """
         request = self._step_request(turn.messages, turn.schemas, is_last=is_last_step)
         try:
-            outcome = await self._send_request(turn.model, request, step)
+            outcome = await self._send_request(turn, request, step)
         except Exception as exc:
             if not is_context_overflow_error(exc):
                 raise
@@ -128,7 +161,7 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
         turn.messages = await self._maybe_compact_history(turn, overflow=True)
         retry = self._step_request(turn.messages, turn.schemas, is_last=is_last_step)
         try:
-            return await self._send_request(turn.model, retry, step)
+            return await self._send_request(turn, retry, step)
         except Exception as retry_exc:
             if is_context_overflow_error(retry_exc):
                 raise RuntimeError(CONTEXT_OVERFLOW_COMPACTION_ERROR) from retry_exc
@@ -148,36 +181,35 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
             return None
         turn.messages = compacted
         request = self._step_request(compacted, turn.schemas, is_last=is_last_step)
-        return await self._send_request(turn.model, request, step)
+        return await self._send_request(turn, request, step)
 
     async def _provider_step_with_transient_retry(
-        self,
-        *,
-        model: str,
-        messages: list[LLMMessage],
-        schemas: list[ToolSchema],
-        step: int,
-        chat_options: ChatOptions | None = None,
+        self, pause: PauseGate | None = None, **call: Unpack[ProviderCall]
     ) -> StepOutcome:
-        """Run one provider step, retrying timeouts, transport drops, and 5xx."""
+        """Run one provider step, retrying timeouts, transport drops, and 5xx.
+
+        Between two attempts the turn may leave this worker through *pause*.
+        """
         attempt = 0
         while True:
             try:
-                return await self._provider_step(
-                    model=model,
-                    messages=messages,
-                    schemas=schemas,
-                    step=step,
-                    chat_options=chat_options,
-                )
+                return await self._provider_step(**call)
             except Exception as exc:
                 if not is_retryable_provider_error(exc) or attempt >= RETRY_MAX_RETRIES:
                     raise
                 attempt += 1
-                await self._wait_for_retry(exc, step, attempt)
+                await self._wait_for_retry(
+                    exc, call["step"], attempt, pause or PauseGate()
+                )
 
-    async def _wait_for_retry(self, exc: Exception, step: int, attempt: int) -> None:
-        """Announce and wait out the backoff before retry *attempt*."""
+    async def _wait_for_retry(
+        self, exc: Exception, step: int, attempt: int, pause: PauseGate
+    ) -> None:
+        """Announce and wait out the backoff before retry *attempt*.
+
+        A provider may ask for hours. Nothing of the step is under way meanwhile,
+        so the next worker of a turn that leaves simply asks for it again.
+        """
         delay = retry_delay(attempt, error=exc)
         log.warning(
             "provider_step_retry",
@@ -194,7 +226,8 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
                 "error": str(exc),
             }
         )
-        await asyncio.sleep(delay)
+        await pause.rest(asyncio.sleep(delay))
+        await pause.clearance()
         await self._send({"type": "retry_attempt", "step": step, "attempt": attempt})
 
     async def _provider_step(
@@ -266,12 +299,17 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
         )
 
     async def _maybe_compact_history(
-        self, turn: NativeTurn, *, overflow: bool = False
+        self, turn: NativeTurn, *, overflow: bool = False, ended: bool = False
     ) -> list[LLMMessage]:
         """Summarize the turn's history via the hidden compaction agent.
 
         Returns the compacted messages, or ``turn.messages`` itself when there
-        is nothing to summarize or compaction failed.
+        is nothing to summarize or compaction failed. A turn that has *ended*
+        never moves: it goes without a summary when its worker is to end, and the
+        next turn begins with one.
+
+        Raises:
+            RunPausing: When the turn left its worker meanwhile.
         """
         messages = turn.messages
         if turn.agent.name == "compaction":
@@ -298,12 +336,17 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
                     session_id=turn.opts.session_id,
                     workspace_id=turn.opts.workspace_id,
                     organization_id=turn.opts.organization_id,
+                    pause=_aside(turn.opts.pause) if ended else turn.opts.pause,
                 ),
             )
         except Exception:
             # Compaction is best effort: the turn continues on full history.
             log.warning("compaction_failed", exc_info=True, secret_safe=True)
             return messages
+        if result.finish_reason == HANDOVER_FINISH and not ended:
+            # The next worker summarizes before it goes on.
+            turn.compaction_due = True
+            raise RunPausing
         summary = (result.output or "").strip()
         if not summary:
             return messages
@@ -321,4 +364,6 @@ class NativeProviderSteps(AuthorizedToolDispatcher):
                 "tail_start_id": tail_start_id,
             }
         )
+        # What the last step filled is summarized; the next worker leaves it so.
+        turn.totals.last_step = Usage()
         return compacted

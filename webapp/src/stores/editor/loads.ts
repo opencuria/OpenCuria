@@ -3,7 +3,7 @@ import type { RawGitFileContent } from '@opencuria/chat-core/gitTypes'
 import { applyDocumentRead, readDocument } from './documents'
 import { diffSource, readDiff, type DiffSource } from './diffs'
 import {
-  errorMessage,
+  fileErrorMessage,
   isDirty,
   utf8Size,
   worktreePath,
@@ -26,7 +26,7 @@ async function runDocumentLoad(
     document.conflict = false
     return true
   } catch (error) {
-    if (!controller.signal.aborted) document.error = errorMessage(error)
+    if (!controller.signal.aborted) document.error = fileErrorMessage(error)
     return false
   } finally {
     if (state.documentControllers.get(key) === controller) {
@@ -99,7 +99,7 @@ async function runDiffLoad(
     tab.conflict = false
     return true
   } catch (error) {
-    if (!controller.signal.aborted) tab.error = errorMessage(error)
+    if (!controller.signal.aborted) tab.error = fileErrorMessage(error)
     return false
   } finally {
     if (state.tabControllers.get(tab.id) === controller) {

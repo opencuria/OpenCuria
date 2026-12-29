@@ -3,6 +3,7 @@
 import asyncio
 import json
 import threading
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -13,9 +14,12 @@ import pytest
 
 from apps.harness.access.base import RunnerAccessorError, WorkspaceByteStream
 from apps.harness.access.process_launch import ProcessStreamLaunch
+from apps.harness.computer_use import desktop_leases
+from apps.harness.mcp_client import session_host
 from apps.harness.mcp_client.runtime import McpRuntime, RunScope
 from apps.harness.mcp_client.session_host import (
     DEFAULT_IDLE_SECONDS,
+    KEPT_IDLE_PER_WORKSPACE,
     ComputerUseSessionHost,
     HostAttachment,
     HostRequest,
@@ -23,7 +27,7 @@ from apps.harness.mcp_client.session_host import (
     idle_timeout_seconds,
     session_hosts,
 )
-from apps.harness.tools.base import ToolContext, ToolRegistry
+from apps.harness.tools.base import ToolContext, ToolError, ToolRegistry
 from apps.harness.tools.desktop import DesktopTool
 from apps.plugins.bundled.computer_use import PLUGIN_ID, TOOL_POLICY
 from apps.plugins.services.runtime_snapshot import (
@@ -376,6 +380,23 @@ async def test_startup_failure_is_skipped_and_leaves_no_host_or_lease(world):
     assert not rows(world)
 
 
+async def test_only_the_newest_idle_hosts_of_a_workspace_are_kept(world):
+    chats = [f"chat-{number}" for number in range(KEPT_IDLE_PER_WORKSPACE + 1)]
+    for chat in chats:
+        await run(world, chat=chat, plan=lambda r: r.js("x = 1"))
+    # The first chat goes on: now the second one has waited longest.
+    await run(world, chat=chats[0], turn="turn-2", plan=lambda r: r.js("x"))
+    oldest = host_of(chats[1])
+
+    await run(world, chat="another", plan=lambda r: r.js("x = 1"))
+
+    assert oldest._task is not None
+    await asyncio.wait_for(asyncio.shield(oldest._task), 5)
+    assert oldest.close_reason == "too_many_idle"
+    kept = [chat for chat in chats if session_hosts.get(chat) is not None]
+    assert kept == [chats[0], *chats[2:]]
+
+
 async def test_idle_timeout_closes_connection_and_releases_lease(world, settings):
     settings.COMPUTER_USE_SESSION_IDLE_SECONDS = 0.05
     await run(world, plan=lambda r: r.js("x = 1"))
@@ -460,7 +481,7 @@ async def test_chat_deletion_closes_hosts_of_the_chat_and_its_subagents(
     def create(parent=None):
         return HarnessSession.objects.create(
             workspace=harness_workspace,
-            organization_id=harness_workspace.runner.organization_id,
+            organization_id=harness_workspace.organization_id,
             created_by=harness_workspace.created_by,
             parent=parent,
         )
@@ -583,6 +604,101 @@ async def test_a_lease_status_the_runner_refuses_makes_the_host_unhealthy(world)
 
     assert await old.healthy() is False
     assert await old.healthy() is True
+
+
+async def test_a_run_waits_for_a_runner_that_restarts_and_keeps_the_host(
+    world, monkeypatch
+):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    old, ask = host_of(), world.accessor.desktop_action
+    monkeypatch.setattr(session_host, "PING_SECONDS", 0.05)
+
+    async def back_after_a_moment(action, *args):
+        if action == "lease_status":
+            await asyncio.sleep(0.1)
+        return await ask(action, *args)
+
+    monkeypatch.setattr(world.accessor, "desktop_action", back_after_a_moment)
+    second = await run(world, turn="turn-2", plan=lambda r: r.js("x"))
+
+    assert second.value == "1"
+    assert host_of() is old
+
+
+async def test_a_start_without_the_runner_outlasts_the_hosts_probe(world, monkeypatch):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    old, ask, clock = host_of(), world.accessor.desktop_action, time.monotonic
+    monkeypatch.setattr(desktop_leases, "PROBE_SECONDS", 0.01)
+    back = clock() + 0.1
+
+    async def once_back(*args):
+        await asyncio.sleep(back - clock())
+        return await ask(*args)
+
+    monkeypatch.setattr(world.accessor, "desktop_action", once_back)
+    assert (await run(world, turn="turn-2", plan=lambda r: r.js("x"))).value == "1"
+    assert host_of() is old
+
+
+def restart_runner(world, monkeypatch) -> None:
+    """Take the runner away; whoever asks about the lease waits until it is back."""
+    session = host_of().connection._session
+    assert session is not None
+    runner = SimpleNamespace(away=True)
+    ask, call = world.accessor.desktop_action, session.call_tool
+
+    async def back_after_a_moment(action, *args):
+        if action == "lease_status" and runner.away:
+            await asyncio.sleep(0.05)
+            runner.away = False
+        return await ask(action, *args)
+
+    async def call_there(*args, **kwargs):
+        if runner.away:
+            raise TimeoutError("the restart takes longer than the server may")
+        return await call(*args, **kwargs)
+
+    monkeypatch.setattr(world.accessor, "desktop_action", back_after_a_moment)
+    monkeypatch.setattr(session, "call_tool", call_there)
+
+
+@pytest.mark.parametrize("ending", ["Stop", "DesktopStop", "Interrupt"])
+async def test_a_turn_that_ends_while_the_runner_restarts_keeps_the_host(
+    world, monkeypatch, ending
+):
+    """Without the runner nobody can tell the server that the turn is over."""
+    await run(world, plan=lambda r: r.js("x = 1"))
+    old, [process] = host_of(), world.processes
+
+    async def end(result):
+        restart_runner(world, monkeypatch)
+        if ending == "Interrupt":
+            with pytest.raises(ToolError, match="timed out"):
+                await result.js("x")
+            return await result.js("x")
+        if ending == "DesktopStop":
+            assert (await result.desktop("stop"))["own_claim"] is False
+            return await result.js("x")
+        return "1"
+
+    second = await run(world, turn="turn-2", plan=end)
+    third = await run(world, turn="turn-3", plan=lambda r: r.js("x"))
+    assert (second.value, third.value) == ("1", "1")
+    assert host_of() is old
+    told = [reason for turn, reason in process.turn_events() if turn == "turn-2"]
+    assert told == list(dict.fromkeys([ending, "Stop"]))
+
+
+async def test_a_runner_that_stays_away_does_not_hold_a_run(world, monkeypatch):
+    await run(world, plan=lambda r: r.js("x = 1"))
+    monkeypatch.setattr(desktop_leases, "PROBE_SECONDS", 0.01)
+
+    async def silent(*_args):
+        await asyncio.Event().wait()
+
+    with monkeypatch.context() as away:
+        away.setattr(world.accessor, "desktop_action", silent)
+        assert await host_of().healthy() is False
 
 
 async def test_only_the_attached_run_binds_the_host(world):

@@ -1,10 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SavedDraft } from "../offline/offlineStore";
-import {
-  ChatDraftStore,
-  chatDraftStore,
-  retainChatDraftStore,
-} from "./chatDrafts";
+import { ChatDraftStore, chatDraftStore } from "./chatDrafts";
 
 /** Drafts kept per account at most (chatDrafts.ts). */
 const MAX_SAVED_DRAFTS = 100;
@@ -114,14 +110,35 @@ describe("ChatDraftStore", () => {
   });
 });
 
+describe("the store's outbox", () => {
+  it("keeps a text that waits for its files, also over a restart", async () => {
+    const device = account();
+    const store = new ChatDraftStore(device);
+    store.outbox.hold("s1", "Look at the picture");
+    await store.ready;
+    await store.flush();
+
+    const restarted = new ChatDraftStore(device);
+    expect(restarted.outbox.takeBack("s1").text).toBe("");
+    await restarted.ready;
+    expect(restarted.outbox.takeBack("s1").text).toBe("Look at the picture");
+  });
+
+  it("works without an account to save for", () => {
+    const store = new ChatDraftStore(null);
+    expect(store.outbox.hold("s1", "Text").giveBack()).toBe(true);
+    expect(store.outbox.takeBack("s1").text).toBe("Text");
+  });
+});
+
 describe("chatDraftStore", () => {
   it("gives every root of an account one store and tells them of edits", async () => {
     const device = account();
     const main = chatDraftStore(device);
     const companion = chatDraftStore(device);
     expect(companion).toBe(main);
-    const releaseMain = retainChatDraftStore(device, main);
-    const releaseCompanion = retainChatDraftStore(device, companion);
+    const releaseMain = main.retain();
+    const releaseCompanion = companion.retain();
     const changed = vi.fn();
     const unsubscribe = main.subscribe(changed);
     await main.ready;

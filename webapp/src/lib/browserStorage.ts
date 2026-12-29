@@ -41,6 +41,8 @@ export const STORED = {
   organizations: local('opencuria:organizations'),
   /** OAuth `state` of a pending SSO login. */
   ssoState: session('opencuria:sso-state'),
+  /** The page a pending SSO login returns to (`loginTarget`). */
+  ssoNext: session('opencuria:sso-next'),
   theme: local('opencuria-theme'),
   sidePanelWidth: local('opencuria-side-panel-width'),
   sidePanelState: local('opencuria-side-panel-state'),
@@ -54,6 +56,8 @@ export const STORED = {
   commitDetailsHeight: local('opencuria:git:cdvHeight'),
   /** Time zone the schedule calendar shows (`browser` or an IANA zone). */
   scheduleTimeZone: local('opencuria:schedule-time-zone'),
+  /** User whose unsent texts this tab keeps over an expired session. */
+  tabUser: session('opencuria:tab-user'),
   /** Workspace draft the create dialog resumes after a detour. */
   activeWorkspaceDraft: session('opencuria:workspace-draft-active'),
 } as const satisfies Record<string, StoredKey>
@@ -72,6 +76,10 @@ export const STORED_FAMILIES = {
   questionInput: { area: 'session', prefix: 'question-input:' },
   /** Unsent composer text, keyed by chat-core's `chatInputCacheKey`. */
   chatInput: { area: 'session', prefix: 'chat-input-' },
+  /** Sent messages the server does not have yet (chat-core's `UnsentMessages`), per chat. */
+  unsentMessages: { area: 'session', prefix: 'unsent-message-' },
+  /** The shell this browser tab has open, per workspace. */
+  terminal: { area: 'session', prefix: 'opencuria:terminal:' },
 } as const satisfies Record<string, StoredFamily>
 
 /** The value of `family` for `suffix`. */

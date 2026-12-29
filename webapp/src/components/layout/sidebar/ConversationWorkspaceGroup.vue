@@ -12,6 +12,7 @@ import {
   type WorkspaceConversationGroup,
 } from '@opencuria/chat-core/conversationGroups'
 import ConversationRow from './ConversationRow.vue'
+import WorkspaceSharedMark from '@/components/workspaces/WorkspaceSharedMark.vue'
 
 const props = defineProps<{
   group: WorkspaceConversationGroup
@@ -117,9 +118,9 @@ watch(
         :class="stopped && !operating ? 'text-muted-foreground' : ''"
         @click="emit('open', props.group.workspaceId)"
       >
-        <span class="min-w-0 flex-1 truncate text-[13px] font-semibold">{{
-          props.group.name
-        }}</span>
+        <span class="min-w-0 truncate text-[13px] font-semibold">{{ props.group.name }}</span>
+        <WorkspaceSharedMark v-if="props.group.workspace" :workspace="props.group.workspace" />
+        <span class="flex-1" />
         <span v-if="runnerOffline" class="text-xs text-muted-foreground">Runner offline</span>
         <span v-else-if="transitionLabel" class="text-xs text-muted-foreground">{{
           transitionLabel

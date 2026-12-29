@@ -43,11 +43,11 @@ def test_unconfigured_helper_models_are_empty() -> None:
 
 @pytest.mark.django_db
 def test_sessions_map_with_their_flags(harness_session) -> None:
-    harness_session.skill_ids = [uuid.UUID(int=9)]
     harness_session.cost = None
     out = session_to_out(harness_session)
     assert (out.unread, out.needs_attention, out.attention_kind) == (False, False, "")
-    assert out.skill_ids == [str(uuid.UUID(int=9))]
+    # A selection belongs to its message; the chat has none.
+    assert out.skill_ids == []
     assert out.cost == 0.0
     flagged = session_to_out(
         harness_session,
@@ -80,6 +80,18 @@ def test_part_details_hide_private_patch_and_reasoning_fields() -> None:
         meta={"old_content": "kept for tools"},
     )
     assert part_to_out(tool)["meta"] == {"old_content": "kept for tools"}
+
+
+def test_steer_details_name_their_skills_without_the_instructions() -> None:
+    steer = HarnessPart(
+        id=uuid.UUID(int=1),
+        message_id=uuid.UUID(int=2),
+        type="steer",
+        state="completed",
+        output="shorter",
+        meta={"steer_id": "q1", "skill_ids": ["s1"], "skill_context": "Be brief."},
+    )
+    assert part_to_out(steer)["meta"] == {"steer_id": "q1", "skill_ids": ["s1"]}
 
 
 def test_engine_models_map_their_capabilities() -> None:

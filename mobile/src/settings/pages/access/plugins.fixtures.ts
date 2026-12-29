@@ -4,14 +4,24 @@ import type { OpenCuriaClient } from "@opencuria/client/client";
 import { ResourceStore } from "../../resources";
 import { mockClient, testCredential, testService } from "../../testUtils";
 import type { PluginDraft } from "./pluginDraft";
-import { buildPluginMcpServer } from "@opencuria/chat-core/plugins.fixtures";
+import {
+  buildPluginMcpServer,
+  pluginExtras,
+  buildPluginSkill,
+} from "@opencuria/chat-core/plugins.fixtures";
 
 export const plugin = (overrides: Partial<Plugin> = {}): Plugin => ({
   id: "p1",
   name: "Browser",
   slug: "browser",
   description: "Browser automation",
+  origin: "organization",
   scope: "organization",
+  icon_url: null,
+  website_url: "",
+  repository_url: "",
+  registry_name: "",
+  registry_version: "",
   enabled: true,
   published: true,
   organization_id: "org-1",
@@ -20,14 +30,14 @@ export const plugin = (overrides: Partial<Plugin> = {}): Plugin => ({
   available: false,
   editable: true,
   skills: [
-    {
+    buildPluginSkill({
       id: "k1",
       name: "Basics",
       slug: "basics",
       description: "Opens and reads web pages.",
       body: "Use the browser.",
       position: 0,
-    },
+    }),
   ],
   mcp_servers: [
     buildPluginMcpServer({
@@ -68,6 +78,7 @@ export const plugin = (overrides: Partial<Plugin> = {}): Plugin => ({
       credential_scope: "organization",
     },
   ],
+  ...pluginExtras(),
   created_at: "2026-10-01T00:00:00Z",
   updated_at: "2026-10-01T00:00:00Z",
   ...overrides,
@@ -78,6 +89,7 @@ export const catalog = [
   plugin({
     id: "p2",
     name: "Notes",
+    origin: "personal",
     scope: "personal",
     organization_id: null,
     available: true,
@@ -86,8 +98,10 @@ export const catalog = [
   }),
   plugin({
     id: "p3",
-    name: "OpenCuria",
+    name: "OpenCuria Control",
+    origin: "catalog",
     scope: "builtin",
+    icon_url: `/plugins/icons/${"a".repeat(64)}/`,
     organization_id: null,
     is_global: true,
     org_enabled: true,

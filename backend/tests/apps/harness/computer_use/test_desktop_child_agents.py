@@ -316,6 +316,7 @@ async def test_child_scope_opens_only_desktop_servers_with_frozen_config(
                 turn_id="turn",
                 runtime_options={"option": "value"},
                 mode="plan",
+                user_id="42",
             ),
         )
         assert len(opened) == 3
@@ -336,6 +337,8 @@ async def test_child_scope_opens_only_desktop_servers_with_frozen_config(
                 "turn_id": "turn",
                 "option": "value",
                 "mode": "plan",
+                # Child agents act for the member who started the run.
+                "user_id": "42",
             }
         assert prepared.snapshot.plugins == (mixed_plugin, ordinary_plugin)
     finally:

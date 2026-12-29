@@ -59,7 +59,7 @@ class HeartbeatReconcilerService:
         self, workspace: Workspace
     ) -> datetime | None:
         """Return the inactivity deadline for a workspace, or None when disabled."""
-        organization = getattr(getattr(workspace, "runner", None), "organization", None)
+        organization = getattr(workspace, "organization", None)
         timeout_minutes = getattr(
             organization,
             "workspace_auto_stop_timeout_minutes",
@@ -265,8 +265,8 @@ class HeartbeatReconcilerService:
         if new_status.value == ws.status:
             return new_status
         # Never promote CREATING → RUNNING via heartbeat. Only the explicit
-        # workspace:created event (sent after repos are cloned and SSH is
-        # established) may do that.
+        # workspace:created event (sent after SSH is established and
+        # credentials are injected) may do that.
         if (
             ws.status == WorkspaceStatus.CREATING.value
             and new_status == WorkspaceStatus.RUNNING

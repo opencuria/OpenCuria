@@ -41,6 +41,14 @@ const env = {
   oauth_server_url: '',
   is_active: true,
 }
+const website = {
+  ...env,
+  id: 'svc-web',
+  name: 'Website Login',
+  slug: 'website-login',
+  credential_type: 'website_login',
+  env_var_name: '',
+}
 const stubs = {
   ...dialogStubs,
   Select: { template: '<div><slot /></div>' },
@@ -59,7 +67,7 @@ function mountDialog(serviceId: string) {
 describe('CreateCredentialDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    credentialStore.services = [oauth, env]
+    credentialStore.services = [oauth, env, website]
     credentialStore.connectOAuthService.mockResolvedValue(true)
     credentialStore.createCredential.mockResolvedValue(true)
     auth.isAdmin = false
@@ -105,6 +113,31 @@ describe('CreateCredentialDialog', () => {
       service_id: 'svc-env',
       name: undefined,
       value: 'secret',
+      organization_credential: false,
+    })
+  })
+
+  it('stores a website login with write-only secrets and its origins', async () => {
+    const wrapper = mountDialog('svc-web')
+    await flushPromises()
+    const submit = wrapper.find('button[type="submit"]')
+    expect(submit.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="website-login-hint"]').exists()).toBe(true)
+    await wrapper.find('#website-login-username').setValue('me@example.com')
+    await wrapper.find('#website-login-password').setValue('hunter2')
+    await wrapper.find('#website-login-totp').setValue('JBSWY3DPEHPK3PXP')
+    await wrapper.find('#website-login-origins').setValue('https://github.com')
+    expect(submit.attributes('disabled')).toBeUndefined()
+    await wrapper.find('#create-credential-form').trigger('submit')
+    await flushPromises()
+    expect(credentialStore.createCredential).toHaveBeenCalledWith({
+      service_id: 'svc-web',
+      website_login: {
+        username: 'me@example.com',
+        password: 'hunter2',
+        totp_seed: 'JBSWY3DPEHPK3PXP',
+        allowed_origins: ['https://github.com'],
+      },
       organization_credential: false,
     })
   })

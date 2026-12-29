@@ -17,6 +17,7 @@ from typing_extensions import TypedDict
 from apps.harness.contracts.runs import NewSession, StartRunOptions
 from apps.harness.execution.service import get_harness_service
 from apps.harness.models.sessions import HarnessSession
+from apps.harness.runs.final_writes import commit_durably
 from apps.harness.sessions.conversations import ConversationService
 from apps.runners.services.composition import get_runner_service
 from apps.scheduled_tasks.models import ScheduledTask, ScheduledTaskRun
@@ -33,6 +34,11 @@ from apps.scheduled_tasks.services.workspace_admission import WorkspaceAdmission
 from common.exceptions import ConflictError
 
 log = structlog.get_logger(__name__)
+
+#: What is found later than this after its time was missed: a stale instruction could
+#: do harm. An update that pauses the work must not reach it; its pause ends by itself
+#: after 20 minutes (``installer/worker.sh``).
+MISSED_AFTER = timedelta(minutes=30)
 
 #: Called with each claimed occurrence instead of dispatching it at once.
 ClaimHandler = Callable[[ScheduledTask, datetime, ScheduledTaskRun], None]
@@ -89,10 +95,14 @@ class ScheduledRunLauncher:
         harness: LaunchHarness | None = None,
         runner: LaunchRunners | None = None,
         conversations: UnstartedChats | None = None,
+        *,
+        worker_id: uuid.UUID | None = None,
     ) -> None:
         self.repository: TaskStore = repository or ScheduledTaskRepository
         self.harness = harness
         self.runner = runner
+        #: The execution worker that launches; None in an API process.
+        self.worker_id = worker_id
         self.conversations: UnstartedChats = conversations or ConversationService()
         self.tasks = ScheduledTaskService(repository=self.repository)
         self.admission = WorkspaceAdmission(runner=runner)
@@ -143,32 +153,67 @@ class ScheduledRunLauncher:
         self,
         *,
         now: datetime | None = None,
-        grace_seconds: int = 60,
         on_claim: ClaimHandler | None = None,
+        limit: int | None = None,
     ) -> None:
-        """Dispatch occurrences, skipping stale due occurrences without replay."""
+        """Dispatch due occurrences and skip those that were missed.
+
+        One late run stands for all occurrences it came too late for. No more than
+        *limit* are claimed; the others stay due.
+        """
         current = now or timezone.now()
         due = await sync_to_async(self.repository.due)(current)
+        claims = 0
         for task in due:
             scheduled_for = task.next_run_at
-            following = self._next_for(task, after=scheduled_for)
-            if current - scheduled_for > timedelta(seconds=grace_seconds):
-                following = self._next_for(task, after=current)
+            following = self._next_for(task, after=current)
+            if current - scheduled_for > MISSED_AFTER:
                 await sync_to_async(self.repository.mark_missed)(
                     task, scheduled_for=scheduled_for, next_run_at=following
                 )
                 continue
-            claim = await sync_to_async(self.repository.claim)(
-                task, scheduled_for=scheduled_for, next_run_at=following
-            )
+            if limit is not None and claims >= limit:
+                continue
+            claim = await self._claim(task, following, on_claim)
             if claim is None:
                 continue
-            if claim.status == ScheduledTaskRun.Status.SKIPPED.value:
-                continue
-            if on_claim is not None:
-                on_claim(task, scheduled_for, claim)
-                continue
-            await self.dispatch_claimed(task, scheduled_for, ledger=claim)
+            claims += 1
+            if on_claim is None:
+                await self.dispatch_claimed(task, scheduled_for, ledger=claim)
+
+    async def _claim(
+        self,
+        task: ScheduledTask,
+        following: datetime | None,
+        on_claim: ClaimHandler | None,
+    ) -> ScheduledTaskRun | None:
+        """Claim what is due of *task* and hand it over; None if nothing is to do.
+
+        Only this worker launches what it claimed: a stop that comes meanwhile
+        must not lose the claim between the database and *on_claim*.
+        """
+        scheduled_for = task.next_run_at
+
+        def hand_over(claim: ScheduledTaskRun | None) -> None:
+            if (
+                claim is not None
+                and claim.status == ScheduledTaskRun.Status.CLAIMED.value
+            ):
+                claimed.append(claim)
+                if on_claim is not None:
+                    on_claim(task, scheduled_for, claim)
+
+        claimed: list[ScheduledTaskRun] = []
+        await commit_durably(
+            sync_to_async(self.repository.claim)(
+                task,
+                scheduled_for=scheduled_for,
+                next_run_at=following,
+                worker_id=self.worker_id,
+            ),
+            hand_over,
+        )
+        return claimed[0] if claimed else None
 
     async def dispatch_claimed(
         self,
@@ -182,11 +227,13 @@ class ScheduledRunLauncher:
             task.id, scheduled_for
         )
         if claim is None:
-            claim = await sync_to_async(self.repository.create_run)(task, scheduled_for)
+            claim = await sync_to_async(self.repository.create_run)(
+                task, scheduled_for, worker_id=self.worker_id
+            )
         try:
             await self._launch(task, scheduled_for=scheduled_for, ledger=claim)
         except asyncio.CancelledError:
-            await self._interrupt_if_claimed(claim)
+            await asyncio.shield(self._settle_cut_off(claim))
             raise
         except ConflictError as exc:
             await self._skip_admission_conflict(task, claim, exc)
@@ -229,6 +276,15 @@ class ScheduledRunLauncher:
                 secret_safe=True,
             )
 
+    async def _settle_cut_off(self, run: ScheduledTaskRun) -> None:
+        """Leave a launch that began nothing to the next worker; close any other."""
+        if run.status != ScheduledTaskRun.Status.CLAIMED.value:
+            return
+        if await sync_to_async(self.repository.give_back)(run):
+            log.info("scheduled_task_launch_given_back", run_id=str(run.id))
+            return
+        await self._interrupt_if_claimed(run)
+
     async def _interrupt_if_claimed(self, run: ScheduledTaskRun | None) -> None:
         """Close a cancelled launch claim without making it eligible for retry."""
         if run is None or run.status != ScheduledTaskRun.Status.CLAIMED.value:
@@ -242,16 +298,6 @@ class ScheduledRunLauncher:
                 error="Launch interrupted before the assistant run started",
             )
         )
-
-    async def skip_due_on_startup(self, *, now: datetime | None = None) -> None:
-        """Advance overdue schedules at boot without replaying downtime work."""
-        current = now or timezone.now()
-        due = await sync_to_async(self.repository.due)(current)
-        for task in due:
-            next_at = self._next_for(task, after=current)
-            await sync_to_async(self.repository.mark_missed)(
-                task, scheduled_for=task.next_run_at, next_run_at=next_at
-            )
 
     async def reconcile_runs(self) -> None:
         """Project assistant completion onto history and apply idle auto-stop."""
@@ -279,8 +325,12 @@ class ScheduledRunLauncher:
         ledger: ScheduledTaskRun | None = None,
     ) -> ScheduledTaskRun:
         run = ledger or await sync_to_async(self.repository.create_run)(
-            task, scheduled_for
+            task, scheduled_for, worker_id=self.worker_id
         )
+        if await sync_to_async(self.repository.was_sent)(task.id):
+            return await self._skip(
+                run, "already_sent", "This message was already sent"
+            )
         config = RunConfiguration.of(task, run.configuration_snapshot)
         try:
             skip = await self.admission.prepare_workspace(
@@ -326,7 +376,6 @@ class ScheduledRunLauncher:
             mode=task.mode,
             model=task.model or "",
             reasoning_effort=task.reasoning_effort or "",
-            skill_ids=list(task.skill_ids or []),
             user_id=task.owner_id,
             harness_id=task.harness_id,
         )

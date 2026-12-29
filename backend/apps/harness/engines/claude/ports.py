@@ -8,12 +8,15 @@ composition.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Protocol
 
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.tools.base import ToolResult
 
-from .events import StepState
+from .deferred_calls import DeferredCall
+from .events import QueuedCall, StepState
+from .safe_point import SafePoint
 
 
 class SubagentIdentities(Protocol):
@@ -46,11 +49,36 @@ class ClaudeEnginePort(SubagentIdentities, Protocol):
     #: Task/Agent calls that may still start a subagent.
     pending_task_tool_ids: set[str]
     #: Native calls the stream projected before their hook arrived.
-    early_queued_calls: set[str]
+    early_queued_calls: dict[str, QueuedCall]
     stopped_subagents: set[str]
     managed_skill_names: set[str]
     #: Step state by scope ("" is the root, else the parent tool call id).
     step_states: dict[str, StepState]
+    #: Where the turn may leave this worker.
+    safe_point: SafePoint
+
+    def public_id(self, call_id: str) -> str:
+        """Return the id under which the chat knows a call of the CLI."""
+        ...
+
+    def call_back(self, call_id: str, wire: str, identity: str) -> DeferredCall | None:
+        """Take up a call of the main agent that was put off before, if it is one."""
+        ...
+
+    async def put_off(self, call_id: str, wire: str, identity: str) -> None:
+        """Record a call of the main agent that the CLI is told to defer."""
+        ...
+
+    async def ran_anyway(self, call_id: str, output: str) -> None:
+        """Complete a call that ran although the CLI was told to defer it."""
+        ...
+
+    async def ask_in_hook(self, call_id: str, *, repeated: bool) -> None:
+        """Run a call of the question tool whose hook is still open.
+
+        The user's answers are the result of the call once the CLI makes it.
+        """
+        ...
 
     def event_secrets(self) -> tuple[str, ...]:
         """Return the run's credential values that events must not contain."""
@@ -77,6 +105,10 @@ class ClaudeEnginePort(SubagentIdentities, Protocol):
 
     async def await_tool_projection(self, call_id: str, parent: str | None) -> None:
         """Wait (bounded) until the stream projection reached a tool call."""
+        ...
+
+    async def await_subagent(self, agent_id: str) -> None:
+        """Wait (bounded) until the chat shows a subagent that may be starting."""
         ...
 
     async def start_tool(self, call_id: str, *, parent_id: str | None) -> None:
@@ -114,8 +146,8 @@ class ClaudeEnginePort(SubagentIdentities, Protocol):
         """Drop the pre-edit snapshot of a call."""
         ...
 
-    async def send_todos(self, parent_tool_use_id: str | None = None) -> None:
-        """Publish the session's current todo list."""
+    async def send_todos(self, call: Mapping[str, Any]) -> None:
+        """Publish the todo list a finished TodoWrite call wrote."""
         ...
 
     async def start_subtask(

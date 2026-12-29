@@ -1,5 +1,5 @@
 import { isRecord } from "@opencuria/chat-core/records";
-import type { FetchLike } from "@opencuria/client/api";
+import type { FetchLike } from "@opencuria/client/connection";
 import {
   postPushRegistration,
   type PushProxyReply,

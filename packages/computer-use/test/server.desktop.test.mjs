@@ -242,9 +242,9 @@ async function checkTyping(js, state, resultFile) {
   const button = elementId(state, /(\d+) push button Save verification/);
   const saved = () => readFile(resultFile, "utf8");
   await js(
-    `await app.typeText('Semantik äöü', ${String(entry)}); await app.click(${String(button)});`,
+    `await app.typeText('Semantic text äöü', ${String(entry)}); await app.click(${String(button)});`,
   );
-  assert.equal(await saved(), "Semantik äöü");
+  assert.equal(await saved(), "Semantic text äöü");
   await js(
     `await app.click(${String(entry)}).catch(()=>{}); await app.pressKey('Control_L+a'); await app.typeText('Clipboard ✅ äöü'); await app.click(${String(button)});`,
   );

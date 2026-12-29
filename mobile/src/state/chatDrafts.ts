@@ -1,5 +1,5 @@
-import type { ChatInputStorage } from "@opencuria/chat-core/chatInputCache";
 import type { OfflineAccount, SavedDraft } from "../offline/offlineStore";
+import { MessageOutbox, type OutboxStorage } from "./messageOutbox";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Drafts kept per account at most; the least recently edited go first. */
@@ -15,13 +15,16 @@ export type DraftAccount = Pick<OfflineAccount, "loadDrafts" | "saveDrafts">;
 export type DraftListener = (key: string) => void;
 
 /**
- * One account's composer drafts. Reads are synchronous so a chat shows its
- * draft at once. The drafts are saved with the account's offline data, which
- * sign out deletes; without an account they are kept in memory only.
+ * One account's composer drafts and its messages on their way, which become
+ * drafts again when they do not get through. Reads are synchronous so a chat
+ * shows its draft at once. The drafts are saved with the account's offline
+ * data, which sign out deletes; without an account they are kept in memory
+ * only.
  */
-export class ChatDraftStore implements ChatInputStorage {
+export class ChatDraftStore implements OutboxStorage {
   /** Settles once the drafts saved on this device are loaded. */
   readonly ready: Promise<void>;
+  readonly outbox = new MessageOutbox(this);
   private readonly drafts = new Map<
     string,
     { text: string; editedAt: number }
@@ -37,6 +40,7 @@ export class ChatDraftStore implements ChatInputStorage {
     private readonly account: DraftAccount | null,
     private readonly now: () => number = Date.now,
   ) {
+    if (!account) this.outbox.restore();
     this.ready = account ? this.load(account) : Promise.resolve();
   }
 
@@ -60,6 +64,30 @@ export class ChatDraftStore implements ChatInputStorage {
   subscribe(listener: DraftListener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  /**
+   * Keep the store shared by its account's users while it is used; the
+   * returned release flushes it. After the last release it is forgotten, so
+   * the next user loads the drafts saved on the device again.
+   */
+  retain(): () => void {
+    const { account } = this;
+    const entry = account ? shared.get(account) : undefined;
+    if (!account || entry?.store !== this) return () => void this.flush();
+    entry.users += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      entry.users -= 1;
+      void this.flush();
+      // A root that renders again right away (React's strict effects) keeps it.
+      queueMicrotask(() => {
+        if (entry.users === 0 && shared.get(account) === entry)
+          shared.delete(account);
+      });
+    };
   }
 
   /** Write pending edits now, e.g. when the app goes to the background. */
@@ -107,6 +135,7 @@ export class ChatDraftStore implements ChatInputStorage {
       }
     this.edited.clear();
     this.loaded = true;
+    this.outbox.restore();
     // Expired drafts leave the device too, not only the composer.
     if (this.dirty) void Promise.resolve().then(() => this.flush());
   }
@@ -138,7 +167,7 @@ const shared = new WeakMap<
  * The draft store of an account, one per account for every React root
  * (OpenCuria and the app companion), so neither saves over the other's
  * edits. Without an account, drafts live in memory per caller. Callers
- * `retainChatDraftStore` it while they show drafts.
+ * `retain` it while they show drafts.
  */
 export function chatDraftStore(account: DraftAccount | null): ChatDraftStore {
   if (!account) return new ChatDraftStore(null);
@@ -148,30 +177,4 @@ export function chatDraftStore(account: DraftAccount | null): ChatDraftStore {
     shared.set(account, entry);
   }
   return entry.store;
-}
-
-/**
- * Keep an account's shared store while it is used; the returned release
- * flushes it, and the last release forgets it, so the next user loads the
- * drafts saved on the device again.
- */
-export function retainChatDraftStore(
-  account: DraftAccount | null,
-  store: ChatDraftStore,
-): () => void {
-  const entry = account ? shared.get(account) : undefined;
-  if (!account || entry?.store !== store) return () => void store.flush();
-  entry.users += 1;
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    entry.users -= 1;
-    void store.flush();
-    // A root that renders again right away (React's strict effects) keeps it.
-    queueMicrotask(() => {
-      if (entry.users === 0 && shared.get(account) === entry)
-        shared.delete(account);
-    });
-  };
 }

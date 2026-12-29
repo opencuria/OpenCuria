@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 from asgiref.sync import sync_to_async
 
+from apps.accounts.models import User
 from apps.credentials.models import CredentialService, OrgCredentialServiceActivation
 from apps.credentials.services.credentials import CredentialSvc
 from apps.mcp_app.tools import workspaces as workspaces_tools
@@ -21,8 +25,9 @@ from apps.runners.services.domains.workspace_lifecycle import (
     WorkspaceLifecycleService,
 )
 from common.workspace_lifecycle import WorkspaceStatus
-from tests.apps.mcp_app.conftest import fails, ok, tools_of
-from tests.apps.runners.factories import make_line
+from common.workspace_sharing import WorkspaceSharing
+from tests.apps.mcp_app.conftest import approval_reason, fails, ok, tools_of
+from tests.apps.runners.factories import create_member, make_line
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -85,10 +90,38 @@ async def test_power_tools_are_idempotent_and_delete_dispatches(world, monkeypat
     assert calls == [("stop", world.workspace.id), ("remove", world.workspace.id)]
 
 
+async def test_a_wait_for_a_workspace_ends_with_the_server(world, monkeypatch):
+    await sync_to_async(Workspace.objects.filter(id=world.workspace.id).update)(
+        status=WorkspaceStatus.CREATING
+    )
+    monkeypatch.setattr(workspaces_tools, "server_end", SimpleNamespace(has_begun=True))
+
+    async with asyncio.timeout(10):
+        waited = await ok(
+            world.ctx(), "workspace_start", workspace="billing-api", wait_seconds=60
+        )
+
+    assert waited["status"] == "creating"
+    assert "workspace_get" in waited["next_step"]
+
+
 async def test_workspace_create_without_ready_image_explains_next_step(world):
     error = await fails(world.ctx(), "workspace_create", name="new-one")
 
     assert "No image is ready" in error
+
+
+async def test_workspace_create_clones_no_repositories(world):
+    """Agents clone repositories themselves once the workspace runs."""
+    error = await fails(
+        world.ctx(),
+        "workspace_create",
+        name="new-one",
+        repos=["https://github.com/acme/api.git"],
+    )
+
+    assert "repos" in error
+    assert not await Workspace.objects.filter(name="new-one").aexists()
 
 
 def _selected_token(world, value: str):
@@ -171,7 +204,7 @@ async def test_workspace_options_and_create_report_the_guest_os(world, monkeypat
         from apps.licensing.models import WindowsLicensePolicy
 
         WindowsLicensePolicy.objects.update_or_create(
-            organization_id=world.runner.organization_id,
+            organization_id=world.org.id,
             defaults={"mode": "unlicensed"},
         )
 
@@ -200,3 +233,96 @@ async def test_workspace_options_and_create_report_the_guest_os(world, monkeypat
         ctx, "workspace_create", name="small", image="Windows base", memory_mb=2048
     )
     assert "Windows workspaces need at least 4096 MiB RAM" in too_small
+
+
+def _colleague(world) -> User:
+    """Another member of the world's organization."""
+    return create_member(world.org)
+
+
+async def _share(world, sharing: WorkspaceSharing) -> None:
+    await sync_to_async(Workspace.objects.filter(id=world.workspace.id).update)(
+        sharing=sharing
+    )
+
+
+async def test_sharing_a_workspace_needs_approval_and_reaches_members(world):
+    ctx = world.ctx()
+
+    async def reason(**arguments: Any) -> str | None:
+        return await approval_reason(ctx, "workspace_update", arguments)
+
+    assert await reason(workspace="billing-api", sharing="use") == (
+        "share workspace 'billing-api' with every member of the organization "
+        "(its chats, Git, desktop, terminal and files)"
+    )
+    assert await reason(workspace="billing-api", sharing="manage") == (
+        "share workspace 'billing-api' with every member of the organization "
+        "(everything but sharing, credentials and plugins)"
+    )
+    assert await reason(workspace="billing-api", sharing="private") is None
+
+    shared = await ok(ctx, "workspace_update", workspace="billing-api", sharing="use")
+
+    assert (shared["sharing"], shared["updated_fields"]) == ("use", ["sharing"])
+    stored = await sync_to_async(Workspace.objects.get)(pk=world.workspace.id)
+    assert stored.sharing == WorkspaceSharing.USE
+    member = await sync_to_async(_colleague)(world)
+    listed = await ok(world.ctx(user=member), "workspace_list")
+    (entry,) = listed["workspaces"]
+    assert (entry["name"], entry["access"]) == ("billing-api", "use")
+    assert entry["owner"] == f"User {world.user.pk}"
+
+
+async def test_sharing_and_new_credentials_are_approved_together(world):
+    await sync_to_async(_selected_token)(world, "secret")
+
+    assert await approval_reason(
+        world.ctx(),
+        "workspace_update",
+        {
+            "workspace": "billing-api",
+            "credentials": ["Acme credential"],
+            "sharing": "previews",
+        },
+    ) == (
+        "attach credentials 'Acme credential' to workspace 'billing-api' and "
+        "share workspace 'billing-api' with every member of the organization "
+        "(its previews)"
+    )
+
+
+async def test_managers_edit_but_never_share_a_shared_workspace(world):
+    await _share(world, WorkspaceSharing.MANAGE)
+    member = world.ctx(user=await sync_to_async(_colleague)(world))
+
+    renamed = await ok(member, "workspace_update", workspace="billing-api", name="api")
+    refused = await fails(
+        member, "workspace_update", workspace="api", sharing="private"
+    )
+
+    assert renamed["name"] == "api"
+    assert "Only the workspace owner can change its sharing" in refused
+    stored = await sync_to_async(Workspace.objects.get)(pk=world.workspace.id)
+    assert stored.sharing == WorkspaceSharing.MANAGE
+
+
+async def test_members_who_use_a_workspace_neither_start_nor_edit_it(
+    world, monkeypatch
+):
+    stop = AsyncMock()
+    monkeypatch.setattr(WorkspaceLifecycleService, "stop_workspace", stop)
+    await _share(world, WorkspaceSharing.USE)
+    member = world.ctx(user=await sync_to_async(_colleague)(world))
+
+    detail = await ok(member, "workspace_get", workspace="billing-api")
+    for tool, extra in (
+        ("workspace_stop", {}),
+        ("workspace_delete", {}),
+        ("workspace_update", {"name": "x"}),
+    ):
+        error = await fails(member, tool, workspace="billing-api", **extra)
+        assert "this needs management (start, stop, edit and delete)" in error
+
+    assert (detail["access"], detail["sharing"]) == ("use", "use")
+    assert stop.await_count == 0

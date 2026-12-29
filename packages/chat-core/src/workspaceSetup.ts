@@ -89,7 +89,7 @@ export function workspaceSetupSteps(
       title: "Create a workspace",
       detail:
         imageReady || input.imagesUnknown || input.isAdmin
-          ? "Name it and choose the repositories to clone."
+          ? "Name it and choose an image."
           : "Available as soon as a workspace image is ready.",
       done: false,
       available: imageReady || Boolean(input.imagesUnknown),

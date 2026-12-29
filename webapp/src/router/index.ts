@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
+import { notifyOpenFailure } from '@/components/common/lazyComponent'
 import { useAuthStore } from '@/stores/auth'
-import { useNotificationStore } from '@/stores/notifications'
 
 export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -17,6 +17,39 @@ export const router = createRouter({
       name: 'sso-callback',
       component: () => import('@/views/SsoCallbackView.vue'),
       meta: { guest: true },
+    },
+    {
+      path: '/forgot-password',
+      name: 'forgot-password',
+      component: () => import('@/views/ForgotPasswordView.vue'),
+      meta: { guest: true },
+    },
+    {
+      // A reset link from an email or an admin.
+      path: '/reset-password/:token',
+      name: 'reset-password',
+      component: () => import('@/views/ResetPasswordView.vue'),
+      meta: { guest: true },
+    },
+    {
+      // An invitation link: signed-in and signed-out visitors alike.
+      path: '/invite/:token',
+      name: 'invitation',
+      component: () => import('@/views/InvitationView.vue'),
+    },
+    {
+      // A web preview opened without its login gets a fresh ticket here.
+      path: '/preview/:key',
+      name: 'preview-entry',
+      component: () => import('@/views/PreviewEntryView.vue'),
+      meta: { requiresAuth: true, requiresOrg: true, returnAfterLogin: true },
+    },
+    {
+      // An app (Claude, Claude Code, ...) asks the user to connect it.
+      path: '/oauth/authorize',
+      name: 'oauth-authorize',
+      component: () => import('@/views/OAuthConsentView.vue'),
+      meta: { requiresAuth: true, returnAfterLogin: true },
     },
     {
       path: '/create-organization',
@@ -60,6 +93,20 @@ export const router = createRouter({
   ],
 })
 
+/**
+ * Load the code of the opened page while the session check still runs, so the
+ * page renders as soon as the check lets the user in.
+ */
+export function preloadOpenedPage(): void {
+  for (const record of router.resolve(router.options.history.location).matched) {
+    const page = record.components?.['default']
+    // The navigation loads it again and tells the user when that fails.
+    if (typeof page === 'function') {
+      Promise.resolve((page as () => unknown)()).catch(() => undefined)
+    }
+  }
+}
+
 /** The sign-in state the navigation guard decides on. */
 type AuthView = Pick<
   ReturnType<typeof useAuthStore>,
@@ -92,11 +139,12 @@ router.beforeEach(async (to) => {
 
   if (authStore.isAuthenticated) return signedInRedirect(to, authStore)
   // If route requires auth and user is not authenticated → login
-  return to.matched.some((r) => r.meta.requiresAuth) ? '/login' : undefined
+  if (!to.matched.some((r) => r.meta.requiresAuth)) return undefined
+  // The way back of a preview or an app's consent survives the login (LoginView goes on to it).
+  return to.meta.returnAfterLogin === true
+    ? { path: '/login', query: { next: to.fullPath } }
+    : '/login'
 })
-
-/** Browsers' message when a lazily loaded module cannot be fetched (Chromium, Firefox, Safari). */
-const MODULE_LOAD_FAILURE = /dynamically imported module|Importing a module script failed/
 
 /** Navigation errors the user was told about. */
 const reportedErrors = new WeakSet<Error>()
@@ -104,25 +152,14 @@ const reportedErrors = new WeakSet<Error>()
 /**
  * Tell the user when a navigation fails instead of leaving them where they
  * were without a word. A page whose code did not load (the network changed,
- * or a deploy replaced the file) offers to load the target page anew.
+ * or a deploy replaced the file) offers to load the target page anew; while no
+ * page is there at all, the notice is all there is and stays.
  */
 router.onError((error: unknown, to: RouteLocationNormalized) => {
   if (error instanceof Error) reportedErrors.add(error)
-  const notifications = useNotificationStore()
-  if (!(error instanceof Error) || !MODULE_LOAD_FAILURE.test(error.message)) {
-    notifications.error('Could not open the page', 'Please try again.')
-    return
-  }
-  notifications.add('error', 'Could not open the page', {
-    message: 'Its code did not load. Check your connection and reload.',
-    duration: 15000,
-    action: {
-      label: 'Reload',
-      onClick: () => {
-        window.location.assign(router.resolve(to).href)
-      },
-    },
-  })
+  const empty = router.currentRoute.value.matched.length === 0
+  const duration = empty ? Infinity : undefined
+  notifyOpenFailure('Could not open the page', error, router.resolve(to).href, duration)
 })
 
 /**

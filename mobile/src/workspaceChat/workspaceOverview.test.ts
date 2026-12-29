@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HarnessConversation } from "@opencuria/chat-core/harness";
 import type { Workspace } from "@opencuria/client/types/workspaces";
 import { buildWorkspace } from "@opencuria/client/types/workspaces.fixtures";
+import { ConnectionError } from "@opencuria/client/connection";
 import type { SavedChat } from "../offline/offlineStore";
 import { ChatNavigator } from "./chatNavigator";
 import { buildConversation, buildSkill } from "./workspaceChat.fixtures";
@@ -96,6 +97,31 @@ describe("WorkspaceOverviewStore", () => {
       loading: false,
     });
     expect(report).toHaveBeenLastCalledWith("Server down");
+  });
+
+  it("keeps the lists without a word while the server is away", async () => {
+    const source = client();
+    const { store, report } = started(source);
+    const away = new ConnectionError();
+    source.workspaces.list.mockRejectedValueOnce(away);
+    await store.load(context());
+    const silent =
+      "The server did not answer. Check your connection and try again.";
+    expect(store.getSnapshot()).toMatchObject({
+      workspacesError: silent,
+      loading: false,
+    });
+    expect(report).toHaveBeenLastCalledWith(silent);
+
+    await store.load(context());
+    source.workspaces.list.mockRejectedValueOnce(away);
+    await store.load(context(), true);
+    expect(store.getSnapshot()).toMatchObject({
+      workspaces: [ready],
+      workspacesError: null,
+      loading: false,
+    });
+    expect(report).toHaveBeenLastCalledWith(null);
   });
 
   it("answers only the latest load and nothing after stop", async () => {

@@ -77,7 +77,6 @@ class CredentialSyncService:
         self.ownership = infra.ownership
         self.runner_transport = infra.runner_transport
         self._credential_resolver = credential_resolver
-        self.pending_inject: set[tuple[str, str]] = set()
 
     async def resolve_credential_selection(
         self,
@@ -320,7 +319,6 @@ class CredentialSyncService:
         self.workspaces.update_credentials_present(
             workspace, present=credentials_present
         )
-        self.pending_inject.discard((str(workspace.runner_id), str(workspace.id)))
         self.frontend_bus.forward_workspace_status(workspace, task_id=task_id)
         self.tasks.complete(task)
         logger.info(

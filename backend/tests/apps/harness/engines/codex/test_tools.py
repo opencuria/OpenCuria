@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any
 
@@ -11,6 +12,12 @@ from typing_extensions import override
 
 from apps.harness.agents.definitions import get_agent
 from apps.harness.contracts.engine import RunOptions
+from apps.harness.contracts.handover import (
+    SKIPPED_CALL_OUTPUT,
+    PauseGate,
+    PauseLevel,
+)
+from apps.harness.engines.codex.carry import PutOffCall
 from apps.harness.engines.codex.tools import (
     ManagedToolInvoker,
     ToolCallScope,
@@ -260,6 +267,21 @@ def test_only_the_integration_surface_is_an_extension() -> None:
     assert not is_extension_tool(registry.get("read"))
 
 
+def test_browser_login_reaches_codex_but_never_explore_agents() -> None:
+    from apps.harness.computer_use.desktop import AgentDesktop
+    from apps.harness.permissions.vocabulary import EXPLORE_DENIED_REGISTRY_TOOLS
+    from apps.harness.tools.base import ToolRegistry
+    from apps.harness.tools.browser_login import BrowserLoginTool, LoginRun
+    from tests.apps.harness.support.fakes import FakeAccessor
+
+    registry = ToolRegistry()
+    registry.register(
+        BrowserLoginTool(AgentDesktop(FakeAccessor(), "owner"), LoginRun("", ""))
+    )
+    assert is_extension_tool(registry.get("browser_login"))
+    assert "browser_login" in EXPLORE_DENIED_REGISTRY_TOOLS
+
+
 @pytest.mark.parametrize(
     ("name", "key"), [("mcp_notes_add", "notes"), ("notes", "mcp_notes_add")]
 )
@@ -393,6 +415,111 @@ async def test_abandoned_calls_are_closed_with_an_error() -> None:
     assert invoker.active == {}
 
 
+PUT_OFF = PutOffCall(
+    "first", NoteTool.name, {"text": "remember"}, "Note", asked=True, approved=True
+)
+
+
+async def test_a_call_from_another_worker_goes_on_under_its_id_once() -> None:
+    """What the user decided counts for that call, not for the next one like it."""
+    tool, events = NoteTool(), Events()
+    invoker = _invoker(tool, events)
+    invoker.begin_turn([PUT_OFF])
+    asked: list[dict[str, Any]] = []
+
+    async def permission(**kwargs: Any) -> str:
+        asked.append(kwargs)
+        return "deny"
+
+    invoker.evaluator = PermissionEvaluator(global_rules={"mcp_notes_add": "ask"})
+    scope = _scope(opts=RunOptions(session_id="s", on_permission=permission))
+    first = await invoker.invoke(_call("new-1"), scope)
+    assert (first["success"], asked) == (True, [])
+    assert [(e["type"], e["call_id"]) for e in events.seen] == [
+        ("tool_started", "first"),
+        ("tool_completed", "first"),
+    ]
+    second = await invoker.invoke(_call("new-2"), scope)
+    assert (second["success"], len(asked)) == (False, 1)
+    assert tool.notes == ["remember"]
+    await invoker.finish_skipped()
+    assert events.seen[-1]["type"] == "tool_error"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        _call("new", arguments={"text": "remember "}),
+        _call("new", arguments={"text": "remember", "more": None}),
+        _call("new", agentScope="codex:child:turn"),
+    ],
+    ids=["other text", "more arguments", "a subagent"],
+)
+async def test_a_different_call_asks_again(call) -> None:
+    tool, events = NoteTool(), Events()
+    invoker = _invoker(tool, events)
+    invoker.begin_turn([PUT_OFF])
+    await invoker.invoke(call, _scope())
+    assert events.seen[0]["type"] == "tool_queued"
+    assert events.seen[0]["call_id"] == "new"
+    # The model did not come back to the first one, which is no failure.
+    await invoker.finish_skipped()
+    assert events.seen[-1] == {
+        "type": "tool_completed",
+        "step": 1,
+        "call_id": "first",
+        "tool": NoteTool.name,
+        "output": SKIPPED_CALL_OUTPUT,
+        "attachments": [],
+    }
+    assert invoker.active == {}
+    await invoker.finish_abandoned()
+    assert events.seen[-1]["type"] == "tool_completed"
+
+
+async def test_a_put_off_call_that_is_not_allowed_any_more_ends_under_its_id() -> None:
+    events = Events()
+    invoker = _invoker(NoteTool(), events)
+    invoker.begin_turn([PUT_OFF])
+    result = await invoker.invoke(_call("new"), _scope(allowed=set()))
+    assert result["success"] is False
+    assert [(e["type"], e["call_id"]) for e in events.seen] == [("tool_error", "first")]
+    assert invoker.active == {}
+
+
+async def test_a_turn_that_leaves_puts_its_calls_off_and_answers_none() -> None:
+    """An answer would reach a model that is interrupted a moment later."""
+    tool, events, gate = NoteTool(), Events(), PauseGate()
+    invoker = _invoker(tool, events)
+    invoker.evaluator = PermissionEvaluator(global_rules={"mcp_notes_add": "ask"})
+    asked = asyncio.Event()
+
+    async def permission(**_kwargs: Any) -> str:
+        asked.set()
+        await gate.rest(asyncio.Event().wait(), for_user=True)
+        return "once"
+
+    opts = RunOptions(session_id="s", on_permission=permission, pause=gate)
+    waiting = asyncio.create_task(invoker.invoke(_call(), _scope(opts=opts)))
+    await asyncio.wait_for(asked.wait(), 5)
+    await asyncio.sleep(0.05)
+    gate.request(PauseLevel.WAITING)
+    assert gate.leaving
+    await asyncio.wait_for(invoker.hand_in(), 5)
+    late = asyncio.create_task(invoker.invoke(_call("late"), _scope(opts=opts)))
+    await asyncio.wait({waiting, late}, timeout=0.1)
+    assert not waiting.done()
+    assert not late.done()
+    assert invoker.put_off == [
+        PutOffCall("c1", NoteTool.name, {"text": "remember"}, asked=True)
+    ]
+    assert tool.notes == []
+    assert [e["call_id"] for e in events.seen] == ["c1"]
+    for call in (waiting, late):
+        call.cancel()
+    await asyncio.gather(waiting, late, return_exceptions=True)
+
+
 class RelayTool(NoteTool):
     """An MCP server tool Codex reaches through its native relay."""
 
@@ -448,11 +575,38 @@ def test_a_resumed_thread_keeps_the_tool_set_it_started_with() -> None:
     assert resumed.fingerprint == "old-fingerprint"
     # Tools added since are not callable; relay tools follow the registry.
     assert resumed.allowed == {"question", RelayTool.name}
-    unchanged, _ = _plan(engine_state={"codex_tools": fresh.fingerprint}, resumed=True)
+    started = {
+        "codex_tools": fresh.fingerprint,
+        "codex_dynamic_tools": fresh.thread_dynamic,
+    }
+    unchanged, _ = _plan(engine_state=started, resumed=True)
     assert unchanged.fingerprint == fresh.fingerprint
     assert unchanged.thread_dynamic == fresh.thread_dynamic
     ignored, _ = _plan(engine_state=state)
     assert ignored.fingerprint == fresh.fingerprint
+
+
+@pytest.mark.parametrize(
+    ("engine_state", "resumed", "native_plan"),
+    [
+        ({}, False, True),
+        ({"codex_dynamic_tools": ["question", "todowrite"]}, False, True),
+        ({"codex_dynamic_tools": ["question"]}, True, True),
+        ({"codex_dynamic_tools": ["question", "todowrite"]}, True, False),
+        # Threads from before the tool set was recorded had the todo tool.
+        ({"codex_tools": "old-fingerprint"}, True, False),
+    ],
+    ids=["new", "forked", "resumed", "resumed-todowrite", "resumed-unrecorded"],
+)
+def test_a_thread_has_one_todo_tool(engine_state, resumed, native_plan) -> None:
+    plan, _ = _plan(engine_state=engine_state, resumed=resumed)
+    assert plan.native_plan is native_plan
+    offered = [
+        "todowrite" in plan.thread_dynamic,
+        "todowrite" in plan.allowed,
+        "todowrite" in {schema["name"] for schema in plan.dynamic_schemas},
+    ]
+    assert offered == [not native_plan] * 3
 
 
 def test_the_fingerprint_covers_relay_routing(monkeypatch) -> None:

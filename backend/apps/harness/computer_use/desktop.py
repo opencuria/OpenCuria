@@ -3,22 +3,69 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
 import anyio
+import structlog
+from django.conf import settings
 
+from apps.harness.access.base import ACCESSOR_FAILURES, WorkspaceAccessor
 from apps.harness.access.guest import guest_of
 from apps.harness.access.shielding import cleanup_rpc
 
 from .desktop_leases import DesktopLease, DesktopRpc
 from .recordings import is_valid_recording_path
 
+log = structlog.get_logger(__name__)
+
+#: Longest wait of one desktop action while a user controls the desktop.
+USER_CONTROL_WAIT_SECONDS = 60.0
+_USER_CONTROL_POLL_SECONDS = 1.0
+#: How long a connected runner may take to name its binding.
+_BINDING_SECONDS = 60.0
+USER_CONTROL_MESSAGE = (
+    "The user has control of the desktop. Wait for them to give it back: "
+    "call the tool again later, and meanwhile use tools that need no desktop."
+)
+
 
 class DesktopBusyError(RuntimeError):
     """A different agent currently owns desktop input."""
+
+
+class DesktopUserControlError(DesktopBusyError):
+    """A user controls the desktop; agent input waits until they give it back."""
+
+
+async def runner_binding(accessor: WorkspaceAccessor) -> dict[str, Any]:
+    """Return the runner's desktop binding; claims and starts nothing.
+
+    A run starts with it, so it waits as long as a runner may be away.
+    """
+    patience = _BINDING_SECONDS + settings.RUNNER_RECONNECT_GRACE_SECONDS
+    binding = await accessor.desktop_action("binding", {}, patience)
+    if not binding.get("ok"):
+        raise RuntimeError("Runner desktop binding is unavailable")
+    return binding
+
+
+@dataclass
+class InputTurn:
+    """What users did to the desktop around one exclusive agent operation.
+
+    ``user_operated``: a user controlled the desktop since this agent's
+    previous operation, so its picture of the desktop is stale.
+    ``preempted``: a user took control during the operation, so its
+    observation must not reach the model (they may have typed a password).
+    """
+
+    user_operated: bool = False
+    preempted: bool = False
 
 
 class AgentDesktop:
@@ -52,6 +99,10 @@ class AgentDesktop:
         self.recording_owner = owner_id
         self._recording_path = ""
         self._recording_confirmed = False
+        #: User takeovers seen at this agent's latest operation.
+        self._user_generation: int | None = None
+        #: The agent waited for a user since its latest operation.
+        self._waited_for_user = False
 
     @property
     def environment(self) -> dict[str, str]:
@@ -130,9 +181,62 @@ class AgentDesktop:
                 raise ValueError("Unknown desktop action")
             return await self._status()
 
+    async def _input_status(self) -> dict[str, Any]:
+        return await self.accessor.desktop_action("input_status", {})
+
+    def _saw_user(self, generation: object) -> bool:
+        """Record the user takeover count; return whether it grew since last time."""
+        if not isinstance(generation, int) or isinstance(generation, bool):
+            return False
+        previous, self._user_generation = self._user_generation, generation
+        return previous is not None and generation > previous
+
+    async def wait_while_user_controls(self) -> None:
+        """Wait (bounded) while a user controls the desktop.
+
+        Raises:
+            DesktopUserControlError: The user still has control after
+                :data:`USER_CONTROL_WAIT_SECONDS`.
+        """
+        deadline = time.monotonic() + USER_CONTROL_WAIT_SECONDS
+        while (await self._input_status()).get("user_control") is True:
+            self._waited_for_user = True
+            if time.monotonic() >= deadline:
+                raise DesktopUserControlError(USER_CONTROL_MESSAGE)
+            await asyncio.sleep(_USER_CONTROL_POLL_SECONDS)
+
+    async def await_user_turn(self) -> None:
+        """Start the desktop and wait until a user took control and gave it back.
+
+        Callers bound the wait; it has no limit of its own.
+        """
+        async with self._lock:
+            if self._closed:
+                raise RuntimeError("Agent desktop is closed")
+            await self._start()
+        status = await self._input_status()
+        start = int(status.get("user_generation") or 0)
+        taken = bool(status.get("user_control"))
+        while True:
+            await asyncio.sleep(_USER_CONTROL_POLL_SECONDS)
+            status = await self._input_status()
+            generation = int(status.get("user_generation") or 0)
+            taken = taken or generation > start or bool(status.get("user_control"))
+            if taken and not status.get("user_control"):
+                # The answer tells the agent to observe again: no second hint.
+                self._user_generation = generation
+                self._waited_for_user = False
+                return
+
     @asynccontextmanager
-    async def operation(self, *, exclusive_input: bool) -> AsyncGenerator[None, None]:
-        """Keep stop and same-agent desktop calls out of an in-flight operation."""
+    async def operation(
+        self, *, exclusive_input: bool
+    ) -> AsyncGenerator[InputTurn, None]:
+        """Keep stop and same-agent desktop calls out of an in-flight operation.
+
+        The yielded :class:`InputTurn` is complete once the block exited.
+        """
+        turn = InputTurn()
         async with self._lock:
             lease = await self._start()
             owns_input = False
@@ -151,10 +255,15 @@ class AgentDesktop:
                         if not result.get("busy"):
                             await cleanup_rpc(lease.aclose())
                             raise RuntimeError("Desktop input acquisition was rejected")
+                        if result.get("user_control"):
+                            raise DesktopUserControlError(USER_CONTROL_MESSAGE)
                         raise DesktopBusyError("Workspace desktop is busy; retry later")
                     owns_input = True
+                    saw_user = self._saw_user(result.get("user_generation"))
+                    turn.user_operated = saw_user or self._waited_for_user
+                    self._waited_for_user = False
                     self.binding.update(result)
-                yield
+                yield turn
             finally:
                 if owns_input and not lease.closed:
                     try:
@@ -163,6 +272,7 @@ class AgentDesktop:
                         )
                         if not released.get("ok"):
                             raise RuntimeError("Desktop input release is unconfirmed")
+                        turn.preempted = released.get("owned") is False
                     except BaseException:
                         await cleanup_rpc(lease.aclose())
                         raise
@@ -220,9 +330,18 @@ class AgentDesktop:
                 await self.lease.unhold()
 
     async def finish(self) -> list[str]:
-        """Finalize recording without releasing the display before MCP teardown."""
+        """Finalize recording without releasing the display before MCP teardown.
+
+        A runner that is away must not cost a finished run its answer: the
+        recording stays open for the next call, at the latest the teardown's.
+        """
         async with self._lock:
-            await self._finish_recording()
+            try:
+                await self._finish_recording()
+            except ACCESSOR_FAILURES:
+                log.warning(
+                    "desktop_recording_unfinished", exc_info=True, secret_safe=True
+                )
             return list(self.recording_paths)
 
     def begin_run(self, recording_owner: str) -> None:

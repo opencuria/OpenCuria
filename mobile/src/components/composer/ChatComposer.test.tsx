@@ -9,6 +9,7 @@ import {
 import { TextInput } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { ChatComposer } from "./ChatComposer";
+import type { ComposerSubmission } from "./ChatComposer.types";
 import type { ComposerAttachment } from "../../platform/pickers";
 import { actAsync, prop } from "../../ui/testing.fixtures";
 import { ThemeProvider } from "../../ui/theme";
@@ -161,20 +162,28 @@ describe("ChatComposer", () => {
     });
   });
 
-  it("lets attachments leave with the text and gives them back when sending fails", async () => {
+  it("lets attachments leave with the text and shows what the host puts back", async () => {
     const photo = {
       id: "photo",
       uri: "file:///photo.jpg",
       name: "photo.jpg",
       kind: "image" as const,
     };
-    let fail: (error: Error) => void = () => undefined;
-    const onSend = jest.fn(
-      () => new Promise<void>((_resolve, reject) => (fail = reject)),
-    );
+    let fail: () => void = () => undefined;
+    const onSend = jest.fn<undefined, [ComposerSubmission]>();
     function Host(): React.JSX.Element {
       const [draft, setDraft] = React.useState("What is this?");
       const [files, setFiles] = React.useState<ComposerAttachment[]>([photo]);
+      const send = (value: ComposerSubmission) => {
+        onSend(value);
+        return new Promise<void>((resolve) => {
+          fail = () => {
+            setDraft(value.text);
+            setFiles(value.attachments);
+            resolve();
+          };
+        });
+      };
       return (
         <ThemeProvider>
           <ChatComposer
@@ -182,7 +191,7 @@ describe("ChatComposer", () => {
             onDraftChange={setDraft}
             attachments={files}
             onAttachmentsChange={setFiles}
-            onSend={onSend}
+            onSend={send}
           />
         </ThemeProvider>
       );
@@ -200,7 +209,7 @@ describe("ChatComposer", () => {
     expect(shownText(screen.getByTestId("chat-composer-input"))).toBe("");
 
     await actAsync(() => {
-      fail(new Error("upload failed"));
+      fail();
     });
     expect(screen.getByText("photo.jpg")).toBeTruthy();
     expect(shownText(screen.getByTestId("chat-composer-input"))).toBe(
@@ -476,20 +485,6 @@ describe("ChatComposer steering and send later", () => {
     expect([sendAt?.getHours(), sendAt?.getMinutes()]).toEqual([9, 0]);
     expect(onSend).not.toHaveBeenCalled();
     expect(onDraftChange).toHaveBeenLastCalledWith("", { start: 0, end: 0 });
-  });
-
-  it("gives the draft back when scheduling fails", async () => {
-    const onSchedule = jest.fn(() => Promise.reject(new Error("offline")));
-    renderComposer({ onSchedule });
-    fireEvent.changeText(screen.getByTestId("chat-composer-input"), "Ship it");
-
-    fireEvent(screen.getByTestId("chat-composer-send"), "longPress");
-    fireEvent.press(screen.getByRole("button", { name: "In 1 hour" }));
-
-    expect(await screen.findByText(/could not be scheduled/i)).toBeTruthy();
-    expect(shownText(screen.getByTestId("chat-composer-input"))).toBe(
-      "Ship it",
-    );
   });
 
   it("refuses a past custom time", () => {

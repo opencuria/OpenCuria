@@ -30,6 +30,7 @@ const uiStubs = {
     props: ['title'],
   },
   LoadingSpinner: { template: '<div />' },
+  DesktopLoginMenu: { name: 'DesktopLoginMenu', template: '<div />' },
 }
 
 const wrappers: VueWrapper[] = []
@@ -100,6 +101,12 @@ describe('SidePanelDesktop', () => {
     expect(startDesktop).not.toHaveBeenCalled()
   })
 
+  it('offers the login menu of the browser tab in its toolbar', () => {
+    const wrapper = mountPanel()
+
+    expect(wrapper.findComponent({ name: 'DesktopLoginMenu' }).exists()).toBe(true)
+  })
+
   it('keeps the viewer and reports a toast when taking control fails', async () => {
     const store = useDesktopStore()
     store.setConnected(workspaceId, `/ws/desktop/${workspaceId}/`)
@@ -112,11 +119,9 @@ describe('SidePanelDesktop', () => {
     await wrapper.get('[data-testid="desktop-take-control"]').trigger('click')
     await flushPromises()
 
-    expect(notify).toHaveBeenCalledWith(
-      'Could not take control',
-      'Computer Use is still running. Try again.',
-    )
+    expect(notify).toHaveBeenCalledWith('Could not take control', 'busy')
     expect(store.computerUseActive).toBe(true)
+    expect(store.agentDriving).toBe(true)
     expect(wrapper.find('[data-testid="desktop-take-control"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="side-panel-desktop-host"]').exists()).toBe(true)
   })

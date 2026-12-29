@@ -280,7 +280,6 @@ class LifecycleCommands:
         log.info("task_received", task="create_workspace")
         request = WorkspaceCreation(
             base_image_path=data.get("base_image_path") or None,
-            repos=data.get("repos", []),
             setup=_setup(data),
         )
         try:

@@ -12,6 +12,7 @@ import inspect
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Protocol
 
 import anyio
@@ -19,16 +20,13 @@ import structlog
 from asgiref.sync import sync_to_async
 
 from apps.harness.computer_use.recordings import append_video_to_output
+from apps.harness.engines.runs import RunOwnership
 from apps.harness.models.engine_runs import HarnessRunStatus
-from apps.harness.models.sessions import (
-    HarnessMessage,
-    HarnessSession,
-    HarnessSessionStatus,
-)
+from apps.harness.models.sessions import HarnessMessage, HarnessSession
 from apps.harness.repositories.messages import HarnessMessageRepository
-from apps.harness.repositories.sessions import HarnessSessionRepository
 from apps.harness.sessions.events import ConversationEvents
 from apps.harness.sessions.metadata import SessionMetadataService
+from common.database_outages import outlast_outage, outlast_outage_sync
 from common.generated import realtime_frontend as frontend_events
 
 from .events import FRONTEND_EVENT_STATUS, publish_assistant_run_finished
@@ -96,6 +94,7 @@ class RunFinalizationPorts:
     ]
     finish_provider_hold: Callable[..., Awaitable[None]]
     finish_provider_turn: Callable[[dict[str, Any]], Awaitable[None]]
+    forget_provider_turn: Callable[[dict[str, Any]], None]
     forget_run: Callable[[str], None]
     maybe_finish_provider_monitor: Callable[[dict[str, Any]], Awaitable[None]]
     messages: type[HarnessMessageRepository]
@@ -106,7 +105,6 @@ class RunFinalizationPorts:
     run_registry: RunRegistry
     schedule_steer_followup: Callable[[HarnessSession, list[Any]], None]
     session_status_payload: Callable[..., dict[str, Any]]
-    sessions: type[HarnessSessionRepository]
     spawn_background: Callable[..., asyncio.Task[object]]
     timeline: RunTimeline
     user_abort_requested: Callable[[HarnessSession], bool]
@@ -186,14 +184,16 @@ class RunFinalization:
     async def finalize_unstarted(
         self, session: HarnessSession, assistant: HarnessMessage
     ) -> None:
-        """Settle an admitted background task cancelled before execution entry."""
+        """Settle an admitted background task cancelled before execution entry.
+
+        Execution never entered, so no runner lease or CLI process could have
+        been created: the run and its answer end together.
+        """
         context = self.ports.run_registry.get_context(str(session.id))
-        ownership = context.get("ownership")
-        if ownership is not None:
-            # Execution never entered, so no runner lease or CLI process could
-            # have been created. Fence the durable attempt and shell together.
-            user_abort = self.ports.user_abort_requested(session)
-            finalized = await ownership.finalize_turn(
+        ownership: RunOwnership = context["ownership"]
+        user_abort = self.ports.user_abort_requested(session)
+        try:
+            await ownership.finalize_turn(
                 status=HarnessRunStatus.INTERRUPTED,
                 finish="aborted" if user_abort else "error",
                 error=(
@@ -201,15 +201,16 @@ class RunFinalization:
                 ),
                 assistant_content=assistant.content or "",
             )
-            if finalized:
-                await self.finalize(session, assistant)
-            else:
-                self.ports.drop_run_tracking(str(session.id))
-            return
-        try:
-            await self.record_interruption(session, assistant, phase="startup")
         finally:
             await self.finalize(session, assistant)
+
+    async def _finish_run(self, key: str) -> bool:
+        """End the run in the database; False when it is not this worker's."""
+        context = self.ports.run_registry.get_context(key)
+        ownership: RunOwnership | None = context.get("ownership")
+        if ownership is None:
+            return False
+        return await ownership.finish()
 
     async def finalize(
         self, session: HarnessSession, assistant: HarnessMessage
@@ -219,40 +220,21 @@ class RunFinalization:
         self.ports.run_registry.ensure(key).begin_finalization()
         try:
             with anyio.CancelScope(shield=True):
-                await sync_to_async(self.ports.sessions.mark_status)(
-                    session, HarnessSessionStatus.IDLE
-                )
-                # Receiver failures are isolated and logged; they must never
-                # prevent idle emission or tracking cleanup.
-                await publish_assistant_run_finished(assistant.id, session_id=key)
-                if session.parent_id is None:
-                    await self.schedule_summary(session, assistant)
-                context = self.ports.run_registry.get_context(key)
-                await self.ports.finish_provider_turn(context)
-                turn_id = context.get("provider_turn_id")
-                if turn_id:
-                    state = await sync_to_async(self.ports.provider_turn_service.get)(
-                        turn_id
+                if await self._finish_run(key):
+                    await self._publish_finished(session, assistant)
+                else:
+                    # Whoever took the run over publishes how it ended.
+                    log.warning("harness_run_left_to_its_owner", session_id=key)
+                    self.ports.forget_provider_turn(
+                        self.ports.run_registry.get_context(key)
                     )
-                    if (
-                        state is not None
-                        and state.active
-                        and state.cancel_requested
-                        and not state.holder_tokens
-                    ):
-                        await sync_to_async(
-                            self.ports.provider_turn_service.clear_monitor_required
-                        )(turn_id)
-                        state = await sync_to_async(
-                            self.ports.provider_turn_service.get
-                        )(turn_id)
-                    if state is None or not state.active:
-                        root = self.ports.provider_turn_roots.get(str(turn_id), context)
-                        await self.ports.maybe_finish_provider_monitor(root)
-                await self._publish_idle(session, assistant)
         finally:
             leftovers = self.ports.close_steering(key)
-            followup = bool(leftovers) and not self.ports.user_abort_requested(session)
+            followup = (
+                bool(leftovers)
+                and not self._is_lost(key)
+                and not self.ports.user_abort_requested(session)
+            )
             self.ports.run_registry.release_context(key)
             self.ports.run_registry.release_event_lock(key)
             self.ports.run_registry.clear_abort(key)
@@ -262,6 +244,44 @@ class RunFinalization:
             self.ports.forget_run(key)
             if followup:
                 self.ports.schedule_steer_followup(session, leftovers)
+
+    def _is_lost(self, key: str) -> bool:
+        ownership = self.ports.run_registry.get_context(key).get("ownership")
+        return ownership is None or ownership.lost
+
+    async def _publish_finished(
+        self, session: HarnessSession, assistant: HarnessMessage
+    ) -> None:
+        """Announce the end of a run and release its provider turn."""
+        key = str(session.id)
+        # Receiver failures are isolated and logged; they must never
+        # prevent idle emission or tracking cleanup.
+        await publish_assistant_run_finished(assistant.id, session_id=key)
+        if session.parent_id is None:
+            await self.schedule_summary(session, assistant)
+        context = self.ports.run_registry.get_context(key)
+        await self.ports.finish_provider_turn(context)
+        turn_id = context.get("provider_turn_id")
+        if turn_id:
+            state = await outlast_outage_sync(
+                self.ports.provider_turn_service.get, turn_id
+            )
+            if (
+                state is not None
+                and state.active
+                and state.cancel_requested
+                and not state.holder_tokens
+            ):
+                await outlast_outage_sync(
+                    self.ports.provider_turn_service.clear_monitor_required, turn_id
+                )
+                state = await outlast_outage_sync(
+                    self.ports.provider_turn_service.get, turn_id
+                )
+            if state is None or not state.active:
+                root = self.ports.provider_turn_roots.get(str(turn_id), context)
+                await self.ports.maybe_finish_provider_monitor(root)
+        await self._publish_idle(session, assistant)
 
     async def cleanup_session_processes(
         self,
@@ -315,12 +335,14 @@ class RunFinalization:
         turn_id = context.get("provider_turn_id")
         if context.get("provider_revocation_message"):
             return
-        if not await self.ports.metadata.is_enabled(session.organization_id):
+        if not await outlast_outage(
+            partial(self.ports.metadata.is_enabled, session.organization_id)
+        ):
             return
         holder = f"summary:{uuid.uuid4()}"
-        if turn_id and not await sync_to_async(
-            self.ports.provider_turn_service.add_hold
-        )(turn_id, holder):
+        if turn_id and not await outlast_outage_sync(
+            self.ports.provider_turn_service.add_hold, turn_id, holder
+        ):
             return
         self._spawn_summary(session, assistant, holder=holder)
 
@@ -341,8 +363,8 @@ class RunFinalization:
             if (
                 turn_id
                 and not reserved
-                and not await sync_to_async(self.ports.provider_turn_service.add_hold)(
-                    turn_id, holder
+                and not await outlast_outage_sync(
+                    self.ports.provider_turn_service.add_hold, turn_id, holder
                 )
             ):
                 return

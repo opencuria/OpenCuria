@@ -3,6 +3,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import type { ScheduledTask } from "@opencuria/chat-core/scheduledTasks";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import { subagentHeader } from "../components/subagentHeader";
+import { runSent } from "../notifications/NotificationContext";
 import type { ComposerAttachment } from "../platform/pickers";
 import { useSession } from "../state/session/SessionContext";
 import { useChatDraft } from "../state/useChatDraft";
@@ -11,6 +12,7 @@ import { useVoiceDictation } from "../voice/useVoiceDictation";
 import { chatFlags } from "./chatFlags";
 import { chatNavigationActions } from "./chatNavigationActions";
 import { ChatNavigator, type ChatNavigationRequest } from "./chatNavigator";
+import { rememberRun } from "./composerSubmit";
 import { useChatCatalogs } from "./useChatCatalogs";
 import { useChatComposer } from "./useChatComposer";
 import {
@@ -91,6 +93,19 @@ function useChatBase(options: WorkspaceChatOptions) {
     userId: session.user?.id,
     offline,
     registerResource: session.registerResource,
+    onRunSent: (run, request) => {
+      const name = overview.workspaces.find(
+        (item) => item.id === run.workspaceId,
+      )?.name;
+      runSent({ ...run, workspaceName: name ?? "" }, request);
+    },
+    onMoved: (from, to) => {
+      stores.navigator.follow(from, to);
+    },
+    onResumed: (accepted, model) => {
+      const { rememberModel } = catalogs;
+      rememberRun({ model, rememberModel }, accepted);
+    },
   });
   const [error, setError] = useState<string | null>(null);
   const [attachments, setAttachments] = useAttachments(client);
@@ -136,12 +151,10 @@ function useChatInput(base: ChatBase, options: WorkspaceChatOptions) {
     activeSessionId: chat.activeSessionId,
     activeSession: chat.activeSession,
     ...catalogs,
-    onNewChatEngine: (next) =>
-      drafts.followNext(
-        (from, to) => !from.sessionId && !to.sessionId && to.harnessId === next,
-      ),
   });
-  // Each chat, new chat and engine keeps its own draft, as in the webapp.
+  // Each chat keeps its own draft and each workspace one for its new chat,
+  // whichever engine that starts with: a loaded or picked engine must neither
+  // hide the text nor end a recording.
   const sessionHarness = chat.activeSession?.harness_id ?? "native";
   const draftScope = useMemo(
     () =>
@@ -149,14 +162,14 @@ function useChatInput(base: ChatBase, options: WorkspaceChatOptions) {
         ? {
             workspaceId: chat.workspaceId,
             sessionId: chat.activeSessionId,
-            harnessId: chat.activeSessionId
-              ? sessionHarness
-              : selection.harness,
+            harnessId: sessionHarness,
           }
         : null,
-    [chat.workspaceId, chat.activeSessionId, sessionHarness, selection.harness],
+    [chat.workspaceId, chat.activeSessionId, sessionHarness],
   );
-  const drafts = useChatDraft(source.saved, draftScope);
+  const drafts = useChatDraft(source.drafts, draftScope, (skillIds) => {
+    selection.setSkillIds((current) => [...new Set([...current, ...skillIds])]);
+  });
   // Dictation's text goes to the draft of the chat it was recorded in.
   const voice = useVoiceDictation({
     client,
@@ -185,6 +198,7 @@ function workspaceChatState(
     ...{ client: base.client, session: base.session.session },
     ...{ user: base.session.user, offline: base.offline },
     ...{ controller: source.controller, chat, saved: source.saved },
+    transcript: source.transcript,
     accountScope: source.accountScope,
     ...overview,
     ...base.catalogs,
@@ -219,11 +233,13 @@ function useComposerPart(
   return useChatComposer({
     ...flags,
     ...{ client: base.client, controller: source.controller },
-    ...{ chat: source.chat, offline: base.offline, navigator: base.navigator },
+    ...{ chat: source.chat, transcript: source.transcript },
+    ...{ offline: base.offline, navigator: base.navigator },
     ...{ harness: selection.harness, mode: selection.mode },
     ...{ model: selection.model, effort: selection.effort },
     ...{ setMode: selection.setMode, setSkillIds: selection.setSkillIds },
-    ...{ draft: drafts.draft, setDraft: drafts.setDraft },
+    rememberModel: base.catalogs.rememberModel,
+    ...{ outbox: source.drafts.outbox, setDraft: drafts.setDraft },
     ...{ followDraft: drafts.followNext, setAttachments: base.setAttachments },
     ...{ loadOverview: overview.loadOverview, setError: base.setError },
     onScheduledTask,

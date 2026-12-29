@@ -8,6 +8,7 @@ import type {
   OpenCuriaClient,
 } from "@opencuria/client/client";
 import type { AuthUser, TokenPair } from "@opencuria/client/types/account";
+import { ConnectionError } from "@opencuria/client/connection";
 import * as SecureStore from "expo-secure-store";
 import { SessionScope, useSession } from "./SessionContext";
 import { actAsync } from "../../ui/testing.fixtures";
@@ -43,7 +44,7 @@ jest.mock("../../offline/connectivity", () => ({
 type SessionValue = ReturnType<typeof useSession>;
 
 const mockCreateClient = jest.mocked(createClient);
-const SESSION_KEY = "opencuria.auth-session.v1";
+const SESSION_KEY = "opencuria.auth-session.v2";
 
 const orgA = {
   id: "org-a",
@@ -58,6 +59,8 @@ const profile: AuthUser = {
   email: "user@example.test",
   first_name: "User",
   last_name: "",
+  is_instance_admin: false,
+  has_password: true,
   organizations: [orgA, orgB],
 };
 /** A saved sign-in without the account id. */
@@ -95,6 +98,11 @@ function makeClient(
     {
       auth: { login, me },
       api: { refreshAccessToken },
+      instance: {
+        version: jest
+          .fn<Promise<{ version: string; major: number }>, []>()
+          .mockResolvedValue({ version: "1.0", major: 1 }),
+      },
       realtime: {
         connect,
         setActive: jest.fn(),
@@ -233,12 +241,14 @@ describe("SessionScope", () => {
     expect(SecureStore.setItemAsync).toHaveBeenCalledWith(
       SESSION_KEY,
       expect.stringContaining('"accessToken":"access"'),
+      expect.anything(),
     );
     expect(latest().user?.email).toBe("user@example.test");
     // The account id lets installed apps open while the server is offline.
     expect(SecureStore.setItemAsync).toHaveBeenLastCalledWith(
       SESSION_KEY,
       expect.stringContaining('"userId":7'),
+      expect.anything(),
     );
     expect(first.connect).toHaveBeenCalled();
 
@@ -356,7 +366,7 @@ describe("SessionScope", () => {
       .fn<Promise<void>, []>()
       .mockImplementationOnce(() => pending.promise)
       .mockResolvedValueOnce(undefined);
-    latest().registerSignOutCleanup(revoke);
+    latest().registerSignOutCleanup({ run: revoke, undo: jest.fn() });
     let signingOut: Promise<void> = Promise.resolve();
     await actAsync(() => {
       signingOut = latest().signOut();
@@ -395,7 +405,7 @@ describe("SessionScope", () => {
     const double = makeClient({
       me: jest
         .fn<Promise<AuthUser>, []>()
-        .mockRejectedValueOnce(new TypeError("Network request failed"))
+        .mockRejectedValueOnce(new ConnectionError())
         .mockResolvedValue(profile),
     });
     clients.push(double);

@@ -1,11 +1,13 @@
 import React from "react";
 import { Animated } from "react-native";
 import {
+  act,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react-native";
+import { createOptimisticPrompt } from "@opencuria/chat-core/optimisticPrompts";
 import type {
   HarnessMessage,
   HarnessPart,
@@ -13,6 +15,7 @@ import type {
 } from "@opencuria/chat-core/harness";
 import { ThemeProvider } from "../../ui/theme";
 import { MessageRow } from "./MessageRow";
+import { SkillsContext } from "./transcriptShared";
 
 type Fixtures = typeof import("../../ui/testing.fixtures");
 
@@ -107,6 +110,37 @@ describe("MessageRow answers", () => {
     row(answer(), { streaming: true, onFork: jest.fn() });
     expect(screen.getByLabelText("OpenCuria is responding")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Copy message" })).toBeNull();
+  });
+
+  it("renders only the growing text of a streaming answer again", () => {
+    const step = (id: string, position: number): HarnessPart => ({
+      ...text(id, "", position),
+      type: "tool",
+      tool: "bash",
+    });
+    const parts = [text("a", "First", 1), step("b", 2), step("c", 3)];
+    const streamed = (output: string) => (
+      <ThemeProvider>
+        <MessageRow
+          message={answer({ parts: [...parts, text("d", output, 4)] })}
+          streaming
+          mediaVisible
+          editing={false}
+        />
+      </ThemeProvider>
+    );
+    const view = render(streamed("Sec"));
+    mockMarkdown.length = 0;
+    view.rerender(streamed("Second"));
+    expect(mockMarkdown).toMatchObject([{ markdown: "Second" }]);
+    expect(screen.getByTestId("chat-activity-b")).toHaveTextContent(
+      "Ran 2 commands",
+    );
+    parts.push(step("e", 3.5));
+    view.rerender(streamed("Second"));
+    expect(screen.getByTestId("chat-activity-b")).toHaveTextContent(
+      "Ran 3 commands",
+    );
   });
 
   it("copies the answer's text", async () => {
@@ -250,10 +284,54 @@ describe("MessageRow prompts", () => {
     ).toBeNull();
   });
 
+  it("names the skills the prompt was sent with, and none without", () => {
+    const shown = (message: HarnessMessage) => (
+      <ThemeProvider>
+        <SkillsContext.Provider value={[{ id: "sk1", name: "Review" }]}>
+          <MessageRow
+            message={message}
+            streaming={false}
+            mediaVisible
+            editing={false}
+          />
+        </SkillsContext.Provider>
+      </ThemeProvider>
+    );
+    const view = render(shown(prompt({ skill_ids: ["sk1"] })));
+    expect(screen.getByTestId("chat-message-skills-u1")).toHaveTextContent(
+      "Review",
+    );
+    expect(screen.getByLabelText("Skill Review")).toBeTruthy();
+    view.rerender(shown(prompt()));
+    expect(screen.queryByTestId("chat-message-skills-u1")).toBeNull();
+  });
+
   it("notes that editing the prompt restarts the chat", () => {
     row(prompt(), { editing: true, onEdit: jest.fn() });
     expect(screen.getByTestId("chat-edit-hint-u1")).toHaveTextContent(
       "Editing this message restarts the chat from here.",
     );
+  });
+});
+
+describe("a prompt on its way", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it("says so once the server takes longer than a moment", () => {
+    row(createOptimisticPrompt({ sessionId: "s1", content: "Go on" }));
+    expect(screen.queryByTestId("message-sending")).toBeNull();
+    act(() => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId("message-sending")).toHaveTextContent("Sending…");
+  });
+
+  it("says nothing about one the server has", () => {
+    row(prompt());
+    act(() => {
+      jest.advanceTimersByTime(5000);
+    });
+    expect(screen.queryByTestId("message-sending")).toBeNull();
   });
 });

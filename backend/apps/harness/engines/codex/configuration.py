@@ -39,10 +39,13 @@ def runtime_settings(
     model: str,
     *,
     readonly: bool,
+    native_plan: bool = True,
     native_shell: str = "/bin/sh",
 ) -> tuple[CodexSettings, str, str]:
     """Return authoritative pinned-CLI overrides and the provider wire model.
 
+    *native_plan* offers Codex's own ``update_plan``; it is off in threads that
+    still have OpenCuria's todo tool, so a chat never has both.
     Commands Codex spawns itself use the guest's native ``sh`` (an absolute
     Windows path on Windows guests). The module stays import-free so the
     runner can validate its output standalone.
@@ -65,10 +68,11 @@ def runtime_settings(
         # capabilities (agents, search, MCP, plugins, images, skills) keep their
         # native defaults and workspace configuration.
         "features.memories": True,
-        # Like Claude, persistent OpenCuria question/todo gates replace these
-        # two UI-specific tools. Native execution tools remain untouched.
+        # Like Claude, OpenCuria's persistent question gate replaces the
+        # UI-specific question tool. Native execution tools remain untouched.
         "tools.experimental_request_user_input.enabled": False,
-        "tools.update_plan.enabled": False,
+        # Off by default upstream; its plan is the chat's todo list.
+        "tools.update_plan.enabled": native_plan,
         "features.shell_tool": not readonly,
         # Models can require exec/wait even with optional code mode disabled.
         # The host executes their wrappers; managed tools still use OpenCuria's

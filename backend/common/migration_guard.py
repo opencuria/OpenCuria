@@ -1,9 +1,11 @@
-"""Refuse databases whose migrations this OpenCuria build does not know.
+"""Refuse databases whose migrations are not the ones of this code.
 
-The 1.0 schema starts with fresh ``0001_initial`` migrations. A pre-1.0
-database records the same names next to later ones, so ``migrate`` would
-treat its old schema as current; a database migrated by a newer build cannot
-be downgraded either. The ``pre_migrate`` receiver aborts before both.
+On 29 November 2026 the migrations started afresh with new ``0001_initial`` ones. An
+older database records the same names next to later ones, so ``migrate`` would treat its
+schema as current. The ``pre_migrate`` receiver aborts before that.
+
+Unknown migrations on top of a newer schema are welcome: an update that is taken back
+leaves the database on the schema of the newer release, and migrations only add to it.
 """
 
 from __future__ import annotations
@@ -16,30 +18,31 @@ from django.db.migrations.loader import MigrationLoader
 
 #: Python package of the OpenCuria Django apps.
 PROJECT_APPS_PACKAGE = "apps."
+#: The names an older database shares with this build.
+SHARED_NAME = "0001_initial"
 
 
-def unknown_migrations(connection: BaseDatabaseWrapper) -> list[str]:
-    """Return applied migrations of OpenCuria apps the migration graph lacks."""
+def predates_migrations(connection: BaseDatabaseWrapper) -> bool:
+    """Return whether the database is from before the migrations started afresh.
+
+    It has migrations this build does not know and none of those that followed its
+    first ones.
+    """
     loader = MigrationLoader(connection)
     labels = {
         config.label
         for config in installed_apps.get_app_configs()
         if config.name.startswith(PROJECT_APPS_PACKAGE)
     }
-    return sorted(
-        f"{app}.{name}"
-        for app, name in loader.applied_migrations
-        if app in labels and (app, name) not in loader.graph.nodes
-    )
+    applied = {(app, name) for app, name in loader.applied_migrations if app in labels}
+    known = applied & set(loader.graph.nodes)
+    return known != applied and all(name == SHARED_NAME for _, name in known)
 
 
-def refuse_unknown_migrations(*, using: str, **_signal: object) -> None:
+def refuse_older_database(*, using: str, **_signal: object) -> None:
     """``pre_migrate`` receiver: abort before any migration touches the database."""
-    unknown = unknown_migrations(connections[using])
-    if unknown:
+    if predates_migrations(connections[using]):
         raise CommandError(
-            f"The database has migrations this build does not know ({unknown[0]}, "
-            f"{len(unknown)} in total): it was created before OpenCuria 1.0 or "
-            "migrated by a newer build. Pre-1.0 databases need a fresh install; "
-            "downgrades are not supported."
+            "The database is from before 29 November 2026, when its schema started "
+            "afresh. OpenCuria needs a fresh install."
         )

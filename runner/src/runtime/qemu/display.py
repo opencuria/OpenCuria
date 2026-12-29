@@ -19,8 +19,8 @@ import structlog
 from src.runtime.base import CLIPBOARD_OUTPUT_LIMIT
 from src.runtime.json_values import is_json_object
 
-from .guest_exec import QemuGuestExec
 from .guest_os import WINDOWS_STATE_DIR
+from .guest_tcp import QemuGuestTcp
 
 logger = structlog.get_logger(__name__)
 
@@ -60,7 +60,7 @@ _CLIPBOARD_TASK = _SessionTask(
 _SESSION_TASK_ERRORS = (RuntimeError, OSError, asyncssh.Error, asyncio.TimeoutError)
 
 
-class QemuDisplay(QemuGuestExec):
+class QemuDisplay(QemuGuestTcp):
     """Reach the console of guests whose desktop QEMU serves."""
 
     async def desktop_kind(self, instance_id: str) -> str:

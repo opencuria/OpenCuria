@@ -1,8 +1,9 @@
 """The asyncio pub/sub client of redis-py, as far as the backend uses it."""
 
 from collections.abc import AsyncIterator, Awaitable
+from contextlib import AbstractAsyncContextManager
 
-class PubSub:
+class PubSub(AbstractAsyncContextManager["PubSub", None]):
     async def subscribe(self, *channels: str) -> None: ...
     # Declared without ``async`` like any awaitable-returning method; the
     # library's ``timeout`` parameter name is part of its API.

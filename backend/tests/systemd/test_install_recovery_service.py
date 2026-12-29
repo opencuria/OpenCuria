@@ -9,7 +9,7 @@ from tests.apps.runners.support.workflows import run_program
 def test_installer_preview_renders_watchdog_and_backend_dependency(tmp_path):
     backend = Path(__file__).resolve().parents[2]
     env_file = tmp_path / "backend % example.env"
-    env_file.write_text("DJANGO_ENV=development\n")
+    env_file.write_text("DJANGO_ENV=development\nAPI_PORT=8010\n")
     marker = tmp_path / "systemctl-called"
     executable_dir = tmp_path / "bin"
     executable_dir.mkdir()
@@ -25,6 +25,8 @@ def test_installer_preview_renders_watchdog_and_backend_dependency(tmp_path):
             "--no-activate",
             "--restart-runner",
             "opencuria-runner.service",
+            "--release",
+            "src-0123456789ab",
             "--env-file",
             str(env_file),
             "--output-dir",
@@ -44,14 +46,26 @@ def test_installer_preview_renders_watchdog_and_backend_dependency(tmp_path):
     dependency = output / "opencuria-backend.service.d/20-lifecycle-recovery.conf"
     assert (
         dependency.read_text() == "[Unit]\nWants=opencuria-recover-lifecycle.service "
-        "opencuria-execution.service\n"
+        "opencuria-execution@src-0123456789ab.service\n"
     )
 
-    execution = (output / "opencuria-execution.service").read_text()
+    api = (output / "opencuria-backend.service").read_text()
+    assert "-m uvicorn config.asgi:application --workers 1" in api
+    assert "Sockets=opencuria-backend.socket" in api
+    assert "Environment=OPENCURIA_RELEASE=src-0123456789ab" in api
+    assert f"WorkingDirectory={backend}" in api
+    assert "__" not in api.replace("__init__", "")
+
+    port = (output / "opencuria-backend.socket").read_text()
+    assert "ListenStream=127.0.0.1:8010\n" in port
+    assert "__" not in port
+
+    execution = (output / "opencuria-execution@src-0123456789ab.service").read_text()
     assert "manage.py execute_harness" in execution
     assert "PartOf=" not in execution
     assert "Requires=" not in execution
     assert "Restart=on-failure" in execution
+    assert "Environment=OPENCURIA_RELEASE=%i" in execution
     assert f"WorkingDirectory={backend}" in execution
     assert f"EnvironmentFile={str(env_file).replace('%', '%%')}" in execution
     assert "__" not in execution
@@ -77,3 +91,38 @@ def test_installer_rejects_execution_unit_collisions_and_invalid_names(tmp_path)
         assert result.returncode != 0
         assert expected in result.stderr
         assert not (tmp_path / "units").exists()
+
+
+def test_the_api_starts_with_the_options_of_the_image():
+    backend = Path(__file__).resolve().parents[2]
+    entrypoint = (backend / "entrypoint.sh").read_text()
+    command = entrypoint.split("exec uvicorn ", 1)[1].replace("\\\n", " ").split()
+    script = (backend / "systemd/install-recovery-service.sh").read_text()
+    rendered = script.split('"__API_COMMAND__": ', 1)[1].split("\n}", 1)[0]
+    options = {word for word in command if word.startswith("--")}
+    # Systemd opens the port.
+    for option in options - {"--host", "--port"}:
+        assert option in rendered
+
+
+def test_an_api_unit_of_the_administrator_is_kept(tmp_path):
+    backend = Path(__file__).resolve().parents[2]
+    env_file = tmp_path / ".env"
+    env_file.touch()
+    unit = tmp_path / "units/opencuria-backend.service"
+    unit.parent.mkdir()
+    unit.write_text("[Service]\nExecStart=/usr/local/bin/my-api\n")
+    run_program(
+        [
+            "/bin/bash",
+            str(backend / "systemd/install-recovery-service.sh"),
+            "--no-activate",
+            "--env-file",
+            str(env_file),
+            "--output-dir",
+            str(unit.parent),
+        ],
+        check=True,
+    )
+    assert "my-api" in unit.read_text()
+    assert (unit.parent / "opencuria-recover-lifecycle.service").exists()

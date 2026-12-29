@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@opencuria/client/failures'
 import { computed, onUnmounted, ref } from 'vue'
 import { ChevronDown, Search } from '@lucide/vue'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -47,8 +48,7 @@ async function inspect(id: string) {
     const result = await api.inspectOperation(id)
     if (requestVersion === version) inspection.value = result
   } catch (e) {
-    if (requestVersion === version)
-      error.value = e instanceof Error ? e.message : 'Inspection failed'
+    if (requestVersion === version) error.value = errorMessage(e, 'Inspection failed')
   } finally {
     if (requestVersion === version) busy.value = false
   }
@@ -63,7 +63,7 @@ async function act(action: OperationDisposition) {
     acknowledge.value = false
     emit('changed')
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Action refused; inspect again'
+    error.value = errorMessage(e, 'Action refused; inspect again')
     inspection.value = null
     acknowledge.value = false
   } finally {
