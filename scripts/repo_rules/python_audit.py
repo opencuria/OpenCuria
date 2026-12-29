@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from functools import cache
@@ -18,17 +19,26 @@ _GHSA = re.compile(r"GHSA-[23456789cfghjmpqrvwx]{4}(?:-[23456789cfghjmpqrvwx]{4}
 @cache
 def severity(advisory: str) -> str:
     """Use the structured public advisory, never a guess based on its description."""
+    # Without a token GitHub allows 60 requests an hour per address, and CI shares
+    # its addresses with strangers. Curl reads it from stdin: argv is public.
+    token = os.environ.get("GH_TOKEN")
+    config = f'header = "Authorization: Bearer {token}"' if token else ""
     result = run_program(
         [
             "curl",
             "-fsS",
             "--retry",
             "3",
+            "--config",
+            "-",
             f"https://api.github.com/advisories/{advisory}",
         ],
+        stdin=config.encode(),
         seconds=90,
     )
     if result.returncode:
+        reason = result.stderr.decode("utf-8", "replace").strip()
+        sys.stderr.write(f"No rating for {advisory}: {reason}\n")
         return "unknown"
     entry = json.loads(result.stdout)
     if entry.get("ghsa_id") != advisory or entry.get("withdrawn_at"):
@@ -53,6 +63,9 @@ def audit(source: Path, reports: Path) -> bool:
     options = ["--disable-pip", "--require-hashes"] if source.suffix == ".lock" else []
     result = run_program(
         [
+            # Resolving may run code of the packages; the token is not for them.
+            "env",
+            "--unset=GH_TOKEN",
             sys.executable,
             "-m",
             "pip_audit",

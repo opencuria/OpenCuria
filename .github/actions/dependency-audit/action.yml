@@ -38,13 +38,20 @@ runs:
       shell: bash
       run: |
         npm audit --package-lock-only --omit=dev --audit-level=high --json > "$RUNNER_TEMP/audits/npm-runtime.json"
-    - name: Check Python dependencies by requirements file
+    - name: Install the Python audit
       if: ${{ !cancelled() }}
       shell: bash
       run: |
         sudo apt-get update
         sudo apt-get install -y libvirt-dev
         python -m pip install pip-audit==2.10.1
+    - name: Check Python dependencies by requirements file
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        # Reads the ratings of the advisories.
+        GH_TOKEN: ${{ github.token }}
+      run: |
         PYTHONPATH=scripts python -m repo_rules.python_audit --reports "$RUNNER_TEMP/audits" \
           backend/requirements.txt backend/requirements-dev.txt \
           runner/requirements.txt runner/requirements-dev.txt \
