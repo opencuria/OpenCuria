@@ -20,6 +20,8 @@ from tests.apps.runners.support.workflows import run_program
 
 BACKEND = Path(__file__).resolve().parents[2]
 DOCKERFILE = (BACKEND / "Dockerfile").read_text(encoding="utf-8")
+#: The stage that compiles the PostgreSQL driver, and the one that ships.
+DRIVER, _, IMAGE = DOCKERFILE.rpartition("\nFROM ")
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -63,7 +65,7 @@ def health_check(port: int) -> str:
 def test_the_image_carries_the_running_code_only() -> None:
     copied = [
         source
-        for arguments in re.findall(r"^COPY (.+)$", DOCKERFILE, re.MULTILINE)
+        for arguments in re.findall(r"^COPY (.+)$", IMAGE, re.MULTILINE)
         for source in arguments.split()[:-1]
     ]
 
@@ -76,6 +78,15 @@ def test_the_image_carries_the_running_code_only() -> None:
         "manage.py",
         "requirements.txt",
     ]
+
+
+def test_the_postgresql_driver_uses_the_libraries_the_image_updates() -> None:
+    """Its wheels bundle old copies, which no update of the image reaches."""
+    assert "pip wheel --no-cache-dir --no-deps --no-binary psycopg2-binary " in DRIVER
+    assert "pip install --no-cache-dir /wheels/*.whl -r requirements.txt " in IMAGE
+    assert "&& apt-get install -y --no-install-recommends libpq5 " in IMAGE
+    # The compiler stays behind in the driver's stage.
+    assert "gcc" not in IMAGE
 
 
 def test_the_build_removes_the_cli_the_claude_sdk_bundles() -> None:
