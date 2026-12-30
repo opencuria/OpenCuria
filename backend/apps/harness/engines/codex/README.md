@@ -11,6 +11,7 @@ contracts. Setup and tests: [backend README](../../../../README.md#tests).
 | `configuration.py` | Startup/thread overrides and provider wire mapping. |
 | `protocol.py` | Bounded JSON-RPC stdio, request deadlines, server requests, transport failure. |
 | `engine.py`, `engine_base.py` | Thread/turn loop, owner lifecycle, streaming, cancellation. |
+| `errors.py`, `rate_limits.py` | Why a turn failed, in words for the chat, and when a reached limit resets. |
 | `steers.py` | Delivers messages sent during a turn and knows which ones the model has read. |
 | `safe_point.py`, `hold.py`, `activity.py` | Bring a turn to rest: what runs in it, and hooks in front of its next step. |
 | `handover.py`, `departure.py`, `carry.py`, `continuation.py` | Take a turn that rests out of its worker, what travels with it, and what the model is told when work goes on. |
@@ -69,6 +70,9 @@ and transports; it makes no model, prompt, tool or permission decisions.
   with `update_plan` off, so a chat never has both.
 - Steering sends `turn/steer` before acknowledging delivery; uncertain transport
   fails the run instead of replaying an upstream action.
+- The chat shows only the fixed texts of `errors.py`; Codex's own words may carry
+  secrets and go redacted to the log. When a limit resets comes from
+  `account/rateLimits`, never from a text, and stays unknown rather than guessed.
 - Timeline edits come from `fileChange` items only; `turn/diff/updated` is a
   cumulative snapshot and never creates rows.
 

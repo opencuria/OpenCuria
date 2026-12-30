@@ -42,12 +42,14 @@ export interface NoticeSheetState {
   messageId: string;
   text: string;
   tone: "error" | "info";
+  /** When the account whose limit ended the run is available again. */
+  retryAt?: string;
 }
 
 /** Message fields the run notice reads. */
 export type RunNoticeMessage = Pick<
   HarnessMessage,
-  "id" | "role" | "error" | "finish" | "notice_dismissed_at"
+  "id" | "role" | "error" | "retry_at" | "finish" | "notice_dismissed_at"
 >;
 
 /**
@@ -83,6 +85,7 @@ function openNotice(
     messageId: message.id,
     text: stoppedByUser ? "Run stopped by user" : message.error,
     tone: stoppedByUser ? "info" : "error",
+    ...(message.retry_at ? { retryAt: message.retry_at } : {}),
   };
 }
 

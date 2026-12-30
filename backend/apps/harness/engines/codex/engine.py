@@ -7,6 +7,7 @@ import base64
 import contextlib
 import uuid
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 import structlog
@@ -33,7 +34,13 @@ from .catalog import CODEX_VERSION, codex_provider
 from .configuration import config_file, runtime_argv, runtime_settings
 from .continuation import NOTE_NAME
 from .departure import TurnDeparture
-from .errors import BROKEN_OFF, NOT_BEGUN, CodexRecoveryError
+from .errors import (
+    BROKEN_OFF,
+    NOT_BEGUN,
+    CodexRecoveryError,
+    CodexTurnError,
+    FailureReason,
+)
 from .handover import CodexHandover
 from .home import THREADS, home_action
 from .media import user_input
@@ -44,6 +51,7 @@ from .protocol import (
     CodexRPCError,
     Message,
 )
+from .rate_limits import exhausted_until, limits_in
 from .skills import materialize_skills
 from .steers import SteerFeed
 from .tools import CodexToolPlan, plan_tools
@@ -122,6 +130,8 @@ class CodexEngine(CodexHandover):
         self._begun = False
         self.turn_id = ""
         self.status = None
+        self._signed_out = False
+        self._rate_limits = {}
         self._stopping = False
         self.invoker.begin_turn(resumed.put_off if resumed else ())
         return provider
@@ -317,7 +327,28 @@ class CodexEngine(CodexHandover):
             # Whatever ends the process of a turn that rests loses nothing.
             if not gate.leaving:
                 raise
+        except CodexTurnError as exc:
+            if exc.reason is FailureReason.USAGE_LIMIT:
+                exc.retry_at = await self._usage_reset(rpc)
+            raise
         return gate.leaving and self.status != "completed"
+
+    async def _usage_reset(self, rpc: CodexProtocol) -> datetime | None:
+        """Return when the ChatGPT account may be used again, if anybody knows.
+
+        The answer that names the limit reached often leaves out when it resets.
+        """
+        known = exhausted_until(self._rate_limits)
+        if known is not None or self.auth.provider_id != "chatgpt":
+            return known
+        try:
+            answer = await rpc.request(
+                "account/rateLimits/read", {"excludeResetCreditDetails": True}
+            )
+        except (CodexProtocolError, TimeoutError):
+            log.info("codex_usage_reset_unknown", exc_info=True, secret_safe=True)
+            return None
+        return exhausted_until(limits_in(answer, self._rate_limits.get("limitId")))
 
     async def _launch(self, launch: TurnLaunch, process: TurnProcess) -> CodexProtocol:
         """Prepare the home and start the app-server.

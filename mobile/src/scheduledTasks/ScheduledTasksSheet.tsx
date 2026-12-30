@@ -14,6 +14,7 @@ import type {
 } from "../ui/NativeForm.types";
 import type { NativeMenuAction } from "../ui/NativeMenu";
 import { NativeModal } from "../ui/NativeModal";
+import { useNow } from "../ui/useNow";
 import { ScheduledTaskSheet } from "./ScheduledTaskSheet";
 import { deviceTimeZone, type AgentCatalog } from "./scheduledTaskForm";
 import {
@@ -29,7 +30,7 @@ import {
   taskSubtitle,
   taskSymbol,
 } from "./scheduledTaskPresentation";
-import { useNow, type ScheduledTasksState } from "./useScheduledTasks";
+import type { ScheduledTasksState } from "./useScheduledTasks";
 
 function leadingClock(date: Date): {
   leadingText: string;

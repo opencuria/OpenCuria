@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import AsyncGenerator
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,11 @@ from aiohttp import web
 from apps.harness.provider_accounts.catalog import clear_models_cache
 from apps.harness.provider_accounts.service import ProviderAccountService
 from apps.harness.services import HarnessService
+from tests.apps.harness.engines.codex.chatgpt_fixtures import (
+    ACCOUNT,
+    ChatGptBackend,
+    settings_for,
+)
 from tests.apps.harness.engines.codex.codex_fixtures import PINNED
 from tests.apps.harness.engines.codex.service_fixtures import (
     NoPluginRuntime,
@@ -119,3 +125,32 @@ async def runtime(harness_workspace, tmp_path, monkeypatch):
                 await stream.aclose()
         await server.cleanup()
         clear_models_cache()
+
+
+@pytest.fixture
+async def chatgpt(runtime, monkeypatch) -> AsyncGenerator[ChatGptBackend]:
+    """A connected ChatGPT account whose backend answers what the test says."""
+    backend = ChatGptBackend()
+    server = web.AppRunner(backend.application())
+    await server.setup()
+    await web.TCPSite(server, "localhost", 0).start()
+    monkeypatch.setattr(
+        "apps.harness.engines.codex.engine.runtime_settings",
+        settings_for(server.addresses[0][1]),
+    )
+    runtime.accounts.save_account(
+        organization_id=runtime.workspace.organization_id,
+        user=runtime.workspace.created_by,
+        provider="chatgpt",
+        payload={
+            "label": "Loopback",
+            "access": backend.access,
+            "refresh": "refresh-secret",
+            "account_id": ACCOUNT,
+            "expires": int(time.time() * 1000) + 3600_000,
+        },
+    )
+    try:
+        yield backend
+    finally:
+        await server.cleanup()

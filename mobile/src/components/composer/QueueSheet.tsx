@@ -2,6 +2,7 @@
 import React from "react";
 import {
   ActivityIndicator,
+  Linking,
   ScrollView,
   StyleSheet,
   Text,
@@ -20,10 +21,15 @@ import type {
   HarnessScheduledMessage,
   HarnessSteer,
 } from "@opencuria/chat-core/harness";
+import {
+  availableAgain,
+  noticeSegments,
+} from "@opencuria/chat-core/runNoticeText";
 import { formatSendTime } from "@opencuria/chat-core/sendLater";
 import { NativeMenu, type NativeMenuAction } from "../../ui/NativeMenu";
 import { IconButton } from "../../ui/controls";
 import { useTheme } from "../../ui/theme";
+import { useNow } from "../../ui/useNow";
 
 import type { ComposerNotice, ComposerQueue } from "./ComposerSheets.types";
 import { settle } from "./SheetHeader";
@@ -229,9 +235,47 @@ function QueueText({
   );
 }
 
+/** The words of a notice; its web addresses open in the browser. */
+function NoticeText({ text }: { text: string }): React.JSX.Element {
+  return (
+    <>
+      {noticeSegments(text).map(({ text: words, href }, index) =>
+        href ? (
+          <Text
+            key={index}
+            accessibilityRole="link"
+            style={styles.noticeLink}
+            onPress={() => {
+              void Linking.openURL(href).catch(() => undefined);
+            }}
+          >
+            {words}
+          </Text>
+        ) : (
+          words
+        ),
+      )}
+    </>
+  );
+}
+
+/** When the account whose limit ended the run is available again. */
+function RetryTime({ retryAt }: { retryAt: string }): React.JSX.Element {
+  const { theme } = useTheme();
+  return (
+    <Text
+      style={[styles.queueCaption, { color: theme.mutedText }]}
+      testID="composer-notice-retry"
+    >
+      {availableAgain(retryAt, useNow())}
+    </Text>
+  );
+}
+
 /**
  * The failed or stopped run, laid out like an outgoing message row. A long
- * error scrolls within the sheet and stays selectable for copying.
+ * error scrolls within the sheet and stays selectable for copying; when it may
+ * be tried again does not scroll away.
  */
 export function NoticeSheet({
   notice,
@@ -255,25 +299,28 @@ export function NoticeSheet({
           <Info size={17} color={theme.mutedText} />
         )}
       </View>
-      <ScrollView
-        style={styles.noticeScroll}
-        contentContainerStyle={styles.noticeText}
-        nestedScrollEnabled
-        scrollsToTop={false}
-      >
-        {failed ? (
-          <Text style={[styles.queueCaption, { color: theme.danger }]}>
-            Run failed
-          </Text>
-        ) : null}
-        <Text
-          selectable
-          style={[styles.queueBody, { color: theme.text }]}
-          testID="composer-notice-text"
+      <View style={styles.noticeBody}>
+        <ScrollView
+          style={styles.noticeScroll}
+          contentContainerStyle={styles.noticeText}
+          nestedScrollEnabled
+          scrollsToTop={false}
         >
-          {notice.text}
-        </Text>
-      </ScrollView>
+          {failed ? (
+            <Text style={[styles.queueCaption, { color: theme.danger }]}>
+              Run failed
+            </Text>
+          ) : null}
+          <Text
+            selectable
+            style={[styles.queueBody, { color: theme.text }]}
+            testID="composer-notice-text"
+          >
+            <NoticeText text={notice.text} />
+          </Text>
+        </ScrollView>
+        {notice.retryAt ? <RetryTime retryAt={notice.retryAt} /> : null}
+      </View>
       {onDismiss ? (
         <View style={styles.noticeIcon}>
           <IconButton
@@ -323,6 +370,8 @@ const styles = StyleSheet.create({
     paddingRight: 6,
   },
   noticeIcon: { alignSelf: "flex-start", height: 52, justifyContent: "center" },
-  noticeScroll: { flex: 1, minWidth: 0, maxHeight: 160 },
-  noticeText: { gap: 1, paddingVertical: 8 },
+  noticeBody: { flex: 1, minWidth: 0, gap: 1, paddingVertical: 8 },
+  noticeScroll: { flexGrow: 0, maxHeight: 144 },
+  noticeText: { gap: 1 },
+  noticeLink: { textDecorationLine: "underline" },
 });

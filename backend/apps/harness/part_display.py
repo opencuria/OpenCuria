@@ -504,6 +504,7 @@ class TimelineMessageRow:
     tokens: dict[str, int]
     finish: str
     error: str
+    retry_at: datetime | None
     skill_ids: list[str]
     client_message_ids: list[str]
     harness_id: str

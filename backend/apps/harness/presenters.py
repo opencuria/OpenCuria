@@ -147,6 +147,7 @@ def _message_out(message: TimelineMessageRow) -> dict[str, Any]:
         tokens=dict(message.tokens or {}),
         finish=message.finish or "",
         error=message.error or "",
+        retry_at=message.retry_at,
         skill_ids=[str(skill_id) for skill_id in (message.skill_ids or [])],
         client_message_ids=list(message.client_message_ids),
         notice_dismissed_at=message.notice_dismissed_at,

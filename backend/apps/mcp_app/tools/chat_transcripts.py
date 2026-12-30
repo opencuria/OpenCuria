@@ -252,6 +252,7 @@ def _message(
             "earlier_steps_omitted": omitted or None,
             "finish": None if finish in _NORMAL_FINISH else finish,
             "error": message.get("error") or None,
+            "retry_at": timestamp(message.get("retry_at")),
             "model": message.get("model") if detail == "full" else None,
             "created_at": timestamp(message.get("created_at")),
         }

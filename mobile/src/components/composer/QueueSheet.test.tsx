@@ -1,3 +1,4 @@
+import { Linking } from "react-native";
 import {
   fireEvent,
   render,
@@ -181,6 +182,49 @@ describe("NoticeSheet", () => {
       "selectable",
       true,
     );
+  });
+
+  describe("of a reached limit", () => {
+    const usage = "https://chatgpt.com/settings/usage";
+    const limit: NoticeSheetState = {
+      messageId: "m1",
+      text: `Limit reached. Usage: ${usage}`,
+      tone: "error",
+    };
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: new Date(2026, 10, 18, 14) });
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it.each([
+      ["today", new Date(2026, 10, 18, 18, 40), /: Today, 0?(18|6):40/],
+      ["tomorrow", new Date(2026, 10, 19, 1, 40), /: Tomorrow, 0?1:40/],
+    ])("says that it resets %s", (_day, retryAt, expected) => {
+      renderNotice({ ...limit, retryAt: retryAt.toISOString() });
+      expect(screen.getByTestId("composer-notice-retry")).toHaveTextContent(
+        expected,
+      );
+    });
+
+    it("names no time when none is known", () => {
+      renderNotice(limit);
+      expect(screen.getByTestId("composer-notice-text")).toHaveTextContent(
+        limit.text,
+      );
+      expect(screen.queryByTestId("composer-notice-retry")).toBeNull();
+    });
+
+    it("opens the usage page in the browser", () => {
+      const open = jest
+        .spyOn(Linking, "openURL")
+        .mockRejectedValue(new Error("no browser"));
+      renderNotice(limit);
+      fireEvent.press(screen.getByRole("link", { name: usage }));
+      expect(open).toHaveBeenCalledWith(usage);
+    });
   });
 
   it("can be dismissed only when the host handles it", async () => {

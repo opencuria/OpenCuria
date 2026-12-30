@@ -78,6 +78,11 @@ export interface HarnessMessage {
   tokens?: Record<string, number>;
   finish?: string;
   error?: string;
+  /**
+   * ISO timestamp when the provider account whose limit ended the turn is
+   * available again; null when nobody knows.
+   */
+  retry_at?: string | null;
   /** ISO timestamp when the user dismissed the stopped/failed notice. */
   notice_dismissed_at?: string | null;
   parts: HarnessPart[];

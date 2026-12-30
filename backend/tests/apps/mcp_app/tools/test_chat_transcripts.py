@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -199,14 +200,16 @@ def test_texts_steers_finish_reasons_and_errors(world):
         ],
         finish="length",
         error="Context window exceeded",
+        retry_at=datetime(2030, 1, 2, 3, 4, 5, 678, tzinfo=UTC),
     )
     reply = last_reply(read(world, session))
     assert reply["text"] == "first\n\nsecond"
     assert reply["messages_sent_during_turn"] == ["also check b"]
     assert (reply["finish"], reply["error"]) == ("length", "Context window exceeded")
+    assert reply["retry_at"] == "2030-01-02T03:04:05+00:00"
     normal = session_of(world)
     add_turn(normal, "go", [], finish="end_turn")
-    assert "finish" not in last_reply(read(world, normal))
+    assert not {"finish", "error", "retry_at"} & set(last_reply(read(world, normal)))
 
 
 # -- Paging, state and replies --------------------------------------------

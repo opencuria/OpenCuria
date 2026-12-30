@@ -14,6 +14,7 @@ from structlog.testing import capture_logs
 
 from apps.harness.access.base import RunnerAccessorError, RuntimeArtifactDamagedError
 from apps.harness.contracts.handover import HandoverFailedError
+from apps.harness.engines.codex.errors import SIGNED_OUT, CodexRecoveryError
 from apps.harness.engines.connections import AuthConfiguration
 from apps.harness.engines.external_runtime import ExternalRuntime
 from apps.harness.engines.shared.session import SessionRefusedError
@@ -188,6 +189,29 @@ async def test_public_recovery_errors_are_kept_for_the_chat(
 
     [(public, recovery)] = seen
     assert public == recovery == str(SessionRefusedError("Codex"))
+
+
+async def test_a_run_that_never_got_its_runtime_still_says_why(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An account that has to be reconnected fails before there is an engine."""
+    seen: list[Any] = []
+    original = external_execution._ExternalRun.record_failure
+
+    async def record(self: Any, exc: Exception) -> None:
+        await original(self, exc)
+        seen.append((self.runtime, self.public_error, self.retry_at))
+
+    async def run(_self: Any) -> None:
+        raise CodexRecoveryError(SIGNED_OUT)
+
+    monkeypatch.setattr(external_execution._ExternalRun, "record_failure", record)
+    monkeypatch.setattr(external_execution._ExternalRun, "run", run)
+
+    with capture_logs():
+        await _execute(_ports(), "codex")
+
+    assert seen == [(None, SIGNED_OUT, None)]
 
 
 @pytest.mark.parametrize(

@@ -7,6 +7,7 @@ import math
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from typing import Any, Unpack
 
@@ -190,6 +191,8 @@ class _ExternalRun:
         #: The error a fenced shell shows when the turn cannot be finalized.
         self.public_error = ""
         self.public_recovery_error = ""
+        #: When the account whose limit ended the turn is available again.
+        self.retry_at: datetime | None = None
         self.cleanup_confirmed = True
         self.result: RunResult | None = None
         self.allowed_metadata: dict[str, Any] = {}
@@ -563,7 +566,8 @@ class _ExternalRun:
             self.status = HarnessRunStatus.INTERRUPTED.value
             self.safe_error = revocation
             self.public_error = revocation
-        self.public_recovery_error = runtime.recovery_message(exc) if runtime else ""
+        self.public_recovery_error = ExternalRuntime.recovery_message(exc)
+        self.retry_at = None if revocation else ExternalRuntime.retry_at(exc)
         if self.public_recovery_error and not revocation:
             self.public_error = self.public_recovery_error
         if await self._keep_pending_answer() and self.public_recovery_error:
@@ -689,6 +693,7 @@ class _ExternalRun:
             "status": self.status,
             "finish": self._finish(),
             "error": self.public_error,
+            "retry_at": self.retry_at,
             "assistant_content": await self._answer_content(),
             "engine_meta": self.allowed_metadata or None,
             "session_usage": None,
@@ -718,6 +723,7 @@ class _ExternalRun:
                 if self.status == HarnessRunStatus.COMPLETED.value
                 else self.public_error
             ),
+            retry_at=self.retry_at,
             assistant_content=await self._answer_content(),
             engine_meta=self.allowed_metadata or None,
         )

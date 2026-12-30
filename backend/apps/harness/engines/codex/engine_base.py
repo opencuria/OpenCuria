@@ -8,6 +8,8 @@ from dataclasses import replace
 from functools import partial
 from typing import Any
 
+import structlog
+
 from apps.harness.access.base import WorkspaceAccessor
 from apps.harness.access.guest import guest_of
 from apps.harness.agents.definitions import get_agent
@@ -16,17 +18,18 @@ from apps.harness.contracts.engine import RunOptions, RunResult
 from apps.harness.contracts.steering import SteerEntry
 from apps.harness.engines.shared.observers import EngineObservers
 from apps.harness.engines.shared.session import EngineSession
+from apps.harness.json_types import is_object
 from apps.harness.mcp_client.scopes import close_desktop_agent_scope
 from apps.harness.media.context import mcp_content_blocks
 from apps.harness.permissions.evaluator import PermissionEvaluator
-from apps.harness.providers.base import LLMMessage
+from apps.harness.providers.base import LLMMessage, ProviderAuthError
 from apps.harness.redaction import redact_text, redact_value
 from apps.harness.tools.base import ToolRegistry
 
 from .auth import refresh_codex_auth
 from .carry import CodexState
 from .catalog import CODEX_VERSION
-from .errors import BROKEN_OFF, CodexRecoveryError
+from .errors import CodexTurnError, FailureReason, error_kind, failure_reason
 from .events import CodexEventProjector
 from .mcp_bridge import ManagedMcpCalls
 from .media import image_attachments, user_input
@@ -34,6 +37,11 @@ from .protocol import CodexRefusedRequestError, Message
 from .tools import ManagedToolInvoker, NativeRelayTool, ToolCallScope
 from .turn import CodexSession
 from .turn_stream import CodexTurnStream, token_usage
+
+log = structlog.get_logger(__name__)
+
+#: Characters of a provider's error message the log keeps.
+_LOGGED_ERROR = 1000
 
 
 def _accepts(
@@ -82,6 +90,10 @@ class CodexEngineBase:
         self._begun = False
         self.turn_id = ""
         self.status: str | None = None
+        #: Whether the ChatGPT account could not be signed in again in this turn.
+        self._signed_out = False
+        #: The limits of the ChatGPT account the last answer of the provider named.
+        self._rate_limits: Message = {}
         self.thread_id = self.session.id
         self._image_history: list[LLMMessage] = []
         #: Where another worker left the turn, if this one goes on with it.
@@ -195,9 +207,14 @@ class CodexEngineBase:
 
     async def _refreshed_tokens(self, params: Message) -> Message:
         """Answer a token refresh for exactly the bound ChatGPT account."""
-        fresh = await refresh_codex_auth(
-            self.auth, self.refresh_auth, params.get("previousAccountId")
-        )
+        try:
+            fresh = await refresh_codex_auth(
+                self.auth, self.refresh_auth, params.get("previousAccountId")
+            )
+        except ProviderAuthError:
+            # Codex does not name this as the reason when the turn then fails.
+            self._signed_out = True
+            raise
         self.auth = fresh
         self.secret_values.extend(
             str(x) for x in fresh.credentials.values() if isinstance(x, str)
@@ -252,6 +269,10 @@ class CodexEngineBase:
         method = str(message.get("method") or "")
         params = message.get("params", {})
         self._observe_native_call(method, params)
+        if method == "account/rateLimits/updated":
+            limits = params.get("rateLimits")
+            self._rate_limits = limits if is_object(limits) else {}
+            return
         if params.get("threadId") != self.thread_id:
             await self.projector.child_notification(message)
             return
@@ -299,7 +320,32 @@ class CodexEngineBase:
         self.status = turn.get("status")
         self.terminal.set()
         if self.status not in {"completed", "interrupted"}:
-            raise CodexRecoveryError("Codex turn failed; " + BROKEN_OFF)
+            raise self._turn_error(turn.get("error"))
+
+    def _turn_error(self, error: object) -> CodexTurnError:
+        """Log what Codex reports of a failed turn and return what the chat shows."""
+        details = error if is_object(error) else {"message": error}
+        info = details.get("codexErrorInfo")
+        reason = failure_reason(info)
+        if self._signed_out and reason is FailureReason.UNKNOWN:
+            reason = FailureReason.SIGN_IN
+        kind, status = error_kind(info)
+        reported = [details.get("message"), details.get("additionalDetails")]
+        log.warning(
+            "codex_turn_failed",
+            session_id=self.opts.session_id,
+            provider=self.auth.provider_id,
+            reason=reason.value,
+            kind=self._loggable(kind),
+            http_status=status,
+            error=self._loggable(" ".join(str(text) for text in reported if text)),
+            secret_safe=True,
+        )
+        return CodexTurnError(reason, self.auth.provider_id)
+
+    def _loggable(self, text: str) -> str:
+        """Return a bounded text of the provider without credentials."""
+        return redact_text(text, self.secret_values)[:_LOGGED_ERROR]
 
     def _result(self) -> RunResult:
         """Return the finished turn's redacted result."""

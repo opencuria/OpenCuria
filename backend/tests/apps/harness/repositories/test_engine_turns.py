@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
+from functools import partial
 from typing import Any
 
 import pytest
+from django.utils import timezone
 
 from apps.harness.engines.codex.catalog import codex_provider
 from apps.harness.models.engine_runs import HarnessRun, HarnessTranscriptBatch
@@ -92,3 +95,22 @@ def test_what_older_releases_copied_goes_with_the_first_turn(harness_workspace):
     assert _stored(other).external_session_id == "other"
     copies = HarnessTranscriptBatch.objects.values_list("session_id", flat=True)
     assert list(copies) == [other.session_id]
+
+
+@pytest.mark.parametrize(
+    "settle",
+    [
+        HarnessEngineRepository.settle_owned_shell,
+        partial(HarnessEngineRepository.finalize_owned_turn, status="error"),
+    ],
+    ids=["shell only", "settled"],
+)
+@pytest.mark.parametrize("hours", [30, None])
+def test_a_turn_ended_by_a_limit_keeps_when_it_resets(harness_workspace, settle, hours):
+    retry_at = hours and timezone.now() + timedelta(hours=hours)
+    run = _owned(harness_workspace, "codex")
+    assert settle(
+        run.id, run.owner_token, finish="error", error="Limit.", retry_at=retry_at
+    )
+    message = HarnessMessage.objects.get(id=run.assistant_message_id)
+    assert (message.error, message.retry_at) == ("Limit.", retry_at)

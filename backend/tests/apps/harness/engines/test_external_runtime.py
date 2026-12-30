@@ -14,7 +14,7 @@ from apps.harness.contracts.engine import EventNotStoredError
 from apps.harness.contracts.handover import HandoverFailedError, HandoverStateError
 from apps.harness.engines import external_runtime
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
-from apps.harness.engines.codex.errors import CodexRecoveryError
+from apps.harness.engines.codex.errors import SIGNED_OUT, CodexRecoveryError
 from apps.harness.engines.connections import AuthConfiguration
 from apps.harness.engines.external_runtime import (
     ExternalRuntime,
@@ -23,6 +23,7 @@ from apps.harness.engines.external_runtime import (
 from apps.harness.engines.shared.session import SessionRefusedError
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts import chatgpt_credentials
+from apps.harness.providers.base import ProviderAuthError
 from common.database_outages import outlast_outage
 from common.exceptions import AuthenticationError
 
@@ -220,6 +221,26 @@ async def test_chatgpt_runs_start_with_fresh_tokens_and_refresh_the_same_account
     assert runtime.redact_error("refreshed-access preflight-access") == (
         "[redacted] [redacted]"
     )
+
+
+async def test_an_account_that_must_be_reconnected_is_named(monkeypatch) -> None:
+    async def fresh(*_account: object) -> dict[str, str]:
+        raise ProviderAuthError("Reconnect ChatGPT", provider="chatgpt")
+
+    monkeypatch.setattr(
+        external_runtime,
+        "resolve_codex_auth",
+        lambda *args: _codex_auth("chatgpt", access="a", refresh="r"),
+    )
+    monkeypatch.setattr(
+        chatgpt_credentials, "get_fresh_workspace_chatgpt_credentials", fresh
+    )
+    with pytest.raises(CodexRecoveryError) as failure:
+        await Run().prepare(
+            "codex", _session("chatgpt/gpt-6.1-sol"), _context(chatgpt="acct-c")
+        )
+    assert ExternalRuntime.recovery_message(failure.value) == SIGNED_OUT
+    assert ExternalRuntime.retry_at(failure.value) is None
 
 
 async def test_fresh_tokens_wait_for_the_database(monkeypatch) -> None:

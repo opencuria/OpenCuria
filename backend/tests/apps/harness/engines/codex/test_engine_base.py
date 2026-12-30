@@ -11,15 +11,17 @@ from apps.harness.contracts.engine import RunOptions
 from apps.harness.contracts.message_skills import MessageSkills
 from apps.harness.engines.codex.auth import CodexAuthConfiguration
 from apps.harness.engines.codex.engine_base import CodexEngineBase
-from apps.harness.engines.codex.errors import CodexRecoveryError
+from apps.harness.engines.codex.errors import BROKEN_OFF, CodexTurnError
 from apps.harness.engines.codex.protocol import CodexRefusedRequestError
 from apps.harness.engines.codex.turn import CodexSession
 from apps.harness.engines.shared.observers import EngineObservers
+from apps.harness.providers.base import ProviderAuthError
 from apps.harness.tools.base import ToolRegistry
 from apps.plugins.services.skill_documents import SkillPackage
 from tests.apps.harness.engines.codex.codex_fixtures import auth
 from tests.apps.harness.support.fakes import FakeAccessor
 from tests.apps.harness.support.helpers import TERSE, queued_message
+from tests.support.rendered_logs import SECRET, rendered_logs
 
 
 def _engine(session: CodexSession | None = None, **observers: Any) -> CodexEngineBase:
@@ -87,12 +89,85 @@ async def test_a_message_of_the_running_turn_carries_only_its_own_skills():
         assert "".join(item["text"] for item in sent) == expected
 
 
-async def test_a_turn_that_failed_has_no_result():
-    engine = _engine()
-    end = {"threadId": "thread", "turn": {"id": "turn", "status": "failed"}}
-    with pytest.raises(CodexRecoveryError, match="Codex turn failed"):
-        await engine._notification({"method": "turn/completed", "params": end})
+async def _failed(engine: CodexEngineBase, **turn: Any) -> CodexTurnError:
+    """End the running turn as failed; return what the chat gets to know."""
+    params = {"threadId": "thread", "turn": {"id": "turn", "status": "failed", **turn}}
+    with pytest.raises(CodexTurnError) as failure:
+        await engine._notification({"method": "turn/completed", "params": params})
     assert engine.terminal.is_set()
+    return failure.value
+
+
+@pytest.mark.parametrize(
+    ("info", "text"),
+    [
+        ("usageLimitExceeded", "Your ChatGPT account has reached its usage limit; "),
+        ("projectSpendLimitExceeded", "has reached its spending limit or has no"),
+        ("unauthorized", "ChatGPT no longer accepts the connected account; "),
+        ("serverOverloaded", "The model is overloaded or gets too many requests"),
+        ("contextWindowExceeded", "Start a new chat to continue."),
+        ("modelNotFound", "ChatGPT does not offer this model to your account; "),
+        ("internalServerError", "ChatGPT could not be reached or broke off its"),
+        ({"httpConnectionFailed": {"httpStatusCode": 401}}, "Reconnect it under"),
+        ({"responseStreamDisconnected": {"httpStatusCode": None}}, "could not be"),
+        ("somethingNew", "Codex turn failed; "),
+        ({"somethingNew": {"detail": [1]}}, "Codex turn failed; "),
+        (None, "Codex turn failed; "),
+    ],
+)
+async def test_a_failed_turn_tells_why_in_our_own_words(info, text):
+    said = "Some words of the provider"
+    error = {"message": said, "codexErrorInfo": info, "additionalDetails": None}
+    failure = await _failed(_engine(), error=error)
+    assert text in str(failure)
+    assert "what the turn did in the workspace is kept." in str(failure)
+    assert said not in str(failure)
+
+
+@pytest.mark.parametrize(
+    "turn", [{}, {"error": None}, {"error": "broken"}, {"error": 7}]
+)
+async def test_a_turn_that_failed_without_a_reason_says_just_that(turn):
+    failure = await _failed(_engine(), **turn)
+    assert str(failure) == f"Codex turn failed; {BROKEN_OFF}"
+
+
+async def test_the_log_keeps_what_the_provider_said_without_credentials():
+    engine = _engine()
+    engine.opts = RunOptions(session_id="the-chat")
+    error = {
+        "message": "Refused fake-private-access. " + "." * 5000,
+        "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 403}},
+    }
+    short = {"message": "No", "additionalDetails": f"Bearer {SECRET}"}
+    with rendered_logs() as logs:
+        await _failed(engine, error=error)
+        await _failed(_engine(), error=short)
+    first, second = logs.events("codex_turn_failed")
+    assert first["session_id"] == "the-chat"
+    assert (first["provider"], first["reason"]) == ("chatgpt", "unknown")
+    assert (first["kind"], first["http_status"]) == ("httpConnectionFailed", 403)
+    assert str(first["error"]).startswith("Refused [redacted]. ...")
+    assert len(str(first["error"])) == 1000
+    assert second["error"] == "No Bearer [redacted]"
+    assert "fake-private-access" not in logs.text
+    assert SECRET not in logs.text
+
+
+@pytest.mark.parametrize(
+    ("kind", "text"),
+    [("other", "no longer accepts"), ("contextWindowExceeded", "Start a new chat")],
+)
+async def test_an_account_that_cannot_sign_in_again_is_the_reason(kind, text):
+    """Codex itself only says that its request to the host failed."""
+
+    async def refresh():
+        raise ProviderAuthError("Reconnect", provider="chatgpt")
+
+    engine = _engine(CodexSession(auth=auth(), refresh_auth=refresh))
+    with pytest.raises(ProviderAuthError):
+        await engine._server_request("account/chatgptAuthTokens/refresh", {})
+    assert text in str(await _failed(engine, error={"codexErrorInfo": kind}))
 
 
 async def test_refresh_is_exact_account_bounded_and_private():

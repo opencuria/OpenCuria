@@ -110,6 +110,20 @@ async def test_an_interrupt_does_not_wait_for_a_runner(codex, monkeypatch):
         await asyncio.wait_for(rpc.request("turn/interrupt", {}), 5)
 
 
+async def test_a_question_without_an_answer_leaves_nothing_uncertain(
+    codex, monkeypatch
+):
+    rpc, stream = codex
+    monkeypatch.setattr(
+        CodexProtocol, "REPLY_TIMEOUTS", {"account/rateLimits/read": 0.05}
+    )
+    with pytest.raises(TimeoutError):
+        await rpc.request("account/rateLimits/read", {})
+    # Its late answer is nobody's any more.
+    await stream.input.put(b'{"id":1,"result":{}}\n{"id":2,"result":{"ok":1}}\n')
+    assert await rpc.request("turn/steer", {}) == {"ok": 1}
+
+
 async def test_a_protocol_that_is_given_up_ends_every_wait_with_the_first_reason(codex):
     rpc, stream = codex
     asked = asyncio.create_task(rpc.request("turn/steer", {}))

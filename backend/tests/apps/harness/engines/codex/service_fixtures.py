@@ -117,6 +117,7 @@ class ObservedStream(ByteStream):
         super().__init__(process, root)
         self.protocol_items = protocol_items
         self.terminal_statuses: list[str] = []
+        self.terminal_errors: list[Any] = []
         self.drop_terminal = False
         self._pending = bytearray()
 
@@ -136,6 +137,7 @@ class ObservedStream(ByteStream):
                 self.protocol_items.append(message)
             if message.get("method") == "turn/completed":
                 self.terminal_statuses.append(message["params"]["turn"]["status"])
+                self.terminal_errors.append(message["params"]["turn"].get("error"))
                 if self.drop_terminal:
                     # ACK without terminal: simulate a dropped transport.
                     return b""
@@ -296,7 +298,11 @@ class Responses:
             await self.release.wait()
             item = self.text("Released.")
         if item == "fail":
-            return web.Response(status=400, text="local provider failure")
+            # Quotes the credentials, as providers and what is in between may do.
+            quoted = f"local provider failure of {observed['authorization']}"
+            return web.Response(status=400, text=quoted)
+        if isinstance(item, int):
+            return web.Response(status=item)
         item = {"id": f"item_{index}", **item}
         if item["type"] == "function_call":
             item["call_id"] = f"call_{index}"

@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { OpenCuriaClient } from "@opencuria/client/client";
 import type { ScheduledTask } from "@opencuria/chat-core/scheduledTasks";
 import { RemoteList } from "../state/remoteList";
@@ -23,20 +17,6 @@ export interface ScheduledTasksState {
   /** Apply a task the server just returned. */
   upsert: (task: ScheduledTask) => void;
   remove: (taskId: string) => void;
-}
-
-/** The current time, refreshed periodically so relative labels stay true. */
-export function useNow(intervalMs = 30_000): Date {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(new Date());
-    }, intervalMs);
-    return () => {
-      clearInterval(timer);
-    };
-  }, [intervalMs]);
-  return now;
 }
 
 function sorted(tasks: ScheduledTask[]): ScheduledTask[] {

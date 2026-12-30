@@ -480,7 +480,7 @@ layers = [
   "turn",
   "app_server | configuration | continuation | departure",
   "safe_point",
-  "activity | auth | hold | steers | tools | turn_stream",
+  "activity | auth | hold | rate_limits | steers | tools | turn_stream",
   "carry",
   "catalog | errors | events | home | mcp_bridge | media | protocol | skills",
 ]
@@ -1157,6 +1157,7 @@ strict = [
   "apps/harness/engines/codex/hold.py",
   "apps/harness/engines/codex/home.py",
   "apps/harness/engines/codex/media.py",
+  "apps/harness/engines/codex/rate_limits.py",
   "apps/harness/engines/codex/safe_point.py",
   "apps/harness/engines/codex/skills.py",
   "apps/harness/engines/codex/steers.py",

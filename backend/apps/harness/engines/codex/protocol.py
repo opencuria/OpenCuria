@@ -123,7 +123,10 @@ class CodexProtocol:
         "thread/start": CALL_TIMEOUT,
         "thread/resume": CALL_TIMEOUT,
         "turn/interrupt": 15.0,
+        "account/rateLimits/read": 5.0,
     }
+    #: Requests that change nothing: without an answer nothing is uncertain.
+    READS: ClassVar[frozenset[str]] = frozenset({"account/rateLimits/read"})
     #: Requests that wait until all that Codex sent before them was dealt with:
     #: a call must not show up ahead of the text that announces it.
     IN_ORDER: ClassVar[frozenset[str]] = frozenset({"item/tool/call"})
@@ -178,7 +181,11 @@ class CodexProtocol:
             raise
 
     async def request(self, method: str, params: Message) -> Message:
-        """Await one correlated reply; uncertain acceptance makes the stream fatal."""
+        """Await one correlated reply; uncertain acceptance makes the stream fatal.
+
+        Raises:
+            TimeoutError: When the reply does not arrive in time.
+        """
         if self.failure:
             raise self.failure
         if len(self.pending) >= MAX_PENDING:
@@ -192,9 +199,10 @@ class CodexProtocol:
                 await self.send({"id": key, "method": method, "params": params})
                 message = await future
         except (TimeoutError, asyncio.CancelledError):
-            self.fail(
-                CodexProtocolError("Codex request interrupted; acceptance unknown")
-            )
+            if method not in self.READS:
+                self.fail(
+                    CodexProtocolError("Codex request interrupted; acceptance unknown")
+                )
             raise
         finally:
             self.pending.pop(key, None)

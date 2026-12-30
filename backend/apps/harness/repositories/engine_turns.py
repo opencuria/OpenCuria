@@ -50,6 +50,8 @@ class AssistantShell(TypedDict):
     finish: str
     #: Error text shown on the turn; absent: "".
     error: NotRequired[str]
+    #: When the account whose limit ended the turn is available again; absent: None.
+    retry_at: NotRequired[datetime | None]
     #: Final assistant text; absent or None: unchanged.
     assistant_content: NotRequired[str | None]
     #: Engine metadata of the turn; absent or None: unchanged.
@@ -75,6 +77,7 @@ def _message_updates(shell: AssistantShell, moment: datetime) -> dict[str, objec
     updates: dict[str, object] = {
         "finish": shell["finish"],
         "error": shell.get("error", ""),
+        "retry_at": shell.get("retry_at"),
         "completed_at": moment,
     }
     assistant_content = shell.get("assistant_content")

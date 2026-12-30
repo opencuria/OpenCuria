@@ -98,6 +98,7 @@ def _message_copy(
         tokens=dict(src.tokens or {}),
         finish=src.finish or "",
         error=src.error or "",
+        retry_at=src.retry_at,
         notice_dismissed_at=src.notice_dismissed_at,
         completed_at=src.completed_at,
     )
@@ -234,6 +235,7 @@ class HarnessMessageRepository:
             "tokens",
             "finish",
             "error",
+            "retry_at",
             "skill_ids",
             "client_message_ids",
             "harness_id",

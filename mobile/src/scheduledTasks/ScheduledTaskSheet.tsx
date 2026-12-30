@@ -14,6 +14,7 @@ import { ModelSheet, modelSheetEngines } from "../components/ModelSheet";
 import { knowsMessageIds } from "../state/session/serverVersion";
 import { NativeModal } from "../ui/NativeModal";
 import { showToast } from "../ui/toast";
+import { useNow } from "../ui/useNow";
 import { errorText } from "../workspaces/workspaceOperations";
 import {
   blankTaskForm,
@@ -30,7 +31,6 @@ import {
 } from "./scheduledTaskForm";
 import { relativeRunTime } from "./scheduledTaskPresentation";
 import { taskSheetSections } from "./scheduledTaskSections";
-import { useNow } from "./useScheduledTasks";
 
 /** Matches the webapp's run-history polling while a run is active. */
 const ACTIVE_RUN_POLL_MS = 10_000;

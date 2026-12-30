@@ -187,6 +187,15 @@ describe("runNotice", () => {
     });
   });
 
+  it("passes on when the limit that ended the run resets", () => {
+    const retryAt = "2026-11-23T17:40:00Z";
+    const notice = runNotice([
+      makeMessage("a1", "assistant", { error: "Limit", retry_at: retryAt }),
+    ]);
+
+    expect(notice?.retryAt).toBe(retryAt);
+  });
+
   it("skips notices dismissed on the server or optimistically", () => {
     const messages = [
       makeMessage("u1", "user"),

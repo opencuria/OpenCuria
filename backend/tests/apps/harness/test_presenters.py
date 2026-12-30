@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
 from apps.harness.interactions.service import PendingInteractions
 from apps.harness.models.provider_accounts import ProviderConfig
-from apps.harness.models.sessions import HarnessPart
+from apps.harness.models.sessions import HarnessMessage, HarnessPart
 from apps.harness.presenters import (
     TimelineBounds,
     TimelineSources,
@@ -159,6 +160,23 @@ def test_timelines_join_history_parts_and_live_gates(harness_session) -> None:
     assert interactions.asked == [(harness_session.id, True)]
     assert (timeline["older_count"], timeline["steers"]) == (0, [])
     assert timeline["session"]["id"] == str(harness_session.id)
+
+
+@pytest.mark.django_db
+def test_a_message_tells_when_the_limit_that_ended_it_resets(harness_session) -> None:
+    resets_at = datetime(2030, 1, 2, 3, 4, tzinfo=UTC)
+    for position, retry_at in enumerate((resets_at, None)):
+        HarnessMessage.objects.create(
+            session=harness_session,
+            role="assistant",
+            position=position,
+            error="limit",
+            retry_at=retry_at,
+        )
+    sources = _sources(Interactions())
+    out = timeline_to_out(ConversationService(), harness_session, sources)
+    told = [message["retry_at"] for message in out["messages"]]
+    assert told == ["2030-01-02T03:04:00Z", None]
 
 
 @pytest.mark.django_db

@@ -220,6 +220,14 @@ class HarnessMessage(models.Model):
     tokens = token_usage("Usage for this message {prompt, completion, total}.")
     finish = blank_text(32)
     error: models.TextField[str, str] = models.TextField(blank=True, default="")
+    retry_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(
+            null=True,
+            blank=True,
+            help_text="When the provider account whose limit ended the turn is "
+            "available again; empty when unknown.",
+        )
+    )
     skill_ids = skill_selection("Skill UUIDs the user selected for this message.")
     skill_context: models.TextField[str, str] = models.TextField(
         blank=True,

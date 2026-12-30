@@ -12,6 +12,7 @@ import json
 import math
 import time
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +20,12 @@ from django.db import OperationalError
 
 from apps.harness import tools as harness_tools
 from apps.harness.contracts.runs import NewSession
-from apps.harness.engines.codex.errors import BROKEN_OFF, NOT_BEGUN
+from apps.harness.engines.codex.errors import (
+    BROKEN_OFF,
+    NOT_BEGUN,
+    CodexTurnError,
+    FailureReason,
+)
 from apps.harness.engines.shared import tasks
 from apps.harness.engines.shared.session_files import SESSIONS_ROOT
 from apps.harness.models.provider_turns import ProviderTurn
@@ -27,6 +33,8 @@ from apps.harness.models.sessions import HarnessMessage, HarnessPart, HarnessSes
 from apps.harness.repositories.engine_runs import HarnessRunRepository
 from apps.harness.repositories.engine_turns import HarnessEngineRepository
 from common.exceptions import ConflictError
+from tests.apps.harness.engines.codex.chatgpt_fixtures import chatgpt_session
+from tests.apps.harness.engines.codex.codex_fixtures import responses_stream
 from tests.apps.harness.engines.codex.service_fixtures import (
     Responses,
     assert_settled,
@@ -37,6 +45,7 @@ from tests.apps.harness.engines.codex.service_fixtures import (
     start,
 )
 from tests.apps.harness.support.helpers import wait_for_part
+from tests.support.rendered_logs import rendered_logs
 
 pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.asyncio]
 
@@ -288,14 +297,32 @@ async def test_unconfirmed_runner_release_stays_closing_and_busy(runtime, monkey
     assert len(data.accessor.opened) == 1
 
 
-async def test_a_chat_goes_on_after_a_turn_the_provider_failed(runtime):
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ("fail", FailureReason.UNKNOWN),
+        (401, FailureReason.SIGN_IN),
+        (402, FailureReason.SPENDING_LIMIT),
+        (503, FailureReason.CONNECTION),
+    ],
+)
+async def test_a_chat_goes_on_after_a_turn_the_provider_failed(runtime, answer, reason):
     data = runtime
-    data.provider.script = ["fail", Responses.text("Here again.")]
+    # Codex asks once more when its key is refused.
+    answers = [answer] * (2 if answer == 401 else 1)
+    data.provider.script = [*answers, Responses.text("Here again.")]
     session = new_session(data)
-    assistant = await finish(data, session)
+    with rendered_logs() as logs:
+        assistant = await finish(data, session)
     assert_settled(data, session, assistant, "error")
     assert assistant.finish == "error"
-    assert assistant.error == "Codex turn failed; " + BROKEN_OFF
+    assert assistant.error == str(CodexTurnError(reason, "openrouter"))
+    assert assistant.retry_at is None
+    logged = logs.event("codex_turn_failed")
+    assert logged["reason"] == reason
+    if answer == "fail":
+        assert "local provider failure of Bearer [redacted]" in str(logged["error"])
+    assert "local-secret-key" not in logs.text + assistant.error
     failed = session.engine_state["session"]
     assert failed["open"] is False, "Codex said how the turn ended"
     assistant = await finish(data, session, "Go on.")
@@ -303,6 +330,43 @@ async def test_a_chat_goes_on_after_a_turn_the_provider_failed(runtime):
     assert (assistant.content, assistant.error) == ("Here again.", "")
     assert session.engine_state["session"] == failed
     assert "local-secret-key" not in json.dumps(data.events)
+
+
+@pytest.mark.parametrize("told", [True, False], ids=["told", "not told"])
+async def test_a_reached_usage_limit_says_so_and_when_it_resets(runtime, chatgpt, told):
+    data = runtime
+    resets_at = int(time.time()) + 30 * 3600
+    chatgpt.resets_at = resets_at if told else None
+    again = responses_stream("again", Responses.text("Here again.") | {"id": "item"})
+    chatgpt.script = [chatgpt.limit_reached(), again]
+    session = chatgpt_session(data)
+    with rendered_logs() as logs:
+        assistant = await finish(data, session)
+    assert_settled(data, session, assistant, "error")
+    assert assistant.error == str(CodexTurnError(FailureReason.USAGE_LIMIT, "chatgpt"))
+    assert assistant.retry_at == (
+        datetime.fromtimestamp(resets_at, UTC) if told else None
+    )
+
+    (reported,) = [e for s in data.accessor.streams for e in s.terminal_errors]
+    assert reported["codexErrorInfo"] == "usageLimitExceeded"
+    assert reported["additionalDetails"] is None
+    logged = logs.event("codex_turn_failed")
+    assert (logged["reason"], logged["kind"]) == ("usage_limit", "usageLimitExceeded")
+    assert logged["error"] == reported["message"]
+    assert "hit your usage limit" in reported["message"]
+    assert reported["message"] not in json.dumps(data.events) + assistant.error
+
+    failed = session.engine_state["session"]
+    assert failed["open"] is False
+    assistant = await finish(data, session, "Go on.")
+    assert_settled(data, session, assistant)
+    assert (assistant.content, assistant.error) == ("Here again.", "")
+    assert assistant.retry_at is None
+    assert session.engine_state["session"] == failed, "the same thread went on"
+    assert "Local test" in json.dumps(chatgpt.requests[-1]["input"])
+    for secret in (chatgpt.access, "refresh-secret"):
+        assert secret not in json.dumps(data.events) + logs.text
 
 
 @pytest.mark.parametrize("child_tool", [False, True])

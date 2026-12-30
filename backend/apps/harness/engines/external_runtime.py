@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from functools import partial
 from typing import Any, TypedDict, Unpack
 
@@ -13,13 +14,14 @@ from apps.harness.contracts.engine import EventNotStoredError
 from apps.harness.contracts.handover import HandoverFailedError, HandoverStateError
 from apps.harness.models.sessions import HarnessSession
 from apps.harness.provider_accounts import chatgpt_credentials
+from apps.harness.providers.base import ProviderAuthError
 from apps.harness.redaction import redact_text
 from common.database_outages import outlast_outage, outlast_outage_sync
 from common.exceptions import AuthenticationError
 
 from .codex.auth import CodexAuthConfiguration, resolve_codex_auth
 from .codex.catalog import DEFAULT_CODEX_MODEL, codex_provider
-from .codex.errors import CodexRecoveryError
+from .codex.errors import SIGNED_OUT, CodexRecoveryError, CodexTurnError
 from .connections import AuthConfiguration
 from .shared.session import SessionRefusedError
 
@@ -84,6 +86,11 @@ class ExternalRuntime:
         ):
             return str(error)
         return ""
+
+    @staticmethod
+    def retry_at(error: object) -> datetime | None:
+        """Return when the account whose limit *error* reports is available again."""
+        return error.retry_at if isinstance(error, CodexTurnError) else None
 
 
 def _initiator(context: Mapping[str, Any]) -> int | None:
@@ -162,14 +169,17 @@ async def _codex_runtime(request: ExternalRuntimeRequest) -> ExternalRuntime:
     )
     user = _required_user(user_id)
     if provider_id == "chatgpt":
-        credentials = await outlast_outage(
-            partial(
-                chatgpt_credentials.get_fresh_workspace_chatgpt_credentials,
-                organization_id,
-                user,
-                auth.connection_id,
+        try:
+            credentials = await outlast_outage(
+                partial(
+                    chatgpt_credentials.get_fresh_workspace_chatgpt_credentials,
+                    organization_id,
+                    user,
+                    auth.connection_id,
+                )
             )
-        )
+        except ProviderAuthError as exc:
+            raise CodexRecoveryError(SIGNED_OUT) from exc
         auth = replace(auth, credentials=credentials)
     await request["ensure_current"]()
     runtime = ExternalRuntime(

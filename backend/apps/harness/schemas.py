@@ -246,6 +246,8 @@ class HarnessMessageOut(Schema):
     tokens: dict[str, object] = {}
     finish: str
     error: str
+    #: When the provider account whose limit ended the turn is available again.
+    retry_at: datetime | None = None
     skill_ids: list[str] = []
     client_message_ids: ClientMessageIds = []
     notice_dismissed_at: datetime | None = None
