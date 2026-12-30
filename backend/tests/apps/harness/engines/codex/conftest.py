@@ -133,7 +133,8 @@ async def chatgpt(runtime, monkeypatch) -> AsyncGenerator[ChatGptBackend]:
     backend = ChatGptBackend()
     server = web.AppRunner(backend.application())
     await server.setup()
-    await web.TCPSite(server, "localhost", 0).start()
+    # One address: each one "localhost" stands for would get a port of its own.
+    await web.TCPSite(server, "127.0.0.1", 0).start()
     monkeypatch.setattr(
         "apps.harness.engines.codex.engine.runtime_settings",
         settings_for(server.addresses[0][1]),
