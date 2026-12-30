@@ -6,10 +6,10 @@ import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
 /**
- The layer above an open app that holds the app companion. Its touch mode
- decides which touches it takes: none (hidden; the app gets everything), all
- (the sheet, pointer mode), or only those inside one of its regions (the
- recording bar); every other touch falls through to the app below.
+ Holds the app companion in the `AppOverlayWindow`. Its touch mode decides
+ which touches it takes: none (hidden; the app gets everything), all (the
+ sheet, pointer mode), or only those inside one of its regions (the recording
+ bar); every other touch falls through to the app below.
  */
 final class AppCompanionLayer: UIView {
   enum TouchMode: String {
@@ -19,8 +19,19 @@ final class AppCompanionLayer: UIView {
   }
 
   private(set) var touchMode: TouchMode = .none
-  /// The companion's own controls, in layer points.
-  private var regions: [CGRect] = []
+  var onTouchModeChange: (() -> Void)?
+  /// The companion's own controls over the app, in layer points; the sheet has none.
+  private var controls: [CGRect] = []
+
+  /// The sheet takes everything, also the keyboard.
+  var isSheetOpen: Bool {
+    touchMode == .all && controls.isEmpty
+  }
+
+  /// The user points at something in the app without using it.
+  var isPointing: Bool {
+    touchMode == .all && !controls.isEmpty
+  }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -41,14 +52,15 @@ final class AppCompanionLayer: UIView {
       rects.append(CGRect(x: values[index], y: values[index + 1], width: values[index + 2], height: values[index + 3]))
       index += 4
     }
-    regions = rects
+    controls = rects
     touchMode = mode
     isHidden = mode == .none
+    onTouchModeChange?()
   }
 
   /// Whether a point (layer points) is on one of the companion's controls.
   func isOwnControl(_ point: CGPoint) -> Bool {
-    regions.contains { $0.contains(point) }
+    controls.contains { $0.contains(point) }
   }
 
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -66,19 +78,20 @@ final class AppCompanionLayer: UIView {
 
 /**
  The app companion over an open app: a surface of OpenCuria's own React
- instance (component `OpenCuriaAppCompanion`, `src/apps/companion`) in an
+ instance (component `OpenCuriaAppCompanion`, `src/apps/companion`) in the
  `AppCompanionLayer`. OpenCuria's factory comes from the app delegate
  (`ExpoReactNativeFactoryProvider`); without it the native app menu shows.
  */
 final class AppCompanionHost {
   static let component = "OpenCuriaAppCompanion"
 
-  let layer = AppCompanionLayer()
+  let layer: AppCompanionLayer
   private let launch: AppLaunch
   private var rootView: UIView?
 
-  init(launch: AppLaunch) {
+  init(launch: AppLaunch, layer: AppCompanionLayer) {
     self.launch = launch
+    self.layer = layer
   }
 
   /// OpenCuria's own React Native factory, which draws the companion (main thread).
@@ -169,16 +182,24 @@ final class AppCompanionHost {
 }
 
 /**
- Sees every touch on the app's screen without taking part: it never
- recognizes, never delays or cancels touches and lets every other gesture
- recognize alongside. Reports the first finger of each touch sequence.
+ Sees every touch in a window without taking part: it never recognizes, never
+ delays or cancels touches and lets every other gesture recognize alongside.
+ Reports the first finger of each touch sequence.
  */
 final class AppTouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
-  var onTouch: ((UITouch, String) -> Void)?
+  enum Phase: String {
+    case down
+    case move
+    case up
+    case cancel
+  }
+
+  private let onTouch: (UITouch, Phase) -> Void
   private weak var tracked: UITouch?
 
-  override init(target: Any?, action: Selector?) {
-    super.init(target: target, action: action)
+  init(onTouch: @escaping (UITouch, Phase) -> Void) {
+    self.onTouch = onTouch
+    super.init(target: nil, action: nil)
     cancelsTouchesInView = false
     delaysTouchesBegan = false
     delaysTouchesEnded = false
@@ -188,27 +209,27 @@ final class AppTouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     if tracked == nil, let touch = touches.first {
       tracked = touch
-      onTouch?(touch, "down")
+      onTouch(touch, .down)
     }
   }
 
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
     if let touch = tracked, touches.contains(touch) {
-      onTouch?(touch, "move")
+      onTouch(touch, .move)
     }
   }
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-    finish(touches, event: event, phase: "up")
+    finish(touches, event: event, phase: .up)
   }
 
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-    finish(touches, event: event, phase: "cancel")
+    finish(touches, event: event, phase: .cancel)
   }
 
-  private func finish(_ touches: Set<UITouch>, event: UIEvent, phase: String) {
+  private func finish(_ touches: Set<UITouch>, event: UIEvent, phase: Phase) {
     if let touch = tracked, touches.contains(touch) {
-      onTouch?(touch, phase)
+      onTouch(touch, phase)
       tracked = nil
     }
     let remaining = event.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled } ?? []

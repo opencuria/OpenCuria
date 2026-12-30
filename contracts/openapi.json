@@ -12423,6 +12423,14 @@
       "VoiceFrame": {
         "description": "A desktop or app frame captured at the given recording-relative time.",
         "properties": {
+          "covered_by": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Covered By",
+            "type": "array"
+          },
           "path": {
             "maxLength": 2048,
             "minLength": 1,

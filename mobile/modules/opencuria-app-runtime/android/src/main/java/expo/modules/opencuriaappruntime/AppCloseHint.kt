@@ -16,7 +16,7 @@ internal object AppCloseHint {
   private const val VISIBLE_MS = 4_000L
   private const val FADE_MS = 300L
 
-  fun show(container: FrameLayout, text: String) {
+  fun show(container: FrameLayout, text: String, onGone: () -> Unit) {
     val context = container.context
     val density = context.resources.displayMetrics.density
     fun dp(value: Int) = (value * density).toInt()
@@ -62,6 +62,7 @@ internal object AppCloseHint {
     hint.animate().alpha(1f).setDuration(FADE_MS).withEndAction {
       hint.animate().alpha(0f).setStartDelay(VISIBLE_MS).setDuration(FADE_MS).withEndAction {
         container.removeView(hint)
+        onGone()
       }
     }
   }

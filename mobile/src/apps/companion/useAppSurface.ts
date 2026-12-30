@@ -11,6 +11,7 @@ import {
 } from "../../voice/voiceRecording";
 import {
   captureAppFrame,
+  onAppCoverChange,
   onAppEvent,
   onAppTouch,
   recentAppEvents,
@@ -48,6 +49,9 @@ class AppObservation {
           onAppEvent((event) => {
             this.event(event);
           }),
+          onAppCoverChange(() => {
+            this.surface?.refresh();
+          }),
         ];
         recording.onEnd(async () => {
           for (const subscription of subscriptions) subscription.remove();
@@ -72,6 +76,7 @@ class AppObservation {
       height: frame.height,
       t_ms: this.recording.time(frame.capturedAt),
       texts: frame.texts,
+      ...(frame.coveredBy ? { coveredBy: frame.coveredBy } : {}),
       source: frame.uri,
     };
   };

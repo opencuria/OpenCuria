@@ -11,6 +11,7 @@ export function fakeSurface() {
     pointable: true,
     view,
     pointer,
+    refresh: jest.fn(),
     hide: jest.fn(),
   };
   return { surface, view, pointer };

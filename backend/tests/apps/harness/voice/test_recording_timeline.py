@@ -434,6 +434,30 @@ def test_the_header_of_an_app_recording_lists_its_events_file(
     assert "`pointer.json`, `events.json`, `metadata.json` next" in text
 
 
+def test_frames_of_an_app_tell_what_they_cannot_show(
+    app_recording: Recording,
+) -> None:
+    """Agents learn that a keyboard or system screen is missing in a picture."""
+    first, second = app_recording["frames"]
+    first["covered_by"] = ["system", "keyboard"]
+    second["covered_by"] = ["hologram"]
+    root = f"/workspace/.opencuria/recordings/{app_recording['recording_id']}"
+
+    text = render_recording_timeline(VoiceRecordingIn(**app_recording), root, SAVED_AT)
+
+    screens = [line for line in text.splitlines() if "  screen  " in line]
+    assert screens == [
+        (
+            "- 00:00.0  screen  frames/000000.jpg  shows: Todos · Buy milk · Add  "
+            "not in the picture: a screen of the system or another app that covered "
+            "it, e.g. a permission dialog, photo picker or share sheet and the open "
+            "keyboard"
+        ),
+        # A newer client's cover this backend does not know stays unmentioned.
+        "- 00:02.4  screen  frames/000001.jpg  shows: Todos · Profile",
+    ]
+
+
 async def test_preview_recording_timeline_names_pages_and_selectors(
     monkeypatch, preview_recording
 ) -> None:

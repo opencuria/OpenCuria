@@ -62,11 +62,10 @@ class AppRuntimeActivity :
   private lateinit var launch: AppLaunch
   private lateinit var sandbox: AppSandbox
   private lateinit var triggers: AppMenuTriggers
-  private lateinit var container: FrameLayout
-  /** The app's surface and its loading screen, beneath the menu button. */
+  /** The app's surface and its loading screen. */
   private lateinit var content: FrameLayout
-  private lateinit var menuButton: AppMenuButton
-  private lateinit var companionLayer: AppCompanionLayer
+  /** The app's windows and OpenCuria's controls above them. */
+  private lateinit var screen: AppScreen
   private lateinit var companion: AppCompanionHost
   private var host: ReactHostImpl? = null
   private var surface: ReactSurface? = null
@@ -78,7 +77,7 @@ class AppRuntimeActivity :
   private var dialog: AppCompatDialog? = null
   private val handler = Handler(Looper.getMainLooper())
   private val openMenuByPress = Runnable {
-    container.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    content.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     showMenu()
   }
   private val shakeDetector = ShakeDetector({ showMenu() })
@@ -89,7 +88,7 @@ class AppRuntimeActivity :
   private val showCloseHint = Runnable {
     if (!closeHintShown && !isFinishing) {
       closeHintShown = true
-      AppCloseHint.show(container, triggers.closeHint())
+      screen.showCloseHint(triggers.closeHint())
     }
   }
 
@@ -113,15 +112,11 @@ class AppRuntimeActivity :
     sandbox = AppSandbox(applicationContext, launch)
     AppFileAccess.open(sandbox.files)
     triggers = AppMenuTriggers(this)
-    container = FrameLayout(this).apply { setBackgroundColor(backgroundColor()) }
-    content = FrameLayout(this)
-    container.addView(content, matchParent())
-    menuButton = AppMenuButton(this, ::showMenu)
-    container.addView(menuButton)
-    companionLayer = AppCompanionLayer(this)
-    container.addView(companionLayer, matchParent())
-    companion = AppCompanionHost(this, launch, companionLayer)
-    setContentView(container)
+    content = FrameLayout(this).apply { setBackgroundColor(backgroundColor()) }
+    setContentView(content)
+    screen = AppScreen(this, content, screenHost)
+    companion = AppCompanionHost(this, launch, screen.companionLayer)
+    companion.followKeyboard(from = findViewById(androidx.appcompat.R.id.action_bar_root), to = screen.overlayRoot)
     onBackPressedDispatcher.addCallback(
       this,
       object : OnBackPressedCallback(true) {
@@ -143,9 +138,7 @@ class AppRuntimeActivity :
   /** Arm the ways that open the app menu, at start and whenever they change. */
   internal fun applyTriggers() {
     isThreeFingerPressOn = triggers.isEnabled(AppMenuTrigger.THREE_FINGER_PRESS)
-    // The companion covers the button while it shows.
-    menuButton.isOn = triggers.isEnabled(AppMenuTrigger.BUTTON) &&
-      companionLayer.touchMode == AppCompanionLayer.TouchMode.NONE
+    screen.hasMenuButton = triggers.isEnabled(AppMenuTrigger.BUTTON)
     updateShakeDetector()
   }
 
@@ -310,10 +303,7 @@ class AppRuntimeActivity :
 
   private fun showMenu() {
     if (isFinishing || isDestroyed || dialog?.isShowing == true) return
-    if (companion.isAvailable && companion.open()) {
-      applyTriggers()
-      return
-    }
+    if (companion.isAvailable && companion.open()) return
     dialog = AppMenuSheet.show(
       activity = this,
       launch = launch,
@@ -324,9 +314,26 @@ class AppRuntimeActivity :
     )
   }
 
-  /** A three-finger long press opens the app menu if on; touches still reach the app. */
+  private val screenHost = object : AppScreen.Host {
+    override fun onMenuButton() = showMenu()
+
+    override fun onTouch(event: MotionEvent) = watchForMenuPress(event)
+
+    override fun onCompanionBack() = companion.onBackPressed()
+
+    override fun onCompanionFocusChanged(hasFocus: Boolean) = companion.onWindowFocusChange(hasFocus)
+
+    override fun isOwnWindow(root: View) =
+      root === dialog?.window?.peekDecorView() || companion.owns(root)
+  }
+
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-    AppRecorder.onTouch(event, content, companionLayer)
+    screen.onWindowTouch(event, window.decorView)
+    return super.dispatchTouchEvent(event)
+  }
+
+  /** A three-finger long press opens the app menu if on; touches still reach the app. */
+  private fun watchForMenuPress(event: MotionEvent) {
     when (event.actionMasked) {
       MotionEvent.ACTION_POINTER_DOWN ->
         if (isThreeFingerPressOn && event.pointerCount == MENU_FINGERS) {
@@ -337,7 +344,6 @@ class AppRuntimeActivity :
       MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
         handler.removeCallbacks(openMenuByPress)
     }
-    return super.dispatchTouchEvent(event)
   }
 
   override fun invokeDefaultOnBackPressed() {
@@ -349,15 +355,26 @@ class AppRuntimeActivity :
     host?.onHostResume(this, this)
     companion.resume()
     isInForeground = true
+    AppRecorder.coverChanged()
     if (::triggers.isInitialized) updateShakeDetector()
   }
 
   override fun onPause() {
     host?.onHostPause(this)
-    if (::companion.isInitialized) companion.pause()
+    // A permission dialog or the share sheet over the app does not end what the
+    // companion does, e.g. a recording; leaving the screen does (`onStop`). An
+    // activity that closes gives OpenCuria's host back before the next one resumes.
+    if (isFinishing && ::companion.isInitialized) companion.pause()
     isInForeground = false
+    // E.g. a permission or photo picker: screens of the system, not of the app.
+    AppRecorder.coverChanged()
     if (::triggers.isInitialized) updateShakeDetector()
     super.onPause()
+  }
+
+  override fun onStop() {
+    if (::companion.isInitialized) companion.pause()
+    super.onStop()
   }
 
   override fun onDestroy() {
@@ -366,6 +383,7 @@ class AppRuntimeActivity :
     shakeDetector.stop()
     dialog?.dismiss()
     if (::companion.isInitialized) companion.destroy()
+    if (::screen.isInitialized) screen.destroy()
     AppRecorder.stop()
     if (::launch.isInitialized) {
       stop()
@@ -392,6 +410,7 @@ class AppRuntimeActivity :
     super.onWindowFocusChanged(hasFocus)
     host?.onWindowFocusChange(hasFocus)
     if (::companion.isInitialized) companion.onWindowFocusChange(hasFocus)
+    if (::screen.isInitialized) screen.onFocusMoved()
   }
 
   /** Whether the activity is in the foreground, so a new companion resumes at once. */
@@ -400,9 +419,7 @@ class AppRuntimeActivity :
 
   /** Which touches the companion takes ([AppCompanionLayer]). */
   internal fun setCompanionTouchMode(mode: AppCompanionLayer.TouchMode, regions: List<Double>) {
-    if (!::companion.isInitialized) return
-    companionLayer.setTouchMode(mode, regions)
-    applyTriggers()
+    if (::screen.isInitialized) screen.companionLayer.setTouchMode(mode, regions)
   }
 
   /** Reload, from the companion's menu. */
@@ -416,14 +433,14 @@ class AppRuntimeActivity :
     return mapOf("width" to content.width, "height" to content.height, "platform" to "android")
   }
 
-  /** A frame of the app's content for the recording being observed. */
+  /** A frame of the app for the recording being observed. */
   internal fun captureFrame(
     index: Int,
     previousFrameId: String?,
     resolve: (Map<String, Any?>) -> Unit,
     reject: (Throwable) -> Unit
   ) {
-    AppRecorder.capture(content, backgroundColor(), index, previousFrameId, resolve, reject)
+    screen.captureFrame(backgroundColor(), isInForeground, index, previousFrameId, resolve, reject)
   }
 
   internal fun stopObservation() {

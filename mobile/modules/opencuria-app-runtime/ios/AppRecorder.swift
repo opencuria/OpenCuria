@@ -6,6 +6,7 @@ import UIKit
 protocol AppRecorderListener: AnyObject {
   func appRecorder(touch event: [String: Any])
   func appRecorder(event: [String: Any])
+  func appRecorderCoverDidChange()
 }
 
 /**
@@ -13,10 +14,22 @@ protocol AppRecorderListener: AnyObject {
  JavaScript): the app's latest log lines, errors and requests, reported by
  its inspector script (`inspector/app-inspector.js`), and, while a recording
  observes the app, its touches with the control under the finger and frames
- of its content. Coordinates are device pixels within the app's root view.
+ of its windows. Coordinates are device pixels within the app's main window.
  Same behavior as Android's `AppRecorder`.
  */
 final class AppRecorder {
+  /// Whether a touch uses the app or only shows something in it.
+  enum TouchMode: String {
+    case use
+    case point
+  }
+
+  /// What can lie over the app without being in its frames.
+  enum Cover: String {
+    case keyboard
+    case system
+  }
+
   static let shared = AppRecorder()
 
   private static let maxEvents = 300
@@ -24,18 +37,14 @@ final class AppRecorder {
   /// Longest side of a frame in pixels; enough to read text, small enough to upload.
   private static let maxFrameSide: CGFloat = 1280
   private static let jpegQuality: CGFloat = 0.72
-  private static let maxTexts = 40
-  private static let maxText = 120
   private static let moveInterval: TimeInterval = 0.1
   private static let thumbnail = CGSize(width: 72, height: 160)
-  private static let interactiveTraits: UIAccessibilityTraits = [.button, .link, .adjustable, .searchField, .keyboardKey]
 
   weak var listener: AppRecorderListener?
   private let lock = NSLock()
   private var events: [[String: Any]] = []
   private var observing: String?
   private var framesDirectory: URL?
-  private var ignoringPress = false
   private var lastMove: TimeInterval = 0
   private let encoder = DispatchQueue(label: "opencuria.app-recorder", qos: .userInitiated)
 
@@ -131,7 +140,6 @@ final class AppRecorder {
     observing = id
     framesDirectory = directory
     lock.unlock()
-    ignoringPress = false
   }
 
   func stop() {
@@ -141,179 +149,60 @@ final class AppRecorder {
     lock.unlock()
   }
 
-  private var isObserving: Bool {
+  var isObserving: Bool {
     lock.lock()
     defer { lock.unlock() }
     return observing != nil
   }
 
+  /// Whether something covers the app changed; a frame can tell from now on.
+  func coverChanged() {
+    if isObserving {
+      listener?.appRecorderCoverDidChange()
+    }
+  }
+
   /**
-   A touch on the app's screen (main thread). Touches on the companion's own
-   controls (the recording bar) are not the app's.
+   A touch on the app (main thread) at a point of its main window, on a press
+   with the control under the finger.
    */
-  func touch(_ touch: UITouch, phase: String, content: UIView, layer: AppCompanionLayer) {
-    guard isObserving, content.bounds.width > 0 else { return }
-    if phase == "down" {
-      ignoringPress = layer.touchMode != .none && layer.isOwnControl(touch.location(in: layer))
-    }
-    if ignoringPress {
-      if phase == "up" || phase == "cancel" {
-        ignoringPress = false
-      }
-      return
-    }
+  func touch(
+    at point: CGPoint,
+    phase: AppTouchObserver.Phase,
+    mode: TouchMode,
+    element: [String: Any]?,
+    scale: CGFloat
+  ) {
     let time = Date().timeIntervalSince1970
-    if phase == "move" {
+    if phase == .move {
       guard time - lastMove >= Self.moveInterval else { return }
       lastMove = time
     }
-    let scale = content.window?.screen.scale ?? UIScreen.main.scale
-    let point = touch.location(in: content)
     var event: [String: Any] = [
       "t": time * 1000,
-      "phase": phase,
+      "phase": phase.rawValue,
       "x": Double(point.x * scale),
       "y": Double(point.y * scale),
-      "mode": layer.touchMode == .all ? "point" : "use"
+      "mode": mode.rawValue
     ]
-    if phase == "down", let element = describe(content: content, point: point, scale: scale) {
+    if let element {
       event["element"] = element
     }
     listener?.appRecorder(touch: event)
   }
 
-  /// The control under a point (content points): role, texts, testID and bounds.
-  private func describe(content: UIView, point: CGPoint, scale: CGFloat) -> [String: Any]? {
-    guard let hit = content.hitTest(point, with: nil) else { return nil }
-    var testId: String?
-    var label: String?
-    var interactive: UIView?
-    var view: UIView? = hit
-    while let current = view {
-      if testId == nil, let id = current.accessibilityIdentifier, !id.isEmpty {
-        testId = id
-      }
-      if label == nil, !isText(current), let text = current.accessibilityLabel, !text.isEmpty {
-        label = text
-      }
-      if interactive == nil, isInteractive(current) {
-        interactive = current
-      }
-      if current === content { break }
-      view = current.superview
-    }
-    let target = interactive ?? hit
-    let text = String((text(of: target) ?? texts(under: target).joined(separator: " ")).prefix(Self.maxText))
-    let frame = target.convert(target.bounds, to: content)
-    var element: [String: Any] = [
-      "type": String(describing: type(of: target)),
-      "interactive": interactive != nil,
-      "bounds": [
-        Double(frame.minX * scale),
-        Double(frame.minY * scale),
-        Double(frame.width * scale),
-        Double(frame.height * scale)
-      ]
-    ]
-    if let role = role(of: target) { element["role"] = role }
-    if let label, label != text { element["label"] = String(label.prefix(Self.maxText)) }
-    if !text.isEmpty { element["text"] = text }
-    if let testId { element["test_id"] = String(testId.prefix(Self.maxText)) }
-    return element
-  }
-
-  private func isText(_ view: UIView) -> Bool {
-    view is UILabel || String(describing: type(of: view)).contains("Paragraph")
-  }
-
-  private func role(of view: UIView) -> String? {
-    let traits = view.accessibilityTraits
-    if traits.contains(.button) { return "button" }
-    if traits.contains(.link) { return "link" }
-    if view is UITextField || view is UITextView { return "textfield" }
-    if traits.contains(.header) { return "header" }
-    if traits.contains(.image) || view is UIImageView { return "image" }
-    if isText(view) || traits.contains(.staticText) { return "text" }
-    return nil
-  }
-
-  /// React Native views that take taps are accessibility elements or have a tap trait.
-  private func isInteractive(_ view: UIView) -> Bool {
-    if !view.accessibilityTraits.intersection(Self.interactiveTraits).isEmpty { return true }
-    if view is UIScrollView || isText(view) { return false }
-    return view is UIControl || (view.isAccessibilityElement && text(of: view) == nil)
-  }
-
-  private func text(of view: UIView) -> String? {
-    let value: String?
-    if let label = view as? UILabel {
-      value = label.text
-    } else if let field = view as? UITextField {
-      value = field.text?.isEmpty == false ? field.text : field.placeholder
-    } else if let textView = view as? UITextView {
-      value = textView.text
-    } else if isText(view) {
-      value = view.accessibilityLabel
-    } else {
-      value = nil
-    }
-    let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmed?.isEmpty == false ? trimmed : nil
-  }
-
-  private func texts(under view: UIView, into found: inout [String]) {
-    guard found.count < 8, !view.isHidden, view.alpha > 0 else { return }
-    if let text = text(of: view) {
-      found.append(text)
-      return
-    }
-    for child in view.subviews {
-      texts(under: child, into: &found)
-    }
-  }
-
-  private func texts(under view: UIView) -> [String] {
-    var found: [String] = []
-    texts(under: view, into: &found)
-    return found
-  }
-
-  /// Visible texts of the content, top to bottom, left to right.
-  private func visibleTexts(_ content: UIView) -> [String] {
-    var found: [(CGFloat, CGFloat, String)] = []
-    let visible = content.bounds
-    func walk(_ view: UIView) {
-      guard found.count < Self.maxTexts * 2, !view.isHidden, view.alpha > 0.01 else { return }
-      let frame = view.convert(view.bounds, to: content)
-      guard frame.intersects(visible) else { return }
-      if let text = text(of: view) {
-        let flat = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        found.append((frame.minY, frame.minX, String(flat.prefix(Self.maxText))))
-        return
-      }
-      for child in view.subviews {
-        walk(child)
-      }
-    }
-    walk(content)
-    var seen = Set<String>()
-    return found
-      .sorted { (Int($0.0 / 8), $0.1) < (Int($1.0 / 8), $1.1) }
-      .map { $0.2 }
-      .filter { seen.insert($0).inserted }
-      .prefix(Self.maxTexts)
-      .map { $0 }
-  }
-
   // MARK: Frames
 
   /**
-   Capture the content (main thread) as frame `index`: unchanged when its
-   pixels and texts match `previousFrameId`, else a JPEG in the recording's folder.
+   Capture the app's windows, back to front, as its main window `screen` shows
+   them (main thread) as frame `index`: unchanged when it matches
+   `previousFrameId`, else a JPEG in the recording's folder.
    */
   func capture(
-    content: UIView,
+    windows: [UIWindow],
+    screen: UIWindow,
     background: UIColor,
+    covers: [Cover],
     index: Int,
     previousFrameId: String?,
     completion: @escaping (Result<[String: Any], Error>) -> Void
@@ -321,27 +210,29 @@ final class AppRecorder {
     lock.lock()
     let directory = framesDirectory
     lock.unlock()
-    let bounds = content.bounds
+    let bounds = screen.bounds
     guard let directory, bounds.width > 0, bounds.height > 0 else {
       completion(.failure(AppLaunchError.invalid("The app is not being recorded.")))
       return
     }
     let capturedAt = Self.now()
-    let screenScale = content.window?.screen.scale ?? UIScreen.main.scale
-    let scale = min(screenScale, Self.maxFrameSide / max(bounds.width, bounds.height))
+    let scale = min(screen.screen.scale, Self.maxFrameSide / max(bounds.width, bounds.height))
     let format = UIGraphicsImageRendererFormat()
     format.scale = scale
     format.opaque = true
     let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { context in
       background.setFill()
       context.fill(bounds)
-      content.drawHierarchy(in: bounds, afterScreenUpdates: false)
+      for window in windows {
+        window.drawHierarchy(in: window.convert(window.bounds, to: screen), afterScreenUpdates: false)
+      }
     }
     let width = Int((bounds.width * scale).rounded())
     let height = Int((bounds.height * scale).rounded())
     // Texts count too: a small label that changes barely moves the pixels.
-    let texts = visibleTexts(content)
-    let frameId = "\(width)x\(height)-\(fingerprint(image))-\(texts.joined(separator: "\n").hashValue)"
+    let texts = AppViewReader.visibleTexts(windows, screen: screen)
+    let coveredBy = covers.map(\.rawValue)
+    let frameId = "\(width)x\(height)-\(fingerprint(image))-\((texts + coveredBy).hashValue)"
     if frameId == previousFrameId {
       completion(.success(["unchanged": true, "capturedAt": capturedAt]))
       return
@@ -359,7 +250,8 @@ final class AppRecorder {
           "height": height,
           "frameId": frameId,
           "capturedAt": capturedAt,
-          "texts": texts
+          "texts": texts,
+          "coveredBy": coveredBy
         ]))
       } catch {
         completion(.failure(error))

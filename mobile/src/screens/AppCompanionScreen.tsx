@@ -141,8 +141,8 @@ function useCompanionTarget(props: AppCompanionProps) {
  * The app companion: a sheet over an open app with OpenCuria's chat for the
  * app's workspace, and "Record" to talk while using the app. Rendered by
  * OpenCuria's own React instance (`AppRegistry` name `OpenCuriaAppCompanion`)
- * into a layer above the app; the layer passes touches to the app wherever
- * the companion shows nothing (`setCompanionTouchMode`).
+ * into a window above the app's; touches reach the app wherever the
+ * companion shows nothing (`setCompanionTouchMode`).
  */
 export function AppCompanionScreen(
   props: AppCompanionProps,

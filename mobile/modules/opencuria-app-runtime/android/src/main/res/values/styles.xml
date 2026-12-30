@@ -5,6 +5,16 @@
     <item name="android:navigationBarColor">@android:color/transparent</item>
   </style>
 
+  <!-- OpenCuria's controls above the app: a full-size window that shows nothing of its own. -->
+  <style name="Theme.OpenCuria.AppOverlay" parent="Theme.OpenCuria.AppRuntime">
+    <item name="android:windowBackground">@android:color/transparent</item>
+    <item name="android:windowIsTranslucent">true</item>
+    <item name="android:windowIsFloating">false</item>
+    <item name="android:windowContentOverlay">@null</item>
+    <item name="android:backgroundDimEnabled">false</item>
+    <item name="android:windowAnimationStyle">@null</item>
+  </style>
+
   <!-- The app menu sheet: Material 3 components in OpenCuria's colors. -->
   <style name="Theme.OpenCuria.AppMenu" parent="Theme.Material3.DayNight.NoActionBar">
     <item name="colorPrimary">@color/opencuria_app_menu_primary</item>

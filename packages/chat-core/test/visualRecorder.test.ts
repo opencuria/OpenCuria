@@ -58,6 +58,21 @@ function appScreen() {
   return { state, capture };
 }
 
+/** A frame port that answers its latest capture only when told to. */
+function slowScreen() {
+  let resolve: ((frame: CapturedFrame) => void) | undefined;
+  const capture = vi.fn<FrameCapture>(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  const answer = (id: string, coveredBy: string[]) => {
+    resolve?.({ id, width: 540, height: 1200, t_ms: 0, coveredBy });
+  };
+  return { capture, answer };
+}
+
 describe("VisualRecorder", () => {
   it("points at image pixels and file lines without any screenshot", async () => {
     const { visual, at } = recorder();
@@ -220,6 +235,38 @@ describe("VisualRecorder", () => {
     await coverAndReturn(app, clock, screen);
     recordAppLogs(visual);
     expectAppRecording(await visual.finish());
+  });
+
+  it("captures an app at once when something covers it and notes what", async () => {
+    const { visual, at } = recorder();
+    visual.setApp({ app_id: "app-1", name: "Todo", platform: "ios" });
+    const { capture, answer } = slowScreen();
+    const size = { width: 1080, height: 2400 };
+    const app = visual.show({ kind: "app", size, capture });
+    // The first capture still runs: another one follows it.
+    at(20);
+    app.refresh();
+    expect(capture).toHaveBeenCalledTimes(1);
+    answer("list", []);
+    await settle();
+    visual.tick();
+    expect(capture).toHaveBeenCalledTimes(2);
+    answer("list behind a picker", ["system", "unknown"]);
+    await settle();
+    // No press, no pause between the two: a cover is worth a frame at once.
+    app.refresh();
+    expect(capture).toHaveBeenCalledTimes(3);
+    answer("list again", []);
+    await settle();
+    app.hide();
+    app.refresh();
+    expect(capture).toHaveBeenCalledTimes(3);
+    const { result } = await visual.finish();
+    expect(result?.frames.map((frame) => frame.covered_by)).toEqual([
+      undefined,
+      ["system"],
+      undefined,
+    ]);
   });
 
   it("leaves out the app and its logs when its screen was never shown", async () => {

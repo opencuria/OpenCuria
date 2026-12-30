@@ -276,6 +276,7 @@ describe("useViewerRecording", () => {
       pointable: true,
       view: jest.fn(),
       pointer: jest.fn(),
+      refresh: jest.fn(),
       hide: jest.fn(),
     };
     mockSurface.current = surface;

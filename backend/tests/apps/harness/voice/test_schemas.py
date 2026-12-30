@@ -122,6 +122,15 @@ def test_frame_texts_are_short_and_few() -> None:
         VoiceFrame(t_ms=0, path="f.jpg", texts=["a"] * 41)
 
 
+def test_frame_covers_may_be_new_but_stay_short_and_few() -> None:
+    assert VoiceFrame(t_ms=0, path="f.jpg").covered_by == []
+    VoiceFrame(t_ms=0, path="f.jpg", covered_by=["keyboard", "hologram"])
+    with pytest.raises(ValidationError, match="Frame texts are too long"):
+        VoiceFrame(t_ms=0, path="f.jpg", covered_by=["a" * (MAX_SHORT_TEXT + 1)])
+    with pytest.raises(ValidationError):
+        VoiceFrame(t_ms=0, path="f.jpg", covered_by=["keyboard"] * 9)
+
+
 @pytest.mark.parametrize(
     "changes",
     [

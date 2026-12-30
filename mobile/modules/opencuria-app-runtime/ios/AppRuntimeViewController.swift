@@ -49,28 +49,11 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
   /// Identifies the running instance; callbacks of a stopped one are ignored.
   private var instance = 0
 
-  private lazy var menuGesture: UILongPressGestureRecognizer = {
-    let gesture = UILongPressGestureRecognizer(target: self, action: #selector(openMenuByPress(_:)))
-    gesture.numberOfTouchesRequired = 3
-    gesture.minimumPressDuration = 0.6
-    gesture.cancelsTouchesInView = false
-    return gesture
-  }()
-
-  private lazy var menuButton = AppMenuButton { [weak self] in
-    self?.showMenu()
+  private lazy var screen = AppScreen(orientations: launch.supportedOrientations) { [weak self] trigger in
+    self?.openMenu(by: trigger)
   }
 
-  private lazy var companion = AppCompanionHost(launch: launch)
-
-  private lazy var touchObserver: AppTouchObserver = {
-    let observer = AppTouchObserver(target: nil, action: nil)
-    observer.onTouch = { [weak self] touch, phase in
-      guard let self, let content = self.rootView else { return }
-      AppRecorder.shared.touch(touch, phase: phase, content: content, layer: self.companion.layer)
-    }
-    return observer
-  }()
+  private lazy var companion = AppCompanionHost(launch: launch, layer: screen.companionLayer)
 
   init(launch: AppLaunch) {
     self.launch = launch
@@ -103,14 +86,8 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
     AppGateway.open(launch.gateway)
     AppFileAccess.open(sandbox.files)
     view.backgroundColor = launch.backgroundColor ?? .systemBackground
-    view.addGestureRecognizer(menuGesture)
-    view.addGestureRecognizer(touchObserver)
-    view.addSubview(menuButton)
-    companion.layer.frame = view.bounds
-    companion.layer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    view.addSubview(companion.layer)
     triggersObserver = AppMenuTriggers.shared.$enabled.sink { [weak self] enabled in
-      self?.applyTriggers(enabled)
+      self?.screen.triggers = enabled
     }
     // Shaking reaches this controller only as first responder; take that
     // role back when the app's text field lets go of the keyboard.
@@ -126,22 +103,13 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    if AppRuntimeViewController.current === self, let window = view.window {
+      screen.open(in: window)
+    }
     claimShake()
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.closeHintFallback) { [weak self] in
       self?.showCloseHint()
     }
-  }
-
-  override func viewDidLayoutSubviews() {
-    super.viewDidLayoutSubviews()
-    menuButton.superviewDidLayout()
-  }
-
-  /// Arm the ways that open the app menu (`enabled` is the new value).
-  private func applyTriggers(_ enabled: Set<AppMenuTrigger>) {
-    menuGesture.isEnabled = enabled.contains(.threeFingerPress)
-    // The companion covers the button while it shows.
-    menuButton.isOn = enabled.contains(.button) && companion.layer.touchMode == .none
   }
 
   override var canBecomeFirstResponder: Bool {
@@ -156,9 +124,10 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
     showMenu()
   }
 
-  /// Become first responder for shake events unless something of the app (e.g. a text field) is.
+  /// Become first responder for shake events unless something of the app
+  /// (e.g. a text field) is or the companion's sheet has the focus.
   private func claimShake() {
-    guard view.window != nil, presentedViewController == nil, !isFirstResponder else { return }
+    guard view.window != nil, !isFirstResponder, !companion.layer.isSheetOpen else { return }
     let current = UIResponder.opencuriaFirstResponder
     if current == nil || current is UIWindow || current is UIApplication {
       becomeFirstResponder()
@@ -221,7 +190,6 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
     root.frame = view.bounds
     root.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     root.backgroundColor = .clear
-    // Beneath the menu button and the close note.
     view.insertSubview(root, at: 0)
     self.delegate = delegate
     self.factory = factory
@@ -258,6 +226,7 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
 
   func close(animated: Bool = true) {
     companion.destroy()
+    screen.close()
     AppRecorder.shared.stop()
     stop()
     AppGateway.close(launch.gateway)
@@ -330,30 +299,33 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
     alert.addAction(UIAlertAction(title: "Reload", style: .default) { [weak self] _ in
       self?.startAfterClearingCookies()
     })
+    let host: UIViewController = screen.sheetController ?? self
     // The app menu or a modal of the app would keep the alert from showing,
     // leaving a blank screen without a way to close the app.
-    if let presented = presentedViewController {
-      presented.dismiss(animated: false) { [weak self] in
-        self?.present(alert, animated: true)
+    if let presented = host.presentedViewController {
+      presented.dismiss(animated: false) {
+        host.present(alert, animated: true)
       }
     } else {
-      present(alert, animated: true)
+      host.present(alert, animated: true)
     }
   }
 
-  @objc private func openMenuByPress(_ gesture: UILongPressGestureRecognizer) {
-    guard gesture.state == .began, presentedViewController == nil else { return }
-    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+  private func openMenu(by trigger: AppMenuTrigger) {
+    if trigger == .threeFingerPress {
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
     showMenu()
   }
 
-  /// The app menu as a sheet: half height, pulled up to full height when needed.
+  /// The app companion, also above the app's sheets; without it, the app menu
+  /// as a sheet: half height, pulled up to full height when needed.
   private func showMenu() {
-    guard isViewLoaded, view.window != nil, presentedViewController == nil else { return }
+    guard screen.isOpen else { return }
     if companion.isAvailable, companion.open() {
-      applyTriggers(AppMenuTriggers.shared.enabled)
       return
     }
+    guard view.window != nil, presentedViewController == nil else { return }
     let menu = UIHostingController(rootView: AppMenuView(
       name: launch.name,
       icon: launch.iconPath.flatMap(UIImage.init(contentsOfFile:)),
@@ -389,10 +361,7 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
   /// Which touches the companion takes (`AppCompanionLayer`).
   func setCompanionTouchMode(_ mode: String, regions: [Double]) {
     companion.layer.setTouchMode(AppCompanionLayer.TouchMode(rawValue: mode) ?? .none, regions: regions)
-    applyTriggers(AppMenuTriggers.shared.enabled)
-    if companion.layer.touchMode == .none {
-      claimShake()
-    }
+    claimShake()
   }
 
   /// Reload, from the companion's menu.
@@ -400,11 +369,12 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
     restart()
   }
 
-  /// Start observing the app for a recording; the content's size in pixels.
+  /// Start observing the app for a recording; the size of its window in pixels.
   func startObservation(id: String) throws -> [String: Any] {
     try AppRecorder.shared.start(id: id)
-    let bounds = rootView?.bounds ?? view.bounds
-    let scale = view.window?.screen.scale ?? UIScreen.main.scale
+    let window = screen.appWindow
+    let bounds = window?.bounds ?? view.bounds
+    let scale = (window?.screen ?? UIScreen.main).scale
     return [
       "width": Double(bounds.width * scale),
       "height": Double(bounds.height * scale),
@@ -412,18 +382,17 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
     ]
   }
 
-  /// A frame of the app's content for the recording being observed.
+  /// A frame of the app for the recording being observed.
   func captureFrame(
     index: Int,
     previousFrameId: String?,
     completion: @escaping (Result<[String: Any], Error>) -> Void
   ) {
-    guard let content = rootView else {
+    guard rootView != nil else {
       completion(.failure(AppLaunchError.invalid("The app is not running.")))
       return
     }
-    AppRecorder.shared.capture(
-      content: content,
+    screen.captureFrame(
       background: view.backgroundColor ?? .systemBackground,
       index: index,
       previousFrameId: previousFrameId,
@@ -435,50 +404,11 @@ final class AppRuntimeViewController: UIViewController, UIAdaptivePresentationCo
     AppRecorder.shared.stop()
   }
 
-  /// A small note at the bottom on how to close the app; it fades after a few seconds.
+  /// Say once how to close the app.
   private func showCloseHint() {
-    guard !closeHintShown, isViewLoaded, view.window != nil else { return }
+    guard !closeHintShown, screen.isOpen else { return }
     closeHintShown = true
-    let text = AppMenuTriggers.shared.closeHint
-    let label = UILabel()
-    label.text = text
-    label.font = .preferredFont(forTextStyle: .footnote)
-    label.adjustsFontForContentSizeCategory = true
-    label.textColor = .white
-    label.textAlignment = .center
-    label.numberOfLines = 0
-    label.translatesAutoresizingMaskIntoConstraints = false
-    let hint = UIView()
-    hint.backgroundColor = UIColor.black.withAlphaComponent(0.7)
-    hint.layer.cornerRadius = 16
-    hint.layer.cornerCurve = .continuous
-    hint.isUserInteractionEnabled = false
-    hint.alpha = 0
-    hint.translatesAutoresizingMaskIntoConstraints = false
-    hint.addSubview(label)
-    view.addSubview(hint)
-    NSLayoutConstraint.activate([
-      label.topAnchor.constraint(equalTo: hint.topAnchor, constant: 7),
-      label.bottomAnchor.constraint(equalTo: hint.bottomAnchor, constant: -7),
-      label.leadingAnchor.constraint(equalTo: hint.leadingAnchor, constant: 14),
-      label.trailingAnchor.constraint(equalTo: hint.trailingAnchor, constant: -14),
-      hint.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-      hint.leadingAnchor.constraint(
-        greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor,
-        constant: 24
-      ),
-      hint.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)
-    ])
-    UIAccessibility.post(notification: .announcement, argument: text)
-    UIView.animate(withDuration: 0.3) {
-      hint.alpha = 1
-    } completion: { _ in
-      UIView.animate(withDuration: 0.3, delay: 4, options: []) {
-        hint.alpha = 0
-      } completion: { _ in
-        hint.removeFromSuperview()
-      }
-    }
+    screen.showCloseHint(AppMenuTriggers.shared.closeHint)
   }
 }
 

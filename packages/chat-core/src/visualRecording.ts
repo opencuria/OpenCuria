@@ -69,12 +69,19 @@ export interface PointerSample {
   element?: PointerElement;
 }
 
+/**
+ * What lay over an app but belongs to the system, so no frame shows it: the
+ * keyboard, or a whole screen such as a permission dialog or photo picker.
+ */
+export type FrameCover = "keyboard" | "system";
+
 /** A frame captured at a recording-relative time. */
 export interface RecordingFrame {
   t_ms: number;
   path: string;
   /** Visible texts of an app screen, in reading order. */
   texts?: string[];
+  covered_by?: FrameCover[];
 }
 
 /**
@@ -605,6 +612,15 @@ export function frameTexts(
     if (result.length >= VISUAL_MAX_FRAME_TEXTS) break;
   }
   return result;
+}
+
+const FRAME_COVERS: readonly FrameCover[] = ["keyboard", "system"];
+
+/** The known covers of a frame, in a fixed order. */
+export function frameCovers(
+  covers: readonly unknown[] | null | undefined,
+): FrameCover[] {
+  return FRAME_COVERS.filter((cover) => covers?.includes(cover));
 }
 
 /** Strip query values and fragments from a URL an app requested. */

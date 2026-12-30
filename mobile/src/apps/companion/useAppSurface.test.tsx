@@ -62,8 +62,10 @@ jest.mock("expo-file-system", () => ({
 const mockNative = {
   touch: null as ((event: AppTouchEvent) => void) | null,
   event: null as ((event: AppEventRecord) => void) | null,
+  cover: null as (() => void) | null,
   frames: 0,
   screen: "list",
+  covers: [] as string[],
   start: jest.fn(() =>
     Promise.resolve({
       width: 1080,
@@ -90,6 +92,7 @@ jest.mock("./companionNative", () => ({
         frameId: mockNative.screen,
         capturedAt: Date.now(),
         texts: ["Todos", "Add"],
+        coveredBy: mockNative.covers,
       });
     },
   ),
@@ -100,6 +103,10 @@ jest.mock("./companionNative", () => ({
   onAppEvent: (listener: (event: AppEventRecord) => void) => {
     mockNative.event = listener;
     return { remove: () => (mockNative.event = null) };
+  },
+  onAppCoverChange: (listener: () => void) => {
+    mockNative.cover = listener;
+    return { remove: () => (mockNative.cover = null) };
   },
 }));
 
@@ -124,6 +131,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockNative.frames = 0;
   mockNative.screen = "list";
+  mockNative.covers = [];
   mockDeleted.length = 0;
   mockIds.values = [RECORDING, "clip-1"];
   activeRecording()?.cancel();
@@ -264,6 +272,30 @@ describe("useAppSurface", () => {
     expect(mockNative.start).toHaveBeenCalledTimes(1);
     expect(mockNative.stop).toHaveBeenCalled();
     expect(activeRecording()).toBeNull();
+  });
+
+  it("captures the app at once when a system screen covers it, without a touch", async () => {
+    const { recording, files } = await record();
+    renderHook(() => {
+      useAppSurface(true, APP);
+    });
+    await waitFor(() => {
+      expect(mockNative.frames).toBe(1);
+    });
+    mockNative.screen = "list behind a photo picker";
+    mockNative.covers = ["system"];
+    await actAsync(() => {
+      mockNative.cover?.();
+    });
+    expect(mockNative.frames).toBe(2);
+    await act(async () => {
+      await present(recording).finish();
+    });
+    expect(mockNative.cover).toBeNull();
+    const [, json] = nth(files.files.adoptVisual.mock.calls, 0);
+    const { frames } = JSON.parse(json) as { frames: unknown[] };
+    expect(frames[0]).not.toHaveProperty("covered_by");
+    expect(frames[1]).toMatchObject({ covered_by: ["system"] });
   });
 
   it("deletes the frames of a discarded recording", async () => {

@@ -52,17 +52,27 @@ data and draws the Android Apps widget.
   `OkHttpClientProvider` only.
 - **App companion** (`AppCompanion`): shaking, a three-finger long press or the
   draggable menu button (`AppMenuTriggers`, `AppMenuButton`; never all off) show a
-  surface of OpenCuria's own React instance (`OpenCuriaAppCompanion`) in a layer
-  above the app. While it exists, OpenCuria's host follows the app activity's
-  lifecycle (Android), so its dialogs, pickers and keyboard work over the app. The
-  layer's touch mode decides who gets touches: `none` (hidden), `all` (sheet,
-  pointer mode) or `regions` (only the recording bar; the app gets the rest).
+  surface of OpenCuria's own React instance (`OpenCuriaAppCompanion`). It and the
+  menu button have their own window (`AppOverlayWindow`) above the app's, so they
+  stay on top of its sheets, alerts and menus. Android orders an activity's
+  windows by when they were added: the window is added again whenever the app
+  opens another one. It takes the keyboard and Back only while the companion's
+  sheet is open. While the companion exists, OpenCuria's host follows the app
+  activity's lifecycle (Android), so its dialogs and pickers work over the app.
+  The touch mode decides who gets touches: `none` (hidden), `all` (sheet, pointer
+  mode) or `regions` (only the recording bar; the app gets the rest).
   iOS finds OpenCuria's factory through `ExpoReactNativeFactoryProvider` or the
   template's `reactNativeFactory` property; without it the native menu with Close
   app and Reload shows.
-- **Recordings** (`AppRecorder`): while observed, touches on the window are reported
-  with the control under the finger (role, text, `testID`, bounds), and frames of
-  the app's content are captured as JPEG (unchanged pixels and texts are skipped).
+- **Recordings** (`AppRecorder`): while observed, touches on the app's windows are
+  reported with the control under the finger (role, text, `testID`, bounds), and
+  frames are captured as JPEG (unchanged pixels and texts are skipped). A frame is
+  composed of all windows of the app from back to front, without OpenCuria's own
+  (`AppScreen`; Android: `AppWindows`, `AppFramePainter`), so a new kind of dialog
+  needs no code here. Not in the process and therefore never in a frame are the
+  keyboard and screens of the system (permission dialogs, photo pickers, share
+  sheets); the frame names them in `coveredBy`. Android toasts are missing without
+  a note.
   `inspector/app-inspector.js` runs in the app's JavaScript (Android: around the
   bundle; iOS: from `host:didInitializeRuntime:`) and reports console output,
   uncaught errors and requests (no headers, bodies or query values); the latest 300

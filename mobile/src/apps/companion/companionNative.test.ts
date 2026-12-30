@@ -152,10 +152,12 @@ describe("companionNative with the app runtime", () => {
     native.onCompanionOpen(listener).remove();
     native.onAppTouch(listener);
     native.onAppEvent(listener);
+    native.onAppCoverChange(listener);
     expect(addListener.mock.calls).toEqual([
       ["onCompanionOpen", listener],
       ["onAppTouch", listener],
       ["onAppEvent", listener],
+      ["onAppCoverChange", listener],
     ]);
     expect(remove).toHaveBeenCalledTimes(1);
   });

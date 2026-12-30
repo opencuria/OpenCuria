@@ -23,6 +23,7 @@ import {
   appRecordingEvent,
   frameAt,
   frameBounds,
+  frameCovers,
   framePoint,
   frameTexts,
   isWorkspacePath,
@@ -53,6 +54,8 @@ interface CapturedFrame {
   t_ms: number;
   /** Visible texts in reading order. */
   texts?: readonly unknown[];
+  /** What lay over the app and is missing in the pixels (`FrameCover`). */
+  coveredBy?: readonly unknown[];
   /** Where the client keeps the image until it is uploaded. */
   source?: string;
 }
@@ -107,6 +110,8 @@ export interface VisualSurface {
    */
   view(region?: TargetRegion): void;
   pointer(input: SurfacePointer): void;
+  /** What it shows changed without a touch; a frame surface captures it now. */
+  refresh(): void;
   /** The surface closed or went out of sight. */
   hide(): void;
 }
@@ -188,6 +193,10 @@ abstract class Surface implements VisualSurface {
   }
 
   abstract pointer(input: SurfacePointer): void;
+
+  refresh(): void {
+    /* Only frame surfaces capture. */
+  }
 
   hide(): void {
     if (this.hidden) return;
@@ -383,6 +392,13 @@ class FrameSurface extends Surface {
 
   settled(): Promise<void> {
     return this.touches;
+  }
+
+  override refresh(): void {
+    if (this.hidden || !this.active) return;
+    void this.recorder.captureFrame(this);
+    // A capture that was already running may have missed the change.
+    this.cadence.dueBy(this.recorder.now());
   }
 
   pointer(input: SurfacePointer): void {
@@ -689,10 +705,12 @@ export class VisualRecorder {
         .then((frame) => {
           if (this.closed || "unchanged" in frame) return;
           const path = recordingFramePath(this.recordingId, index);
+          const covers = frameCovers(frame.coveredBy);
           this.frames.push({
             t_ms: Math.max(0, frame.t_ms),
             path,
             texts: frameTexts(frame.texts),
+            ...(covers.length ? { covered_by: covers } : {}),
           });
           this.frameSizes.set(path, {
             width: frame.width,

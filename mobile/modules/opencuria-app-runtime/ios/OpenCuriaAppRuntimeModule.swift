@@ -25,10 +25,14 @@ public final class OpenCuriaAppRuntimeModule: Module, AppRecorderListener {
     sendEvent("onAppEvent", event.mapValues { Optional($0) })
   }
 
+  func appRecorderCoverDidChange() {
+    sendEvent("onAppCoverChange", [:])
+  }
+
   public func definition() -> ModuleDefinition {
     Name("OpenCuriaAppRuntime")
 
-    Events("onCompanionOpen", "onAppTouch", "onAppEvent")
+    Events("onCompanionOpen", "onAppTouch", "onAppEvent", "onAppCoverChange")
 
     OnCreate {
       // Hooks are global and idempotent; OpenCuria's own instance installs

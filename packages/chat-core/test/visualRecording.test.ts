@@ -4,6 +4,7 @@ import {
   PointerTimeline,
   VISUAL_FRAME_INTERVAL_MS,
   appRecordingEvent,
+  frameCovers,
   frameTexts,
   isPagePath,
   isWorkspacePath,
@@ -144,6 +145,14 @@ describe("visual recordings", () => {
     expect(
       appRecordingEvent({ t_ms: 1, kind: "log", level: "warn", message: "Hi" }),
     ).toEqual({ t_ms: 1, kind: "log", level: "warn", message: "Hi" });
+  });
+
+  it("names only the known covers of a frame, in a fixed order", () => {
+    expect(frameCovers(["system", "hologram", "keyboard", "system"])).toEqual([
+      "keyboard",
+      "system",
+    ]);
+    expect(frameCovers(undefined)).toEqual([]);
   });
 
   it("builds the manifest within the recording and keeps pointers on kept frames", () => {

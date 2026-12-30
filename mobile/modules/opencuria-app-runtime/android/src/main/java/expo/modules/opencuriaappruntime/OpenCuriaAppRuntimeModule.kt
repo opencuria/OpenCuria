@@ -29,7 +29,7 @@ class OpenCuriaAppRuntimeModule : Module(), AppRecorder.Listener, AppCompanionHo
   override fun definition() = ModuleDefinition {
     Name("OpenCuriaAppRuntime")
 
-    Events("onCompanionOpen", "onAppTouch", "onAppEvent")
+    Events("onCompanionOpen", "onAppTouch", "onAppEvent", "onAppCoverChange")
 
     OnCreate {
       AppRecorder.listener = this@OpenCuriaAppRuntimeModule
@@ -151,6 +151,10 @@ class OpenCuriaAppRuntimeModule : Module(), AppRecorder.Listener, AppCompanionHo
 
   override fun onAppEvent(event: Map<String, Any?>) {
     sendEvent("onAppEvent", event)
+  }
+
+  override fun onAppCoverChange() {
+    sendEvent("onAppCoverChange", mapOf<String, Any?>())
   }
 
   override fun onCompanionOpen() {

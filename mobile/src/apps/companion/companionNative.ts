@@ -28,7 +28,7 @@ export interface AppSurface {
   platform: "android" | "ios";
 }
 
-/** A frame of the app's content, saved as JPEG in OpenCuria's cache. */
+/** A frame of the app's windows, saved as JPEG in OpenCuria's cache. */
 export type AppFrame =
   | { unchanged: true; capturedAt: number }
   | {
@@ -43,6 +43,8 @@ export type AppFrame =
       capturedAt: number;
       /** Visible texts in reading order. */
       texts: string[];
+      /** What lay over the app and is missing in the pixels (`FrameCover`). */
+      coveredBy?: string[];
     };
 
 /** A finger on the app, observed while a recording runs. */
@@ -97,7 +99,7 @@ interface CompanionModule {
   stopAppObservation?(): Promise<void>;
   recentAppEvents?(since: number): Promise<AppEventRecord[]>;
   addListener?(
-    event: "onCompanionOpen" | "onAppTouch" | "onAppEvent",
+    event: "onCompanionOpen" | "onAppTouch" | "onAppEvent" | "onAppCoverChange",
     listener: (payload: never) => void,
   ): Subscription;
 }
@@ -162,7 +164,7 @@ export async function startAppObservation(
   return native.startAppObservation(recordingId);
 }
 
-/** Capture the open app's content; `unchanged` when the pixels are the same. */
+/** Capture the open app's windows; `unchanged` when the pixels are the same. */
 export async function captureAppFrame(
   recordingId: string,
   index: number,
@@ -201,4 +203,9 @@ export function onAppEvent(
   listener: (event: AppEventRecord) => void,
 ): Subscription {
   return native?.addListener?.("onAppEvent", listener) ?? noSubscription;
+}
+
+/** A screen of the system, which frames cannot show, came or went. */
+export function onAppCoverChange(listener: () => void): Subscription {
+  return native?.addListener?.("onAppCoverChange", listener) ?? noSubscription;
 }

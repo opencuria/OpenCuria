@@ -2,77 +2,76 @@ package expo.modules.opencuriaappruntime
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
-import android.graphics.RectF
+import android.graphics.Rect
 import android.os.Bundle
-import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
 import com.facebook.react.interfaces.fabric.ReactSurface
 import com.facebook.react.modules.core.DefaultHardwareBackBtnHandler
+import com.facebook.react.uimanager.ThemedReactContext
 import java.lang.ref.WeakReference
 
 /**
- * The layer above an open app that holds the app companion. Its touch mode
- * decides which touches it takes: none (hidden; the app gets everything),
+ * Holds the app companion in the [AppOverlayWindow]. Its touch mode decides
+ * which touches that window takes: none (hidden; the app gets everything),
  * all (the sheet, pointer mode), or only those that start inside one of its
  * regions (the recording bar); every other touch goes on to the app below.
  */
 @SuppressLint("ViewConstructor")
-internal class AppCompanionLayer(context: Context) : FrameLayout(context) {
+internal class AppCompanionLayer(
+  context: Context,
+  private val onTouchModeChange: () -> Unit
+) : FrameLayout(context) {
   enum class TouchMode { NONE, ALL, REGIONS }
 
   var touchMode = TouchMode.NONE
     private set
-  /** The companion's own controls, in layer pixels. */
-  private var regions: List<RectF> = emptyList()
-  private var capturing = false
+  /** The companion's own controls over the app, in layer pixels; the sheet has none. */
+  var controls: List<Rect> = emptyList()
+    private set
 
   init {
     visibility = INVISIBLE
-    // Never clip the app's surface below; the companion draws its own.
-    clipChildren = false
   }
 
   /** [regions] are `[x, y, width, height]` groups in layout points. */
   fun setTouchMode(mode: TouchMode, regions: List<Double> = emptyList()) {
     val density = resources.displayMetrics.density
-    this.regions = regions.chunked(4).filter { it.size == 4 }.map { (x, y, width, height) ->
-      RectF(
-        (x * density).toFloat(),
-        (y * density).toFloat(),
-        ((x + width) * density).toFloat(),
-        ((y + height) * density).toFloat()
+    controls = regions.chunked(4).filter { it.size == 4 }.map { (x, y, width, height) ->
+      Rect(
+        (x * density).toInt(),
+        (y * density).toInt(),
+        ((x + width) * density).toInt(),
+        ((y + height) * density).toInt()
       )
     }
     touchMode = mode
     visibility = if (mode == TouchMode.NONE) INVISIBLE else VISIBLE
+    onTouchModeChange()
   }
 
-  /** Whether a point (layer pixels) is on one of the companion's controls. */
-  fun isOwnControl(x: Float, y: Float) = regions.any { it.contains(x, y) }
+  /** The sheet takes everything, also the keyboard and Back. */
+  val isSheetOpen: Boolean
+    get() = touchMode == TouchMode.ALL && controls.isEmpty()
 
-  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-      capturing = when (touchMode) {
-        TouchMode.NONE -> false
-        TouchMode.ALL -> true
-        TouchMode.REGIONS -> isOwnControl(event.x, event.y)
-      }
-    }
-    // Declining the press hands it, and its whole gesture, to the app below.
-    return capturing && super.dispatchTouchEvent(event)
-  }
+  /** The user points at something in the app without using it. */
+  val isPointing: Boolean
+    get() = touchMode == TouchMode.ALL && controls.isNotEmpty()
+
+  fun isOwnControl(x: Float, y: Float) = controls.any { it.contains(x.toInt(), y.toInt()) }
 }
 
 /**
  * The app companion over an open app: a surface of OpenCuria's own React
- * instance (component `OpenCuriaAppCompanion`, `src/apps/companion`) in an
- * [AppCompanionLayer] of the app's activity. While it exists, OpenCuria's
- * host takes the activity's lifecycle like its own, so its dialogs, pickers,
- * permissions and keyboard work over the app.
+ * instance (component `OpenCuriaAppCompanion`, `src/apps/companion`) in the
+ * [AppCompanionLayer]. While it exists, OpenCuria's host takes the activity's
+ * lifecycle like its own, so its dialogs, pickers and permissions work over
+ * the app.
  */
 internal class AppCompanionHost(
   private val activity: AppRuntimeActivity,
@@ -154,6 +153,46 @@ internal class AppCompanionHost(
 
   fun onWindowFocusChange(hasFocus: Boolean) {
     if (resumed) reactHost?.onWindowFocusChange(hasFocus)
+  }
+
+  /**
+   * OpenCuria's keyboard provider (react-native-keyboard-controller) learns of
+   * the keyboard through a view it adds to the activity's window. The
+   * companion has the keyboard in the overlay's, so the view moves there.
+   */
+  fun followKeyboard(from: ViewGroup, to: ViewGroup) {
+    from.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+      override fun onChildViewAdded(parent: View, child: View) {
+        // The provider still holds on to the parent it added the view to.
+        if (owns(child)) parent.post { move(child, to) }
+      }
+
+      override fun onChildViewRemoved(parent: View, child: View) = Unit
+    })
+  }
+
+  private fun move(view: View, to: ViewGroup) {
+    val from = view.parent as? ViewGroup ?: return
+    from.removeView(view)
+    to.addView(view, 0, 0)
+    view.requestApplyInsets()
+  }
+
+  /** Whether a view, e.g. of a dialog the companion opened, is OpenCuria's and not the app's. */
+  fun owns(view: View): Boolean {
+    val own = reactHost?.currentReactContext ?: return false
+    return reactContextOf(view) === own
+  }
+
+  private fun reactContextOf(view: View): Context? {
+    var context: Context? = view.context
+    while (context is ContextWrapper) {
+      if (context is ThemedReactContext) return context.reactApplicationContext
+      context = context.baseContext
+    }
+    // A dialog's own views come before those React Native put into it.
+    if (view !is ViewGroup) return null
+    return (0 until view.childCount).firstNotNullOfOrNull { reactContextOf(view.getChildAt(it)) }
   }
 
   fun destroy() {

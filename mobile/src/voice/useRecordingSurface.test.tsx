@@ -47,6 +47,7 @@ function record(id: string, phase: Phase = "recording") {
           pointable: true,
           view: jest.fn(),
           pointer: jest.fn(),
+          refresh: jest.fn(),
           hide,
         };
         shown.push({ spec, surface, hide });

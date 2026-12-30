@@ -10039,6 +10039,8 @@ export interface components {
          * @description A desktop or app frame captured at the given recording-relative time.
          */
         VoiceFrame: {
+            /** Covered By */
+            covered_by?: string[];
             /** Path */
             path: string;
             /** T Ms */

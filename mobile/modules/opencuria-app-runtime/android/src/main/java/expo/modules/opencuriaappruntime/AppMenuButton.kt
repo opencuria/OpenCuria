@@ -3,6 +3,7 @@ package expo.modules.opencuriaappruntime
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
@@ -24,7 +25,11 @@ import kotlin.math.max
  * again; it fades while untouched. A tap opens the app menu.
  */
 @SuppressLint("ViewConstructor")
-class AppMenuButton(context: Context, private val onOpen: () -> Unit) : FrameLayout(context) {
+class AppMenuButton(
+  context: Context,
+  private val onOpen: () -> Unit,
+  private val onMove: () -> Unit
+) : FrameLayout(context) {
   private val prefs = context.getSharedPreferences(AppMenuTriggers.PREFERENCES, Context.MODE_PRIVATE)
   private val density = resources.displayMetrics.density
   private val size = dp(SIZE_DP)
@@ -85,6 +90,17 @@ class AppMenuButton(context: Context, private val onOpen: () -> Unit) : FrameLay
       updateShown()
     }
 
+  /** Where the button rests (or is heading to) in its parent; null while it is off. */
+  var restingPlace: Rect? = null
+    private set
+
+  private fun rest(x: Float, y: Float) {
+    val place = Rect(x.toInt(), y.toInt(), x.toInt() + size, y.toInt() + size).takeIf { visibility == VISIBLE }
+    if (place == restingPlace) return
+    restingPlace = place
+    onMove()
+  }
+
   private fun updateShown() {
     val shown = isOn && area() != null
     if (shown == (visibility == VISIBLE)) return
@@ -96,6 +112,7 @@ class AppMenuButton(context: Context, private val onOpen: () -> Unit) : FrameLay
       removeCallbacks(fade)
       visibility = INVISIBLE
     }
+    rest(translationX, translationY)
   }
 
   /** Where the button may rest: within the parent, clear of system bars and cutouts. */
@@ -120,6 +137,7 @@ class AppMenuButton(context: Context, private val onOpen: () -> Unit) : FrameLay
     translationX = if (prefs.getInt(SIDE_KEY, RIGHT) == LEFT) area.left else area.right
     translationY = area.top + (area.bottom - area.top) * prefs.getFloat(HEIGHT_KEY, DEFAULT_HEIGHT)
     updateShown()
+    rest(translationX, translationY)
     if (visibility == VISIBLE) wake()
   }
 
@@ -199,6 +217,7 @@ class AppMenuButton(context: Context, private val onOpen: () -> Unit) : FrameLay
       .translationY(y)
       .setInterpolator(OvershootInterpolator(1f))
       .setDuration(SETTLE_MS)
+    rest(x, y)
     val height = if (area.bottom > area.top) (y - area.top) / (area.bottom - area.top) else 0f
     prefs.edit().putInt(SIDE_KEY, if (left) LEFT else RIGHT).putFloat(HEIGHT_KEY, height).apply()
   }

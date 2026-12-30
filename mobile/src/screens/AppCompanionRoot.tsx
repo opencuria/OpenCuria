@@ -18,10 +18,10 @@ import { ToastHost } from "../ui/ToastHost";
 export const APP_COMPANION_COMPONENT = "OpenCuriaAppCompanion";
 
 /**
- * Second React root of OpenCuria's own instance, drawn over an open app. It
- * shares the session with OpenCuria's main root (`SessionScope`). The
- * keyboard provider must not inset the app's window: both bars count as
- * translucent, and the companion pads itself.
+ * Second React root of OpenCuria's own instance, in a window of its own
+ * over an open app. It shares the session with OpenCuria's main root
+ * (`SessionScope`). The keyboard provider must not inset the app's window:
+ * both bars count as translucent, and the companion pads itself.
  */
 export function AppCompanionRoot(props: AppCompanionProps): React.JSX.Element {
   return (

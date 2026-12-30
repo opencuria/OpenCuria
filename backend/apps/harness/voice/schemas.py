@@ -166,11 +166,14 @@ class VoiceFrame(Schema):
     path: str = Field(min_length=1, max_length=2048)
     # Visible texts of an app screen, in reading order.
     texts: list[str] = Field(default_factory=list, max_length=MAX_FRAME_TEXTS)
+    # What lay over the app and is missing in the picture: "keyboard", "system".
+    # Newer clients may know more; the timeline tells of those it knows.
+    covered_by: list[str] = Field(default_factory=list, max_length=8)
 
     @model_validator(mode="after")
     def short_texts(self) -> VoiceFrame:
         """Screen texts stay short."""
-        if any(len(text) > MAX_SHORT_TEXT for text in self.texts):
+        if any(len(text) > MAX_SHORT_TEXT for text in [*self.texts, *self.covered_by]):
             raise ValueError("Frame texts are too long")
         return self
 

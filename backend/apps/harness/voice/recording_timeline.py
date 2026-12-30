@@ -32,6 +32,14 @@ _LONG_PRESS_MS = 600
 # Hovering pointers (webapp) get at most one line per this interval.
 _HOVER_INTERVAL_MS = 1000
 _SCREEN_TEXTS = 12
+# What frames of an app cannot show (``VoiceFrame.covered_by``).
+_COVERS = {
+    "keyboard": "the open keyboard",
+    "system": (
+        "a screen of the system or another app that covered it, e.g. a "
+        "permission dialog, photo picker or share sheet"
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -248,7 +256,9 @@ def _frame_line(frame: VoiceFrame, root: str, *, app: bool) -> _Line:
     shown = " · ".join(frame.texts[:_SCREEN_TEXTS])
     more = " …" if len(frame.texts) > _SCREEN_TEXTS else ""
     texts = f"  shows: {shown}{more}" if shown else ""
-    return _Line(frame.t_ms, 0, f"screen  {name}{texts}")
+    covers = [_COVERS[cover] for cover in frame.covered_by if cover in _COVERS]
+    missing = f"  not in the picture: {' and '.join(covers)}" if covers else ""
+    return _Line(frame.t_ms, 0, f"screen  {name}{texts}{missing}")
 
 
 def _event_line(event: VoiceAppEvent) -> _Line:
