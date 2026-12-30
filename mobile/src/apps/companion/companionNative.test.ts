@@ -40,11 +40,26 @@ describe("companionNative without the app runtime", () => {
     );
     await expect(native.stopAppObservation()).resolves.toBeUndefined();
     await expect(native.recentAppEvents(0)).resolves.toEqual([]);
-    const subscription = native.onCompanionOpen(() => undefined);
-    expect(() => {
-      subscription.remove();
-    }).not.toThrow();
   });
+
+  it.each([
+    "onCompanionOpen",
+    "onAppTouch",
+    "onAppEvent",
+    "onAppCoverChange",
+  ] as const)(
+    "answers %s with a subscription that does nothing",
+    async (on) => {
+      for (const module of [null, { companionReady: () => undefined }]) {
+        const native = await load(module);
+        const listener = vi.fn();
+        expect(() => {
+          native[on](listener).remove();
+        }).not.toThrow();
+        expect(listener).not.toHaveBeenCalled();
+      }
+    },
+  );
 });
 
 describe("companionNative with the app runtime", () => {

@@ -176,11 +176,11 @@ internal class AppOverlayWindow(
  */
 private class TouchArea(private val root: View) {
   private var region: Region? = null
-  private val legacyListener = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) legacyListener() else null
+  private val insetsListener = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) newInsetsListener() else null
   private var observed: ViewTreeObserver? = null
 
   val isSupported: Boolean
-    get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU || legacyListener != null
+    get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU || insetsListener != null
 
   init {
     root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
@@ -198,14 +198,14 @@ private class TouchArea(private val root: View) {
       return
     }
     val observer = root.viewTreeObserver
-    if (legacyListener != null && observed !== observer) {
-      ADD_LISTENER?.invoke(observer, legacyListener)
+    if (insetsListener != null && observed !== observer) {
+      ADD_LISTENER?.invoke(observer, insetsListener)
       observed = observer
     }
     root.requestLayout()
   }
 
-  private fun legacyListener(): Any? {
+  private fun newInsetsListener(): Any? {
     if (LISTENER == null || SET_INSETS == null || TOUCHABLE_REGION == null || ADD_LISTENER == null) return null
     return Proxy.newProxyInstance(LISTENER.classLoader, arrayOf(LISTENER)) { proxy, method, arguments ->
       when (method.name) {

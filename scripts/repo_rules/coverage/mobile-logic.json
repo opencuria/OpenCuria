@@ -3,7 +3,7 @@
     "src"
   ],
   "floors": {
-    "src/apps:branches": 90,
+    "src/apps:branches": 91,
     "src/apps:functions": 96,
     "src/apps:lines": 97,
     "src/apps:statements": 97,

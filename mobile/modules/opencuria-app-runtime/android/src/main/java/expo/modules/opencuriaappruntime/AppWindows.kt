@@ -70,11 +70,11 @@ internal object AppWindows {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       WindowInspector.getGlobalWindowViews()
     } else {
-      legacyRoots() ?: listOf(decor)
+      reflectedRoots() ?: listOf(decor)
     }
 
   @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
-  private fun legacyRoots(): List<View>? = try {
+  private fun reflectedRoots(): List<View>? = try {
     val type = Class.forName("android.view.WindowManagerGlobal")
     val global = type.getMethod("getInstance").invoke(null)
     val views = type.getDeclaredField("mViews").apply { isAccessible = true }.get(global)
